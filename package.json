@@ -1,0 +1,33 @@
+{
+  "name": "@easelyard/folio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Render PPTX slides on a canvas in an offline browser.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/folio.html"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc --emitDeclarationOnly && node build.mjs",
+    "test": "npm run build && node --test test/render.test.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "~7.1.2"
+  }
+}
