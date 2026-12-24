@@ -1,15 +1,16 @@
 import { wrapWords } from './wrapping.js'
-import { attr, children, get, num, px } from '../container/package.js'
+import { attr, children, get, num, px, yes } from '../container/package.js'
 import { color } from '../drawing/style.js'
-import { flag, title, val } from './model.js'
+import { flag, title, val, type Group } from './model.js'
 import { circular, lineType, type ChartContext, type Bounds } from './tools.js'
 
 export function chartBounds(ctx: ChartContext): Bounds {
-  const { w, h, size, chart, lookup, textSize, label, theme, ink } = ctx
-  let l = size,
-    r = w - size,
-    t = size * 0.4,
-    b = h - size * 0.25
+  const { w, h, size, chart, lookup, label, theme, ink } = ctx
+  const margin = ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.7, w / 12, h / 12) : size)
+  let l = margin,
+    r = w - margin,
+    t = ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.875, h / 8) : size * 0.4),
+    b = h - (ctx.autoPlot ? margin : size * 0.25)
   const heading = get(chart, 'title')
   const sole =
     ctx.groups.length === 1 && ctx.groups[0].series.length === 1
@@ -23,27 +24,51 @@ export function chartBounds(ctx: ChartContext): Bounds {
       : '')
   if (caption) {
     const rich = get(heading, 'tx', 'rich', 'p')
-    const rp = get(rich, 'r', 'rPr') ?? get(rich, 'pPr', 'defRPr')
-    const n = Math.min(
-      h / 4,
-      num(rp, 'sz', textSize(heading, Math.max(size, Math.min(20, size * 1.4))) * 75) / 75,
-    )
-    const bold = attr(rp, 'b') !== '0'
-    const width = w - size * 2
+    const props = get(heading, 'txPr', 'p')
+    // A title run can set just the font face while inheriting its size
+    // and weight from the paragraph or chart title text properties.
+    const styles = [
+      get(rich, 'r', 'rPr'),
+      get(rich, 'pPr', 'defRPr'),
+      get(props, 'pPr', 'defRPr'),
+      get(props, 'endParaRPr'),
+    ]
+    const rp =
+      styles.find((n) => get(n, 'latin') || attr(n, 'i') !== undefined) ?? styles.find(Boolean)
+    const fallback = ctx.autoPlot ? size * 1.2 : Math.max(size, Math.min(20, size * 1.4))
+    const source = (key: string) => styles.find((p) => attr(p, key) !== undefined)
+    const n = Math.min(h / 4, Math.max(5, num(source('sz'), 'sz', fallback * 75) / 75))
+    const bold = yes(attr(source('b'), 'b') ?? '1')
+    const body = get(heading, 'tx', 'rich', 'bodyPr')
+    const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
+    const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
+    // Leave breathing room at each end of an automatic heading. Keep the
+    // wider drawing area available for an unbreakable word or authored size.
+    const width = w - 2 * margin
     const lines = wrapWords(
       caption,
-      width,
-      Math.max(1, Math.min(3, Math.floor(h / (4 * n)))),
+      automatic ? Math.min(width, w * 0.85) : width,
+      wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
       (s) => ctx.measure(s, n, bold, rp),
     )
-    const foreground = color(get(rp, 'solidFill'), theme, ink)
+    const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
+    // Leave room for the plotted data even in a short chart. Reduce
+    // title padding before reducing its authored type size.
+    const block = n * 1.15 * lines.length
+    const padding = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
+    const top = ctx.autoPlot ? padding * 0.6 : t
     for (const [i, text] of lines.entries())
-      label(text, w / 2, t + n * (0.5 + i * 1.15), width, 'center', n, foreground, bold, rp)
-    if (!flag(heading, 'overlay')) t += n * (1 + (lines.length - 1) * 1.15) + size * 0.85
+      label(text, w / 2, top + n * (0.5 + i * 1.15), width, 'center', n, foreground, bold, rp)
+    if (!flag(heading, 'overlay'))
+      t = ctx.autoPlot
+        ? top + block + padding * 0.9
+        : t + n * (1 + (lines.length - 1) * 1.15) + size * 0.85
   }
 
   return legendBounds(ctx, { l, r, t, b })
 }
+
+const markerOnly = (g: Group) => g.type === 'scatter' && val(g.node, 'scatterStyle') === 'marker'
 
 function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
   let { l, r, t, b } = bounds
@@ -86,15 +111,16 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
       const visible = groupEntries.filter(
         (entry) => !deleted.has(circular(g) ? entry.i : entry.s.ordinal),
       )
-      // Side legends follow the visible stack, without changing series
-      // indices, explicit legend deletions or the order of chart groups.
-      if (
+      // Reverse only the entries within a group. Mixed area/column
+      // legends retain the area series order and the column stack order.
+      const stack =
         vertical &&
-        g.type === 'bar' &&
         g.stacked &&
         !g.horizontal &&
-        val(get(g.axis, 'scaling'), 'orientation') !== 'maxMin'
-      )
+        (g.type === 'bar' || (g.type === 'area' && !groups.some((other) => other.type === 'bar')))
+      const cluster = pos === 'b' && g.type === 'bar' && g.horizontal && !g.stacked
+      const axis = cluster ? g.category : g.axis
+      if ((stack || cluster) && val(get(axis, 'scaling'), 'orientation') !== 'maxMin')
         visible.reverse()
       return visible
     })
@@ -113,7 +139,11 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
         items: { entry: (typeof entries)[number]; key: number; width: number }[]
       }[] = []
       for (const entry of entries) {
-        const key = n * (lineType(entry.g) ? 2.15 : 1.1)
+        let key = 1.1 * n
+        if (lineType(entry.g)) {
+          const sample = markerOnly(entry.g) ? 0.8 : 1.2
+          key = n * (ctx.autoPlot && vertical ? sample : 2.15)
+        }
         const width = Math.min(
           measure(entry.name, n, bold, rp) + key,
           extent * (vertical ? 0.38 : 1),
@@ -147,7 +177,7 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
       for (const { entry, key, width } of items.items) {
         const { s, g, i } = entry
         if (lineType(g)) {
-          if (g.type !== 'scatter' || val(g.node, 'scatterStyle') !== 'marker')
+          if (!markerOnly(g))
             line(
               x,
               y,
@@ -167,8 +197,9 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
     }
     if (!flag(legend, 'overlay')) {
       if (vertical) {
-        if (pos === 'l') l += layout.span + n * 0.5
-        else r -= layout.span + n * 0.5
+        const reserve = layout.span + n * (ctx.autoPlot ? 0.85 : 0.5)
+        if (pos === 'l') l += reserve
+        else r -= reserve
       } else if (pos === 't') t += layout.height + n * 0.6
       else b -= layout.height + n * 0.6
     }

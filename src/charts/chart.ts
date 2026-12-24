@@ -26,7 +26,7 @@ export async function drawChart(
   h: number,
   images: Images,
   lookup?: RangeLookup,
-  defaultSize = 13,
+  host?: 'presentation',
 ) {
   const chart = get(space, 'chart')
   if (!chart || w < 1 || h < 1) return
@@ -40,7 +40,25 @@ export async function drawChart(
   c.direction = 'ltr'
   c.letterSpacing = '0px'
   try {
-    const ctx = chartContext(page, space, chart, theme, w, h, defaultSize, lookup)
+    const ctx = chartContext(page, space, chart, theme, w, h, host, lookup)
+    function frame(
+      node: Element | undefined,
+      x: number,
+      y: number,
+      width: number,
+      height: number,
+      outer = false,
+    ) {
+      const line = get(node, 'spPr', 'ln')
+      if (!line) return
+      c.save()
+      c.translate(x, y)
+      if (stroke(c, theme, width, height, line)) {
+        const inset = outer ? Math.min(width, height, c.lineWidth) / 2 : 0
+        c.strokeRect(inset, inset, width - 2 * inset, height - 2 * inset)
+      }
+      c.restore()
+    }
     const background = fillNode(get(space, 'spPr'))
     if (!background || background.localName !== 'noFill') {
       c.fillStyle = paint(c, theme, background, w, h) ?? '#fff'
@@ -49,7 +67,7 @@ export async function drawChart(
 
     if (background?.localName === 'blipFill') await images.draw(c, background, w, h, theme)
     const plot = layoutPlot(ctx, chartBounds(ctx))
-    if (!plot) return
+    if (!plot) return frame(space, 0, 0, w, h, true)
     const picture = get(chart, 'plotArea', 'spPr', 'blipFill')
     if (picture) {
       c.save()
@@ -68,8 +86,10 @@ export async function drawChart(
     // Paths clip to the plot. Symbols and labels paint above the data in chart space.
     paintCartesian(ctx, plot, output)
     paintRadial(ctx, plot, output)
+    frame(get(chart, 'plotArea'), plot.l, plot.t, plot.width, plot.height)
     for (const render of axisLabels) render()
     for (const render of output.labels) render()
+    frame(space, 0, 0, w, h, true)
   } finally {
     c.restore()
   }

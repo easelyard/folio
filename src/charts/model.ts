@@ -20,6 +20,11 @@ export function title(node: NodeRef) {
   )
 }
 
+// Quoted or escaped percent signs are literal text, not scaling instructions.
+export function percentFormat(code?: string) {
+  return !!code?.replace(/"[^"]*"|\\./g, '').includes('%')
+}
+
 export function formatted(value: number, format?: string, epoch = false) {
   const raw = String(Number(value.toPrecision(12)))
   return !format || /^general$/i.test(format) ? raw : formatNumber(raw, 0, format, epoch)
@@ -253,27 +258,57 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
   return { groups, categories, count, blanks, dateCategories }
 }
 
+export const maxAutoIntervals = 10
+
 interface ScaleOptions {
+  format?: string
   zero?: boolean
   percent?: boolean
   intervals?: number
   padding?: number
   nearest?: boolean
   integerTicks?: boolean
+  capacity?: number
 }
 
-export function scale(
-  axis: NodeRef,
-  values: number[],
-  {
+// Pick the nearest 1/2/5 unit by geometric distance, or the next
+// larger unit for a strict interval target. Count the actual intervals
+// after the same outward rounding used to set the endpoints.
+function automaticUnit(
+  min: number,
+  max: number,
+  span: number,
+  { intervals = 5, nearest, integerTicks, capacity }: ScaleOptions,
+) {
+  const whole = integerTicks && span >= 2
+  const target = Math.max(2, Math.min(maxAutoIntervals, intervals))
+  const rough = Math.max(whole ? 1 : 0, (max - min) / target) || 1
+  const power = 10 ** Math.floor(Math.log10(rough)) || 1
+  const limit = Math.min(capacity ?? Infinity, Math.max(4, intervals * 1.5))
+  for (const [factor, next] of [
+    [1, 2],
+    [2, 5],
+    [5, 10],
+  ]) {
+    const unit = factor * power
+    if (!nearest) {
+      if (unit >= rough * (1 - 1e-10)) return unit
+      continue
+    }
+    const count = Math.ceil(max / unit - 1e-10) - Math.floor(min / unit + 1e-10)
+    if (count <= limit && rough <= power * Math.sqrt(factor * next)) return unit
+  }
+  return 10 * power
+}
+
+export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {}) {
+  const {
     zero,
     percent,
-    intervals = 5,
     padding = 0.14,
-    nearest = false,
-    integerTicks = false,
-  }: ScaleOptions = {},
-) {
+    nearest,
+    format = attr(get(axis, 'numFmt'), 'formatCode') ?? (percent ? '0%' : undefined),
+  } = options
   const scaling = get(axis, 'scaling')
   const base = numeric(val(scaling, 'logBase'))
   if (base && base >= 2 && base <= 1000) {
@@ -297,7 +332,7 @@ export function scale(
     for (let i = Math.ceil(min); i <= max + 0.00001; i += step) ticks.push(base ** i)
     return {
       ticks,
-      format: attr(get(axis, 'numFmt'), 'formatCode'),
+      format,
       ratio: (v: number) => {
         const ratio = v <= 0 ? -1 : (log(v) - min) / (max - min)
         return val(scaling, 'orientation') === 'maxMin' ? 1 - ratio : ratio
@@ -316,10 +351,12 @@ export function scale(
   // large relative to its distance from zero. Reserve headroom before rounding
   // outwards. Percent stacks already have meaningful bounds at +/-100%.
   const span = max - min
-  if (!percent && span > 0) {
-    const room = span * padding
-    if (min !== 0 || padding > 0.2) min -= room
-    if (max !== 0 || padding > 0.2) max += room
+  if (!percent) {
+    const room = (span || (zero && nearest ? Math.abs(max) : 0)) * padding
+    // Headroom must not introduce a negative tick into all-positive data
+    // or vice versa. Bubble plots still need room around the zero point.
+    if (min !== 0 || padding > 0.2) min = nearest && min > 0 ? Math.max(0, min - room) : min - room
+    if (max !== 0 || padding > 0.2) max = nearest && max < 0 ? Math.min(0, max + room) : max + room
   }
   if (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3) {
     min = Math.min(0, min)
@@ -338,31 +375,15 @@ export function scale(
     if (b != null) min = max - (Math.abs(max) * 0.1 || 1)
     else max = min + (Math.abs(min) * 0.1 || 1)
   }
-  // Integral observations with multiple whole intervals do not need
-  // fractional subdivisions just because there is room for more labels.
-  const minimum = integerTicks && span >= 2 ? 1 : 0
-  const rough = Math.max(minimum, (max - min) / Math.max(2, Math.min(10, intervals))) || 1
-  const power = 10 ** Math.floor(Math.log10(rough)) || 1
   const unit = numeric(val(axis, 'majorUnit'))
-  // For automatic category plots choose the nearest 1/2/5 step by
-  // geometric distance. Bound tick density after rounding outwards.
-  const nice = [1, 2, 5, 10].map((n) => n * power)
-  const step =
-    unit && unit > 0
-      ? unit
-      : (nice.find((n, i) => {
-          if (!nearest) return n >= rough
-          const count = Math.ceil(max / n) - Math.floor(min / n)
-          return rough <= Math.sqrt(n * (nice[i + 1] ?? n)) && count <= Math.max(4, intervals * 1.5)
-        }) ?? 10 * power)
+  const step = unit && unit > 0 ? unit : automaticUnit(min, max, span, options)
   if (a == null) min = Math.floor(min / step + 1e-10) * step
   if (b == null) max = Math.ceil(max / step - 1e-10) * step
   const reverse = val(scaling, 'orientation') === 'maxMin'
   const ticks: number[] = []
-  const stride = step * Math.max(1, Math.ceil((max - min) / step / 20))
+  const stride = step * Math.max(1, Math.ceil((max - min) / step / 20 - 1e-10))
   for (let i = 0; i <= 20 && min + i * stride <= max + stride * 1e-7; i++)
     ticks.push(Math.abs(min + i * stride) < stride * 1e-9 ? 0 : min + i * stride)
-  const format = attr(get(axis, 'numFmt'), 'formatCode') ?? (percent ? '0%' : undefined)
   return {
     ticks,
     format,

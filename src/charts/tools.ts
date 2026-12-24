@@ -2,7 +2,8 @@ import { setTextFont, paintText } from '../render/advances.js'
 import { calibriStack, substitute, themeFace } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
-import { accent, color, type Theme } from '../drawing/style.js'
+import { slideColor } from '../drawing/colors.js'
+import { accent, color, stroke, type Theme } from '../drawing/style.js'
 import {
   chartColor,
   flag,
@@ -18,6 +19,13 @@ export const circular = (g: Group) => ['pie', 'ofPie', 'doughnut'].includes(g.ty
 export const clamp = (x: number) => Math.max(0, Math.min(1, x))
 export const lineType = (g: Group) => ['line', 'scatter', 'radar'].includes(g.type)
 
+export function explosion(series: Element, point?: Element) {
+  return Math.min(
+    4,
+    Math.max(0, num(get(point, 'explosion') ?? get(series, 'explosion'), 'val') / 100),
+  )
+}
+
 export type Bounds = { l: number; r: number; t: number; b: number }
 export type ChartContext = ReturnType<typeof chartContext>
 export function chartContext(
@@ -27,9 +35,11 @@ export function chartContext(
   theme: Theme,
   w: number,
   h: number,
-  defaultSize: number,
+  host?: 'presentation',
   lookup?: RangeLookup,
 ) {
+  const presentation = host === 'presentation'
+  const defaultSize = presentation ? 20 : 13
   const epoch = flag(space, 'date1904')
   const { groups, categories, count, blanks, dateCategories } = readChart(
     chart,
@@ -43,7 +53,16 @@ export function chartContext(
     return Math.max(5, Math.min(120, num(rp, 'sz', fallback * 75) / 75))
   }
   const size = textSize(space, Math.max(6, Math.min(defaultSize, w / 19, h / 12)))
-  const ink = color(get(space, 'txPr', 'p', 'pPr', 'defRPr', 'solidFill'), theme, '#454545')
+  const styleId =
+    val(space, 'style') ??
+    val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
+    val(get(space, 'AlternateContent', 'Choice'), 'style')
+  const classic = presentation && (styleId === '2' || styleId === '102')
+  const ink = color(
+    get(space, 'txPr', 'p', 'pPr', 'defRPr', 'solidFill'),
+    theme,
+    classic ? slideColor(theme, 'tx1') : '#454545',
+  )
   const font = (n: number, bold = false, style?: NodeRef) => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ??
@@ -117,6 +136,19 @@ export function chartContext(
       : undefined
     return chartColor(point?.node, theme, inverted ? chartColor(invert, theme, '#ffffff') : base)
   }
+  function sliceOutline(s: Series, p: Point, flat: boolean) {
+    const spec = get(p.node, 'spPr', 'ln') ?? get(s.node, 'spPr', 'ln')
+    if (!spec && !flat) return
+    c.save()
+    if (spec) {
+      if (stroke(c, theme, w, h, spec)) c.stroke()
+    } else {
+      c.lineWidth = 1
+      c.strokeStyle = '#fff'
+      c.stroke()
+    }
+    c.restore()
+  }
   const category = (index: number) => categories[index] ?? String(index + 1)
   function defaultMarker(g: Group, index: number) {
     const auto = ['diamond', 'square', 'triangle', 'circle', 'x', 'plus'][index % 6]
@@ -182,7 +214,23 @@ export function chartContext(
     c,
     w,
     h,
-    defaultSize,
+    presentation,
+    // A pie has no axes. Its chart margins use the unscaled chart
+    // type size even when the legend has to shrink to fit.
+    pieInset:
+      presentation &&
+      groups.length &&
+      groups.every((g) => g.node.localName === 'pieChart') &&
+      !get(chart, 'plotArea', 'layout', 'manualLayout')
+        ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4)
+        : 0,
+    // Slide plots share a text-relative heading and margin. Preserve
+    // authored rectangles and the separate bubble and radar layouts.
+    autoPlot:
+      presentation &&
+      !get(chart, 'plotArea', 'layout', 'manualLayout') &&
+      groups.length > 0 &&
+      groups.every((g) => ['line', 'area', 'bar', 'scatter', 'pie', 'doughnut'].includes(g.type)),
     lookup,
     epoch,
     groups,
@@ -200,9 +248,10 @@ export function chartContext(
     line,
     invertNegative,
     pointColor,
+    sliceOutline,
     category,
     defaultMarker,
     marker,
-    gridInk: defaultSize > 13 ? '#888888' : '#b0b0b0',
+    gridInk: presentation ? '#888888' : '#b0b0b0',
   }
 }

@@ -2,6 +2,21 @@ import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import type { ChartContext } from './tools.js'
 
+// lblOffset is a percentage of the default distance. Outward tick
+// marks consume their own space before the text block begins.
+function labelOffset(axis: NodeRef) {
+  const value = attr(get(axis, 'lblOffset'), 'val')?.replace(/%$/, '')
+  const amount = Number(value)
+  return Number.isFinite(amount) ? Math.max(0, Math.min(10, amount / 100)) : 1
+}
+
+export function labelGap(ctx: ChartContext, axis: NodeRef, size: number) {
+  if (!ctx.autoPlot) return size * 0.35
+  const mark = attr(get(axis, 'majorTickMark'), 'val') ?? 'out'
+  const tick = mark === 'out' || mark === 'cross' ? ctx.size * 0.22 : 0
+  return size * 0.45 * labelOffset(axis) + tick
+}
+
 // Chart label rotation is limited to ±90 degrees. Office can write an
 // out-of-range value for automatic orientation, not a literal angle.
 export function axisAngle(axis: NodeRef) {
@@ -43,6 +58,9 @@ export function categoryLayout(
   horizontal = false,
 ) {
   const { count, category, c, label } = ctx
+  const inset = labelGap(ctx, axis, size)
+  // The normal plot margin already accommodates the default label gap.
+  const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * 0.45 : 0
   const props = get(axis, 'txPr')
   const rp = get(props, 'p', 'pPr', 'defRPr') ?? get(props, 'p', 'endParaRPr')
   const bold = yes(attr(rp, 'b'))
@@ -119,7 +137,7 @@ export function categoryLayout(
       c.save()
       c.translate(
         Math.max(dx, Math.min(ctx.w - dx, horizontal ? x - sign * dx : x)),
-        Math.max(dy, Math.min(ctx.h - dy, horizontal ? y : y + sign * (size * 0.35 + dy))),
+        Math.max(dy, Math.min(ctx.h - dy, horizontal ? y : y + sign * (inset + dy))),
       )
       c.rotate(angle)
       label(text, 0, 0, limit, 'center', size, ink, bold, rp)
@@ -129,7 +147,7 @@ export function categoryLayout(
         label(
           line,
           x,
-          y + sign * size * (0.85 + j * 1.15),
+          y + sign * (inset + size * (0.5 + j * 1.15)),
           dates ? measure(line) : Math.min(spacing * skip, limit),
           'center',
           size,
@@ -139,5 +157,10 @@ export function categoryLayout(
         )
     }
   }
-  return { draw, skip, overhang, depth: depth + size * 0.5 }
+  return {
+    draw,
+    skip,
+    overhang,
+    depth: depth + size * 0.5 + extra,
+  }
 }

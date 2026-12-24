@@ -1,44 +1,9 @@
+import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
 import { axisAngle, categoryLayout } from './wrapping.js'
 import { get, num, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
 import { circular, type ChartContext, type Bounds } from './tools.js'
-
-function automaticAxis(axis: NodeRef) {
-  return (
-    !get(axis, 'majorUnit') &&
-    !get(axis, 'scaling', 'min') &&
-    !get(axis, 'scaling', 'max') &&
-    !get(axis, 'scaling', 'logBase')
-  )
-}
-
-// For unbounded scatter axes use the same nice-step selection as other
-// linear charts. Reconsider the step if the formatted ticks cannot fit.
-function scatterScale(
-  ctx: ChartContext,
-  axis: NodeRef,
-  values: number[],
-  length: number,
-  alongX: boolean,
-) {
-  const size = ctx.textSize(axis, ctx.size)
-  const integerTicks = values.every(Number.isSafeInteger)
-  const plan = (intervals: number) =>
-    scale(axis, values, { intervals, padding: 0.05, nearest: true, integerTicks })
-  const intervals = Math.max(2, Math.min(9, Math.floor(length / (size * 2))))
-  const domain = plan(intervals)
-  const angle = axisAngle(axis) ?? 0
-  const longest = Math.max(
-    ...domain.ticks.map((n) => ctx.measure(formatted(n, domain.format, ctx.epoch), size)),
-    size,
-  )
-  const sin = Math.abs(Math.sin(angle)),
-    cos = Math.abs(Math.cos(angle))
-  const extent = alongX ? longest * cos + size * sin : longest * sin + size * cos
-  const capacity = Math.max(2, Math.floor(length / (extent + size * 0.6)) - 1)
-  return domain.ticks.length - 1 > capacity ? plan(Math.min(intervals, capacity / 1.5)) : domain
-}
 
 export type Plot = NonNullable<ReturnType<typeof layoutPlot>>
 export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
@@ -46,46 +11,21 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   let { l, r, t, b } = bounds
   const cartesian = groups.filter((g) => !circular(g) && g.type !== 'radar')
   const horizontal = cartesian[0]?.horizontal
-  const axes = new Map<NodeRef, ReturnType<typeof scale>>()
-  for (const group of cartesian) {
-    if (axes.has(group.axis)) continue
-    const related = cartesian.filter((g) => g.axis === group.axis)
-    const values: number[] = []
-    for (const g of related)
-      for (const s of g.series) for (const p of s.points) if (p) values.push(p.high)
-    const axisSize = textSize(group.axis, size)
-    const length = horizontal ? r - l : b - t - size * 1.5
-    const automatic = values.length > 0 && !horizontal && automaticAxis(group.axis)
-    if (automatic && related.every((g) => g.type === 'scatter')) {
-      axes.set(group.axis, scatterScale(ctx, group.axis, values, length, false))
-      continue
-    }
-    const categorical = automatic && !related.some((g) => g.numeric || g.percent)
-    // XY axes need extra space around their ticks and point symbols.
-    const intervals = categorical
-      ? Math.max(2, Math.min(9, Math.floor(length / (axisSize * 2.2))))
-      : Math.max(
-          related.some((g) => g.numeric) ? 2.5 : 3.5,
-          Math.floor(length / (axisSize * (horizontal ? 4.5 : group.numeric ? 3.5 : 2.7))),
-        )
-    axes.set(
-      group.axis,
-      scale(group.axis, values, {
-        zero: related.some((g) => ['bar', 'area'].includes(g.type) || g.stacked),
-        percent: group.percent,
-        intervals,
-        nearest: categorical,
-        // Horizontal bars normally have more room for ticks and endpoint labels.
-        padding: related.some((g) => g.type === 'bubble')
-          ? 0.22
-          : group.horizontal || categorical
-            ? 0.05
-            : 0.14,
-      }),
-    )
-  }
+  const { axes, refit } = valueAxes(ctx, cartesian, horizontal, r - l, b - t)
   const first = cartesian[0]
   const cat = first?.category
+  let base = first ? axisCrossing(first.axis, axes.get(first.axis)!) : 0
+  // Keep unpositioned category labels out of negative bars. A declared
+  // nextTo position still follows the crossing axis, including crossesAt.
+  const outside =
+    first?.type === 'bar' &&
+    base > 0 &&
+    base < 1 &&
+    !get(first.axis, 'crossesAt') &&
+    !get(first.axis, 'crosses') &&
+    !get(cat, 'crossesAt') &&
+    !get(cat, 'crosses')
+  const catPos = val(cat, 'tickLblPos') ?? (outside ? 'low' : 'nextTo')
   const catTitle = title(get(cat, 'title'))
   const catSize = textSize(cat, size)
   const showCat = !flag(cat, 'delete') && val(cat, 'tickLblPos') !== 'none'
@@ -96,11 +36,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         .slice(0, 1000)
         .reduce((m, v) => Math.max(m, measure(v, catSize)), size * 2)
       if (showCat) {
-        const domain = axes.get(first.axis)!
-        const inside =
-          val(cat, 'tickLblPos') === 'nextTo' &&
-          !['min', 'max'].includes(val(first.axis, 'crosses') ?? '')
-        const cross = inside ? domain.ratio(num(get(first.axis, 'crossesAt'), 'val')) : 0
+        const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
         const required = Math.min(w * 0.33, widest + catSize * 0.7)
         l +=
@@ -119,12 +55,14 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const extra = title(get(axis, 'title')) ? size * 1.6 : 0
       const angle = axisAngle(axis) ?? 0
       const longest = Math.max(
-        size,
+        ctx.autoPlot && !horizontal ? axisSize / 2 : size,
         ...domain.ticks.map((n) => measure(formatted(n, domain.format, epoch), axisSize)),
       )
       const span = Math.min(
         w * 0.22,
-        Math.abs(Math.cos(angle)) * longest + Math.abs(Math.sin(angle)) * axisSize + size * 0.7,
+        Math.abs(Math.cos(angle)) * longest +
+          Math.abs(Math.sin(angle)) * axisSize +
+          (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7),
       )
       sideWidth.set(axis, span)
       if (horizontal) {
@@ -152,8 +90,12 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     l = Math.max(l, bounds.l + overhang)
     r = Math.min(r, bounds.r - overhang)
     if (r > l && (before !== l || after !== r)) labels = plan(r - l)
-    if (val(cat, 'tickLblPos') === 'high') t += labels.depth
-    else b -= labels.depth
+    if (catPos === 'high') t += labels.depth
+    else if (ctx.autoPlot && catPos === 'nextTo' && base > 0 && base < 1) {
+      // Only reserve the portion of the label block below the plot.
+      b = Math.min(b, h - size * 0.875)
+      b -= Math.max(0, (labels.depth - base * (b - t)) / (1 - base))
+    } else b -= labels.depth
   }
   if (manual && val(manual, 'layoutTarget') === 'inner') {
     const x = num(get(manual, 'x'), 'val', l / w),
@@ -168,16 +110,32 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       if (labels) labels = plan(r - l)
     }
   }
+  if (ctx.pieInset) {
+    // Fit the plot itself, so its background and frame share the same
+    // square as the pie. Keep the title and legend in chart coordinates.
+    const side = Math.min(r - l, b - t)
+    l += (r - l - side) / 2
+    t += (b - t - side) / 2
+    r = l + side
+    b = t + side
+  }
   if (r - l < 8 || b - t < 8) {
     return
   }
   const width = r - l,
     height = b - t
+  for (const [axis, plan] of refit) axes.set(axis, plan(horizontal ? width : height))
+  if (first && refit.has(first.axis)) base = axisCrossing(first.axis, axes.get(first.axis)!)
   const plotFill = fillNode(get(chart, 'plotArea', 'spPr'))
-  const brush = paint(c, theme, plotFill, width, height)
-  if (brush) {
-    c.fillStyle = brush
-    c.fillRect(l, t, width, height)
+  if (plotFill) {
+    c.save()
+    c.translate(l, t)
+    const brush = paint(c, theme, plotFill, width, height)
+    if (brush) {
+      c.fillStyle = brush
+      c.fillRect(0, 0, width, height)
+    }
+    c.restore()
   }
   const xDomain = new Map<NodeRef, ReturnType<typeof scale>>()
   for (const g of cartesian)
@@ -187,9 +145,16 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         if (other.numeric && other.category === g.category)
           for (const s of other.series) for (const p of s.points) if (p) x.push(p.x)
       const bubble = cartesian.some((o) => o.category === g.category && o.type === 'bubble')
+      // A wide, shallow XY plot should not fill the entire long axis
+      // with ticks. Use the geometric mean for the preferred density,
+      // but the true width for measuring label collisions.
+      const preferred = ctx.autoPlot ? Math.min(width, Math.sqrt(width * height)) : width
       const domain =
         !bubble && x.length && automaticAxis(g.category)
-          ? scatterScale(ctx, g.category, x, width, true)
+          ? automaticScale(ctx, g.category, x, width, {
+              direction: 'x',
+              preferredLength: preferred,
+            })
           : scale(g.category, x, {
               intervals: Math.floor(width / (textSize(g.category, size) * 4.5)),
               padding: bubble ? 0.22 : 0.14,
@@ -213,6 +178,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     axes,
     first,
     cat,
+    base,
+    catPos,
     catTitle,
     labels,
     catSize,

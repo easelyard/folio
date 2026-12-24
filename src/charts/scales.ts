@@ -1,0 +1,185 @@
+import { attr, get, num, yes, type NodeRef } from '../container/package.js'
+import { formatted, percentFormat, scale, val, type Group, maxAutoIntervals } from './model.js'
+import { clamp, type ChartContext } from './tools.js'
+import { axisAngle } from './wrapping.js'
+
+// Normalized stacks show shares rather than the series' source units.
+// Otherwise honor an explicit link only for an unambiguous numeric format.
+function valueFormat(axis: NodeRef, groups: Group[]) {
+  const fmt = get(axis, 'numFmt')
+  const authored = attr(fmt, 'formatCode')
+  if (!yes(attr(fmt, 'sourceLinked')) || groups.some((g) => g.percent)) return authored
+  let linked: string | undefined
+  for (const g of groups)
+    for (const s of g.series) {
+      const source = s.format?.trim()
+      if (!source || source.length > 512 || !/[0#?]/.test(source) || (linked && source !== linked))
+        return authored
+      linked = source
+    }
+  return linked ?? authored
+}
+
+export function axisCrossing(axis: NodeRef, domain: ReturnType<typeof scale>) {
+  const mode = val(axis, 'crosses')
+  const reverse = val(get(axis, 'scaling'), 'orientation') === 'maxMin'
+  if (mode === 'max') return reverse ? 0 : 1
+  if (mode === 'min') return reverse ? 1 : 0
+  return clamp(domain.ratio(num(get(axis, 'crossesAt'), 'val')))
+}
+
+export function automaticAxis(axis: NodeRef) {
+  return (
+    !get(axis, 'majorUnit') &&
+    !get(axis, 'scaling', 'min') &&
+    !get(axis, 'scaling', 'max') &&
+    !get(axis, 'scaling', 'logBase')
+  )
+}
+
+// Choose a readable 1/2/5 step, then check the projected tick labels.
+export function automaticScale(
+  ctx: ChartContext,
+  axis: NodeRef,
+  values: number[],
+  length: number,
+  {
+    direction,
+    zero = false,
+    percent = false,
+    preferredLength = length,
+    format = attr(get(axis, 'numFmt'), 'formatCode'),
+  }: {
+    direction: 'bar' | 'x' | 'y'
+    zero?: boolean
+    percent?: boolean
+    preferredLength?: number
+    format?: string
+  },
+) {
+  const size = ctx.textSize(axis, ctx.size)
+  const alongX = direction !== 'y'
+  const bars = direction === 'bar'
+  const percentage = percent || (ctx.autoPlot && percentFormat(format))
+  const integerTicks = !percentage && values.every(Number.isSafeInteger)
+  function plan(intervals: number, capacity?: number) {
+    const options = {
+      intervals,
+      padding: 0.05,
+      nearest: !percentage,
+      integerTicks,
+      zero,
+      percent,
+      capacity,
+      format,
+    }
+    const padded = scale(axis, values, options)
+    // A numeric percentage still needs magnitude headroom. If padding
+    // alone forces a coarser unit, prefer the tighter readable scale.
+    if (percentage && !percent) {
+      const tight = scale(axis, values, { ...options, padding: 0 })
+      if (tight.ticks.length > padded.ticks.length) return tight
+    }
+    return padded
+  }
+  // Horizontal magnitude axes favor fewer, wider intervals than XY
+  // coordinates. Percentage ticks must fit the full rounded domain.
+  const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
+  const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
+  const maximum = percentage ? maxAutoIntervals : ctx.autoPlot ? 7 : 9
+  const target = preferredLength / (size * pitch)
+  const intervals = Math.max(
+    minimum,
+    Math.min(maximum, percentage ? Math.round(target) : Math.floor(target)),
+  )
+  const domain = plan(intervals)
+  const angle = axisAngle(axis) ?? 0
+  const longest = Math.max(
+    ...domain.ticks.map((n) => ctx.measure(formatted(n, domain.format, ctx.epoch), size)),
+    size,
+  )
+  const sin = Math.abs(Math.sin(angle)),
+    cos = Math.abs(Math.cos(angle))
+  const extent = alongX ? longest * cos + size * sin : longest * sin + size * cos
+  const gap = ctx.autoPlot && !alongX ? 0.2 : 0.6
+  const capacity = Math.max(2, Math.floor(length / (extent + size * gap)) - (ctx.autoPlot ? 0 : 1))
+  if (domain.ticks.length - 1 <= capacity) return domain
+  return ctx.autoPlot
+    ? plan(Math.min(intervals, capacity), capacity)
+    : plan(Math.min(intervals, capacity / 1.5))
+}
+
+export function valueAxes(
+  ctx: ChartContext,
+  cartesian: Group[],
+  horizontal: boolean,
+  width: number,
+  height: number,
+) {
+  const { size, textSize } = ctx
+  const axes = new Map<NodeRef, ReturnType<typeof scale>>()
+  // Category wrapping and side labels determine the final usable length.
+  const refit = new Map<NodeRef, (length: number) => ReturnType<typeof scale>>()
+  for (const group of cartesian) {
+    if (axes.has(group.axis)) continue
+    const related = cartesian.filter((g) => g.axis === group.axis)
+    const values: number[] = []
+    for (const g of related)
+      for (const s of g.series) for (const p of s.points) if (p) values.push(p.high)
+    const axisSize = textSize(group.axis, size)
+    const length = horizontal ? width : height - size * 1.5
+    const automatic = values.length > 0 && automaticAxis(group.axis)
+    const percent = related.every((g) => g.percent)
+    const format = valueFormat(group.axis, related)
+    const zero = related.some((g) => ['bar', 'area'].includes(g.type) || g.stacked)
+    if (automatic && (ctx.autoPlot || related.every((g) => g.type === 'scatter'))) {
+      const plan = (available: number) =>
+        automaticScale(ctx, group.axis, values, available, {
+          // Prefer the density before labels rotate. Enforce collision
+          // limits against the actual final plot length.
+          preferredLength: horizontal ? available : length,
+          format,
+          direction: horizontal ? 'bar' : 'y',
+          zero,
+          percent,
+        })
+      axes.set(group.axis, plan(length))
+      if (ctx.autoPlot && (horizontal || percent || percentFormat(format)))
+        refit.set(group.axis, plan)
+      continue
+    }
+    const categorical = automatic && !horizontal && !percent && !related.some((g) => g.numeric)
+    // XY axes need extra space around their ticks and point symbols.
+    const intervals = categorical
+      ? Math.max(2, Math.min(9, Math.floor(length / (axisSize * 2.2))))
+      : Math.max(
+          related.some((g) => g.numeric) ? 2.5 : 3.5,
+          Math.floor(length / (axisSize * (horizontal ? 4.5 : group.numeric ? 3.5 : 2.7))),
+        )
+    axes.set(
+      group.axis,
+      scale(group.axis, values, {
+        format,
+        zero,
+        percent,
+        intervals,
+        nearest: categorical,
+        // Outward rounding can add a gridline at either end. Apply
+        // the same automatic limit independent of the series type.
+        capacity:
+          categorical &&
+          !percentFormat(format) &&
+          !get(ctx.chart, 'plotArea', 'layout', 'manualLayout')
+            ? maxAutoIntervals
+            : undefined,
+        // Horizontal bars normally have more room for ticks and endpoint labels.
+        padding: related.some((g) => g.type === 'bubble')
+          ? 0.22
+          : group.horizontal || categorical
+            ? 0.05
+            : 0.14,
+      }),
+    )
+  }
+  return { axes, refit }
+}

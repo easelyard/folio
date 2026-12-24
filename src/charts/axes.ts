@@ -1,8 +1,9 @@
 import { get, num, px, type NodeRef } from '../container/package.js'
-import { axisAngle, categoryLayout } from './wrapping.js'
-import { chartColor, flag, formatted, scale, title, val } from './model.js'
-import { clamp, type ChartContext } from './tools.js'
+import { axisAngle, categoryLayout, labelGap } from './wrapping.js'
+import { chartColor, flag, formatted, title, val } from './model.js'
+import type { ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
+import { axisCrossing } from './scales.js'
 
 export function paintAxes(ctx: ChartContext, plot: Plot) {
   const { c, label, line, epoch, gridInk, size, textSize, theme, count } = ctx
@@ -60,13 +61,6 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
   }
   const axisLabels: (() => void)[] = []
   const axisInk = '#777777'
-  function crossing(axis: NodeRef, domain: ReturnType<typeof scale>) {
-    const mode = val(axis, 'crosses')
-    const reverse = val(get(axis, 'scaling'), 'orientation') === 'maxMin'
-    if (mode === 'max') return reverse ? 0 : 1
-    if (mode === 'min') return reverse ? 1 : 0
-    return clamp(domain.ratio(num(get(axis, 'crossesAt'), 'val')))
-  }
   function tick(axis: NodeRef, x: number, y: number, alongX: boolean, sign: number) {
     const kind = val(axis, 'majorTickMark') ?? 'out'
     if (kind === 'none') return
@@ -78,28 +72,17 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     else line(x + a, y, x + z, y, ink)
   }
   if (first) {
-    const base = crossing(first.axis, axes.get(first.axis)!)
+    const { base, catPos } = plot
     const numericX = xDomain.get(cat)
-    const cross = numericX ? crossing(cat, numericX) : val(cat, 'crosses') === 'max' ? 1 : 0
+    const cross = numericX ? axisCrossing(cat, numericX) : val(cat, 'crosses') === 'max' ? 1 : 0
     const catX = l + base * width,
       catY = b - base * height
     const valueX = l + cross * width,
       valueY = b - cross * height
-    // Keep unpositioned category labels out of negative bars. A declared
-    // nextTo position still follows the crossing axis, including crossesAt.
-    const outside =
-      first.type === 'bar' &&
-      base > 0 &&
-      base < 1 &&
-      !get(first.axis, 'crossesAt') &&
-      !get(first.axis, 'crosses') &&
-      !get(cat, 'crossesAt') &&
-      !get(cat, 'crosses')
-    const catPos = val(cat, 'tickLblPos') ?? (outside ? 'low' : 'nextTo')
     const categoryX = catPos === 'low' ? l : catPos === 'high' ? r : catX
     const categoryY = catPos === 'low' ? b : catPos === 'high' ? t : catY
     const catSign = catPos === 'high' || (catPos === 'nextTo' && base === 1) ? -1 : 1
-    const labelY = categoryY + catSign * catSize * 0.85
+    const labelY = categoryY + catSign * (catSize / 2 + labelGap(ctx, cat, catSize))
     const labelX = categoryX - catSign * catSize * 0.45
     for (const [axis, domain] of axes) {
       if (flag(axis, 'delete')) continue
@@ -116,7 +99,9 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const pos = val(axis, 'tickLblPos') ?? 'nextTo'
       const high = pos === 'high' || (pos === 'nextTo' && opposite)
       const xLabel = (pos === 'nextTo' ? axisX : high ? r : l) + (high ? 1 : -1) * axisSize * 0.42
-      const yLabel = (pos === 'nextTo' ? axisY : high ? t : b) + (high ? -1 : 1) * axisSize * 0.85
+      const yLabel =
+        (pos === 'nextTo' ? axisY : high ? t : b) +
+        (high ? -1 : 1) * (axisSize / 2 + labelGap(ctx, axis, axisSize))
       for (const mark of domain.ticks) {
         const ratio = domain.ratio(mark),
           x = l + width * ratio,
@@ -133,7 +118,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
           ? width / domain.ticks.length
           : angle
             ? height / domain.ticks.length
-            : span - size * 0.4
+            : span - (ctx.autoPlot ? axisSize : size) * 0.4
         axisLabels.push(() =>
           numberLabel(
             value,

@@ -46,6 +46,7 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
     : Math.max(-1, Math.min(1, num(get(g.node, 'overlap'), 'val') / 100))
   const slots = g.series.length - (g.series.length - 1) * overlap
   const thickness = band / (gap + slots)
+  const reverseCluster = g.horizontal && val(get(g.category, 'scaling'), 'orientation') === 'maxMin'
   for (const [index, s] of g.series.entries()) {
     const offset = (index - (g.series.length - 1) / 2) * (1 - overlap) * thickness
     for (const p of s.points)
@@ -54,7 +55,7 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
           end = clamp(domain.ratio(p.high))
         if ((start === end && p.raw !== 0) || !Number.isFinite(start + end)) continue
         const center = g.horizontal
-          ? b - at(p.index) * height - offset
+          ? b - at(p.index) * height + (reverseCluster ? offset : -offset)
           : l + at(p.index) * width + offset
         const length = (end - start) * (g.horizontal ? width : height)
         const x = g.horizontal ? l + start * width : center - thickness / 2
@@ -195,7 +196,8 @@ function plotPoints(
             c.strokeStyle = s.line
             c.lineWidth = 1
             c.stroke()
-          } else if (!area) marker(s, p, x, y, symbol, 50, g.type === 'scatter' ? 9 : 6)
+          } else if (!area)
+            marker(s, p, x, y, symbol, 50, g.type === 'scatter' && !ctx.presentation ? 9 : 6)
           const pos = val(get(s.node, 'dLbls') ?? get(g.node, 'dLbls'), 'dLblPos')
           dataLabel(
             g,

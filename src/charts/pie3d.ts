@@ -1,14 +1,14 @@
 import { get, num } from '../container/package.js'
-import { flag, val, type Group } from './model.js'
+import { flag, type Group } from './model.js'
 import type { Plot } from './layout.js'
 import type { DataLabels } from './labels.js'
-import { tau, type ChartContext } from './tools.js'
+import { explosion, tau, type ChartContext } from './tools.js'
 
 // Static projection of a circular disk. Use the same camera for the
 // top, the visible rim and the label anchors. View angles are degrees,
 // except perspective, which is stored in half-degrees (§21.2.2.136).
 export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Group) {
-  const { c, chart, size, pointColor } = ctx
+  const { c, chart, pointColor } = ctx
   const view = get(chart, 'view3D')
   const angle = (Math.min(90, Math.abs(num(get(view, 'rotX'), 'val', 30))) * tau) / 360
   const rotation = ((num(get(view, 'rotY'), 'val') % 360) * tau) / 360
@@ -17,24 +17,20 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
     : Math.min(240, Math.max(0, num(get(view, 'perspective'), 'val', 30)))
   const sin = Math.sin(angle),
     cos = Math.cos(angle)
-  const depth = 0.25
+  // MS-OI29500 §2.1.1481: pie hPercent multiplies the default thickness.
+  const depth = 0.25 * Math.min(5, Math.max(0.05, num(get(view, 'hPercent'), 'val', 100) / 100))
   const focal = Math.sin((perspective * tau) / 1440) / 2
   const series = g.series[0]
+  const slices = series.points.flatMap((p) =>
+    p?.raw ? [{ p, offset: explosion(series.node, p.node) }] : [],
+  )
   let total = 0,
-    explosion = 0
-  function offset(node: Element | undefined) {
-    return Math.min(
-      4,
-      Math.max(0, num(get(node, 'explosion') ?? get(series.node, 'explosion'), 'val') / 100),
-    )
+    extent = 1
+  for (const { p, offset } of slices) {
+    total += Math.abs(p.raw)
+    extent = Math.max(extent, 1 + offset)
   }
-  for (const p of series.points)
-    if (p?.raw) {
-      total += Math.abs(p.raw)
-      explosion = Math.max(explosion, offset(p.node))
-    }
   if (!total) return
-  const extent = 1 + explosion
   const k = focal / extent
   // Fit the near and far edges to the plot without changing the angular
   // share of any wedge. The perspective denominator stays positive.
@@ -43,72 +39,107 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
   const top = (-extent * sin) / far
   const bottom = (extent * sin + depth * cos) / (near + k * depth * sin)
   const halfWidth = extent / Math.sqrt(near * far)
-  const radius = 0.88 * Math.min(plot.width / (2 * halfWidth), plot.height / (bottom - top))
+  const radius =
+    (ctx.autoPlot ? 1 : 0.88) * Math.min(plot.width / (2 * halfWidth), plot.height / (bottom - top))
   const cx = (plot.l + plot.r) / 2,
     cy = (plot.t + plot.b - radius * (top + bottom)) / 2
-  const labelPos = val(get(series.node, 'dLbls') ?? get(g.node, 'dLbls'), 'dLblPos')
-  c.save()
-  c.lineWidth = 1
-  c.strokeStyle = '#fff'
-  // Back faces are hidden. Paint all front-facing sides before the tops.
-  for (const side of [true, false]) {
+  const label = output.ringLabels(g, series, total)
+  // A separated slice exposes radial faces as well as its outer rim.
+  // Draw back-to-front by surface, with the top disks covering hidden edges.
+  for (const surface of ['cut', 'rim', 'top']) {
     let start = rotation - tau / 4
-    for (const p of series.points) {
-      if (!p?.raw) continue
+    for (const [index, { p, offset }] of slices.entries()) {
       const portion = Math.abs(p.raw) / total
       const end = start + portion * tau,
         mid = (start + end) / 2
-      const delta = offset(p.node)
-      const dx = delta * Math.cos(mid),
-        dz = delta * Math.sin(mid)
+      const dx = offset * Math.cos(mid),
+        dz = offset * Math.sin(mid)
+      const fill = pointColor(g, series, p.index)
       function point(a: number, y: number, r = 1): [number, number] {
         const x = dx + r * Math.cos(a),
           z = dz + r * Math.sin(a)
         const scale = radius / (1 - k * (z * cos - y * sin))
         return [cx + x * scale, cy + (z * sin + y * cos) * scale]
       }
-      // Bound arc sampling by angular coverage, not canvas resolution.
-      const steps = Math.max(1, Math.ceil(portion * 256))
-      const path = new Path2D()
-      const at = (i: number) => start + ((end - start) * i) / steps
-      if (side) {
-        if (cos > k) {
-          let first = -1
-          for (let i = 0; i <= steps; i++) {
-            const a = at(i + 0.5)
-            const front =
-              i < steps && cos * Math.sin(a) > k * (1 + dx * Math.cos(a) + dz * Math.sin(a))
-            if (front && first < 0) first = i
-            if (!front && first >= 0) {
-              path.moveTo(...point(at(first), 0))
-              for (let j = first + 1; j <= i; j++) path.lineTo(...point(at(j), 0))
-              for (let j = i; j >= first; j--) path.lineTo(...point(at(j), depth))
-              path.closePath()
-              first = -1
-            }
+      // The projected circle is an ellipse. Reparameterize by its angle
+      // so a single transformed canvas arc follows the perspective projection.
+      function arc(a: number, b: number, y: number, reverse = false) {
+        const d = 1 - k * (dz * cos - y * sin),
+          q = k * cos,
+          v = dz * sin + y * cos
+        const det = d * d - q * q,
+          root = Math.sqrt(det)
+        const angle = (t: number) => Math.atan2(d * Math.sin(t) - q, root * Math.cos(t))
+        const first = angle(a),
+          last = portion >= 1 && surface === 'top' ? first + tau : angle(b)
+        if (sin === 0 && y === 0) {
+          c.lineTo(...point(a, y))
+          c.lineTo(...point(b, y))
+          return
+        }
+        c.save()
+        c.transform(
+          radius / root,
+          0,
+          (radius * dx * q) / det,
+          (radius * (sin * d + v * q)) / det,
+          cx + (radius * dx * d) / det,
+          cy + (radius * (v * d + sin * q)) / det,
+        )
+        c.arc(0, 0, 1, first, last, reverse)
+        c.restore()
+      }
+      const forward = cos - k * dz,
+        lateral = -k * dx
+      if (surface === 'cut' && extent > 1 && slices.length > 1) {
+        for (const sign of [-1, 1]) {
+          const neighbor = slices[(index + sign + slices.length) % slices.length]
+          if (!offset && !neighbor.offset) continue
+          const a = sign < 0 ? start : end
+          // Outward normal dotted with the vector toward the camera.
+          if (sign * (forward * Math.cos(a) - lateral * Math.sin(a)) <= 0) continue
+          c.beginPath()
+          c.moveTo(...point(a, 0, 0))
+          c.lineTo(...point(a, 0))
+          c.lineTo(...point(a, depth))
+          c.lineTo(...point(a, depth, 0))
+          c.closePath()
+          c.fillStyle = shade(fill)
+          c.fill()
+        }
+      } else if (surface === 'rim') {
+        // Intersect this sector with the front-facing arc of the cylinder.
+        const length = Math.hypot(forward, lateral)
+        if (length > k) {
+          const limit = Math.asin(k / length)
+          const first = limit - Math.atan2(lateral, forward)
+          const turn = Math.floor((start - first) / tau)
+          for (let i = turn; i <= turn + 1; i++) {
+            const a = Math.max(start, first + i * tau)
+            const b = Math.min(end, first + i * tau + Math.PI - 2 * limit)
+            if (b <= a) continue
+            c.beginPath()
+            c.moveTo(...point(a, 0))
+            arc(a, b, 0)
+            arc(b, a, depth, true)
+            c.closePath()
+            c.fillStyle = shade(fill)
+            c.fill()
           }
         }
-      } else {
-        if (portion < 1) path.moveTo(...point(mid, 0, 0))
-        for (let i = 0; i <= steps; i++) path.lineTo(...point(at(i), 0))
-        path.closePath()
-        const distance =
-          labelPos === 'outEnd'
-            ? 1 + Math.min(0.2, size / radius)
-            : labelPos === 'inEnd'
-              ? Math.max(0, 1 - size / radius)
-              : 0.65
-        const [x, y] = point(mid, 0, distance)
-        output.dataLabel(g, series, p, x, y, portion)
+      } else if (surface === 'top') {
+        c.beginPath()
+        if (portion < 1) c.moveTo(...point(mid, 0, 0))
+        arc(start, end, 0)
+        c.closePath()
+        c.fillStyle = fill
+        c.fill()
+        ctx.sliceOutline(series, p, false)
+        label(p, portion, point(mid, 0, 0), point(mid, 0))
       }
-      const fill = pointColor(g, series, p.index)
-      c.fillStyle = side ? shade(fill) : fill
-      c.fill(path)
-      c.stroke(path)
       start = end
     }
   }
-  c.restore()
 }
 
 // Retain the alpha channel of each point's authored paint.

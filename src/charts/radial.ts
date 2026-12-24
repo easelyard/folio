@@ -1,7 +1,7 @@
 import { pie3D } from './pie3d.js'
 import { get, num } from '../container/package.js'
 import { chartColor, flag, formatted, scale, val, type Group } from './model.js'
-import { circular, tau, clamp, type ChartContext } from './tools.js'
+import { explosion, circular, tau, clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
 import type { DataLabels } from './labels.js'
 
@@ -12,17 +12,23 @@ export function paintRadial(ctx: ChartContext, plot: Plot, output: DataLabels) {
     else if (group.type === 'radar') radar(ctx, plot, output, group)
   }
 }
-function pie(ctx: ChartContext, plot: Plot, { dataLabel }: DataLabels, g: Group) {
-  const { pointColor, c, size } = ctx
+function pie(ctx: ChartContext, plot: Plot, { ringLabels }: DataLabels, g: Group) {
+  const { pointColor, c } = ctx
   const { l, r, t, b, width, height } = plot
-  const radius = Math.min(width, height) * 0.44
   const hole = g.type === 'doughnut' ? clamp(num(get(g.node, 'holeSize'), 'val', 50) / 100) : 0
   const rings = g.type === 'doughnut' ? g.series : g.series.slice(0, 1)
+  let extra = 0
+  if (ctx.autoPlot)
+    for (const s of rings) {
+      for (const p of s.points) if (p?.raw) extra = Math.max(extra, explosion(s.node, p.node))
+    }
+  const radius = Math.min(width, height) * (ctx.autoPlot ? 0.5 / (1 + extra) : 0.44)
   const step = (radius * (1 - hole)) / rings.length
   for (const [j, s] of rings.entries()) {
     let total = 0
     for (const p of s.points) if (p) total += Math.abs(p.raw)
     if (!total) continue
+    const label = ringLabels(g, s, total)
     let a = ((num(get(g.node, 'firstSliceAng'), 'val') - 90) * Math.PI) / 180
     const inner = radius * hole + j * step,
       outer = inner + step
@@ -31,8 +37,7 @@ function pie(ctx: ChartContext, plot: Plot, { dataLabel }: DataLabels, g: Group)
       const portion = Math.abs(p.raw) / total
       const end = a + portion * tau,
         mid = (a + end) / 2
-      const explode =
-        (radius * num(get(p.node, 'explosion') ?? get(s.node, 'explosion'), 'val')) / 100
+      const explode = radius * explosion(s.node, p.node)
       const x = (l + r) / 2 + explode * Math.cos(mid),
         y = (t + b) / 2 + explode * Math.sin(mid)
       c.beginPath()
@@ -42,13 +47,9 @@ function pie(ctx: ChartContext, plot: Plot, { dataLabel }: DataLabels, g: Group)
       c.closePath()
       c.fillStyle = pointColor(g, s, p.index)
       c.fill()
-      c.lineWidth = 1
-      c.strokeStyle = '#fff'
-      c.stroke()
-      const pos = val(get(s.node, 'dLbls') ?? get(g.node, 'dLbls'), 'dLblPos')
-      const distance =
-        pos === 'outEnd' ? outer + size : pos === 'inEnd' ? outer - size : inner + step * 0.65
-      dataLabel(g, s, p, x + Math.cos(mid) * distance, y + Math.sin(mid) * distance, portion)
+      ctx.sliceOutline(s, p, true)
+      const at = (d: number): [number, number] => [x + Math.cos(mid) * d, y + Math.sin(mid) * d]
+      label(p, portion, at(inner), at(outer))
       a = end
     }
   }
