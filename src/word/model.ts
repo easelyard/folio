@@ -1,0 +1,50 @@
+import type { Formula } from '../drawing/math.js'
+import type { Font } from './styles.js'
+export const sides = ['top', 'right', 'bottom', 'left'] as const
+export type Side = (typeof sides)[number]
+export interface Edge {
+  color: string
+  width: number
+  kind: string
+  space: number
+  priority: number
+}
+export type Borders = Partial<Record<Side, Edge>>
+export type Box = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface Note {
+  label: string
+  body?: Element
+  end: boolean
+}
+
+export type Item = Box &
+  (
+    | { kind: 'formula'; box: Formula; scale: number }
+    | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; leader?: string }
+    | { kind: 'image'; fill: Element; behind: boolean }
+    | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
+  )
+
+export interface Line {
+  items: Item[]
+  height: number
+  pageBreak?: boolean
+  breakHint?: boolean
+}
+
+export interface Paragraph {
+  lines: Line[]
+  before: number
+  after: number
+  together: boolean
+  keepNext: boolean
+  widow: boolean
+  breakBefore: boolean
+  floats: Item[]
+}

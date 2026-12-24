@@ -1,0 +1,108 @@
+import type { Item, Line } from './model.js'
+import { twips, number, type Font } from './styles.js'
+interface LineMetrics {
+  base: Font
+  rule: string
+  grid: number
+  spacing: string | undefined
+  end: number
+  align: string | undefined
+}
+
+export function finishLine(
+  items: Item[],
+  x: number,
+  last: boolean,
+  breakHint: boolean,
+  metrics: LineMetrics,
+): Line {
+  const { base, rule, grid, spacing, end, align } = metrics
+  let size = base.size,
+    imageHeight = 0,
+    above = 0,
+    below = 0
+  let leading = 0
+  for (const item of items) {
+    if (item.kind === 'text') {
+      size = Math.max(size, item.font.size + Math.abs(item.font.shift))
+      if (item.text.trim()) leading = Math.max(leading, item.font.leading)
+    } else if (item.kind === 'formula') {
+      above = Math.max(above, item.box.above * item.scale)
+      below = Math.max(below, item.box.below * item.scale)
+    } else imageHeight = Math.max(imageHeight, item.height)
+  }
+  // Keep both descenders and a tall inline equation within the same
+  // baseline box. Snap the resulting advance to the document line grid.
+  if (above || below) {
+    above = Math.max(above, size * 0.86)
+    below = Math.max(below, size * 0.2)
+  }
+  const auto = rule === 'auto' && !grid && !above && !below && !imageHeight
+  let natural = Math.max(size * (auto ? leading || base.leading : 1.2), above + below)
+  if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
+  const line =
+    rule === 'exact'
+      ? twips(spacing, natural)
+      : rule === 'atLeast'
+        ? Math.max(natural, twips(spacing))
+        : (natural * number(spacing, 240)) / 240
+  const height = Math.max(1, line, imageHeight, above + below)
+  const baseline = Math.max(
+    above,
+    Math.min(height - below, imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36),
+  )
+  let used = x,
+    visible = items.length
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]
+    if (item.kind !== 'text' || !/^\s+$/.test(item.text)) break
+    used -= item.width
+    visible--
+  }
+  const extra = Math.max(0, end - used)
+  let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
+  const justify = align === 'distribute' || (!last && align === 'both')
+  let gaps = 0
+  if (justify) {
+    for (let i = 0; i < visible; i++) {
+      const item = items[i]
+      if (item.kind === 'text' && /^\s+$/.test(item.text)) gaps++
+    }
+  }
+  for (const item of items) {
+    item.x += offset
+    item.y =
+      item.kind === 'text'
+        ? baseline - item.font.size * 0.86 - item.font.shift
+        : item.kind === 'formula'
+          ? baseline - item.box.above * item.scale
+          : height - item.height
+    if (justify) {
+      if (gaps === 0 && visible > 1) offset += extra / (visible - 1)
+      else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
+    }
+  }
+  // Coalesce contiguous fragments with identical typography. Preserve real
+  // spaces; gaps introduced by justification or tabs remain positional.
+  const compact: Item[] = []
+  for (const item of items) {
+    const prev = compact.at(-1)
+    if (
+      item.kind === 'text' &&
+      prev?.kind === 'text' &&
+      item.font === prev.font &&
+      !item.note &&
+      !prev.note &&
+      !item.field &&
+      !prev.field &&
+      item.text !== '\t' &&
+      prev.text !== '\t' &&
+      Math.abs(prev.x + prev.width - item.x) < 0.001
+    ) {
+      prev.text += item.text
+      prev.width += item.width
+    } else compact.push(item)
+  }
+
+  return { items: compact, height, breakHint }
+}

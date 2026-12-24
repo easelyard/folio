@@ -1,0 +1,161 @@
+import { drawFormula } from './math.js'
+import { record, type PaintContext } from '../render/pages.js'
+import { children, get, px, type NodeRef } from '../container/package.js'
+import { type Context, type Theme } from './style.js'
+import { type Run, prop, number, percentage, apply } from './typography.js'
+import { layoutText } from './lines.js'
+function draw(c: Context, r: Run, x: number, y: number) {
+  apply(c, r)
+  c.fillStyle = r.brush ?? r.ink
+  y -= r.shift
+  if (r.upright) {
+    c.save()
+    c.translate(x + r.width / 2, y - r.size * 0.36)
+    c.rotate(-Math.PI / 2)
+    c.fillText(r.text, -c.measureText(r.text).width / 2, r.size * 0.36)
+    c.restore()
+  } else if (r.text !== '\t') c.fillText(r.text, x, y)
+  if (r.underline) c.fillRect(x, y + r.size * 0.1, r.width, Math.max(0.7, r.size * 0.05))
+  if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
+}
+
+export function text(
+  page: PaintContext,
+  c: Context,
+  theme: Theme,
+  bodies: NodeRef[],
+  styles: NodeRef[],
+  ref: NodeRef,
+  w: number,
+  h: number,
+  title = false,
+  cell?: Element,
+  measureOnly = false,
+) {
+  const body = bodies[0]
+  if (!body) return 0
+  const props = cell ? [cell, get(body, 'bodyPr')] : bodies.map((b) => get(b, 'bodyPr'))
+  c.save()
+  const vertical = prop(props, 'vert')
+  const upright = vertical === 'eaVert' || vertical === 'wordArtVert'
+  if (vertical === 'vert' || vertical === 'vert270' || upright) {
+    const clockwise = vertical !== 'vert270'
+    c.translate(clockwise ? w : 0, clockwise ? 0 : h)
+    c.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2)
+    const previousWidth = w
+    w = h
+    h = previousWidth
+  }
+  const inset = (side: string, def: number) =>
+    px(number(props, cell ? 'mar' + side : side.toLowerCase() + 'Ins', def))
+  const left = inset('L', 91440),
+    top = inset('T', 45720)
+  const width = w - left - inset('R', 91440),
+    height = h - top - inset('B', 45720)
+  const fit = get(
+    props.find((n) => children(n).some((v) => /autofit$/i.test(v.localName))),
+    'normAutofit',
+  )
+  const scale = percentage(fit, 'fontScale', 1)
+  const wrap = prop(props, 'wrap') !== 'none' && width > 0
+
+  const frame = {
+    c,
+    theme,
+    bodies,
+    styles,
+    ref,
+    w,
+    h,
+    title,
+    cell,
+    vertical,
+    upright,
+    fit,
+    wrap,
+    width,
+  }
+  const layout = (adjustment: number) => layoutText(frame, adjustment)
+  let result = layout(scale)
+  if (measureOnly) {
+    c.restore()
+    return upright || vertical === 'vert' || vertical === 'vert270'
+      ? 0
+      : result.y + top + inset('B', 45720)
+  }
+  // Normal autofit permits shrinking text when substitute fonts wrap earlier.
+  // Keep fixed-size boxes and shape-to-text autofit at their declared size.
+  if (fit && height > 0 && result.y > height + 0.5 && scale > 0.5) {
+    let low = 0.5,
+      high = scale
+    let best = layout(low)
+    for (let step = 0; step < 6 && best.y <= height + 0.5; step++) {
+      const candidate = (low + high) / 2
+      const attempt = layout(candidate)
+      if (attempt.y <= height + 0.5) {
+        low = candidate
+        best = attempt
+      } else high = candidate
+    }
+    if (best.y < result.y) result = best
+  }
+  const { rows, y } = result
+  const anchor = prop(props, 'anchor')
+  const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
+  const angle = (number(props, 'rot') * Math.PI) / 10800000
+  if (angle) {
+    c.translate(w / 2, h / 2)
+    c.rotate(angle)
+    c.translate(-w / 2, -h / 2)
+  }
+  for (const row of rows) {
+    let x = left + row.left
+    const baseline = top + offset + row.top
+    if (row.bullet) {
+      const bullet = row.bullet
+      const bx = x + (row.indent < 0 ? row.indent : -bullet.width - bullet.size * 0.25)
+      if (bullet.symbol) {
+        const d = bullet.width
+        const cy = baseline - (row.inkCenter ?? row.height * 0.36)
+        c.save()
+        c.fillStyle = c.strokeStyle = bullet.ink
+        c.lineWidth = Math.max(0.6, d * 0.1)
+        c.setLineDash([])
+        c.beginPath()
+        const open = bullet.text === '□' || bullet.text === '○'
+        const inset = open ? c.lineWidth / 2 : 0
+        if (bullet.text === '●' || bullet.text === '○')
+          c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
+        else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
+        if (open) c.stroke()
+        else c.fill()
+        c.restore()
+        record(page, bullet.text, bx, cy - d / 2, d, d)
+      } else {
+        draw(c, bullet, bx, baseline)
+        record(page, bullet.text, bx, baseline - bullet.size * 0.88, bullet.width, bullet.size)
+      }
+    }
+    let fragment = '',
+      start = x
+    const flush = () => {
+      if (fragment)
+        record(page, fragment, start, baseline - row.height * 0.88, x - start, row.height)
+      fragment = ''
+    }
+    for (const run of row.runs) {
+      if (run.box) {
+        flush()
+        drawFormula(page, run.box, x, baseline, run.width)
+        start = x + run.width
+      } else {
+        fragment += run.text
+        draw(c, run, x, baseline)
+      }
+      x += run.width
+    }
+    fragment += row.trailing ?? ''
+    flush()
+  }
+  c.restore()
+}

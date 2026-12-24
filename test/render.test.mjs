@@ -59,10 +59,19 @@ test('offline reader preserves document order, page breaks and stored cell value
       `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
     ),
     'xl/_rels/workbook.xml.rels': strToU8(
-      `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/></Relationships>`,
+      `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/>
+       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     ),
-    'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
-      <c r="C1" t="inlineStr"><is><t>分類</t><rPh sb="0" eb="2"><t>ブンルイ</t></rPh></is></c></row></sheetData>
+    'xl/styles.xml': strToU8(`<styleSheet>
+      <numFmts><numFmt numFmtId="170" formatCode="[&gt;=1000]0.0,&quot;k&quot;;0"/></numFmts>
+      <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/></cellXfs>
+    </styleSheet>`),
+    'xl/worksheets/a.xml':
+      strToU8(`<worksheet><cols><col min="4" max="4" width="5"/></cols><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
+      <c r="C1" t="inlineStr"><is><t>分類</t><rPh sb="0" eb="2"><t>ブンルイ</t></rPh></is></c>
+      <c r="D1"><v>12345678</v></c>
+      <c r="E1" s="1"><v>12500</v></c><c r="F1" s="1"><v>42</v></c>
+      <c r="G1" s="2"><v>-1</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
   })
   const result = await page.evaluate(
@@ -91,6 +100,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         wordPages: doc.pageCount,
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
+        formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
         legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
         second: pixel(50),
         size: [deck.width, deck.height, deck.slideCount],
@@ -108,6 +118,7 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.equal(result.wordPages, 2)
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])
+  assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
   assert.deepEqual(result.legacy, ['xls', 'Bay', '12.75'])
   assert.deepEqual(result.size, [100, 100, 2])
   assert.deepEqual(result.first, [
@@ -117,5 +128,22 @@ test('offline reader preserves document order, page breaks and stored cell value
   ])
   assert.deepEqual(result.second, [0, 0, 255, 255])
   assert.deepEqual(result.errors, ['rejected', 'rejected'])
+  await t.test('fitting a column does not replace the selected value', async () => {
+    await page.setContent(await readFile(new URL('../dist/folio.html', import.meta.url), 'utf8'))
+    await page.setInputFiles('#picker', {
+      name: 'book.xlsx',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(book),
+    })
+    const value = page.locator('.cell[data-col="3"]')
+    await value.click()
+    assert.match(await value.innerText(), /^#+$/)
+    assert.equal(await page.locator('#cell-value').innerText(), '12345678')
+    await page.locator('.column[data-index="3"]').dblclick()
+    assert.equal(await value.innerText(), '12345678')
+    await page.click('#restore')
+    assert.match(await value.innerText(), /^#+$/)
+    assert.equal(await page.locator('#cell-value').innerText(), '12345678')
+  })
   assert.deepEqual(requests, [])
 })

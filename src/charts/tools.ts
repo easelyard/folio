@@ -1,0 +1,193 @@
+import { substitute, themeFace } from '../fonts/family.js'
+import { attr, get, num, type NodeRef } from '../container/package.js'
+import { record, type PaintContext } from '../render/pages.js'
+import { accent, color, type Theme } from '../drawing/style.js'
+import {
+  chartColor,
+  flag,
+  readChart,
+  val,
+  type RangeLookup,
+  type Group,
+  type Series,
+  type Point,
+} from './model.js'
+export const tau = Math.PI * 2
+export const circular = (g: Group) => ['pie', 'ofPie', 'doughnut'].includes(g.type)
+export const clamp = (x: number) => Math.max(0, Math.min(1, x))
+export const lineType = (g: Group) => ['line', 'scatter', 'radar'].includes(g.type)
+
+export type Bounds = { l: number; r: number; t: number; b: number }
+export type ChartContext = ReturnType<typeof chartContext>
+export function chartContext(
+  page: PaintContext,
+  space: Element,
+  chart: Element,
+  theme: Theme,
+  w: number,
+  h: number,
+  defaultSize: number,
+  lookup?: RangeLookup,
+) {
+  const epoch = flag(space, 'date1904')
+  const { groups, categories, count, blanks } = readChart(chart, theme, epoch, lookup)
+  const c = page.canvas
+  const textSize = (node: NodeRef, fallback: number) => {
+    const rp = get(node, 'txPr', 'p', 'pPr', 'defRPr') ?? get(node, 'txPr', 'p', 'endParaRPr')
+    return Math.max(5, Math.min(120, num(rp, 'sz', fallback * 75) / 75))
+  }
+  const size = textSize(space, Math.max(6, Math.min(defaultSize, w / 19, h / 12)))
+  const ink = color(get(space, 'txPr', 'p', 'pPr', 'defRPr', 'solidFill'), theme, '#454545')
+  const font = (n: number, bold = false, style?: NodeRef) => {
+    const requested =
+      attr(get(style, 'latin'), 'typeface') ??
+      attr(get(space, 'txPr', 'p', 'pPr', 'defRPr', 'latin'), 'typeface')
+    const resolved = requested?.startsWith('+')
+      ? themeFace(theme.root, requested.startsWith('+mj'), false, 'Latn')
+      : requested
+    const face = substitute(theme.fonts, resolved ?? 'Calibri') ?? resolved
+    const family = face && /^[\p{L}\p{N} ._-]+$/u.test(face) ? '"' + face + '", ' : ''
+    return (
+      (attr(style, 'i') === '1' ? 'italic ' : '') +
+      (bold ? 'bold ' : '') +
+      n +
+      'px ' +
+      family +
+      'Calibri, Carlito, Arial, "Microsoft YaHei", sans-serif'
+    )
+  }
+  const baseFont = font(size)
+  c.font = baseFont
+  let textBudget = 8000
+  function label(
+    text: string,
+    x: number,
+    y: number,
+    limit: number,
+    align: 'center' | 'left' | 'right' = 'center',
+    n = size,
+    fill = ink,
+    bold = false,
+    style?: NodeRef,
+  ) {
+    if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
+    c.font = font(n, bold, style)
+    const width = Math.min(limit, c.measureText(text).width)
+    const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
+    const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
+    c.fillStyle = fill
+    c.fillText(text, left, y, width)
+    record(page, text, left, y - n / 2, width, n)
+    c.font = baseFont
+  }
+  function line(x: number, y: number, x2: number, y2: number, stroke: string, width = 1) {
+    c.strokeStyle = stroke
+    c.lineWidth = width
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(x2, y2)
+    c.stroke()
+  }
+  const invertNegative = (g: Group, s: Series, p: Point) =>
+    p.raw < 0 &&
+    flag(
+      p.node,
+      'invertIfNegative',
+      flag(s.node, 'invertIfNegative', g.type === 'bar' && !g.stacked),
+    )
+  const pointColor = (g: Group, s: Series, i: number) => {
+    const point = s.points[i]
+    const base = flag(g.node, 'varyColors', circular(g)) ? accent(theme, i) : s.color
+    const inverted = point && invertNegative(g, s, point)
+    const invert = inverted
+      ? s.node.getElementsByTagNameNS('*', 'invertSolidFillFmt')[0]
+      : undefined
+    return chartColor(point?.node, theme, inverted ? chartColor(invert, theme, '#ffffff') : base)
+  }
+  const category = (index: number) => categories[index] ?? String(index + 1)
+  function defaultMarker(g: Group, index: number) {
+    const auto = ['diamond', 'square', 'triangle', 'circle', 'x', 'plus'][index % 6]
+    if (g.type === 'scatter')
+      return /marker/i.test(val(g.node, 'scatterStyle') ?? 'lineMarker') ? auto : 'none'
+    if (g.type === 'radar') return val(g.node, 'radarStyle') === 'marker' ? auto : 'none'
+    return flag(g.node, 'marker') ? auto : 'none'
+  }
+  function marker(
+    s: Series,
+    p: Point | undefined,
+    x: number,
+    y: number,
+    defaultSymbol: string,
+    limit = 50,
+    autoSize = 6,
+  ) {
+    const spec = get(p?.node, 'marker') ?? get(s.node, 'marker')
+    const explicit = val(spec, 'symbol')
+    const symbol =
+      explicit === 'auto'
+        ? defaultSymbol === 'none'
+          ? 'circle'
+          : defaultSymbol
+        : (explicit ?? defaultSymbol)
+    if (symbol === 'none') return
+    const radius = Math.min(
+      limit,
+      (Math.min(50, Math.max(0, num(get(spec, 'size'), 'val', autoSize))) * 2) / 3,
+    )
+    c.fillStyle = chartColor(spec, theme, s.line === 'transparent' ? s.color : s.line)
+    c.strokeStyle = chartColor(spec, theme, c.fillStyle, true)
+    c.lineWidth = 1.5
+    c.beginPath()
+    if (symbol === 'circle' || symbol === 'dot' || symbol === 'auto')
+      c.arc(x, y, Math.max(0, radius), 0, tau)
+    else if (symbol === 'square') c.rect(x - radius, y - radius, 2 * radius, 2 * radius)
+    else if (symbol === 'plus' || symbol === 'x' || symbol === 'star') {
+      c.save()
+      c.translate(x, y)
+      if (symbol === 'x') c.rotate(Math.PI / 4)
+      c.moveTo(-radius, 0)
+      c.lineTo(radius, 0)
+      c.moveTo(0, -radius)
+      c.lineTo(0, radius)
+      c.restore()
+    } else {
+      const n = symbol === 'triangle' ? 3 : 4
+      for (let i = 0; i < n; i++) {
+        const a = (i * tau) / n
+        c.lineTo(x + radius * Math.sin(a), y - radius * Math.cos(a))
+      }
+      c.closePath()
+    }
+    c.fill()
+    c.stroke()
+  }
+
+  return {
+    chart,
+    space,
+    theme,
+    c,
+    w,
+    h,
+    defaultSize,
+    lookup,
+    epoch,
+    groups,
+    categories,
+    count,
+    blanks,
+    textSize,
+    size,
+    ink,
+    font,
+    baseFont,
+    label,
+    line,
+    invertNegative,
+    pointColor,
+    category,
+    defaultMarker,
+    marker,
+    gridInk: defaultSize > 13 ? '#888888' : '#b0b0b0',
+  }
+}

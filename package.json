@@ -11,35 +11,40 @@
       "import": "./dist/index.js"
     },
     "./viewer": {
-      "types": "./dist/viewer.d.ts",
+      "types": "./dist/viewer/embed.d.ts",
       "import": "./dist/viewer.js"
     },
     "./formats": {
-      "types": "./dist/support.d.ts",
+      "types": "./dist/viewer/formats.d.ts",
       "import": "./dist/support.js"
     }
   },
   "files": [
     "LICENSE-BRAND",
-    "dist/index.js",
-    "dist/index.d.ts",
-    "dist/api.d.ts",
-    "dist/support.d.ts",
-    "dist/viewer.d.ts",
-    "dist/folio.html",
-    "dist/viewer.js",
-    "dist/support.js"
+    "assets/logo.svg",
+    "dist/"
   ],
   "sideEffects": false,
   "scripts": {
-    "check": "tsc --noEmit",
-    "build": "tsc --emitDeclarationOnly && node build.mjs",
-    "test": "npm run build && node --test test/render.test.mjs"
+    "check": "tsc --noEmit && npm run lint && npm run format:check",
+    "lint": "oxlint --deny-warnings src test scripts",
+    "format:check": "prettier --check src scripts test",
+    "format": "prettier --write src scripts test",
+    "build": "tsc --emitDeclarationOnly && node scripts/build.mjs",
+    "test": "npm run build && node --test test/*.test.mjs"
   },
   "devDependencies": {
+    "@xmldom/xmldom": "^0.9.12",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.4",
+    "mtx-decompressor": "1.9.0",
+    "oxlint": "^1.99.0",
     "playwright-core": "^1.66.1",
+    "prettier": "^3.6.2",
     "typescript": "~7.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/easelyard/folio.git"
   }
 }

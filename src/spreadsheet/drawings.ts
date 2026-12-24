@@ -1,0 +1,122 @@
+import type { TextItem, Picture, Sheet } from '../api.js'
+import { diagram } from '../drawing/diagram.js'
+import { chartPart, drawChart } from '../charts/chart.js'
+import { Images } from '../drawing/images.js'
+import { children, get, num, px, rel, type NodeRef, type Package } from '../container/package.js'
+import { maxRows, maxCols, validIndex } from './grid.js'
+import type { RangeLookup } from '../charts/model.js'
+export function drawings(
+  pkg: Package,
+  root: Element,
+  images: Images,
+  themePart: NodeRef,
+  lookup: RangeLookup,
+  grid: Pick<Sheet, 'rowHeight' | 'columnWidth' | 'rows' | 'columns'>,
+  budget: number,
+) {
+  let { rows, columns } = grid
+  const { rowHeight, columnWidth } = grid
+  const pictures: Picture[] = []
+  const drawing = pkg.xml(
+    pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing'))),
+  )
+  for (const anchor of children(drawing)) {
+    const fill = get(anchor, 'pic', 'blipFill')
+    const ref = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'chart')
+    const chart = ref && chartPart(pkg, ref)
+    const diagramRef = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'relIds')
+    if (!fill && !chart && !diagramRef) continue
+    const from = get(anchor, 'from'),
+      to = get(anchor, 'to')
+    const coordinate = (n: NodeRef, name: string) => {
+      const amount = Number(get(n, name)?.textContent ?? 0)
+      return Number.isSafeInteger(amount) ? amount : NaN
+    }
+    const row = coordinate(from, 'row'),
+      col = coordinate(from, 'col')
+    if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
+    const x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
+    const y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
+    const extent = get(anchor, 'ext') ?? get(anchor, 'pic', 'spPr', 'xfrm', 'ext')
+    let width = px(num(extent, 'cx')),
+      height = px(num(extent, 'cy'))
+    if (!Number.isFinite(x + y)) continue
+    if (to) {
+      const endCol = coordinate(to, 'col')
+      const endRow = coordinate(to, 'row')
+      if (
+        !validIndex(endCol, maxCols + 1) ||
+        !validIndex(endRow, maxRows + 1) ||
+        endCol < col ||
+        endRow < row
+      )
+        continue
+      width = px(coordinate(to, 'colOff')) - x
+      height = px(coordinate(to, 'rowOff')) - y
+      for (let i = col; i < endCol; i++) {
+        if (--budget < 0) throw Error('Workbook too large')
+        width += columnWidth(i)
+      }
+      for (let i = row; i < endRow; i++) {
+        if (--budget < 0) throw Error('Workbook too large')
+        height += rowHeight(i)
+      }
+      rows = Math.min(maxRows, Math.max(rows, endRow + (coordinate(to, 'rowOff') > 0 ? 1 : 0)))
+      columns = Math.min(
+        maxCols,
+        Math.max(columns, endCol + (coordinate(to, 'colOff') > 0 ? 1 : 0)),
+      )
+    }
+    if (!(width > 0 && height > 0) || width > 50000 || height > 50000) continue
+    rows = Math.max(rows, row + 1)
+    columns = Math.max(columns, col + 1)
+    if (!to) {
+      let remaining = x + width
+      for (let i = col; i < maxCols && remaining > 0; i++) {
+        if (--budget < 0) throw Error('Workbook too large')
+        remaining -= columnWidth(i)
+        columns = Math.max(columns, i + 1)
+      }
+      remaining = y + height
+      for (let i = row; i < maxRows && remaining > 0; i++) {
+        if (--budget < 0) throw Error('Workbook too large')
+        remaining -= rowHeight(i)
+        rows = Math.max(rows, i + 1)
+      }
+    }
+    const textItems: TextItem[] | undefined = chart || diagramRef ? [] : undefined
+    pictures.push({
+      ...(textItems ? { textItems } : {}),
+      row,
+      col,
+      x,
+      y,
+      width,
+      height,
+      async render(canvas) {
+        const c = canvas.getContext('2d')
+        if (!c) throw Error('Canvas unavailable')
+        c.reset()
+        if (textItems) {
+          c.scale(canvas.width / width, canvas.height / height)
+          textItems.length = 0
+          const page = {
+            canvas: c,
+            inverse: c.getTransform().inverse(),
+            items: textItems,
+            compact: false,
+          }
+          const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
+          if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
+          else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
+        } else if (fill)
+          await images.draw(c, fill, canvas.width, canvas.height, {
+            root: get(themePart, 'themeElements'),
+            map: undefined,
+          })
+      },
+    })
+  }
+
+  return { pictures, rows, columns, budget }
+}

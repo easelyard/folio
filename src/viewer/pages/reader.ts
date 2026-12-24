@@ -1,0 +1,209 @@
+import type { PageSize } from '../../api.js'
+import { t } from '../app/labels.js'
+import {
+  maxResults,
+  type Reader,
+  type Position,
+  type TextHit,
+  type PageDocument,
+} from '../app/reader.js'
+import { highlight, textLayer } from './text-layer.js'
+
+interface PageSlot {
+  index: number
+  size: PageSize
+  element: HTMLElement
+  canvas?: HTMLCanvasElement
+  top: number
+  height: number
+  offset: number
+}
+
+const px = (value: number) => value + 'px'
+
+// Clear only the pixels outside the reading window. Paper geometry stays put.
+export function pageReader(doc: PageDocument, stage: HTMLElement, onPage: Position): Reader {
+  let compact = doc.kind.startsWith('doc')
+  const list = document.createElement('div')
+  list.className = 'page-list'
+  const pages: PageSlot[] = Array.from({ length: doc.pageCount }, (_, index) => {
+    const size = doc.pageSize(index)
+    const element = document.createElement('section')
+    element.className = 'page'
+    element.setAttribute('aria-label', t('pageLabel', index))
+    element.dataset.page = String(index)
+    list.append(element)
+    return { size, element, top: 0, height: 0, offset: 0, index }
+  })
+  stage.replaceChildren(list)
+  let zoom: number | undefined,
+    scale = 1,
+    active: TextHit | undefined,
+    current = 0,
+    version = 0
+  const cache = new Map<number, string>()
+  const visible = new Set<PageSlot>()
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const page = pages[Number(entry.target.getAttribute('data-page'))]
+        if (entry.isIntersecting) {
+          visible.add(page)
+          if (!page.canvas) draw(page)
+        } else {
+          visible.delete(page)
+          page.canvas = undefined
+          page.element.replaceChildren()
+        }
+      }
+    },
+    { root: stage, rootMargin: '60% 0px' },
+  )
+
+  async function draw(page: PageSlot, first = false) {
+    const { size, element, index } = page
+    const canvas = document.createElement('canvas')
+    page.canvas = canvas
+    const ratio = Math.min(
+      Math.max(1.5, devicePixelRatio * scale),
+      3200 / Math.max(size.width, size.height),
+    )
+    canvas.width = Math.max(1, Math.round(size.width * ratio))
+    canvas.height = Math.max(1, Math.round(size.height * ratio))
+    try {
+      const items = await doc.renderPage(index, canvas, { compact })
+      if (page.canvas !== canvas) return
+      cache.set(index, items.map((t) => t.text).join(''))
+      const layer = textLayer(items)
+      layer.style.transform = 'scale(' + scale + ')'
+      layer.style.transformOrigin = '0 0'
+      layer.style.width = px(size.width)
+      layer.style.height = px(size.height)
+      canvas.style.height = px(size.height * scale)
+      canvas.style.top = layer.style.top = px(-page.top * scale)
+      element.replaceChildren(canvas, layer)
+      highlight(element, index, active)
+    } catch {
+      if (first && page.canvas === canvas) throw Error('Cannot display first page')
+      if (page.canvas === canvas) element.textContent = t('pageFailed', index)
+    }
+  }
+  function scroll() {
+    const atEnd =
+      stage.scrollTop > 0 && stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 1
+    const y = atEnd
+      ? stage.scrollHeight
+      : stage.scrollTop + Math.min(stage.clientHeight * 0.33, pages[0].height * 0.5)
+    let left = 0,
+      right = pages.length
+    while (left + 1 < right) {
+      const mid = (left + right) >> 1
+      if (pages[mid].offset <= y) left = mid
+      else right = mid
+    }
+    current = left
+    onPage(current, scale)
+  }
+  function layout() {
+    const anchor = pages[current]
+    const y = Math.min(stage.clientHeight * 0.33, anchor.height * 0.5)
+    const point = (stage.scrollTop + y - anchor.offset) / scale + anchor.top
+    const initial = anchor.height === 0
+    const padding = parseFloat(getComputedStyle(list).paddingLeft)
+    const maxWidth = pages.reduce((m, p) => Math.max(m, p.size.width), 1)
+    scale = zoom ?? Math.min(1.2, Math.max(0.04, (stage.clientWidth - padding * 2) / maxWidth))
+    list.classList.toggle('folded', compact)
+    for (const page of pages) {
+      const { size, element } = page
+      page.top = compact ? Math.max(0, size.top - 13) : 0
+      page.height = (size.height - page.top - (compact ? Math.max(0, size.bottom - 13) : 0)) * scale
+      element.style.width = px(size.width * scale)
+      element.style.height = px(page.height)
+    }
+    for (const page of pages) page.offset = page.element.offsetTop
+    if (!initial && stage.scrollTop > 0)
+      stage.scrollTop = Math.max(0, anchor.offset + Math.max(0, (point - anchor.top) * scale) - y)
+    for (const page of visible) draw(page)
+    scroll()
+  }
+  function go(index: number) {
+    if (!Number.isInteger(index) || !pages[index]) return
+    stage.scrollTop = pages[index].offset - 6
+    current = index
+    onPage(index, scale)
+  }
+  stage.onscroll = scroll
+  layout()
+  for (const page of pages) observer.observe(page.element)
+  let width = stage.clientWidth
+  const resize = new ResizeObserver(() => {
+    if (width !== stage.clientWidth) {
+      width = stage.clientWidth
+      layout()
+    }
+  })
+  resize.observe(stage)
+  return {
+    ready: draw(pages[0], true),
+    go,
+    mode(value) {
+      if (value === compact) return
+      compact = value
+      cache.clear()
+      active = undefined
+      version++
+      layout()
+    },
+    zoom(value) {
+      zoom = value
+      layout()
+    },
+    async search(query, signal) {
+      const matches: TextHit[] = []
+      const generation = version
+      const scratch = document.createElement('canvas')
+      for (const page of pages) {
+        if (signal.aborted || version !== generation) return []
+        const { index, size } = page
+        if (!cache.has(index)) {
+          const s = 500 / Math.max(size.width, size.height)
+          scratch.width = Math.max(1, Math.round(size.width * s))
+          scratch.height = Math.max(1, Math.round(size.height * s))
+          try {
+            const items = await doc.renderPage(index, scratch, { compact })
+            if (signal.aborted || version !== generation) return []
+            cache.set(index, items.map((t) => t.text).join(''))
+          } catch {
+            continue
+          }
+          await new Promise((r) => setTimeout(r, 0))
+        }
+        for (const match of (cache.get(index) ?? '').matchAll(query)) {
+          matches.push({ index, start: match.index, end: match.index + match[0].length })
+          if (matches.length === maxResults) return matches
+        }
+      }
+      return matches
+    },
+    async focus(hit) {
+      if (hit && !('start' in hit)) return
+      active = hit
+      for (const p of visible) highlight(p.element, p.index, active)
+      if (!hit) return
+      const p = pages[hit.index]
+      go(p.index)
+      if (!p.element.querySelector('canvas')) await draw(p)
+      if (active === hit)
+        p.element.querySelector('.hit')?.scrollIntoView({ block: 'center', inline: 'nearest' })
+    },
+    destroy() {
+      version++
+      resize.disconnect()
+      observer.disconnect()
+      stage.onscroll = null
+      for (const page of pages) page.canvas = undefined
+      cache.clear()
+      visible.clear()
+    },
+  }
+}

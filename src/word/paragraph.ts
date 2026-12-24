@@ -1,0 +1,369 @@
+import { floatingLayers } from './legacy/pictures.js'
+import { paragraphRuns, descendant } from './runs.js'
+import type { Item, Line, Paragraph, Note } from './model.js'
+import { finishLine } from './lines.js'
+import { paragraphBox } from './borders.js'
+import { formula } from '../drawing/math.js'
+import { children, get, num, px, type NodeRef } from '../container/package.js'
+import {
+  WordStyles,
+  enabled,
+  number,
+  property,
+  setting,
+  twips,
+  value,
+  type Font,
+} from './styles.js'
+
+export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
+  if (depth > 40) throw Error('Excessive document nesting')
+  for (const n of children(parent)) {
+    if (['p', 'tbl', 'sectPr'].includes(n.localName)) yield n
+    else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(n.localName))
+      yield* blocks(n, depth + 1)
+  }
+}
+
+const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
+const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
+const closing = /^[，。！？、：；）】》”’…,.!?:;)]$/u
+const opening = /^[（【《“‘(]$/u
+
+export function fontContext(c: CanvasRenderingContext2D, font: Font) {
+  c.font = font.face
+  c.letterSpacing = font.spacing + 'px'
+}
+
+function tabStops(props: NodeRef[]) {
+  const stops = new Map<number, Element>()
+  for (let i = props.length - 1; i >= 0; i--) {
+    for (const tab of children(get(props[i], 'tabs'), 'tab')) {
+      const pos = number(value(tab, 'pos'))
+      const kind = value(tab)
+      if (kind === 'clear') {
+        const radius = number(value(tab, 'radius'))
+        for (const existing of stops.keys())
+          if (Math.abs(existing - pos) <= radius) stops.delete(existing)
+      } else if (kind === 'bar') stops.delete(pos)
+      else if (stops.size < 64 || stops.has(pos)) stops.set(pos, tab)
+    }
+  }
+  return [...stops].sort(([a], [b]) => a - b).map(([, tab]) => tab)
+}
+
+export class Layout {
+  private c: CanvasRenderingContext2D
+  private budget = 1_000_000
+  private activeFont?: Font
+
+  constructor(
+    readonly styles: WordStyles,
+    private notes = new WeakMap<Element, Note>(),
+  ) {
+    const c = document.createElement('canvas').getContext('2d')
+    if (!c) throw Error('Canvas unavailable')
+    this.c = c
+  }
+
+  paragraph(p: Element, width: number, grid = 0, table: NodeRef[] = []): Paragraph {
+    const { props, runs, marker, markerStyle, compactBefore, compactAfter } = this.styles.paragraph(
+      p,
+      table,
+    )
+    const base = this.styles.font([get(p, 'pPr', 'rPr'), ...runs], false)
+    const align = setting(props, 'jc')
+    const indent = (name: string) => {
+      const chars = setting(props, 'ind', name + 'Chars')
+      return chars == null ? twips(setting(props, 'ind', name)) : (number(chars) * base.size) / 100
+    }
+    const left = indent('start') || indent('left')
+    const right = indent('end') || indent('right')
+    const first = indent('firstLine') - indent('hanging')
+    const spacing = setting(props, 'spacing', 'line')
+    const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
+    const gridEnabled =
+      grid && (!property(props, 'snapToGrid') || enabled(property(props, 'snapToGrid')))
+    const lines: Line[] = [],
+      floats: Item[] = []
+    const tabs = tabStops(props)
+    let items: Item[] = []
+    let lineTop = 0
+    let breakHint = false
+    let x = left + (marker ? 0 : first)
+    const end = width - right
+    // Right and centre tab stops align the following field, not the cursor.
+    // Delay the move until the whole field has been measured.
+    let tabField: { index: number; target: number; align: string; decimal?: number } | undefined
+    function alignTab() {
+      if (!tabField) return
+      const { index, target, align } = tabField
+      const tab = items[index]
+      const length = x - tab.x
+      const anchor = tabField.decimal ?? (align === 'center' ? tab.x + length / 2 : x)
+      const offset = Math.max(0, Math.min(target - anchor, end - x))
+      tab.width = offset
+      for (let i = index + 1; i < items.length; i++) items[i].x += offset
+      x += offset
+      tabField = undefined
+    }
+
+    const metrics = { base, rule, grid: gridEnabled ? grid : 0, spacing, end, align }
+    const finish = (last = false) => {
+      alignTab()
+
+      const line = finishLine(items, x, last, breakHint, metrics)
+      lines.push(line)
+      lineTop += line.height
+      breakHint = false
+      items = []
+      x = left
+    }
+
+    const add = (text: string, font: Font, field?: string, split = true, note?: Note) => {
+      if (--this.budget < 0) throw Error('Document layout too large')
+      if (font !== this.activeFont) {
+        fontContext(this.c, font)
+        this.activeFont = font
+      }
+      const measured = this.c.measureText(text).width
+      const em = font.size + font.spacing
+      const length = east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured
+      if (x + length > end + 0.01 && !/^\s+$/.test(text)) {
+        if (split && length > end - left && text.length > 1 && !field && !note) {
+          for (const ch of text) add(ch, font, undefined, false)
+          return
+        }
+        if (items.length) {
+          const last = items.at(-1)!
+          if (
+            items.length > 1 &&
+            last.kind === 'text' &&
+            (opening.test(last.text) || closing.test(text) || note)
+          ) {
+            items.pop()
+            x -= last.width
+            finish()
+            last.x = x
+            items.push(last)
+            x += last.width
+          } else finish()
+        }
+      }
+      if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
+        const separator = text.indexOf('.')
+        if (separator >= 0)
+          tabField.decimal = x + this.c.measureText(text.slice(0, separator)).width
+      }
+      items.push({
+        kind: 'text',
+        text,
+        font,
+        field,
+        note,
+        x,
+        y: 0,
+        width: length,
+        height: font.size,
+      })
+      x += length
+    }
+
+    if (marker) {
+      const font = this.styles.font([markerStyle, ...runs], east.test(marker))
+      fontContext(this.c, font)
+      this.activeFont = font
+      const markerWidth = this.c.measureText(marker).width
+      const start = Math.max(0, left + first)
+      items.push({
+        kind: 'text',
+        text: marker,
+        font,
+        x: start,
+        y: 0,
+        width: markerWidth,
+        height: font.size,
+      })
+      x = Math.max(left, start + markerWidth + font.size * 0.35)
+    }
+
+    const prefix = this.notes.get(p)
+    if (prefix) add(prefix.label + ' ', base)
+
+    for (const run of paragraphRuns(p, runs, this.styles, this.notes)) {
+      switch (run.kind) {
+        case 'math': {
+          const r = run.node
+          const box = formula(this.c, r, base.size, base.ink)
+          if (!box.width) continue
+          const scale = Math.min(1, Math.max(1, end - left) / box.width)
+          if (items.length && x + box.width * scale > end) finish()
+          const centered = r.localName === 'oMathPara' && !align
+          items.push({
+            kind: 'formula',
+            box,
+            scale,
+            x: centered ? left + (end - left - box.width * scale) / 2 : x,
+            y: 0,
+            width: box.width * scale,
+            height: (box.above + box.below) * scale,
+          })
+          x += box.width * scale
+
+          break
+        }
+        case 'content':
+          for (const token of run.text.matchAll(tokens))
+            add(token[0], east.test(token[0]) ? run.asian : run.latin)
+          break
+        case 'text':
+          add(run.text, run.font, run.field, run.split, run.note)
+          break
+        case 'hint':
+          if (items.length) finish(true)
+          breakHint = true
+          break
+        case 'tab': {
+          const latin = run.font
+          alignTab()
+          const stop = tabs.find((t) => twips(value(t, 'pos')) > x + 0.1)
+          const next = stop ? twips(value(stop, 'pos')) : (Math.floor(x / 48) + 1) * 48
+          const alignment = value(stop) ?? 'left'
+          const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
+          if (next > end + 0.5 && items.length && !alignField) finish()
+          else {
+            items.push({
+              kind: 'text',
+              text: '\t',
+              leader: value(stop, 'leader'),
+              font: latin,
+              x,
+              y: 0,
+              width: next - x,
+              height: latin.size,
+            })
+            if (alignField)
+              tabField = { index: items.length - 1, target: Math.min(end, next), align: alignment }
+            else x = next
+          }
+          break
+        }
+
+        case 'break':
+          if (run.page) {
+            if (items.length) finish(true)
+            lines.push({ items: [], height: 0, pageBreak: true })
+          } else finish(true)
+          break
+
+        case 'drawing': {
+          const { node: n, font: asian } = run
+          const drawing = inlineDrawing(n, width, x)
+          if (!drawing) {
+            const box = descendant(n, 'txbxContent')
+            if (box)
+              for (const t of box.getElementsByTagNameNS('*', 't')) add(t.textContent ?? '', asian)
+            break
+          }
+          const { anchor, image, w, h } = drawing
+          if (anchor) {
+            const horizontal = get(anchor, 'positionH'),
+              vertical = get(anchor, 'positionV')
+            const position = get(horizontal, 'align')?.textContent
+            image.x =
+              position === 'center'
+                ? (width - w) / 2
+                : position === 'right'
+                  ? width - w
+                  : px(number(get(horizontal, 'posOffset')?.textContent ?? ''))
+            if (
+              horizontal?.getAttribute('relativeFrom') === 'character' &&
+              floatingLayers.has(image.fill)
+            )
+              image.x += x
+            image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
+            image.behind = ['1', 'true'].includes(anchor.getAttribute('behindDoc') ?? '')
+            if (get(anchor, 'wrapNone') || image.behind) {
+              if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
+              floats.push(image)
+              break
+            }
+            if (items.length) finish()
+            image.width = Math.min(width, w)
+            image.height = (h * image.width) / w
+            image.x = Math.max(0, Math.min(width - image.width, image.x))
+            items.push(image)
+            finish()
+          } else {
+            if (x + image.width > end && items.length) finish()
+            image.x = x
+            items.push(image)
+            x += image.width
+          }
+          break
+        }
+      }
+    }
+    if (items.length || !lines.length) finish(true)
+    paragraphBox(this.styles, props, lines, width, left, right)
+    const space = (key: string) => {
+      const auto = setting(props, 'spacing', key + 'Autospacing')
+      if (auto && ['1', 'true', 'on'].includes(auto)) {
+        const neighbor = key === 'before' ? p.previousElementSibling : p.nextElementSibling
+        if (!neighbor || (marker && get(neighbor, 'pPr', 'numPr'))) return 0
+        return base.size
+      }
+      const count = setting(props, 'spacing', key + 'Lines')
+      return count ? number(count) * base.size * 0.012 : twips(setting(props, 'spacing', key))
+    }
+    return {
+      lines,
+      floats,
+      before: compactBefore ? 0 : space('before'),
+      after: compactAfter ? 0 : space('after'),
+      together: enabled(property(props, 'keepLines')),
+      keepNext: enabled(property(props, 'keepNext')),
+      widow: !property(props, 'widowControl') || enabled(property(props, 'widowControl')),
+      breakBefore: enabled(property(props, 'pageBreakBefore')),
+    }
+  }
+}
+
+function inlineDrawing(n: Element, width: number, x: number) {
+  const anchor = get(n, 'anchor')
+  const container = anchor ?? get(n, 'inline')
+  const extent = get(container, 'extent')
+  const fill =
+    (anchor && floatingLayers.has(anchor) ? anchor : undefined) ??
+    descendant(n, 'chart') ??
+    descendant(n, 'relIds') ??
+    descendant(n, 'blipFill') ??
+    descendant(n, 'imagedata')
+
+  if (!fill) return
+  const style = descendant(n, 'shape')?.getAttribute('style') ?? ''
+  const dimension = (key: string) => {
+    const entry = style
+      .split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(key + ':'))
+      ?.split(':')[1]
+    if (!entry) return 0
+    return (parseFloat(entry) || 0) * (entry.endsWith('pt') ? 4 / 3 : entry.endsWith('in') ? 96 : 1)
+  }
+  const w = px(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
+    h = px(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
+  if (!(w > 0 && h > 0) && !(anchor && floatingLayers.has(anchor))) return
+  const scale = anchor ? 1 : Math.min(1, width / w)
+  const image: Item = {
+    kind: 'image',
+    fill,
+    x,
+    y: 0,
+    width: w * scale,
+    height: h * scale,
+    behind: false,
+  }
+
+  return { anchor, image, w, h }
+}

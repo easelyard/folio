@@ -1,0 +1,156 @@
+import { floatingLayers, paintLayers } from './legacy/pictures.js'
+import type { Font } from './styles.js'
+import type { Item } from './model.js'
+import { drawBorders } from './borders.js'
+import { diagram } from '../drawing/diagram.js'
+import { drawFormula } from '../drawing/math.js'
+import { chartPart, drawChart } from '../charts/chart.js'
+import { get, type Parts } from '../container/package.js'
+import { pages, record, type PaintContext } from '../render/pages.js'
+import { Images } from '../drawing/images.js'
+import { fontContext } from './paragraph.js'
+import { paginate, type PaperPage } from './pagination.js'
+import type { Theme } from '../drawing/style.js'
+function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
+  const kind = font.underline
+  if (!kind || w <= 0) return
+  const weight = Math.max(0.8, font.size * 0.05) * (/heavy|thick/i.test(kind) ? 1.8 : 1)
+  c.save()
+  c.strokeStyle = font.underlineColor ?? font.ink
+  c.lineWidth = weight
+  if (/dotted/i.test(kind)) c.setLineDash([weight, weight * 1.5])
+  else if (/dash/i.test(kind)) c.setLineDash([weight * 4, weight * 2])
+  c.beginPath()
+  for (const offset of /double/i.test(kind) ? [-weight, weight] : [0]) {
+    c.moveTo(x, y + offset)
+    if (/wav/i.test(kind)) {
+      const step = Math.max(2, weight * 3, w / 2048)
+      for (let i = 0; i * step < w; i++) {
+        const start = x + i * step,
+          end = Math.min(x + w, start + step)
+        c.quadraticCurveTo(
+          (start + end) / 2,
+          y + offset + (i % 2 ? -2 : 2) * weight,
+          end,
+          y + offset,
+        )
+      }
+    } else c.lineTo(x + w, y + offset)
+  }
+  c.stroke()
+  c.restore()
+}
+
+async function draw(
+  page: PaperPage,
+  total: number,
+  paint: PaintContext,
+  images: Images,
+  pkg: Parts,
+  theme: Theme,
+) {
+  const items = paint.compact ? page.items : page.header.concat(page.items, page.footer)
+  const c = paint.canvas
+  c.fillStyle = '#fff'
+  c.fillRect(0, 0, page.size.width, page.size.height)
+  c.textBaseline = 'alphabetic'
+  c.textAlign = 'left'
+  c.direction = 'ltr'
+  const floating = items.filter(
+    (item): item is Extract<Item, { kind: 'image' }> =>
+      item.kind === 'image' && floatingLayers.has(item.fill),
+  )
+  floating.sort((a, b) => floatingLayers.get(a.fill)!.order - floatingLayers.get(b.fill)!.order)
+  for (const item of floating) if (item.behind) await image(item)
+  for (const item of items) {
+    if (item.kind === 'image' && item.behind && !floatingLayers.has(item.fill)) await image(item)
+  }
+  async function image(item: Item) {
+    if (item.kind !== 'image') return
+    c.save()
+    c.translate(item.x, item.y)
+    const legacy = floatingLayers.get(item.fill)
+    if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
+    else if (item.fill.localName === 'chart') {
+      const chart = chartPart(pkg, item.fill)
+      if (chart) await drawChart(paint, pkg, chart, theme, item.width, item.height, images)
+    } else if (item.fill.localName === 'relIds')
+      await diagram(paint, pkg, images, item.fill, theme, item.width, item.height)
+    else await images.draw(c, item.fill, item.width, item.height, theme)
+    c.restore()
+  }
+  for (const item of items) {
+    const { x, y, width, height } = item
+    if (item.kind === 'image') {
+      if (!item.behind && !floatingLayers.has(item.fill)) await image(item)
+    } else if (item.kind === 'formula') {
+      drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
+    } else if (item.kind === 'rect') {
+      if (item.fill) {
+        c.fillStyle = item.fill
+        c.fillRect(x, y, width, height)
+      }
+      drawBorders(c, item)
+    } else {
+      const font = item.font
+      fontContext(c, font)
+      const text = item.field
+        ? String(
+            item.field === 'PAGE'
+              ? page.number
+              : item.field === 'SECTIONPAGES'
+                ? page.section.count
+                : total,
+          )
+        : item.text
+      const w = item.field ? c.measureText(text).width : width
+      if (font.background) {
+        c.fillStyle = font.background
+        c.fillRect(x, y, w, height)
+      }
+      c.fillStyle = font.ink
+      if (text === '\t') {
+        const mark =
+          item.leader === 'dot'
+            ? '.'
+            : item.leader === 'hyphen'
+              ? '-'
+              : item.leader === 'middleDot'
+                ? '·'
+                : item.leader === 'underscore'
+                  ? '_'
+                  : ''
+        if (mark) {
+          const count = Math.min(1024, Math.floor(w / Math.max(1, c.measureText(mark).width)))
+          if (count > 0) c.fillText(mark.repeat(count), x, y + font.size * 0.86, w)
+        }
+      } else c.fillText(text, x, y + font.size * 0.86)
+      if (font.underline === 'words') {
+        for (const word of text.matchAll(/\S+/gu)) {
+          const start = c.measureText(text.slice(0, word.index)).width
+          underline(c, font, x + start, y + height * 0.98, c.measureText(word[0]).width)
+        }
+      } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
+      if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
+      record(paint, text, x, y, w, height)
+    }
+  }
+  for (const item of floating) if (!item.behind) await image(item)
+}
+
+export function wordDocument(pkg: Parts, path: string) {
+  const body = get(pkg.xml(path), 'body')
+  if (!body) throw Error('Missing Word document body')
+  const output = paginate(pkg, path, body)
+  const images = new Images(pkg)
+  const theme = {
+    fonts: pkg.fonts,
+    root: get(pkg.xml(pkg.link(path, 'theme')), 'themeElements'),
+    map: undefined,
+  }
+  return pages(
+    output.length,
+    (i) => output[i].size,
+    (i, page) => draw(output[i], output.length, page, images, pkg, theme),
+  )
+}

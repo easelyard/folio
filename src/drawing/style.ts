@@ -1,0 +1,173 @@
+import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
+import { clamp, color, type Theme } from './colors.js'
+export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
+
+export type Context = CanvasRenderingContext2D
+export const fillNode = (n: NodeRef) => children(n).find((e) => e.localName.endsWith('Fill'))
+export function matrix(theme: Theme, ref: NodeRef, line = false) {
+  const idx = num(ref, 'idx')
+  const list = line ? 'lnStyleLst' : idx > 1000 ? 'bgFillStyleLst' : 'fillStyleLst'
+  return children(get(theme.root, 'fmtScheme', list))[idx - (idx > 1000 ? 1001 : 1)]
+}
+
+function pattern(c: Context, theme: Theme, n: Element) {
+  const tile = document.createElement('canvas')
+  const kind = attr(n, 'prst') ?? 'pct50'
+  const length = /^(sm|nar|lt)/.test(kind) ? 4 : kind.startsWith('lg') ? 12 : 8
+  tile.width = tile.height = length
+  const ctx = tile.getContext('2d')!
+  ctx.fillStyle = color(get(n, 'bgClr'), theme, '#ffffff')
+  ctx.fillRect(0, 0, length, length)
+  ctx.fillStyle = color(get(n, 'fgClr'), theme)
+  const percent = Number(kind.match(/^pct(\d+)$/)?.[1])
+  const weight = /^dk|^wd/.test(kind) ? 2 : 1
+  for (let y = 0; y < length; y++)
+    for (let x = 0; x < length; x++) {
+      const up = (x + y) % length < weight
+      const down = (x - y + length) % length < weight
+      const hit = percent
+        ? ((x * 17 + y * 31 + x * y * 2) % 64) / 64 < percent / 100
+        : /Check/.test(kind)
+          ? x < length / 2 !== y < length / 2
+          : /Grid|cross/i.test(kind) && !kind.startsWith('diag')
+            ? x === 0 || y === 0
+            : /Horz/i.test(kind)
+              ? y < weight
+              : /Vert/i.test(kind)
+                ? x < weight
+                : /Up/.test(kind)
+                  ? up
+                  : /Dn/.test(kind)
+                    ? down
+                    : up || down
+      if (hit) ctx.fillRect(x, y, 1, 1)
+    }
+  return c.createPattern(tile, 'repeat') ?? ctx.fillStyle
+}
+
+// A rectangular shade reaches its final stop along each far edge.
+// Sample a bounded color ramp so transparency and authored stops use
+// the same interpolation as the other canvas gradients.
+const rampSize = 256
+function boxGradient(c: Context, ramp: CanvasGradient, w: number, h: number, x: number, y: number) {
+  const tile = document.createElement('canvas')
+  const size = rampSize
+  tile.width = tile.height = size
+  const ctx = tile.getContext('2d')!
+  ctx.fillStyle = ramp
+  ctx.fillRect(0, 0, size, 1)
+  const row = new Uint32Array(ctx.getImageData(0, 0, size, 1).data.buffer)
+  const image = ctx.createImageData(size, size)
+  const pixels = new Uint32Array(image.data.buffer)
+  const distance = (focus: number) =>
+    Array.from({ length: size }, (_, i) => {
+      const p = i / (size - 1)
+      return p === focus ? 0 : p < focus ? (focus - p) / focus : (p - focus) / (1 - focus)
+    })
+  const dx = distance(clamp(x / w)),
+    dy = distance(clamp(y / h))
+  for (let j = 0; j < size; j++)
+    for (let i = 0; i < size; i++)
+      pixels[j * size + i] = row[Math.round((size - 1) * Math.max(dx[i], dy[j]))]
+  ctx.putImageData(image, 0, 0)
+  const brush = c.createPattern(tile, 'no-repeat')
+  brush?.setTransform(new DOMMatrix().scale(w / size, h / size))
+  return brush ?? undefined
+}
+
+export function paint(
+  c: Context,
+  theme: Theme,
+  fill: NodeRef,
+  w: number,
+  h: number,
+  base?: string,
+) {
+  if (!fill || fill.localName === 'noFill' || fill.localName === 'blipFill') return
+  if (fill.localName === 'pattFill') return pattern(c, theme, fill)
+  if (fill.localName === 'gradFill') {
+    const a = (num(get(fill, 'lin'), 'ang') * Math.PI) / 10800000
+    const scaled = ['1', 'true'].includes(attr(get(fill, 'lin'), 'scaled') ?? '')
+    const angle = scaled ? Math.atan2(w * Math.sin(a), h * Math.cos(a)) : a
+    const x = Math.cos(angle),
+      y = Math.sin(angle),
+      r = (Math.abs(w * x) + Math.abs(h * y)) / 2
+    const rect = get(fill, 'path', 'fillToRect')
+    const cx = (w * (1 + (num(rect, 'l') - num(rect, 'r')) / 100000)) / 2
+    const cy = (h * (1 + (num(rect, 't') - num(rect, 'b')) / 100000)) / 2
+    const box = attr(get(fill, 'path'), 'path') === 'rect' && w > 0 && h > 0
+    const g = box
+      ? c.createLinearGradient(0.5, 0, rampSize - 0.5, 0)
+      : get(fill, 'path')
+        ? c.createRadialGradient(
+            cx,
+            cy,
+            0,
+            cx,
+            cy,
+            Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)),
+          )
+        : c.createLinearGradient(w / 2 - x * r, h / 2 - y * r, w / 2 + x * r, h / 2 + y * r)
+    for (const stop of children(get(fill, 'gsLst'), 'gs')) {
+      try {
+        g.addColorStop(clamp(num(stop, 'pos') / 100000), color(stop, theme, base))
+      } catch {
+        /* unknown color */
+      }
+    }
+    return box ? boxGradient(c, g, w, h, cx, cy) : g
+  }
+  return color(get(fill, 'fgClr') ?? fill, theme, base)
+}
+
+const dashes: Record<string, number[]> = {
+  dot: [1, 3],
+  dash: [4, 3],
+  lgDash: [8, 3],
+  dashDot: [4, 3, 1, 3],
+  lgDashDot: [8, 3, 1, 3],
+  lgDashDotDot: [8, 3, 1, 3, 1, 3],
+  sysDash: [3, 1],
+  sysDot: [1, 1],
+  sysDashDot: [3, 1, 1, 1],
+  sysDashDotDot: [3, 1, 1, 1, 1, 1],
+}
+export function stroke(
+  c: Context,
+  theme: Theme,
+  w: number,
+  h: number,
+  line: NodeRef,
+  ref?: NodeRef,
+  options?: { inherited?: NodeRef[]; connector?: boolean; scale?: number },
+) {
+  const def = matrix(theme, ref, true)
+  const chain = [line, ...(options?.inherited ?? []), def]
+  const fill = chain.map(fillNode).find(Boolean)
+  // Width and dash settings alone do not enable a shape outline.
+  if (!fill && !options?.connector && !def && !(num(ref, 'idx') > 0) && (options || !line))
+    return false
+  const width =
+    px(
+      num(
+        chain.find((n) => attr(n, 'w') != null),
+        'w',
+        9525,
+      ),
+    ) / (options?.scale ?? 1)
+  if (fill?.localName === 'noFill' || width <= 0) return false
+  c.lineWidth = width
+  const base = color(ref, theme)
+  c.strokeStyle = paint(c, theme, fill, w, h, base) ?? base
+  const cap = attr(
+    chain.find((n) => attr(n, 'cap') != null),
+    'cap',
+  )
+  c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
+  const join = chain.find((n) => get(n, 'bevel') || get(n, 'round') || get(n, 'miter'))
+  c.lineJoin = get(join, 'bevel') ? 'bevel' : get(join, 'round') ? 'round' : 'miter'
+  const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
+  const pattern = dashes[dash]
+  c.setLineDash(Array.isArray(pattern) ? pattern.map((x) => x * width) : [])
+  return true
+}

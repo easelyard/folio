@@ -8,8 +8,13 @@
     "strict": true,
     "declaration": true,
     "rootDir": "src",
-    "outDir": "dist",
-    "verbatimModuleSyntax": true
+    "outDir": ".build/types",
+    "verbatimModuleSyntax": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "forceConsistentCasingInFileNames": true
   },
   "include": ["src"]
 }

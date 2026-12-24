@@ -10,7 +10,7 @@ export interface PackageLimits {
 export interface OpenOptions extends PackageLimits {
   /** Substitute installed local family names. Values are names, never font sources. */
   fontAliases?: Readonly<Record<string, string>>
-  /** Opt into document-scoped embedded SFNT faces. Call dispose after reading. */
+  /** Preview permitted embedded Office fonts by default. Set false to disable. Call dispose after reading. */
   embeddedFonts?: boolean
 }
 
@@ -38,7 +38,11 @@ export interface Pages {
   pageCount: number
   pageSize(index: number): PageSize
   /** Compact omits Word headers and footers. Coordinates remain full-page. */
-  renderPage(index: number, canvas: HTMLCanvasElement, options?: { compact?: boolean }): Promise<TextItem[]>
+  renderPage(
+    index: number,
+    canvas: HTMLCanvasElement,
+    options?: { compact?: boolean },
+  ): Promise<TextItem[]>
 }
 
 export interface Presentation {
@@ -50,7 +54,9 @@ export interface Presentation {
 }
 
 export interface Cell {
+  /** Full display value, or the source serial for invalid dates. */
   text: string
+  numberKind?: 'number' | 'date' | 'invalid-date'
   style?: Partial<CSSStyleDeclaration>
   rowSpan?: number
   colSpan?: number

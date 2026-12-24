@@ -1,0 +1,165 @@
+import { bulletGlyph } from '../fonts/symbols.js'
+import type { Note } from './model.js'
+import { supportedMath } from '../drawing/math.js'
+import { children, get, type NodeRef } from '../container/package.js'
+import { enabled, property, value, type WordStyles, type Font } from './styles.js'
+
+type Inline =
+  | { kind: 'math'; node: Element }
+  | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
+  | { kind: 'content'; text: string; latin: Font; asian: Font }
+  | { kind: 'tab'; font: Font }
+  | { kind: 'break'; page: boolean }
+  | { kind: 'hint' }
+  | { kind: 'drawing'; node: Element; font: Font }
+
+function* inline(parent: NodeRef, depth = 0): Generator<Element> {
+  if (depth > 40) throw Error('Excessive inline nesting')
+  for (const n of children(parent)) {
+    if (['r', 'oMath', 'oMathPara'].includes(n.localName)) yield n
+    else if (n.localName === 'AlternateContent') {
+      const choice = get(n, 'Choice'),
+        fallback = get(n, 'Fallback')
+      const useFallback =
+        choice?.getElementsByTagNameNS('*', 'oMath').length && !supportedMath(choice)
+      yield* inline(useFallback && fallback ? fallback : (choice ?? fallback), depth + 1)
+    } else if (
+      [
+        'hyperlink',
+        'sdt',
+        'sdtContent',
+        'smartTag',
+        'ins',
+        'moveTo',
+        'customXml',
+        'fldSimple',
+        'dir',
+        'bdo',
+      ].includes(n.localName)
+    )
+      yield* inline(n, depth + 1)
+  }
+}
+
+export function descendant(n: Element, tag: string) {
+  return n.getElementsByTagNameNS('*', tag)[0]
+}
+
+// Resolve the Word run cascade and field markers before measuring the line.
+// Stream complete text runs so tokenization need not allocate a DOM-sized list.
+export function* paragraphRuns(
+  p: Element,
+  runs: NodeRef[],
+  styles: WordStyles,
+  notes: WeakMap<Element, Note>,
+): Generator<Inline> {
+  let instruction = '',
+    reading = false,
+    field: string | undefined
+  const fieldName = (code: string) =>
+    /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
+  for (const r of inline(p)) {
+    if (r.localName === 'oMath' || r.localName === 'oMathPara') {
+      yield { kind: 'math', node: r }
+      continue
+    }
+    const rp = styles.run(get(r, 'rPr'), runs)
+    if (enabled(property(rp, 'vanish'))) continue
+    const link = r.parentElement?.localName === 'hyperlink'
+    const latin = styles.font(rp, false, link)
+    const asian = styles.font(rp, true, link)
+    const simple = fieldName(value(r.parentElement, 'instr') ?? '')
+    for (let n of children(r)) {
+      if (n.localName === 'AlternateContent') {
+        const choice = get(n, 'Choice') ?? get(n, 'Fallback')
+        const drawing = get(choice, 'drawing')
+        const fallback = get(n, 'Fallback')?.firstElementChild
+        if (
+          drawing &&
+          ['blipFill', 'chart', 'relIds', 'txbxContent'].some((name) => descendant(drawing, name))
+        )
+          n = drawing
+        else if (fallback) n = fallback
+      }
+      switch (n.localName) {
+        case 'footnoteReference':
+        case 'endnoteReference':
+        case 'footnoteRef':
+        case 'endnoteRef': {
+          const note = notes.get(n)
+          if (note) {
+            const reference = n.localName.endsWith('Reference')
+            const font = styles.font(rp, false, false, reference)
+            yield {
+              kind: 'text',
+              text: note.label,
+              font,
+              split: false,
+              note: reference ? note : undefined,
+            }
+          }
+          break
+        }
+
+        case 'lastRenderedPageBreak':
+          yield { kind: 'hint' }
+          break
+        case 'fldChar': {
+          const kind = value(n, 'fldCharType')
+          if (kind === 'begin') {
+            instruction = ''
+            reading = true
+          } else if (kind === 'separate') {
+            reading = false
+            field = fieldName(instruction)
+          } else if (kind === 'end') {
+            if (field || (reading && fieldName(instruction)))
+              yield { kind: 'text', text: '1', font: latin, field: field ?? fieldName(instruction) }
+            reading = false
+            field = undefined
+          }
+          break
+        }
+        case 'instrText':
+          instruction += n.textContent ?? ''
+          break
+        case 't': {
+          if (reading) break
+          if (field || simple) {
+            yield { kind: 'text', text: n.textContent || '1', font: latin, field: field ?? simple }
+            field = undefined
+            break
+          }
+
+          yield { kind: 'content', text: n.textContent ?? '', latin, asian }
+          break
+        }
+        case 'tab':
+          yield { kind: 'tab', font: latin }
+          break
+        case 'noBreakHyphen':
+          yield { kind: 'text', text: '‑', font: latin }
+          break
+        case 'sym': {
+          const symbol = parseInt(value(n, 'char') ?? '', 16)
+          if (symbol >= 0 && symbol <= 0x10ffff)
+            yield {
+              kind: 'text',
+              text: bulletGlyph(String.fromCodePoint(symbol), value(n, 'font')),
+              font: latin,
+            }
+          break
+        }
+        case 'br':
+        case 'cr':
+          yield { kind: 'break', page: value(n, 'type') === 'page' }
+          break
+        case 'object':
+        case 'pict':
+        case 'drawing':
+          yield { kind: 'drawing', node: n, font: asian }
+          break
+      }
+    }
+  }
+}

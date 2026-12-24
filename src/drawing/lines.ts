@@ -1,0 +1,276 @@
+import { formula, supportedMath } from './math.js'
+import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
+import {
+  type Run,
+  type Row,
+  type TextFrame,
+  prop,
+  number,
+  child,
+  east,
+  percentage,
+  spacing,
+  apply,
+  runFormat,
+  setBullet,
+} from './typography.js'
+function wrapParagraph(
+  frame: TextFrame,
+  para: Element,
+  ps: NodeRef[],
+  scale: number,
+  marker: boolean,
+) {
+  const { c, width, wrap, vertical, styles } = frame
+  const pp = ps[0]
+  const defs = ps.map((n) => get(n, 'defRPr'))
+  const margin = px(number(ps, 'marL')),
+    right = px(number(ps, 'marR'))
+  const indent = px(number(ps, 'indent'))
+  // Body placeholders inherit hanging punctuation through the master body
+  // style. Document defaults and otherStyle do not enable it on plain shapes.
+  const hang = yes(
+    styles[0]?.localName === 'bodyStyle'
+      ? prop(
+          ps.filter((n) => n?.parentElement?.localName !== 'defaultTextStyle'),
+          'hangingPunct',
+        )
+      : attr(pp, 'hangingPunct'),
+  )
+  const splitLatin = yes(prop(ps, 'latinLnBrk'))
+  const firstLeft = margin + (marker ? 0 : indent)
+  const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0, indent })
+  let row = makeRow(firstLeft)
+  const lines = [row]
+  let tabField: { index: number; align: string; target: number } | undefined
+  const alignTab = () => {
+    if (!tabField) return
+    const { index, align, target } = tabField
+    const length = row.runs.slice(index + 1).reduce((total, run) => total + run.width, 0)
+    const offset = Math.max(0, target - row.left - row.width + length * (align === 'ctr' ? 0.5 : 0))
+    row.runs[index].width = offset
+    row.width += offset
+    tabField = undefined
+  }
+  const newline = () => {
+    alignTab()
+    row = makeRow(margin)
+    lines.push(row)
+  }
+  const tabs = children(child(ps, 'tabLst'), 'tab')
+  const defaultTab = Math.max(1, px(number(ps, 'defTabSz', 914400)))
+
+  const runStyle = runFormat(frame, defs, scale)
+  const runs = children(para).flatMap((r) => {
+    if (r.localName !== 'AlternateContent') return [r]
+    const choice = get(r, 'Choice')
+    return children(supportedMath(choice) ? choice : (get(r, 'Fallback') ?? choice))
+  })
+  for (const r of runs) {
+    if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
+      const style = runStyle(get(r, 'rPr'), false)
+      const expression = get(r, 'oMathPara') ?? get(r, 'oMath') ?? r
+      const display =
+        expression.localName === 'oMathPara' ||
+        !runs.some((item) => item.localName === 'r' && get(item, 't')?.textContent?.trim())
+      const box = formula(c, expression, style.size, style.ink, scale, display)
+      if (!box.width) continue
+      const length = Math.min(box.width, Math.max(1, width - margin - right))
+      if (wrap && row.runs.length && row.left + row.width + length > width - right) newline()
+      row.runs.push({ ...style, box, width: length })
+      row.width += length
+      row.height = Math.max(row.height, style.size)
+      continue
+    }
+    if (r.localName === 'br') {
+      // A break can carry its own run size for an otherwise empty line.
+      if (!row.runs.length) row.height = runStyle(get(r, 'rPr'), false).size
+      newline()
+      continue
+    }
+    if (r.localName !== 'r' && r.localName !== 'fld') continue
+    const rp = get(r, 'rPr'),
+      latin = runStyle(rp, false),
+      asian = runStyle(rp, true)
+    const content = get(r, 't')?.textContent ?? ''
+    const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
+    if (japanese) asian.eastScript = 'Jpan'
+    const kinsoku = japanese && yes(prop(ps, 'eaLnBrk') ?? '1')
+    if (content.length > 100000) throw Error('Text run too large')
+    const add = (token: string, style: Run, split = true) => {
+      apply(c, style)
+      const measured = style.upright ? style.size + style.tracking : c.measureText(token).width
+      // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
+      // before accumulating widths, without widening proportional glyphs.
+      const em = style.size + style.tracking
+      const len = style === asian && Math.abs(measured - em) < 1 / 64 ? em : measured
+      if (wrap && row.left + row.width + len > width - right + 1e-9 && !/^\s+$/.test(token)) {
+        if (split && token.length > 1 && (splitLatin || len > width - right - margin)) {
+          for (const letter of token) add(letter, style, false)
+          return
+        }
+        if (row.runs.length && !(hang && /^[，。！？、：；）】》」』,.!?]$/.test(token))) {
+          // Move the preceding glyph with a Japanese closing mark, or
+          // carry an opening bracket to the start of the following line.
+          const last = row.runs.at(-1)!
+          const carry =
+            kinsoku &&
+            row.runs.length > 1 &&
+            !last.box &&
+            (/^[「『【〔（〈《［｛]$/u.test(last.text) ||
+              (/^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u.test(
+                token,
+              ) &&
+                east.test(last.text))) &&
+            last.width + len <= width - right - margin + 1e-9
+          if (carry) {
+            row.runs.pop()
+            row.width -= last.width
+            if (row.height === last.size)
+              row.height = row.runs.reduce((m, r) => Math.max(m, r.size), 0)
+          }
+          newline()
+          if (carry) {
+            row.runs.push(last)
+            row.width = last.width
+            row.height = last.size
+          }
+        }
+      }
+      row.runs.push({ ...style, text: token, width: len })
+      row.width += len
+      row.height = Math.max(row.height, style.size)
+    }
+    for (const token of content.match(
+      /\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu,
+    ) ?? []) {
+      if (token === '\n') newline()
+      else if (token === '\t') {
+        alignTab()
+        const current = row.left + row.width
+        const tab = tabs.find((n) => px(num(n, 'pos')) > current + 0.01)
+        const stop = tab ? px(num(tab, 'pos')) : (Math.floor(current / defaultTab) + 1) * defaultTab
+        const align = attr(tab, 'algn') ?? 'l'
+        if (align !== 'l') tabField = { index: row.runs.length, align, target: stop }
+        const length = tabField ? 0 : stop - current
+        row.runs.push({ ...latin, text: token, width: length })
+        row.width += length
+      } else if (vertical === 'wordArtVert') {
+        for (const glyph of token) add(glyph, asian)
+      } else if (east.test(token)) add(token, asian)
+      else {
+        // Break after separators, keeping decimal and thousands marks in numbers.
+        for (const part of token.split(/(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)) add(part, latin)
+      }
+    }
+  }
+  alignTab()
+  const endMark = get(para, 'endParaRPr')
+  const endStyle = runStyle(endMark, false)
+  if (!row.runs.length) row.height = endStyle.size
+  const base = lines[0].runs[0] ?? endStyle
+
+  // A formatted paragraph mark contributes to the last line after a manual
+  // break. Never promote a populated line using the renderer's fallback size.
+  const endSize =
+    endMark && prop([endMark, ...defs], 'sz') && runs.some((r) => r.localName === 'br')
+      ? endStyle.size
+      : 0
+  return { lines, base, right, endSize }
+}
+
+function hasHanMetrics(line: Row) {
+  let han = false
+  for (const run of line.runs) {
+    if (run.shift || run.upright || !run.eastScript) continue
+    if (run.eastScript === 'Jpan' || run.eastScript === 'Hang') return false
+    if (
+      (run.eastScript === 'Hans' || run.eastScript === 'Hant') &&
+      /\p{Script=Han}/u.test(run.text)
+    )
+      han = true
+  }
+  return han
+}
+
+export function layoutText(frame: TextFrame, scale: number) {
+  const { bodies, styles, c, width, fit } = frame
+  const body = bodies[0]
+  const rows: Row[] = []
+  let y = 0,
+    after = 0
+  const counters = new Map<number, number>()
+  c.textAlign = 'left'
+  c.textBaseline = 'alphabetic'
+  c.direction = 'ltr'
+  for (const para of children(body, 'p')) {
+    const pp = get(para, 'pPr'),
+      level = num(pp, 'lvl')
+    const key = 'lvl' + (level + 1) + 'pPr'
+    const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
+    const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
+    const align = prop(ps, 'algn') ?? 'l'
+    const bullet = ps
+      .flatMap((n) => children(n))
+      .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
+    for (const k of counters.keys()) if (k > level) counters.delete(k)
+    const marker = !!bullet && bullet.localName !== 'buNone'
+
+    const { lines, base, right, endSize } = wrapParagraph(frame, para, ps, scale, marker)
+    setBullet(frame, lines, bullet, ps, level, counters, base)
+    // Paragraph percentage spacing is relative to the text size. Apply
+    // font leading only to the line advance, not a second time to the gap.
+    if (rows.length) y += after + spacing(child(ps, 'spcBef'), lines[0].height || base.size)
+    const lineSpacing = child(ps, 'lnSpc')
+    const reduction = percentage(fit, 'lnSpcReduction', 0)
+    for (const line of lines) {
+      const size = line.height || base.size
+      // The mark has no ink. It can increase the advance without resizing
+      // the visible glyphs, their descent or their selection rectangles.
+      const em = line === lines.at(-1) ? Math.max(size, endSize) : size
+      const natural = em * 1.2
+      const advance = spacing(lineSpacing, natural, natural) * (1 - reduction)
+      let below = size * 0.24
+      let above = advance - below
+      if (line.runs.some((r) => r.box)) {
+        // Formula boxes have explicit ascent/descent; keep their own baseline.
+        for (const r of line.runs)
+          if (r.box) {
+            const factor = r.width / r.box.width
+            above = Math.max(above, r.box.above * factor)
+            below = Math.max(below, r.box.below * factor)
+          }
+      } else if (!get(lineSpacing, 'spcPts') && hasHanMetrics(line)) {
+        // Han ink sits about .39 em above the alphabetic baseline. Divide
+        // positive leading equally; compression removes space above the ink,
+        // keeping the natural descent until the line becomes very short.
+        line.inkCenter = size * 0.39
+        const surplus = Math.max(0, advance - natural)
+        below = Math.min(advance / 2, size * 0.6 - line.inkCenter + surplus / 2)
+        above = advance - below
+      }
+      line.top = y + above
+      y += above + below
+      // Exclude trailing whitespace from alignment, retain it in search text.
+      let end = line.runs.length
+      while (end && /^\s+$/.test(line.runs[end - 1].text)) end--
+      if (end < line.runs.length) {
+        const tail = line.runs.splice(end)
+        line.trailing = tail.map((r) => r.text).join('')
+        line.width -= tail.reduce((sum, r) => sum + r.width, 0)
+      }
+      const extra = width - right - line.left - line.width
+      if (align === 'ctr') line.left += extra / 2
+      if (align === 'r') line.left += extra
+      if (extra > 0 && (align === 'dist' || (align === 'just' && line !== lines.at(-1)))) {
+        const spaces = line.runs.filter((r) => /^\s+$/.test(r.text))
+        const gaps = spaces.length && align !== 'dist' ? spaces : line.runs.slice(0, -1)
+        for (const r of gaps) r.width += extra / gaps.length
+        if (gaps.length) line.width += extra
+      }
+      rows.push(line)
+    }
+    after = spacing(child(ps, 'spcAft'), lines.at(-1)?.height || base.size)
+  }
+  return { rows, y }
+}

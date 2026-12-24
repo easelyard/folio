@@ -1,13 +1,13 @@
 import type { OfficeDocument, OpenOptions, PackageLimits, Presentation } from './api.js'
-import { prepareFonts } from './fonts'
-import { binarySlides } from './ppt'
-import { binaryWord } from './doc'
-import { compound, readCompound } from './binary'
-import { binaryWorkbook } from './xls'
-import { Package } from './package'
-import { slidesDocument } from './slides'
-import { workbook } from './sheets'
-import { wordDocument } from './word'
+import { prepareFonts } from './fonts/registry.js'
+import { binarySlides } from './presentation/legacy/ppt.js'
+import { binaryWord } from './word/legacy/doc.js'
+import { compound, readCompound } from './container/binary.js'
+import { binaryWorkbook } from './spreadsheet/legacy/xls.js'
+import { Package } from './container/package.js'
+import { slidesDocument } from './presentation/slides.js'
+import { workbook } from './spreadsheet/workbook.js'
+import { wordDocument } from './word/document.js'
 
 export type {
   PackageLimits,
@@ -27,9 +27,12 @@ type Input = Blob | ArrayBuffer | Uint8Array
 
 async function bytes(input: Input, limits: PackageLimits = {}) {
   for (const v of [limits.maxBytes, limits.maxEntries, limits.maxUncompressedBytes]) {
-    if (v !== undefined && (!Number.isSafeInteger(v) || v < 0)) throw RangeError('Invalid package limit')
+    if (v !== undefined && (!Number.isSafeInteger(v) || v < 0))
+      throw RangeError('Invalid package limit')
   }
-  if ((input instanceof Blob ? input.size : input.byteLength) > (limits.maxBytes ?? 50 * 1024 * 1024))
+  if (
+    (input instanceof Blob ? input.size : input.byteLength) > (limits.maxBytes ?? 50 * 1024 * 1024)
+  )
     throw Error('Document too large')
   return input instanceof Uint8Array
     ? input
