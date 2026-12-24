@@ -45,10 +45,31 @@ export interface Font {
   underlineColor?: string
   leading: number
   ascent?: number
+  eastAsianCell?: boolean
   strike: boolean
   background?: string
   shift: number
   spacing: number
+}
+
+// Windows FontFamily cell metrics in 2048 units/em. Word's automatic
+// East Asian lines add 15% of the family line spacing on each side.
+function eastAsianCell(ascent: number, descent: number) {
+  const line = ascent + descent
+  return {
+    ascent: (ascent + 0.15 * line) / 2048,
+    leading: (1.3 * line) / 2048,
+    eastAsianCell: true,
+  }
+}
+const yahei = eastAsianCell(2167, 536)
+const meiryo = eastAsianCell(2171, 901)
+const calibri = { ascent: 1950 / 2048, leading: 2500 / 2048 }
+
+function cellMetrics(name: string, east: boolean) {
+  if (!east) return /^Calibri(?: Light)?$/i.test(name) ? calibri : undefined
+  if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return yahei
+  if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
 }
 
 function family(face: string, east: boolean, japanese: boolean) {
@@ -298,9 +319,6 @@ export class WordStyles {
           : script === 'Hant'
             ? 'Microsoft JhengHei'
             : 'SimSun'
-    // Calibri and Calibri Light share Windows cell metrics (2048 units/em).
-    // Keep the authored line box even when the browser substitutes a face.
-    const calibri = !east && /^Calibri(?: Light)?$/i.test(name)
     const alias = substitute(this.pkg.fonts, name)
     const base = Math.max(1, Math.min(600, (number(setting(props, 'sz'), 22) * 2) / 3))
     const vertical = setting(props, 'vertAlign')
@@ -341,14 +359,8 @@ export class WordStyles {
           ? 'single'
           : undefined,
       underlineColor: this.paint(underline, 'color'),
-      ascent: calibri ? 1950 / 2048 : undefined,
-      leading: calibri
-        ? 2500 / 2048
-        : east || japanese
-          ? 1.2
-          : face.endsWith(', serif')
-            ? 1.125
-            : 1.05,
+      leading: east || japanese ? 1.2 : face.endsWith(', serif') ? 1.125 : 1.05,
+      ...cellMetrics(name, east),
       background,
       spacing: twips(setting(props, 'spacing')),
     }

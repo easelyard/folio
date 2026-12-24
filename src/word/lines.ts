@@ -22,11 +22,20 @@ export function finishLine(
     above = 0,
     below = 0
   let dominant: Font | undefined
+  let hasEastAsianCell = false
+  let ascent = 0,
+    descent = 0
   for (const item of items) {
     if (item.kind === 'text') {
       size = Math.max(size, item.font.size + Math.abs(item.font.shift))
-      if (item.text.trim() && (!dominant || item.font.leading > dominant.leading))
-        dominant = item.font
+      if (item.text.trim()) {
+        const font = item.font
+        if (!dominant || font.leading > dominant.leading) dominant = font
+        if (font.eastAsianCell) hasEastAsianCell = true
+        const top = font.size * (font.ascent ?? font.leading / 2 + 0.36) + font.shift
+        ascent = Math.max(ascent, top)
+        descent = Math.max(descent, font.size * font.leading - top)
+      }
     } else if (item.kind === 'formula') {
       above = Math.max(above, item.box.above * item.scale)
       below = Math.max(below, item.box.below * item.scale)
@@ -40,7 +49,12 @@ export function finishLine(
   }
   const auto = rule === 'auto' && !grid && !above && !below && !imageHeight
   const font = dominant ?? base
-  let natural = Math.max(size * (auto ? font.leading : 1.2), above + below)
+  // Combine actual run extents. A smaller East Asian run must not
+  // lend its larger line-spacing ratio to a larger Latin neighbour.
+  const useCells = auto && hasEastAsianCell
+  let natural = useCells
+    ? ascent + descent
+    : Math.max(size * (auto ? font.leading : 1.2), above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   const line =
     rule === 'exact'
@@ -51,8 +65,9 @@ export function finishLine(
   const height = Math.max(1, line, imageHeight, above + below)
   // Automatic spacing changes the distance to the next line, while the
   // first baseline stays at the font's cell ascent.
-  const baseline =
-    auto && font.ascent !== undefined
+  const baseline = useCells
+    ? ascent
+    : auto && font.ascent !== undefined
       ? size * font.ascent
       : Math.max(
           above,

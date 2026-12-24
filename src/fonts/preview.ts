@@ -1,3 +1,4 @@
+import { normalizeCmap } from './cmap.js'
 import { decompressMtx } from 'mtx-decompressor'
 
 const MAX_FACE_BYTES = 8 * 1024 * 1024
@@ -83,7 +84,11 @@ function eot(data: Uint8Array, view: DataView, budget: PreviewBudget) {
     ? decompressMtx(data.slice(offset), { maxOutputBytes })
     : data.subarray(offset)
   budget.remaining -= payload.byteLength
-  if (payload.byteLength <= maxOutputBytes && allowed(payload, subset)) return payload.slice()
+  if (payload.byteLength <= maxOutputBytes && allowed(payload, subset)) {
+    const copy = payload.slice()
+    if (compressed && subset) normalizeCmap(copy)
+    return copy
+  }
 }
 
 // ECMA-376 §17.8.1: the public fontKey GUID supplies the byte ordering for
