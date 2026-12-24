@@ -1,7 +1,7 @@
-import { accent } from '../drawing/style.js'
 import { type PaintContext } from '../render/pages.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import {
+  accent,
   color,
   fillNode,
   matrix,
@@ -12,16 +12,7 @@ import {
   type Theme,
 } from '../drawing/style.js'
 import { text } from '../drawing/text.js'
-// Medium Style 2 accent variants are built into Office and often have
-// only a GUID in the package. Explicit tableStyle parts always take priority.
-const medium2 = [
-  '5C22544A-7EE6-4342-B048-85BDC9FD1C3A',
-  '21E4AEA4-8DFA-4A89-87EB-49C32662AFDA',
-  'F5AB1C69-6EDB-4FF4-983F-18BD219EF322',
-  '00A15C55-8517-42AA-B614-E9B94910E393',
-  '7DF18680-E054-41AD-8BC1-D1AEF772440D',
-  '93296810-A885-4BE3-A3E7-6D5BEEA58F35',
-]
+import { resolveTableStyle } from './tableStyle.js'
 
 function fillMissing(dimensions: number[], extent: number, allowZero = false) {
   const valid = (length: number) => length > 0 || (allowZero && length === 0)
@@ -48,13 +39,7 @@ export function table(
   groupScale = 1,
 ) {
   const options = get(tbl, 'tblPr')
-  // tblStyleLst.def is a creation default. Region flags alone do not
-  // select a style for a table that only carries direct cell formatting.
-  const id = get(options, 'tableStyleId')?.textContent?.trim()
-  const style =
-    get(options, 'tableStyle') ??
-    (id ? children(styles, 'tblStyle').find((n) => attr(n, 'styleId') === id) : undefined)
-  const builtIn = !style && id ? medium2.indexOf(id.replace(/[{}]/g, '').toUpperCase()) : -1
+  const { style, builtIn, lastTop, cellTheme, textStyle } = resolveTableStyle(tbl, styles, theme)
   const base = accent(theme, Math.max(0, builtIn))
   const headerFont = tbl.ownerDocument.createElement('tcTxStyle')
   headerFont.setAttribute('b', '1')
@@ -102,7 +87,7 @@ export function table(
           (i === rows.length - 1 && enabled('lastRow')) ||
           (j === cols.length - 1 && enabled('lastCol'))
         const tx =
-          regions.map((n) => get(n, 'tcTxStyle')).find(Boolean) ??
+          textStyle(regions) ??
           (builtIn >= 0 && header && !fillNode(props) ? headerFont : undefined)
         const localFill =
           fillNode(props) ?? cells.map((n) => fillNode(get(n, 'fill'))).find(Boolean)
@@ -123,12 +108,13 @@ export function table(
           const stripe =
             (enabled('bandRow') && (i + Number(enabled('firstRow'))) % 2 === 0) ||
             (enabled('bandCol') && (j + Number(enabled('firstCol'))) % 2 === 0)
+          const fillTheme = cellTheme(localFill ?? ref)
           const fill =
             builtIn >= 0 && !localFill && !ref
               ? header
                 ? base
                 : tint(base, stripe ? 0.4 : 0.2)
-              : paint(c, theme, localFill ?? matrix(theme, ref), a, b, color(ref, theme))
+              : paint(c, fillTheme, localFill ?? matrix(theme, ref), a, b, color(ref, fillTheme))
           if (fill) {
             c.fillStyle = fill
             c.fillRect(0, 0, a, b)
@@ -155,7 +141,9 @@ export function table(
                     : i + 1 < rows.length
                       ? 'insideH'
                       : 'bottom'
-            const edge = cells.map((n) => get(n, 'tcBdr', border)).find(Boolean)
+            const edge =
+              (side === 'T' && i === rows.length - 1 && enabled('lastRow') ? lastTop : undefined) ??
+              cells.map((n) => get(n, 'tcBdr', border)).find(Boolean)
             const direct = get(props, 'ln' + side)
             const fallback = builtIn >= 0 && !direct && !edge
             if (fallback) {
@@ -163,7 +151,17 @@ export function table(
               c.lineWidth = side === 'B' && i === 0 && enabled('firstRow') ? 3 : 1
               c.setLineDash([])
             }
-            if (fallback || stroke(c, theme, a, b, direct ?? get(edge, 'ln'), get(edge, 'lnRef'))) {
+            if (
+              fallback ||
+              stroke(
+                c,
+                cellTheme(direct ?? edge),
+                a,
+                b,
+                direct ?? get(edge, 'ln'),
+                get(edge, 'lnRef'),
+              )
+            ) {
               c.beginPath()
               c.moveTo(x1, y1)
               c.lineTo(x2, y2)
