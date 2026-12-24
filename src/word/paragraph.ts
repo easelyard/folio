@@ -1,3 +1,4 @@
+import { setTextFont } from '../render/advances.js'
 import { floatingLayers } from './legacy/pictures.js'
 import { paragraphRuns, descendant } from './runs.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
@@ -31,8 +32,7 @@ const closing = /^[，。！？、：；）】》”’…,.!?:;)]$/u
 const opening = /^[（【《“‘(]$/u
 
 export function fontContext(c: CanvasRenderingContext2D, font: Font) {
-  c.font = font.face
-  c.letterSpacing = font.spacing + 'px'
+  return setTextFont(c, font.face, font.spacing)
 }
 
 function tabStops(props: NodeRef[]) {
@@ -56,10 +56,12 @@ export class Layout {
   private c: CanvasRenderingContext2D
   private budget = 1_000_000
   private activeFont?: Font
+  private fontScale = 1
 
   constructor(
     readonly styles: WordStyles,
     private notes = new WeakMap<Element, Note>(),
+    private splitMark = false,
   ) {
     const c = document.createElement('canvas').getContext('2d')
     if (!c) throw Error('Canvas unavailable')
@@ -123,10 +125,10 @@ export class Layout {
     const add = (text: string, font: Font, field?: string, split = true, note?: Note) => {
       if (--this.budget < 0) throw Error('Document layout too large')
       if (font !== this.activeFont) {
-        fontContext(this.c, font)
+        this.fontScale = fontContext(this.c, font)
         this.activeFont = font
       }
-      const measured = this.c.measureText(text).width
+      const measured = this.c.measureText(text).width / this.fontScale
       const em = font.size + font.spacing
       const length = east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured
       if (x + length > end + 0.01 && !/^\s+$/.test(text)) {
@@ -153,7 +155,7 @@ export class Layout {
       if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
         const separator = text.indexOf('.')
         if (separator >= 0)
-          tabField.decimal = x + this.c.measureText(text.slice(0, separator)).width
+          tabField.decimal = x + this.c.measureText(text.slice(0, separator)).width / this.fontScale
       }
       items.push({
         kind: 'text',
@@ -171,9 +173,9 @@ export class Layout {
 
     if (marker) {
       const font = this.styles.font([markerStyle, ...runs], east.test(marker))
-      fontContext(this.c, font)
+      this.fontScale = fontContext(this.c, font)
       this.activeFont = font
-      const markerWidth = this.c.measureText(marker).width
+      const markerWidth = this.c.measureText(marker).width / this.fontScale
       const start = Math.max(0, left + first)
       items.push({
         kind: 'text',
@@ -190,7 +192,9 @@ export class Layout {
     const prefix = this.notes.get(p)
     if (prefix) add(prefix.label + ' ', base)
 
+    let trailingPageBreak = false
     for (const run of paragraphRuns(p, runs, this.styles, this.notes)) {
+      if (run.kind !== 'hint') trailingPageBreak = run.kind === 'break' && run.page && !run.column
       switch (run.kind) {
         case 'math': {
           const r = run.node
@@ -304,7 +308,14 @@ export class Layout {
         }
       }
     }
-    if (items.length || !lines.length) finish(true)
+    // With splitPgBreakAndParaMark the final mark occupies a normal
+    // line on the new page, including the paragraph's usual spacing.
+    if (
+      items.length ||
+      !lines.length ||
+      (this.splitMark && trailingPageBreak && !get(p, 'pPr', 'sectPr'))
+    )
+      finish(true)
     paragraphBox(this.styles, props, lines, width, left, right)
     const space = (key: string) => {
       const auto = setting(props, 'spacing', key + 'Autospacing')

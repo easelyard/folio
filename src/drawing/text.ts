@@ -1,3 +1,4 @@
+import { paintText } from '../render/advances.js'
 import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, type NodeRef } from '../container/package.js'
@@ -5,16 +6,16 @@ import { type Context, type Theme } from './style.js'
 import { type Run, prop, number, percentage, apply } from './typography.js'
 import { layoutText } from './lines.js'
 function draw(c: Context, r: Run, x: number, y: number) {
-  apply(c, r)
+  const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
   if (r.upright) {
     c.save()
     c.translate(x + r.width / 2, y - r.size * 0.36)
     c.rotate(-Math.PI / 2)
-    c.fillText(r.text, -c.measureText(r.text).width / 2, r.size * 0.36)
+    paintText(c, r.text, -c.measureText(r.text).width / (2 * factor), r.size * 0.36, factor)
     c.restore()
-  } else if (r.text !== '\t') c.fillText(r.text, x, y)
+  } else if (r.text !== '\t') paintText(c, r.text, x, y, factor)
   if (r.underline) c.fillRect(x, y + r.size * 0.1, r.width, Math.max(0.7, r.size * 0.05))
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
 }
@@ -111,6 +112,8 @@ export function text(
   for (const row of rows) {
     let x = left + row.left
     const baseline = top + offset + row.top
+    const selectionTop = (size: number) =>
+      row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
     if (row.bullet) {
       const bullet = row.bullet
       const bx = x + (row.indent < 0 ? row.indent : -bullet.width - bullet.size * 0.25)
@@ -133,14 +136,13 @@ export function text(
         record(page, bullet.text, bx, cy - d / 2, d, d)
       } else {
         draw(c, bullet, bx, baseline)
-        record(page, bullet.text, bx, baseline - bullet.size * 0.88, bullet.width, bullet.size)
+        record(page, bullet.text, bx, selectionTop(bullet.size), bullet.width, bullet.size)
       }
     }
     let fragment = '',
       start = x
     const flush = () => {
-      if (fragment)
-        record(page, fragment, start, baseline - row.height * 0.88, x - start, row.height)
+      if (fragment) record(page, fragment, start, selectionTop(row.height), x - start, row.height)
       fragment = ''
     }
     for (const run of row.runs) {

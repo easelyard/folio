@@ -1,5 +1,5 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
-import { clamp, color, type Theme } from './colors.js'
+import { clamp, color, gradientStops, type Theme } from './colors.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
 
 export type Context = CanvasRenderingContext2D
@@ -108,13 +108,7 @@ export function paint(
             Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)),
           )
         : c.createLinearGradient(w / 2 - x * r, h / 2 - y * r, w / 2 + x * r, h / 2 + y * r)
-    for (const stop of children(get(fill, 'gsLst'), 'gs')) {
-      try {
-        g.addColorStop(clamp(num(stop, 'pos') / 100000), color(stop, theme, base))
-      } catch {
-        /* unknown color */
-      }
-    }
+    gradientStops(g, fill, theme, base)
     return box ? boxGradient(c, g, w, h, cx, cy) : g
   }
   return color(get(fill, 'fgClr') ?? fill, theme, base)

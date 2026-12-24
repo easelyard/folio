@@ -9,7 +9,7 @@ type Inline =
   | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
   | { kind: 'content'; text: string; latin: Font; asian: Font }
   | { kind: 'tab'; font: Font }
-  | { kind: 'break'; page: boolean }
+  | { kind: 'break'; page: boolean; column: boolean }
   | { kind: 'hint' }
   | { kind: 'drawing'; node: Element; font: Font }
 
@@ -152,7 +152,11 @@ export function* paragraphRuns(
         }
         case 'br':
         case 'cr':
-          yield { kind: 'break', page: value(n, 'type') === 'page' }
+          yield {
+            kind: 'break',
+            page: value(n, 'type') === 'page',
+            column: value(n, 'legacyColumn') === '1',
+          }
           break
         case 'object':
         case 'pict':

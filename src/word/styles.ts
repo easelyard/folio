@@ -44,6 +44,7 @@ export interface Font {
   underline?: string
   underlineColor?: string
   leading: number
+  ascent?: number
   strike: boolean
   background?: string
   shift: number
@@ -297,6 +298,9 @@ export class WordStyles {
           : script === 'Hant'
             ? 'Microsoft JhengHei'
             : 'SimSun'
+    // Calibri and Calibri Light share Windows cell metrics (2048 units/em).
+    // Keep the authored line box even when the browser substitutes a face.
+    const calibri = !east && /^Calibri(?: Light)?$/i.test(name)
     const alias = substitute(this.pkg.fonts, name)
     const base = Math.max(1, Math.min(600, (number(setting(props, 'sz'), 22) * 2) / 3))
     const vertical = setting(props, 'vertAlign')
@@ -337,17 +341,14 @@ export class WordStyles {
           ? 'single'
           : undefined,
       underlineColor: this.paint(underline, 'color'),
-      // Approximate the natural line box by script and fallback class.
-      // Fixed leading and document grids are resolved separately.
-      leading:
-        east || japanese
+      ascent: calibri ? 1950 / 2048 : undefined,
+      leading: calibri
+        ? 2500 / 2048
+        : east || japanese
           ? 1.2
-          : // Calibri's Windows ascent and descent total 2500 units per 2048 em.
-            this.pkg instanceof LegacyParts && /^Calibri(?: Light)?$/i.test(name)
-            ? 2500 / 2048
-            : face.endsWith(', serif')
-              ? 1.125
-              : 1.05,
+          : face.endsWith(', serif')
+            ? 1.125
+            : 1.05,
       background,
       spacing: twips(setting(props, 'spacing')),
     }

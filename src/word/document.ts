@@ -1,3 +1,4 @@
+import { paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
 import type { Font } from './styles.js'
 import type { Item } from './model.js'
@@ -93,7 +94,8 @@ async function draw(
       drawBorders(c, item)
     } else {
       const font = item.font
-      fontContext(c, font)
+      const scale = fontContext(c, font)
+      const advance = (s: string) => c.measureText(s).width / scale
       const text = item.field
         ? String(
             item.field === 'PAGE'
@@ -103,7 +105,7 @@ async function draw(
                 : total,
           )
         : item.text
-      const w = item.field ? c.measureText(text).width : width
+      const w = item.field ? advance(text) : width
       if (font.background) {
         c.fillStyle = font.background
         c.fillRect(x, y, w, height)
@@ -121,14 +123,14 @@ async function draw(
                   ? '_'
                   : ''
         if (mark) {
-          const count = Math.min(1024, Math.floor(w / Math.max(1, c.measureText(mark).width)))
-          if (count > 0) c.fillText(mark.repeat(count), x, y + font.size * 0.86, w)
+          const count = Math.min(1024, Math.floor(w / Math.max(1, advance(mark))))
+          if (count > 0) paintText(c, mark.repeat(count), x, y + font.size * 0.86, scale, w)
         }
-      } else c.fillText(text, x, y + font.size * 0.86)
+      } else paintText(c, text, x, y + font.size * 0.86, scale)
       if (font.underline === 'words') {
         for (const word of text.matchAll(/\S+/gu)) {
-          const start = c.measureText(text.slice(0, word.index)).width
-          underline(c, font, x + start, y + height * 0.98, c.measureText(word[0]).width)
+          const start = advance(text.slice(0, word.index))
+          underline(c, font, x + start, y + height * 0.98, advance(word[0]))
         }
       } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
       if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))

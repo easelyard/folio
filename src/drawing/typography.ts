@@ -1,3 +1,4 @@
+import { setTextFont } from '../render/advances.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { scriptFor, themeFace, substitute } from '../fonts/family.js'
@@ -158,8 +159,14 @@ export function spacing(n: NodeRef, base: number, def = 0) {
 }
 
 export function apply(c: Context, r: Run) {
-  c.font = r.font
-  c.letterSpacing = r.tracking + 'px'
+  // Gradient and pattern coordinates are defined in the current text
+  // frame. Keep that transform intact for non-solid brushes.
+  if (r.brush && typeof r.brush !== 'string') {
+    c.font = r.font
+    c.letterSpacing = r.tracking + 'px'
+    return 1
+  }
+  return setTextFont(c, r.font, r.tracking)
 }
 
 export interface TextFrame {
@@ -296,10 +303,10 @@ export function setBullet(
       ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
       underline: base.markerInk === undefined && base.underline,
     }
-    apply(c, b)
+    const scale = apply(c, b)
     // Wingdings' geometric bullets occupy about 9/16 em. Unicode
     // fallback glyphs can occupy a whole CJK cell, so draw their ink box.
-    b.width = b.symbol ? (size * 9) / 16 : c.measureText(glyph).width
+    b.width = b.symbol ? (size * 9) / 16 : c.measureText(glyph).width / scale
     lines[0].bullet = b
   } else if (!marker) counters.delete(level)
 }

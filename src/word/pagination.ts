@@ -55,6 +55,8 @@ function paper(section: Section) {
   const top = margin('top', height),
     bottom = margin('bottom', height)
   const grid = get(section.props, 'docGrid')
+  // ECMA-376 §17.6.5: an omitted type disables even a stored line pitch.
+  const gridType = value(grid, 'type') ?? 'default'
   return {
     width,
     height,
@@ -65,7 +67,9 @@ function paper(section: Section) {
     content: width - left - right,
     header: margin('header', height, 48),
     footer: margin('footer', height, 48),
-    pitch: value(grid, 'type') === 'default' ? 0 : twips(value(grid, 'linePitch')),
+    pitch: ['lines', 'linesAndChars', 'snapToChars'].includes(gridType)
+      ? twips(value(grid, 'linePitch'))
+      : 0,
   }
 }
 
@@ -126,7 +130,8 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
 export function paginate(pkg: Parts, path: string, body: Element) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
   const markers = readNotes(pkg, path, body, settings)
-  const layout = new Layout(new WordStyles(pkg, path), markers)
+  const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
+  const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
   const noteLayout = new Layout(new WordStyles(pkg, path), markers)
   const printed = new Set<Note>()
   const endnotes: Element[] = []

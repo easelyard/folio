@@ -186,9 +186,13 @@ function resolve(
 export function colorValue(n: NodeRef, theme: Theme, fallback = '#000000'): string {
   const tone = n && resolve(n, theme, fallback, true)
   if (!tone) return fallback
+  return rgbaHex(tone.rgb, tone.alpha)
+}
+
+function rgbaHex(rgb: number[], alpha: number) {
   return (
     '#' +
-    [...tone.rgb, tone.alpha]
+    [...rgb, alpha]
       .map((x) =>
         Math.round(clamp(x) * 255)
           .toString(16)
@@ -196,6 +200,68 @@ export function colorValue(n: NodeRef, theme: Theme, fallback = '#000000'): stri
       )
       .join('')
   )
+}
+
+// Office compatibility for two-color shades. Integrate a Gaussian over
+// ±2 standard deviations, normalizing the cumulative weights to [0,1].
+// Cosine-spaced samples resolve the steep gamma curve near black.
+function sigmaRamp() {
+  const samples = []
+  let total = 0,
+    previous = 0
+  for (let i = 1; i <= 32; i++) {
+    const t = (1 - Math.cos((Math.PI * i) / 32)) / 2
+    const middle = (previous + t) / 2
+    total += (t - previous) * Math.exp(-8 * (middle - 0.5) ** 2)
+    if (i < 32) samples.push({ t, weight: total })
+    previous = t
+  }
+  for (const sample of samples) sample.weight /= total
+  return samples
+}
+const ramp = sigmaRamp()
+
+export function gradientStops(
+  gradient: CanvasGradient,
+  fill: Element,
+  theme: Theme,
+  base?: string,
+) {
+  const stops = children(get(fill, 'gsLst'), 'gs').map((stop) => ({
+    pos: clamp(fraction(stop, 'pos')),
+    ink: color(stop, theme, base),
+  }))
+  // Preserve authored multi-stop ramps and discontinuities. Canvas blends
+  // encoded channels, so supply interior samples only for a two-stop span.
+  if (stops.length === 2 && stops.every((s) => /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(s.ink))) {
+    const [a, b] = stops.sort((x, y) => x.pos - y.pos)
+    if (a.pos < b.pos) {
+      const channels = (hex: string) =>
+        [1, 3, 5, 7].map((i) => parseInt(hex.slice(i, i + 2) || 'ff', 16) / 255)
+      const from = channels(a.ink),
+        to = channels(b.ink)
+      const gamma = 2.2
+      const first = from.slice(0, 3).map((x) => x ** gamma)
+      const last = to.slice(0, 3).map((x) => x ** gamma)
+      gradient.addColorStop(a.pos, a.ink)
+      for (const { t, weight } of ramp) {
+        const rgb = first.map((v, k) => (v * (1 - weight) + last[k] * weight) ** (1 / gamma))
+        gradient.addColorStop(
+          a.pos + (b.pos - a.pos) * t,
+          rgbaHex(rgb, from[3] + (to[3] - from[3]) * t),
+        )
+      }
+      gradient.addColorStop(b.pos, b.ink)
+      return
+    }
+  }
+  for (const { pos, ink } of stops) {
+    try {
+      gradient.addColorStop(pos, ink)
+    } catch {
+      /* unknown color */
+    }
+  }
 }
 
 export function accent(theme: Theme, index: number) {

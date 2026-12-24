@@ -129,6 +129,14 @@ export function binaryWord(streams: Streams, doc: Binary) {
   const paras = formatting(doc, range(13), true, data)
   const parts = new LegacyParts()
   const add = parts.add.bind(parts)
+  // MS-DOC Dop2000.Copts begins at 508. After Copts80, bit 27 of
+  // the next word is fSplitPgBreakAndParaMark (§2.7.13).
+  const dop = range(31)
+  if (dop.length >= 544 && dop.u32(512) & (1 << 27)) {
+    const settings = parts.create('settings', 'settings')
+    parts.relate('word', 'settings', 'settings')
+    add(add(settings, 'compat'), 'splitPgBreakAndParaMark')
+  }
   const floating = floatingPictures(parts, doc, range(40), range(50))
   const properties = new DocProperties(parts, range(15))
   properties.styles(range(1))
@@ -289,7 +297,8 @@ export function binaryWord(streams: Streams, doc: Binary) {
               props,
             )
             run = undefined
-          } else if (code === 12 || code === 14) add(current(), 'br', { type: 'page' })
+          } else if (code === 12 || code === 14)
+            add(current(), 'br', { type: 'page', legacyColumn: code === 14 ? 1 : undefined })
           else if (code === 11) add(current(), 'br')
           else if (code === 8 && main && floating) floating(current(), cp)
           else if (code === 9) add(current(), 'tab')

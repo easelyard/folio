@@ -21,11 +21,12 @@ export function finishLine(
     imageHeight = 0,
     above = 0,
     below = 0
-  let leading = 0
+  let dominant: Font | undefined
   for (const item of items) {
     if (item.kind === 'text') {
       size = Math.max(size, item.font.size + Math.abs(item.font.shift))
-      if (item.text.trim()) leading = Math.max(leading, item.font.leading)
+      if (item.text.trim() && (!dominant || item.font.leading > dominant.leading))
+        dominant = item.font
     } else if (item.kind === 'formula') {
       above = Math.max(above, item.box.above * item.scale)
       below = Math.max(below, item.box.below * item.scale)
@@ -38,7 +39,8 @@ export function finishLine(
     below = Math.max(below, size * 0.2)
   }
   const auto = rule === 'auto' && !grid && !above && !below && !imageHeight
-  let natural = Math.max(size * (auto ? leading || base.leading : 1.2), above + below)
+  const font = dominant ?? base
+  let natural = Math.max(size * (auto ? font.leading : 1.2), above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   const line =
     rule === 'exact'
@@ -47,10 +49,18 @@ export function finishLine(
         ? Math.max(natural, twips(spacing))
         : (natural * number(spacing, 240)) / 240
   const height = Math.max(1, line, imageHeight, above + below)
-  const baseline = Math.max(
-    above,
-    Math.min(height - below, imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36),
-  )
+  // Automatic spacing changes the distance to the next line, while the
+  // first baseline stays at the font's cell ascent.
+  const baseline =
+    auto && font.ascent !== undefined
+      ? size * font.ascent
+      : Math.max(
+          above,
+          Math.min(
+            height - below,
+            imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36,
+          ),
+        )
   let used = x,
     visible = items.length
   for (let i = items.length - 1; i >= 0; i--) {

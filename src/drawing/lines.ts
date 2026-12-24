@@ -98,8 +98,10 @@ function wrapParagraph(
     const kinsoku = japanese && yes(prop(ps, 'eaLnBrk') ?? '1')
     if (content.length > 100000) throw Error('Text run too large')
     const add = (token: string, style: Run, split = true) => {
-      apply(c, style)
-      const measured = style.upright ? style.size + style.tracking : c.measureText(token).width
+      const factor = apply(c, style)
+      const measured = style.upright
+        ? style.size + style.tracking
+        : c.measureText(token).width / factor
       // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
       // before accumulating widths, without widening proportional glyphs.
       const em = style.size + style.tracking
@@ -179,18 +181,28 @@ function wrapParagraph(
   return { lines, base, right, endSize }
 }
 
-function hasHanMetrics(line: Row) {
-  let han = false
+// Measure the resolved CSS font at a large nominal size to reduce pixel
+// rounding. Use font bounds, independent of the ink of individual glyphs.
+function baselineRatio(c: TextFrame['c'], line: Row, cache: Map<string, number>) {
+  let primary: Run | undefined
   for (const run of line.runs) {
-    if (run.shift || run.upright || !run.eastScript) continue
-    if (run.eastScript === 'Jpan' || run.eastScript === 'Hang') return false
-    if (
-      (run.eastScript === 'Hans' || run.eastScript === 'Hant') &&
-      /\p{Script=Han}/u.test(run.text)
-    )
-      han = true
+    if (run.shift || run.upright || !run.text.trim()) continue
+    if (!primary || run.size > primary.size) primary = run
   }
-  return han
+  if (!primary) return
+  const font = primary.font.replace(/[\d.]+px/, '1024px')
+  const cached = cache.get(font)
+  if (cached !== undefined) return cached
+  c.save()
+  c.font = font
+  const { fontBoundingBoxAscent: a, fontBoundingBoxDescent: d } = c.measureText(
+    primary.text.slice(0, 2),
+  )
+  c.restore()
+  if (!(a > 0 && d >= 0 && Number.isFinite(a + d))) return
+  const ratio = a / (a + d)
+  if (cache.size < 128) cache.set(font, ratio)
+  return ratio
 }
 
 export function layoutText(frame: TextFrame, scale: number) {
@@ -200,6 +212,7 @@ export function layoutText(frame: TextFrame, scale: number) {
   let y = 0,
     after = 0
   const counters = new Map<number, number>()
+  const metrics = new Map<string, number>()
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
   c.direction = 'ltr'
@@ -240,14 +253,16 @@ export function layoutText(frame: TextFrame, scale: number) {
             above = Math.max(above, r.box.above * factor)
             below = Math.max(below, r.box.below * factor)
           }
-      } else if (!get(lineSpacing, 'spcPts') && hasHanMetrics(line)) {
-        // Han ink sits about .39 em above the alphabetic baseline. Divide
-        // positive leading equally; compression removes space above the ink,
-        // keeping the natural descent until the line becomes very short.
-        line.inkCenter = size * 0.39
-        const surplus = Math.max(0, advance - natural)
-        below = Math.min(advance / 2, size * 0.6 - line.inkCenter + surplus / 2)
-        above = advance - below
+      } else if (!frame.vertical || frame.vertical === 'horz') {
+        const ratio = baselineRatio(c, line, metrics)
+        if (ratio !== undefined) {
+          // Keep the visible font's natural descent under compression.
+          // An enlarged paragraph mark still contributes only to advance.
+          line.inkCenter = size * 1.2 * (ratio - 0.5)
+          const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
+          below = Math.min(advance / 2, size * 1.2 * (1 - ratio) + extra)
+          above = advance - below
+        }
       }
       line.top = y + above
       y += above + below
