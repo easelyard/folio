@@ -8,6 +8,9 @@ export interface Edge {
   kind: string
   space: number
   priority: number
+  frame?: boolean
+  /** Side of a collapsed table seam that supplied the winning border. */
+  shared?: 'before' | 'after'
 }
 export type Borders = Partial<Record<Side, Edge>>
 export type Box = {

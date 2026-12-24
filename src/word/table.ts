@@ -1,6 +1,6 @@
-import type { Item, Line } from './model.js'
-import { edge, shading, sideProperty } from './borders.js'
-import { sides, type Borders, type Edge } from './model.js'
+import { extent, sharedEdge } from './borderStyles.js'
+import type { Borders, Edge, Item, Line } from './model.js'
+import { tableStyles } from './tableStyles.js'
 import { children, get, type NodeRef } from '../container/package.js'
 import type { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
@@ -23,6 +23,7 @@ export interface TableRow {
   height: number
   header: boolean
   together: boolean
+  exact?: boolean
 }
 
 function measure(node: NodeRef, width: number) {
@@ -42,26 +43,11 @@ interface MergePart {
 const lineHeight = (lines: Line[]) => lines.reduce((sum, line) => sum + line.height, 0)
 const spanHeight = (parts: MergePart[]) => parts.reduce((sum, part) => sum + part.row.height, 0)
 
-// Resolve natural row minima using unmerged cells first, then enforce each
-// spanning cell's height once across its rows. Later spans can only add space.
-function measureMerge(parts: MergePart[]) {
-  const lines = parts.flatMap(({ cell }, i) =>
-    i === 0 || cell.lines.some((line) => line.items.length) ? cell.lines : [],
-  )
-  const content = lineHeight(lines)
-  const deficit = Math.max(0, content - spanHeight(parts))
-  for (const { row } of parts) row.height += deficit / parts.length
-  return { parts, lines, content }
-}
-
-function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>) {
-  if (parts.length < 2) return
+// Resolve merged perimeters before the seam sweep. Internal edges of a
+// vertical merge must not create a border or reserve extra row height.
+function mergePerimeter(parts: MergePart[]) {
   const owner = parts[0].cell
-  const extra = Math.max(0, spanHeight(parts) - content)
-  let cursor = owner.align === 'center' ? extra / 2 : owner.align === 'bottom' ? extra : 0
-  let index = 0,
-    top = 0
-  for (const [i, { cell, row }] of parts.entries()) {
+  for (const [i, { cell }] of parts.entries()) {
     cell.fill ??= owner.fill
     // Continuations inherit the owning cell's declared perimeter unless
     // they carry a more specific border, including explicit nil.
@@ -76,6 +62,57 @@ function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>)
     }
     cell.omitTop = i !== 0
     cell.omitBottom = i !== parts.length - 1
+  }
+}
+
+// Measure the winning horizontal rules, including every segment where
+// unequal spans meet. Only shared seams split their extent between rows.
+function reserveBorders(row: TableRow) {
+  if (row.exact) return
+  let top = 0,
+    bottom = 0
+  const depth = (rule: Edge) => extent(rule) / (rule.shared ? 2 : 1)
+  function consider(borders: Borders, omitTop = false, omitBottom = false) {
+    if (!omitTop && borders.top?.width) top = Math.max(top, depth(borders.top))
+    if (!omitBottom && borders.bottom?.width) bottom = Math.max(bottom, depth(borders.bottom))
+  }
+  for (const cell of row.cells) {
+    consider(cell.borders, cell.omitTop, cell.omitBottom)
+    for (const segment of cell.seams ?? []) consider(segment.borders)
+  }
+  row.height += top + bottom
+  for (const cell of row.cells) {
+    if (!cell.omitTop) cell.lines[0].height += top
+    if (!cell.omitBottom) cell.lines.at(-1)!.height += bottom
+  }
+}
+
+// Resolve natural row minima using unmerged cells first, then enforce each
+// spanning cell's height once across its rows. Later spans can only add space.
+function measureMerge(parts: MergePart[]) {
+  // Only the outside of the span contributes padding.
+  const lines = parts.flatMap(({ cell }, i) => {
+    const content =
+      i === 0 || cell.lines.some((line) => line.items.length) ? cell.lines.slice(1, -1) : []
+    if (!cell.omitTop) content.unshift(cell.lines[0])
+    if (!cell.omitBottom) content.push(cell.lines.at(-1)!)
+    return content
+  })
+  const content = lineHeight(lines)
+  const deficit = Math.max(0, content - spanHeight(parts))
+  const flexible = parts.filter((part) => !part.row.exact)
+  for (const { row } of flexible) row.height += deficit / flexible.length
+  return { parts, lines, content }
+}
+
+function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>) {
+  if (parts.length < 2) return
+  const owner = parts[0].cell
+  const extra = Math.max(0, spanHeight(parts) - content)
+  let cursor = owner.align === 'center' ? extra / 2 : owner.align === 'bottom' ? extra : 0
+  let index = 0,
+    top = 0
+  for (const { cell, row } of parts) {
     cell.align = 'top'
     cell.lines = []
     const bottom = top + row.height
@@ -98,18 +135,6 @@ function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>)
     }
     top = bottom
   }
-}
-
-function sharedEdge(a?: Edge, b?: Edge) {
-  let winner = a
-  if (
-    !a ||
-    (b &&
-      (b.priority > a.priority ||
-        (b.priority === a.priority && (!b.width || (a.width && b.width > a.width)))))
-  )
-    winner = b
-  return winner && { ...winner, width: winner.width / 2 }
 }
 
 // Sweep adjacent rows in visual order. A gridSpan can meet several cells,
@@ -158,129 +183,89 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = children(table, 'tr')
-  const id = value(get(props, 'tblStyle'))
-  const styles = layout.styles.table(id)
-  const base = [props, ...styles.map((n) => get(n, 'tblPr'))]
-  const look = property(base, 'tblLook')
-  const flags = parseInt(value(look) ?? '0', 16)
-  const enabledRegion = (name: string, mask: number) =>
-    value(look, name) != null ? ['1', 'true', 'on'].includes(value(look, name)!) : !!(flags & mask)
-  const firstRow = enabledRegion('firstRow', 32)
-  const firstCol = enabledRegion('firstColumn', 128)
-  const conditions = new Map<string, Element[]>()
-  for (const style of styles)
-    for (const region of children(style, 'tblStylePr')) {
-      const name = value(region, 'type') ?? ''
-      if (!conditions.has(name)) conditions.set(name, [])
-      const variants = conditions.get(name)!
-      if (variants.length < 24) variants.push(region)
-    }
-  const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
-  const fallback = id === 'TableGrid'
-  const grid = children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w')))
-  // Table direction controls logical alignment independently of the
-  // text direction inside individual cells. Left and right are physical.
-  const rtl = enabled(property(base, 'bidiVisual'))
-  const align = value(property(base, 'jc')) ?? 'start'
-  const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
-  const leading = align !== 'center' && right === rtl
-  const indent = property(base, 'tblInd')
-  const ind = leading && (value(indent, 'type') ?? 'dxa') === 'dxa' ? twips(value(indent, 'w')) : 0
-  const total = grid.reduce((a, b) => a + b, 0)
-  const requested = measure(get(props, 'tblW'), width)
-  const size = Math.max(1, Math.min(width - ind, requested || total || width))
-  let origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
+  const { base, cellStyle } = tableStyles(props, rows, layout.styles)
+  const standard = dimensions(
+    children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
+    base,
+    false,
+  )
+  function dimensions(grid: number[], base: NodeRef[], fixed: boolean) {
+    // Table direction controls logical alignment independently of the
+    // text direction inside individual cells. Left and right are physical.
+    const rtl = enabled(property(base, 'bidiVisual'))
+    const align = value(property(base, 'jc')) ?? 'start'
+    const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
+    const leading = align !== 'center' && right === rtl
+    const indent = property(base, 'tblInd')
+    const ind =
+      leading && (value(indent, 'type') ?? 'dxa') === 'dxa' ? twips(value(indent, 'w')) : 0
+    const total = grid.reduce((a, b) => a + b, 0)
+    const requested = measure(get(props, 'tblW'), width)
+    // TDefTable's cell centers already specify physical widths. They can
+    // extend past either text margin, unlike a preferred DOCX width.
+    const size =
+      fixed && total > 0 ? total : Math.max(1, Math.min(width - ind, requested || total || width))
+    const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
+    return { grid, rtl, leading, total, size, origin }
+  }
   const result: TableRow[] = []
   const merges: MergePart[][] = []
   let active = new Map<string, MergePart[]>()
   for (const [i, row] of rows.entries()) {
     const tr = get(row, 'trPr')
     const cells: CellLayout[] = []
+    const nodes = children(row, 'tc')
+    const legacy = layout.styles.legacy ? get(row, 'tblPrEx') : undefined
+    const dims = legacy
+      ? dimensions(
+          nodes.map((cell) => twips(value(get(cell, 'tcPr', 'tcW'), 'w'))),
+          [legacy, ...base],
+          true,
+        )
+      : standard
+    const { grid, rtl, leading, total, size } = dims
+    const height = get(tr, 'trHeight')
+    const rule = value(height, 'hRule') ?? 'atLeast'
+    const specified = rule === 'auto' ? 0 : twips(value(height))
+    const minimum = layout.styles.legacy ? specified : Math.max(0, Math.min(31680 / 15, specified))
+    let topPadding = 0,
+      bottomPadding = 0
     const current: TableRow = {
+      exact: minimum > 0 && rule === 'exact',
       cells,
-      height: twips(value(get(tr, 'trHeight'))),
+      height: minimum,
       header: enabled(get(tr, 'tblHeader')),
       together: enabled(get(tr, 'cantSplit')),
     }
     const next = new Map<string, MergePart[]>()
-    const nodes = children(row, 'tc')
     const count = grid.length || nodes.reduce((n, tc) => n + span(tc), 0)
     let column = number(value(get(tr, 'gridBefore')))
-    let x = origin + (total ? (grid.slice(0, column).reduce((a, b) => a + b, 0) * size) / total : 0)
+    let x =
+      dims.origin + (total ? (grid.slice(0, column).reduce((a, b) => a + b, 0) * size) / total : 0)
     for (const node of nodes) {
       const cp = get(node, 'tcPr')
       const columns = span(node)
-      const regions = [
-        firstRow && i === 0 ? 'firstRow' : '',
-        enabledRegion('lastRow', 64) && i === rows.length - 1 ? 'lastRow' : '',
-        firstCol && column === 0 ? 'firstCol' : '',
-        enabledRegion('lastColumn', 256) && column + columns >= count ? 'lastCol' : '',
-        !enabledRegion('noHBand', 512) && i >= Number(firstRow)
-          ? Math.floor((i - Number(firstRow)) / bandSize) % 2
-            ? 'band2Horz'
-            : 'band1Horz'
-          : '',
-        !enabledRegion('noVBand', 1024) && column >= Number(firstCol)
-          ? (column - Number(firstCol)) % 2
-            ? 'band2Vert'
-            : 'band1Vert'
-          : '',
-        'wholeTable',
-      ].flatMap((name) => (name ? (conditions.get(name) ?? []) : []))
-      const context = [...regions, ...styles]
-      const cellsProps = context.map((n) => get(n, 'tcPr'))
-      const tableProps = [get(row, 'tblPrEx'), props, ...context.map((n) => get(n, 'tblPr'))]
-      const cellEdges = cellsProps.map((n) => get(n, 'tcBorders'))
-      const explicitEdges = tableProps.slice(0, 2).map((n) => get(n, 'tblBorders'))
-      const styleEdges = tableProps.slice(2).map((n) => get(n, 'tblBorders'))
-      const borders: Borders = {}
-      for (const side of sides) {
-        const outer =
-          side === 'top'
-            ? i === 0
-            : side === 'bottom'
-              ? i === rows.length - 1
-              : (side === 'left') !== rtl
-                ? column === 0
-                : column + columns >= count
-        const key = outer ? side : side === 'left' || side === 'right' ? 'insideV' : 'insideH'
-        borders[side] =
-          edge(layout.styles, [get(cp, 'tcBorders')], side, 4, rtl) ??
-          edge(layout.styles, explicitEdges, key, 3, rtl) ??
-          edge(layout.styles, cellEdges, side, 2, rtl) ??
-          edge(layout.styles, styleEdges, key, 1, rtl) ??
-          (fallback
-            ? { color: '#000000', width: 2 / 3, kind: 'single', priority: 0, space: 0 }
-            : undefined)
-      }
+      const style = cellStyle(cp, i, column, column + columns, count, rtl)
+      const { inset, left, right, top, bottom } = style.margins
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
         : columns / count
       const w = Math.max(1, size * fraction)
-      const cellMargins = [cp, ...cellsProps].map((n) => get(n, 'tcMar'))
-      const tableMargins = tableProps.map((n) => get(n, 'tblCellMar'))
-      const margins = [...cellMargins, ...tableMargins]
-      const padding = (key: string, fallback: number) => {
-        const n = margins.map((layer) => sideProperty(layer, key, rtl)).find(Boolean)
-        return value(n, 'type') === 'nil' ? 0 : twips(value(n, 'w'), fallback)
-      }
       // Word compatibility before mode 15 aligns the leading cell text
       // with the indent. Only offset by an authored cell margin.
       const mode = layout.styles.compatibilityMode
       if (i === 0 && column === 0 && leading && !depth && mode >= 11 && mode < 15) {
-        const inset = padding(rtl ? 'right' : 'left', 0)
         const delta = rtl ? inset : -inset
-        origin += delta
+        dims.origin += delta
         x += delta
       }
-      const margin = (key: (typeof sides)[number], fallback: number) =>
-        Math.max(borders[key]?.width ?? 0, padding(key, fallback))
-      const left = margin('left', 7)
-      const content = Math.max(1, w - left - margin('right', 7))
-      const lines: Line[] = [{ items: [], height: margin('top', 2) }]
+      const content = Math.max(1, w - left - right)
+      topPadding = Math.max(topPadding, top)
+      bottomPadding = Math.max(bottomPadding, bottom)
+      const lines: Line[] = [{ items: [], height: top }]
       for (const block of blocks(node)) {
         if (block.localName === 'p') {
-          const para = layout.paragraph(block, content, 0, context)
+          const para = layout.paragraph(block, content, 0, style.context)
           if (para.before) lines.push({ items: [], height: para.before })
           if (para.floats.length) para.lines[0].items.push(...para.floats)
           lines.push(...para.lines)
@@ -291,14 +276,14 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
         }
       }
       for (const line of lines) for (const item of line.items) item.x += left
-      lines.push({ items: [], height: margin('bottom', 2) })
+      lines.push({ items: [], height: bottom })
       const cell: CellLayout = {
-        x: rtl ? origin + size - (x - origin) - w : x,
+        x: rtl ? dims.origin + size - (x - dims.origin) - w : x,
         width: w,
         lines,
-        fill: shading(layout.styles, [cp, ...cellsProps, ...tableProps]),
-        align: value(property([cp, ...cellsProps], 'vAlign')),
-        borders,
+        fill: style.fill,
+        align: style.align,
+        borders: style.borders,
       }
       cells.push(cell)
       const merge = get(cp, 'vMerge')
@@ -310,16 +295,22 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
         group.push({ cell, row: current })
         next.set(key, group)
       }
-      if (!merge) current.height = Math.max(current.height, lineHeight(lines))
+      if (!merge && !current.exact) current.height = Math.max(current.height, lineHeight(lines))
       x += w
       column += columns
+    }
+    // The content minimum excludes padding. Word adds only the largest
+    // bottom padding to an exact row (MS-OI29500 §2.1.180).
+    if (!layout.styles.legacy && minimum) {
+      current.height = current.exact
+        ? minimum + bottomPadding
+        : Math.max(current.height, minimum + topPadding + bottomPadding)
     }
     if (rtl) cells.reverse()
     active = next
     result.push(current)
   }
-  const measured = merges.map(measureMerge)
-  for (const group of measured) mergeColumn(group)
+  for (const parts of merges) mergePerimeter(parts)
   for (const [i, { cells }] of result.entries()) {
     for (let k = 1; k < cells.length; k++) {
       const a = cells[k - 1].borders,
@@ -328,6 +319,9 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     }
     if (i) joinRows(result[i - 1].cells, cells)
   }
+  if (!layout.styles.legacy) for (const row of result) reserveBorders(row)
+  const measured = merges.map(measureMerge)
+  for (const group of measured) mergeColumn(group)
   return result
 }
 
@@ -358,7 +352,7 @@ export function* splitRow(
         indices[i]++
         y += line.height
       }
-      height = Math.max(height, y)
+      if (!row.exact || !complete) height = Math.max(height, y)
       for (const segment of cell.seams ?? [])
         seams.push({ kind: 'rect', ...segment, y: 0, height: 0 })
       backgrounds.push({

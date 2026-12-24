@@ -1,3 +1,4 @@
+import { ascent as cellAscent, cellHeight, characterBorders, verticalInset } from './characters.js'
 import type { Item, Line } from './model.js'
 import { twips, number, type Font } from './styles.js'
 interface LineMetrics {
@@ -22,6 +23,9 @@ export function finishLine(
     imageHeight = 0,
     above = 0,
     below = 0
+  let decorated = false,
+    runAbove = 0,
+    runBelow = 0
   let dominant: Font | undefined
   let hasEastAsianCell = false
   let ascent = 0,
@@ -33,7 +37,16 @@ export function finishLine(
         const font = item.font
         if (!dominant || font.leading > dominant.leading) dominant = font
         if (font.eastAsianCell) hasEastAsianCell = true
-        const top = font.size * (font.ascent ?? font.leading / 2 + 0.36) + font.shift
+        const top = cellAscent(font) + font.shift
+        if (font.border || font.vertical) {
+          const pad = font.border ? verticalInset(font.border) : 0
+          decorated ||= !!font.border
+          runAbove = Math.max(runAbove, top + pad)
+          runBelow = Math.max(
+            runBelow,
+            (font.vertical ? item.height : cellHeight(font)) - top + pad,
+          )
+        }
         ascent = Math.max(ascent, top)
         descent = Math.max(descent, font.size * font.leading - top)
       }
@@ -66,10 +79,10 @@ export function finishLine(
       : rule === 'atLeast'
         ? Math.max(natural, twips(spacing))
         : (autoHeight * number(spacing, 240)) / 240
-  const height = Math.max(1, line, imageHeight, above + below)
+  let height = Math.max(1, line, imageHeight, above + below)
   // Automatic spacing changes the distance to the next line, while the
   // first baseline stays at the font's cell ascent.
-  const baseline = useCells
+  let baseline = useCells
     ? ascent
     : auto && font.ascent !== undefined
       ? size * font.ascent
@@ -80,6 +93,10 @@ export function finishLine(
             imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36,
           ),
         )
+  if (rule !== 'exact' && (runAbove || runBelow)) {
+    baseline = Math.max(baseline, runAbove)
+    height = Math.max(height, baseline + runBelow)
+  }
   let used = x,
     visible = items.length
   for (let i = items.length - 1; i >= 0; i--) {
@@ -130,7 +147,9 @@ export function finishLine(
     item.x += offset
     item.y =
       item.kind === 'text'
-        ? baseline - item.font.size * 0.86 - item.font.shift
+        ? baseline -
+          (item.font.vertical ? cellAscent(item.font) : item.font.size * 0.86) -
+          item.font.shift
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale
           : height - item.height
@@ -148,6 +167,7 @@ export function finishLine(
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
+      !item.font.vertical &&
       !item.shrink &&
       !prev.shrink &&
       !item.fitted &&
@@ -165,5 +185,6 @@ export function finishLine(
     } else compact.push(item)
   }
 
+  if (decorated) characterBorders(compact)
   return { items: compact, height, breakHint }
 }

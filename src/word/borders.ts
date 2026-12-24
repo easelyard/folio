@@ -1,5 +1,6 @@
+import { bands, extent } from './borderStyles.js'
 import { get, type NodeRef } from '../container/package.js'
-import { number, property, value, type WordStyles } from './styles.js'
+import { enabled, number, property, value, type WordStyles } from './styles.js'
 import {
   sides,
   type Side,
@@ -40,7 +41,14 @@ export function edge(
       ? 0
       : Math.min(16, Math.max(0, number(value(n, 'sz'), 4) / 6))
     const space = width ? (Math.min(31, Math.max(0, number(value(n, 'space')))) * 4) / 3 : 0
-    return { kind, width, space, color: styles.paint(n, 'color') ?? '#000000', priority }
+    return {
+      kind,
+      width,
+      space,
+      frame: ['1', 'true', 'on'].includes(value(n, 'frame') ?? ''),
+      color: styles.paint(n, 'color') ?? '#000000',
+      priority,
+    }
   }
 }
 
@@ -56,10 +64,11 @@ export function paragraphBox(
   const fill = shading(styles, props)
   if (!fill && !groups.some(Boolean)) return
   const borders: Borders = {}
-  for (const side of sides) borders[side] = edge(styles, groups, side)
+  const rtl = enabled(property(props, 'bidi'))
+  for (const side of sides) borders[side] = edge(styles, groups, side, 0, rtl)
   const padding = (side: Side) => {
     const rule = borders[side]
-    return rule ? rule.width + rule.space : 0
+    return rule ? extent(rule) + rule.space : 0
   }
   const x = left - padding('left')
   const span = Math.max(0, width - right + padding('right') - x)
@@ -87,45 +96,83 @@ export function paragraphBox(
   }
 }
 
+const dashes = new Map([
+  ['dotted', [1, 1]],
+  ['dashed', [4, 2]],
+  ['dotDash', [4, 2, 1, 2]],
+  ['dotDotDash', [4, 2, 1, 2, 1, 2]],
+  ['dashSmallGap', [3, 1]],
+  ['dashDotStroked', [4, 2, 1, 2]],
+])
+
 export function drawBorders(
   c: CanvasRenderingContext2D,
   box: Box & { borders?: Borders; omitTop?: boolean; omitBottom?: boolean },
 ) {
   if (!box.borders) return
   const { x, y, width, height } = box
-  c.save()
-  for (const side of sides) {
-    const rule = box.borders[side]
-    if (!rule?.width || (side === 'top' && box.omitTop) || (side === 'bottom' && box.omitBottom))
-      continue
-    const horizontal = side === 'top' || side === 'bottom'
-    const weight = Math.min(rule.width, horizontal ? height : width)
-    if (weight <= 0) continue
-    const double = rule.kind === 'double'
-    c.strokeStyle = rule.color
-    c.lineWidth = double ? weight / 3 : weight
-    c.setLineDash(
-      rule.kind === 'dotted'
-        ? [weight, weight]
-        : /dash/i.test(rule.kind)
-          ? [weight * 4, weight * 2]
-          : [],
-    )
-    c.beginPath()
-    for (const d of double ? [weight / 6, (weight * 5) / 6] : [weight / 2]) {
-      const a = side === 'top' ? y + d : y + height - d
-      const b = side === 'left' ? x + d : x + width - d
-      if (horizontal) {
-        c.moveTo(x, a)
-        c.lineTo(x + width, a)
-      } else {
-        c.moveTo(b, y)
-        c.lineTo(b, y + height)
-      }
-    }
-    c.stroke()
+  const active = (side: Side) =>
+    (side === 'top' && box.omitTop) || (side === 'bottom' && box.omitBottom)
+      ? undefined
+      : box.borders?.[side]
+  const depth = (side: Side) => {
+    const rule = active(side)
+    if (!rule?.width || rule.shared) return 0
+    return Math.min(extent(rule), side === 'top' || side === 'bottom' ? height : width)
   }
-  c.restore()
+  for (const side of sides) {
+    const rule = active(side)
+    if (!rule?.width) continue
+    const horizontal = side === 'top' || side === 'bottom'
+    const far = side === 'right' || side === 'bottom'
+    const length = horizontal ? width : height
+    const room = horizontal ? height : width
+    if (length <= 0 || room <= 0) continue
+    // Local x runs along the edge; positive y always points into the box.
+    c.save()
+    c.translate(side === 'right' ? x + width : x, side === 'bottom' ? y + height : y)
+    if (!horizontal) c.transform(0, 1, 1, 0, 0, 0)
+    if (far) c.scale(1, -1)
+    const pattern = bands(rule)
+    if (pattern) {
+      const total = pattern.reduce((a, b) => a + b, 0)
+      const weight = Math.min(total, room * (rule.shared ? 2 : 1))
+      const scale = weight / total
+      const ownerFar = rule.shared ? rule.shared === 'before' : far
+      if (ownerFar && rule.frame) pattern.reverse()
+      if (ownerFar !== far) pattern.reverse()
+      // Adjacent cells paint complementary halves, even if their shading
+      // is drawn at different times. Never scale a whole pattern into each half.
+      let d = rule.shared ? -weight / 2 : 0
+      const start = rule.shared ? 0 : depth(horizontal ? 'left' : 'top') / weight
+      const end = rule.shared ? 0 : depth(horizontal ? 'right' : 'bottom') / weight
+      c.fillStyle = rule.color
+      c.beginPath()
+      for (const [i, part] of pattern.entries()) {
+        const a = Math.max(0, d)
+        d += part * scale
+        if (i % 2 || d <= a) continue
+        c.moveTo(a * start, a)
+        c.lineTo(length - a * end, a)
+        c.lineTo(length - d * end, d)
+        c.lineTo(d * start, d)
+        c.closePath()
+      }
+      c.fill()
+    } else {
+      const w = rule.width
+      const weight = Math.min(rule.shared ? w / 2 : w, room)
+      c.strokeStyle = rule.color
+      c.lineWidth = weight
+      const dash = dashes.get(rule.kind)
+      c.setLineDash(dash ? dash.map((n) => n * w) : [])
+      c.beginPath()
+      c.moveTo(0, weight / 2)
+      c.lineTo(length, weight / 2)
+      c.stroke()
+    }
+    c.restore()
+  }
 }
 
 // Page borders are decorations. Their offset is measured inward from the
@@ -146,13 +193,13 @@ export function pageBorder(
   if (!node) return
   const display = value(node, 'display')
   if ((first && display === 'notFirstPage') || (!first && display === 'firstPage')) return
-  const fromText = value(node, 'offsetFrom') === 'text'
+  const fromText = value(node, 'offsetFrom') !== 'page'
   const borders: Borders = {}
   const inset = (side: Side) => {
     const rule = edge(styles, [node], side)
     if (rule?.width) borders[side] = rule
     const space = rule?.space ?? 0
-    return fromText ? Math.max(0, paper[side] - space - (rule?.width ?? 0)) : space
+    return fromText ? Math.max(0, paper[side] - space - (rule ? extent(rule) : 0)) : space
   }
   const x = inset('left'),
     y = inset('top')

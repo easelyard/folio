@@ -1,7 +1,8 @@
-import { bulletGlyph } from '../fonts/symbols.js'
+import { explicitSymbol } from '../fonts/symbols.js'
 import type { Note } from './model.js'
 import { supportedMath } from '../drawing/math.js'
 import { children, get, type NodeRef } from '../container/package.js'
+import { edge } from './borders.js'
 import { enabled, property, value, setting, type WordStyles, type Font } from './styles.js'
 
 export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
@@ -78,6 +79,7 @@ export function* paragraphRuns(
   runs: NodeRef[],
   styles: WordStyles,
   notes: WeakMap<Element, Note>,
+  rtl = false,
 ): Generator<Inline> {
   let instruction = '',
     reading = false,
@@ -107,6 +109,14 @@ export function* paragraphRuns(
     const link = r.parentElement?.localName === 'hyperlink'
     const latin = styles.font(rp, false, link)
     const asian = styles.font(rp, true, link)
+    const border = edge(styles, rp, 'bdr')
+    if (border?.width) latin.border = asian.border = border
+    // Word ignores vertCompress, and fitText or combine takes precedence
+    // over run rotation (MS-OI29500 §2.1.75).
+    const on = (key: string) =>
+      ['true', '1', 'on'].includes(setting(rp, 'eastAsianLayout', key) ?? '')
+    const fit = property(rp, 'fitText')
+    const rotate = on('vert') && !on('combine') && !fit && rtl === enabled(property(rp, 'rtl'))
     for (let n of children(r)) {
       if (n.localName === 'AlternateContent') {
         const choice = get(n, 'Choice') ?? get(n, 'Fallback')
@@ -176,9 +186,9 @@ export function* paragraphRuns(
           yield {
             kind: 'content',
             text: n.textContent ?? '',
-            latin,
-            asian,
-            fit: property(rp, 'fitText'),
+            latin: rotate ? { ...latin, vertical: true } : latin,
+            asian: rotate ? { ...asian, vertical: true } : asian,
+            fit,
           }
           break
         }
@@ -193,7 +203,7 @@ export function* paragraphRuns(
           if (symbol >= 0 && symbol <= 0x10ffff)
             yield {
               kind: 'text',
-              text: bulletGlyph(String.fromCodePoint(symbol), value(n, 'font')),
+              text: explicitSymbol(symbol, value(n, 'font')),
               font: latin,
             }
           break

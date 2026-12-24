@@ -1,3 +1,4 @@
+import { cellHeight, sideInset, sameBorder } from './characters.js'
 import { balancedAdvance, east, fitRuns, placeFit, fontContext, tokens } from './typography.js'
 import { inlineDrawing } from './drawings.js'
 import { paragraphRuns, descendant } from './runs.js'
@@ -61,7 +62,11 @@ export class Layout {
       p,
       table,
     )
-    const base = this.styles.font([get(p, 'pPr', 'rPr'), ...runs], false)
+    const mark = get(p, 'pPr', 'rPr')
+    const base = this.styles.font(
+      this.styles.legacy && p.childElementCount > 1 ? runs : [mark, ...runs],
+      false,
+    )
     const align = setting(props, 'jc')
     const defaultOn = (key: string) => !property(props, key) || enabled(property(props, key))
     const kinsoku = defaultOn('kinsoku')
@@ -142,7 +147,16 @@ export class Layout {
       let length = measure(text, font)
       if (this.styles.balanceWidths && !field && !note)
         ({ font, length } = balancedAdvance(text, font, length))
+      const vertical = font.vertical && !field && !note
+      const itemHeight = vertical ? length : font.size
+      if (vertical) length = cellHeight(font)
+      const pad = font.border ? sideInset(font.border) : 0
       const prev = items.at(-1)
+      const joined =
+        font.border &&
+        prev?.kind === 'text' &&
+        prev.text !== '\t' &&
+        sameBorder(font.border, prev.font.border)
       const prior =
         prev?.kind === 'text' && !prev.note && !prev.font.shift && !prev.fitted
           ? (prev.text.at(-1) ?? '')
@@ -167,9 +181,20 @@ export class Layout {
       const available = () =>
         end + capacity + shrink + (hangClosing && items.length ? shrink : 0) + 0.01
       const hanging = !compress && overflow && items.length > 0 && x <= end && hangable.test(text)
-      if (x + gap + length > available() && !hanging && !/^\s+$/.test(text)) {
+      if (
+        x + gap + length + (joined ? 0 : 2 * pad) > available() &&
+        !hanging &&
+        !/^\s+$/.test(text)
+      ) {
         gap = 0
-        if (split && length > end - left && text.length > 1 && !field && !note) {
+        if (
+          split &&
+          !vertical &&
+          length + 2 * pad > end - left &&
+          text.length > 1 &&
+          !field &&
+          !note
+        ) {
           for (const ch of text) add(ch, original, undefined, false)
           return
         }
@@ -191,7 +216,7 @@ export class Layout {
             x = tail.at(-1)!.x + tail.at(-1)!.width
           }
         }
-        if (items.length && x + length > available()) {
+        if (items.length && x + length + (joined ? 0 : 2 * pad) > available()) {
           const last = items.at(-1)!
           if (
             items.length > 1 &&
@@ -212,7 +237,7 @@ export class Layout {
           } else finish()
         }
       }
-      x += gap
+      x += gap + (joined && items.at(-1) === prev ? -pad : pad)
       if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
         const separator = text.indexOf('.')
         if (separator >= 0)
@@ -230,14 +255,17 @@ export class Layout {
         x,
         y: 0,
         width: length,
-        height: font.size,
+        height: itemHeight,
       })
       capacity += shrink
-      x += length
+      x += length + pad
     }
 
     if (marker) {
-      const font = this.styles.font([markerStyle, ...runs], east.test(marker))
+      // List-level CHPX overrides the mark one property at a time
+      // (MS-DOC §2.4.6.3). Keep the body run cascade separate.
+      const inherited = this.styles.legacy && mark ? this.styles.run(mark, runs) : runs
+      const font = this.styles.font([markerStyle, ...inherited], east.test(marker))
       this.fontScale = fontContext(this.c, font)
       this.activeFont = font
       const markerWidth = (this.c.measureText(marker).width / this.fontScale) * font.widthScale
@@ -258,7 +286,7 @@ export class Layout {
     if (prefix) add(prefix.label + ' ', base)
 
     let trailingPageBreak = false
-    const inline = paragraphRuns(p, runs, this.styles, this.notes)
+    const inline = paragraphRuns(p, runs, this.styles, this.notes, enabled(property(props, 'bidi')))
     for (const run of fitRuns(inline, measure)) {
       if (run.kind !== 'hint') trailingPageBreak = run.kind === 'break' && run.page && !run.column
       switch (run.kind) {
@@ -296,6 +324,10 @@ export class Layout {
           break
         }
         case 'content':
+          if (run.latin.vertical && run.text) {
+            add(run.text, east.test(run.text) ? run.asian : run.latin)
+            break
+          }
           for (const token of run.text.matchAll(tokens))
             add(token[0], east.test(token[0]) ? run.asian : run.latin)
           break

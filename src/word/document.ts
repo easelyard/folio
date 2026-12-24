@@ -1,6 +1,7 @@
 import { paintShape } from '../drawing/shape.js'
 import { paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
+import { ascent, cellHeight, runCell, type TextItem } from './characters.js'
 import type { Font } from './styles.js'
 import type { Item } from './model.js'
 import { drawBorders } from './borders.js'
@@ -41,6 +42,68 @@ function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number
   }
   c.stroke()
   c.restore()
+}
+
+function drawRun(paint: PaintContext, item: TextItem, text: string) {
+  const { canvas: c } = paint
+  const { font } = item
+  const scale = fontContext(c, font)
+  const advance = (s: string) => (c.measureText(s).width / scale) * font.widthScale
+
+  const w = item.field ? advance(text) : item.width
+  if (font.background) {
+    const box = runCell(item)
+    c.fillStyle = font.background
+    c.fillRect(box.x, box.y, w, box.height)
+  }
+  if (font.vertical) {
+    // MS-OI29500 §2.1.75: rotate this run left, keeping its baseline
+    // and text selection in the local coordinate system.
+    c.save()
+    try {
+      c.translate(item.x, item.y + item.height)
+      c.rotate(-Math.PI / 2)
+      paintRun(0, ascent(font) - font.size * 0.86, item.height, font.size)
+      record(paint, text, 0, 0, item.height, cellHeight(font))
+    } finally {
+      c.restore()
+    }
+  } else {
+    paintRun(item.x, item.y, w, item.height)
+    record(paint, text, item.x, item.y, w, item.height)
+  }
+  function paintRun(x: number, y: number, w: number, height: number) {
+    c.fillStyle = font.ink
+    if (text === '\t') {
+      const mark =
+        item.leader === 'dot'
+          ? '.'
+          : item.leader === 'hyphen'
+            ? '-'
+            : item.leader === 'middleDot'
+              ? '·'
+              : item.leader === 'underscore'
+                ? '_'
+                : ''
+      if (mark) {
+        const count = Math.min(1024, Math.floor(w / Math.max(1, advance(mark))))
+        if (count > 0) paintText(c, mark.repeat(count), x, y + font.size * 0.86, scale, w)
+      }
+    } else if (font.widthScale !== 1) {
+      c.save()
+      c.translate(x, 0)
+      c.scale(font.widthScale, 1)
+      paintText(c, text, 0, y + font.size * 0.86, scale)
+      c.restore()
+    } else paintText(c, text, x, y + font.size * 0.86, scale)
+    if (font.underline === 'words') {
+      for (const word of text.matchAll(/\S+/gu)) {
+        const start = advance(text.slice(0, word.index))
+        underline(c, font, x + start, y + height * 0.98, advance(word[0]))
+      }
+    } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
+    if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
+  }
 }
 
 async function draw(
@@ -113,9 +176,6 @@ async function draw(
       }
       drawBorders(c, item)
     } else {
-      const font = item.font
-      const scale = fontContext(c, font)
-      const advance = (s: string) => (c.measureText(s).width / scale) * font.widthScale
       const text = item.field
         ? String(
             item.field === 'PAGE'
@@ -125,42 +185,7 @@ async function draw(
                 : total,
           )
         : item.text
-      const w = item.field ? advance(text) : width
-      if (font.background) {
-        c.fillStyle = font.background
-        c.fillRect(x, y, w, height)
-      }
-      c.fillStyle = font.ink
-      if (text === '\t') {
-        const mark =
-          item.leader === 'dot'
-            ? '.'
-            : item.leader === 'hyphen'
-              ? '-'
-              : item.leader === 'middleDot'
-                ? '·'
-                : item.leader === 'underscore'
-                  ? '_'
-                  : ''
-        if (mark) {
-          const count = Math.min(1024, Math.floor(w / Math.max(1, advance(mark))))
-          if (count > 0) paintText(c, mark.repeat(count), x, y + font.size * 0.86, scale, w)
-        }
-      } else if (font.widthScale !== 1) {
-        c.save()
-        c.translate(x, 0)
-        c.scale(font.widthScale, 1)
-        paintText(c, text, 0, y + font.size * 0.86, scale)
-        c.restore()
-      } else paintText(c, text, x, y + font.size * 0.86, scale)
-      if (font.underline === 'words') {
-        for (const word of text.matchAll(/\S+/gu)) {
-          const start = advance(text.slice(0, word.index))
-          underline(c, font, x + start, y + height * 0.98, advance(word[0]))
-        }
-      } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
-      if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
-      record(paint, text, x, y, w, height)
+      drawRun(paint, item, text)
     }
   }
   for (const item of floating) if (!item.behind) await image(item)

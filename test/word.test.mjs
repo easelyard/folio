@@ -31,7 +31,10 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
             <a:ln w="19050"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
           </wps:spPr></wps:wsp></a:graphicData></a:graphic>
           </wp:anchor></w:drawing></mc:Choice><mc:Fallback/></mc:AlternateContent></w:r></w:p>
-        <w:p><w:pPr><w:jc w:val="right"/></w:pPr>
+        <w:p><w:pPr><w:pBdr>
+          <w:top w:val="thinThickSmallGap" w:sz="48" w:color="FF0000"/>
+          <w:bottom w:val="single" w:sz="24" w:color="FF0000"/>
+        </w:pBdr><w:jc w:val="right"/></w:pPr>
           <w:r><w:rPr><w:fitText w:id="8" w:val="2400"/></w:rPr><w:t>湾岸</w:t></w:r>
           <w:r><w:rPr><w:fitText w:id="8" w:val="2400"/></w:rPr><w:t>観測</w:t></w:r>
         </w:p>
@@ -55,7 +58,19 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
         context.getImageData(x, 18, 14, 44).data.some((v, i) => i % 4 === 0 && v < 180)
       const fit = items.filter((r) => /[湾岸観測]/.test(r.text))
       const end = fit.at(-1)
+      // Read successive red bands across the two borders, independent of the font metrics.
+      const column = context.getImageData(canvas.width / 2, 0, 1, canvas.height).data
+      const bands = []
+      let painting = false
+      for (let i = 0; i < column.length; i += 4) {
+        const red = column[i] - column[i + 1] > 127
+        if (red && !painting) bands.push(0)
+        if (red) bands[bands.length - 1]++
+        painting = red
+      }
+      file.dispose?.()
       return {
+        bands,
         span: Math.round(end.x + end.width - fit[0].x),
         left: bracket(18),
         right: bracket(209),
@@ -66,6 +81,8 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
     { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
   )
   assert.equal(result.span, 160)
+  assert.equal(result.bands.length, 3)
+  assert.ok(result.bands[0] > result.bands[1])
   assert.ok(result.left && result.right)
   assert.ok(result.brace > 48)
   assert.match(result.text, /湾岸観測/)

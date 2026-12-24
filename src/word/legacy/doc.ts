@@ -2,7 +2,8 @@ import { wordStreams } from '../../container/encryption/legacy.js'
 import { floatingPictures } from './pictures.js'
 import { Binary, encrypted, type Streams } from '../../container/binary.js'
 import { blip, LegacyParts } from '../../container/legacy.js'
-import { DocProperties, formatting, modifiers, type Properties } from './properties.js'
+import { boxBorders, DocProperties, formatting, modifiers, type Properties } from './properties.js'
+import { tableRow } from './table.js'
 import { wordDocument } from '../document.js'
 
 interface Piece {
@@ -81,6 +82,7 @@ function inlinePicture(parts: LegacyParts, run: Element, data: Binary, offset: n
 }
 
 function sectionProperties(parts: LegacyParts, section: Element, props: Properties) {
+  boxBorders(parts, section, props, true)
   const paper = (code: number) => props.get(code)?.u16(0)
   const a4 = paper(0x5026) === 9
   parts.add(section, 'pgSz', {
@@ -199,35 +201,21 @@ export function binaryWord(
       const p = start()
       const pp = add(p, 'pPr')
       properties.paragraph(pp, format, style)
-      // An empty paragraph gets its font metrics from the paragraph mark.
-      if (p.childElementCount === 1 && markProps?.size)
-        properties.character(add(pp, 'rPr'), markProps)
+      // The mark's CHPX supplies numbering glyphs as well as empty-line
+      // metrics. It is not part of the formatting of the visible runs.
+      if (markProps?.size) properties.character(add(pp, 'rPr'), markProps)
       const tableMark = mark === '\x07'
       const inTable = tableMark || format.get(0x2416)?.u8(0) || format.get(0x6649)?.u32(0)
       if (inTable) {
-        if (!tbl) {
-          tbl = add(parent, 'tbl')
-          add(tbl, 'tblGrid')
-          const borders = add(add(tbl, 'tblPr'), 'tblBorders')
-          for (const side of ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'])
-            add(borders, side, { val: 'single', sz: 6, color: '999999' })
-        }
+        tbl ??= add(parent, 'tbl')
         row ??= add(tbl, 'tr')
         const rowEnd =
           format.get(0x2417)?.u8(0) ||
           (tableMark && !cell && row.childElementCount && p.childElementCount === 1 && !format.size)
         if (rowEnd) {
-          const def = format.get(0xd608)
-          const grid = tbl.firstElementChild!
-          if (def && !grid.childElementCount && def.length >= 3 + 2 * def.u8(0)) {
-            for (let col = 0; col < def.u8(0); col++) {
-              const width = def.i16(3 + col * 2) - def.i16(1 + col * 2)
-              add(grid, 'gridCol', { w: Math.max(1, width) })
-            }
-          }
           if (p.childElementCount > 1) add(row, 'tc').append(p)
           else p.remove()
-          properties.tableRow(row, format)
+          tableRow(parts, row, format)
           row = cell = undefined
         } else {
           cell ??= add(row, 'tc')
@@ -294,9 +282,18 @@ export function binaryWord(
             const pap = paras(piece.offset + (cp - piece.start) * piece.step)
             const format = pap?.props ?? empty
             // Complex piece modifiers override the FKP at the paragraph mark.
-            if (piece.props?.size && (modifierBudget -= format.size + piece.props.size) < 0)
-              throw Error('Too many paragraph modifiers')
-            const effective = piece.props?.size ? new Map([...format, ...piece.props]) : format
+            let effective = format
+            if (piece.props?.size) {
+              modifierBudget -=
+                format.size +
+                piece.props.size +
+                (format.cellOps?.length ?? 0) +
+                (piece.props.cellOps?.length ?? 0)
+              if (modifierBudget < 0) throw Error('Too many paragraph modifiers')
+              effective = new Map([...format, ...piece.props])
+              if (format.cellOps || piece.props.cellOps)
+                effective.cellOps = [...(format.cellOps ?? []), ...(piece.props.cellOps ?? [])]
+            }
             finish(
               String.fromCharCode(code),
               effective,

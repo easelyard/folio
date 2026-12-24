@@ -1,7 +1,11 @@
+import { borderTypes } from '../borderStyles.js'
 import { Binary } from '../../container/binary.js'
 import { LegacyParts, rgb } from '../../container/legacy.js'
 
-export type Properties = Map<number, Binary>
+export type Properties = Map<number, Binary> & {
+  // These operands may repeat for disjoint sides or ranges of one row.
+  cellOps?: { op: number; data: Binary }[]
+}
 
 // MS-DOC §2.6: spra (top three bits) determines the operand size.
 // Unknown modifiers can be skipped without losing later properties.
@@ -28,7 +32,15 @@ export function modifiers(data: Binary, start = 0, props: Properties = new Map()
       }
     }
     if (size < 0 || size > data.length - i) break
-    if (size) props.set(op, data.slice(i, size))
+    if (size) {
+      const operand = data.slice(i, size)
+      if (op === 0xd634 || op === 0xd632 || op === 0xd620 || op === 0xd62f) {
+        const ops = (props.cellOps ??= [])
+        if (ops.length >= 1024) throw Error('Excessive table modifiers')
+        ops.push({ op, data: operand })
+      }
+      props.set(op, operand)
+    }
     i += size
   }
   return props
@@ -110,7 +122,7 @@ function fontNames(table: Binary) {
   return fonts
 }
 
-const shades = [
+export const shades = [
   '',
   '000000',
   '0000FF',
@@ -160,32 +172,43 @@ function tabChanges(parts: LegacyParts, node: Element, props: Properties) {
   }
 }
 
-function paragraphBorders(parts: LegacyParts, node: Element, props: Properties) {
+// MS-DOC §§2.9.16–22. Brc and Brc80 share the width/type bytes,
+// but use COLORREF and palette colors respectively.
+export const borderSides = ['top', 'left', 'bottom', 'right']
+export function border(data: Binary) {
+  const modern = data.length === 8
+  const offset = modern ? 4 : 0
+  const type = data.u8(offset + 1)
+  const flags = data.u8(modern ? 6 : 3)
+  const color = modern ? (data.u8(3) ? 'auto' : rgb(data.u32(0))) : shades[data.u8(2)] || 'auto'
+  return {
+    val: borderTypes[type] ?? 'single',
+    color,
+    sz: Math.max(2, data.u8(offset)),
+    space: flags & 31,
+    frame: flags & 64 ? 1 : undefined,
+  }
+}
+
+export function boxBorders(parts: LegacyParts, node: Element, props: Properties, page = false) {
   let borders: Element | undefined
-  for (const [i, side] of ['top', 'left', 'bottom', 'right'].entries()) {
-    const modern = props.get(0xc64e + i)
-    const offset = modern?.length === 8 ? 4 : 0
-    const data = offset ? modern : props.get(0x6424 + i)
+  const flags = page ? (props.get(0x522f)?.u16(0) ?? 0) : 0
+  for (const [i, side] of borderSides.entries()) {
+    const modern = props.get((page ? 0xd234 : 0xc64e) + i)
+    const data = modern?.length === 8 ? modern : props.get((page ? 0x702b : 0x6424) + i)
     if (!data) continue
-    const type = data.u8(offset + 1)
-    const val =
-      type === 0 || type === 255
-        ? 'none'
-        : type === 3
-          ? 'double'
-          : type === 6
-            ? 'dotted'
-            : [7, 8, 9, 22, 23].includes(type)
-              ? 'dashed'
-              : 'single'
-    const color = offset ? (data.u8(3) ? 'auto' : rgb(data.u32(0))) : shades[data.u8(2)] || 'auto'
-    borders ??= parts.add(node, 'pBdr')
-    parts.add(borders, side, {
-      val,
-      color,
-      sz: Math.max(2, data.u8(offset)),
-      space: data.u8(offset ? 6 : 3) & 31,
-    })
+    const rule = border(data)
+    if (page && data.u8(data.length === 8 ? 5 : 1) >= 0x40 && rule.val !== 'nil') continue
+    borders ??= page
+      ? parts.add(node, 'pgBorders', {
+          offsetFrom: flags & 32 ? 'page' : 'text',
+          zOrder: flags & 8 ? 'back' : 'front',
+          display: ['allPages', 'firstPage', 'notFirstPage'][flags & 7],
+        })
+      : parts.add(node, 'pBdr')
+    // Paragraph left/right operands are logical. Page sides are physical.
+    const key = page ? side : side === 'left' ? 'start' : side === 'right' ? 'end' : side
+    parts.add(borders, key, rule)
   }
 }
 
@@ -201,7 +224,7 @@ export class DocProperties {
     const add = this.parts.add.bind(this.parts)
     if (style !== undefined) add(node, 'pStyle', { val: style })
     if (props.has(0xc60d) || props.has(0xc615)) tabChanges(this.parts, node, props)
-    paragraphBorders(this.parts, node, props)
+    boxBorders(this.parts, node, props)
     const align = (props.get(0x2461) ?? props.get(0x2403))?.u8(0)
     if (align !== undefined)
       add(node, 'jc', { val: ['left', 'center', 'right', 'both', 'distribute'][align] })
@@ -210,6 +233,7 @@ export class DocProperties {
       [0x2406, 'keepNext'],
       [0x2407, 'pageBreakBefore'],
       [0x2431, 'widowControl'],
+      [0x2441, 'bidi'],
       [0x246d, 'contextualSpacing'],
     ] as const) {
       const arg = props.get(id)
@@ -305,42 +329,6 @@ export class DocProperties {
     if (script !== undefined && script <= 2)
       add(node, 'vertAlign', { val: ['baseline', 'superscript', 'subscript'][script] })
     if (props.has(0x4845)) add(node, 'position', { val: props.get(0x4845)!.i16(0) })
-  }
-
-  tableRow(row: Element, props: Properties) {
-    const cells = Array.from(row.children).filter((n) => n.localName === 'tc')
-    const fill = (index: number) => {
-      // MS-DOC Shd (COLORREF foreground, background and pattern) is stored
-      // in groups of 22 cells; Shd80 packs two five-bit palette indices.
-      const modern = props.get([0xd612, 0xd616, 0xd60c][Math.floor(index / 22)])
-      const offset = (index % 22) * 10
-      if (modern && offset + 10 <= modern.length) {
-        const color = offset + (modern.u16(offset + 8) === 1 ? 0 : 4)
-        if (modern.u8(color + 3) === 0) return rgb(modern.u32(color))
-      }
-      const legacy = props.get(0xd609)
-      if (legacy && index * 2 + 2 <= legacy.length) {
-        const word = legacy.u16(index * 2)
-        return shades[word >>> 10 === 1 ? word & 31 : (word >>> 5) & 31]
-      }
-    }
-    for (const [i, cell] of cells.entries()) {
-      const color = fill(i)
-      if (color) {
-        this.parts.add(this.parts.add(cell, 'tcPr'), 'shd', { fill: color })
-      } else {
-        // A table style may refer to an unavailable background. Keep white
-        // direct text readable on the paper when no shading was resolved.
-        for (const ink of cell.getElementsByTagName('color'))
-          if (ink.getAttribute('val')?.toLowerCase() === 'ffffff') ink.setAttribute('val', '000000')
-      }
-    }
-    const height = props.get(0x9407)?.i16(0)
-    if (height || props.has(0x3404)) {
-      const tr = this.parts.add(row, 'trPr')
-      if (height) this.parts.add(tr, 'trHeight', { val: Math.abs(height) })
-      if (props.get(0x3404)?.u8(0)) this.parts.add(tr, 'tblHeader')
-    }
   }
 
   styles(table: Binary) {

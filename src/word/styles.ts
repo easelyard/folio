@@ -1,3 +1,4 @@
+import type { Edge } from './model.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
 import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
@@ -37,7 +38,31 @@ export function hex(s?: string) {
   if (s && /^[\da-f]{6}$/i.test(s)) return '#' + s
 }
 
+// ST_HighlightColor names are Word's sixteen colors, not CSS names.
+const highlights = new Map(
+  Object.entries({
+    black: '#000000',
+    blue: '#0000ff',
+    cyan: '#00ffff',
+    green: '#00ff00',
+    magenta: '#ff00ff',
+    red: '#ff0000',
+    yellow: '#ffff00',
+    white: '#ffffff',
+    darkBlue: '#000080',
+    darkCyan: '#008080',
+    darkGreen: '#008000',
+    darkMagenta: '#800080',
+    darkRed: '#800000',
+    darkYellow: '#808000',
+    darkGray: '#808080',
+    lightGray: '#c0c0c0',
+  }),
+)
+
 export interface Font {
+  border?: Edge
+  vertical?: boolean
   face: string
   size: number
   ink: string
@@ -67,8 +92,15 @@ function eastAsianCell(ascent: number, descent: number) {
 const yahei = eastAsianCell(2167, 536)
 const meiryo = eastAsianCell(2171, 901)
 const calibri = { ascent: 1950 / 2048, leading: 2500 / 2048 }
+// Aptos v2.01 sets USE_TYPO_METRICS. The win bounds include extra
+// clipping clearance and are not the natural baseline pitch.
+const aptos = { ascent: 1923 / 2048, leading: (1923 + 577) / 2048 }
 
-function cellMetrics(name: string, east: boolean) {
+function cellMetrics(name: string, east: boolean, legacy: boolean) {
+  if (!legacy && !east && /^Aptos(?: Display)?$/i.test(name)) return aptos
+  // Times New Roman GDI line spacing and its metric-compatible substitute.
+  if (!legacy && !east && /^(Times New Roman|Liberation Serif)$/i.test(name))
+    return { leading: 2355 / 2048 }
   if (!east) return /^Calibri(?: Light)?$/i.test(name) ? calibri : undefined
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return yahei
   if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
@@ -158,6 +190,7 @@ export class WordStyles {
   readonly balanceWidths: boolean
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
+  readonly legacy: boolean
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
 
@@ -165,7 +198,9 @@ export class WordStyles {
     private pkg: Parts,
     main: string,
   ) {
-    const styles = pkg.xml(pkg.link(main, 'styles'))
+    this.legacy = pkg instanceof LegacyParts
+    const stylePart = pkg.link(main, 'styles')
+    const styles = pkg.xml(stylePart)
     this.defaults = get(styles, 'docDefaults')
     for (const style of children(styles, 'style')) {
       this.styles.set(value(style, 'styleId') ?? '', style)
@@ -199,6 +234,15 @@ export class WordStyles {
         value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
     )
     this.compatibilityMode = number(value(mode))
+    // ECMA-376 docDefaults leaves missing defaults to the host. Use the
+    // modern Word Normal profile only without a styles part or legacy mode.
+    if (!this.legacy && !stylePart && !styles && (!mode || this.compatibilityMode >= 15)) {
+      this.defaults = new DOMParser().parseFromString(
+        '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos"/><sz val="24"/></rPr></rPrDefault>' +
+          '<pPrDefault><pPr><spacing line="278" lineRule="auto" after="160"/></pPr></pPrDefault></docDefaults>',
+        'application/xml',
+      ).documentElement
+    }
   }
 
   private chain(id?: string, fallback?: Element) {
@@ -294,16 +338,11 @@ export class WordStyles {
           sequence(counts[index - 1] ?? 1, value(get(level(index - 1), 'numFmt')) ?? 'decimal'),
         )
     }
-    const explicit = property(props, 'contextualSpacing')
-    const listDefault = id !== '0' && this.pkg instanceof LegacyParts
-    const contextual = explicit ? enabled(explicit) : listDefault
+    // MS-DOC §2.6.2: sprmPFContextualSpacing defaults off, including lists.
+    const contextual = enabled(property(props, 'contextualSpacing'))
     function sameStyle(other: Element | null) {
       if (!contextual || other?.localName !== 'p') return false
       const adjacent = get(other, 'pPr')
-      if (listDefault && !explicit) {
-        const adjacentId = setting([get(adjacent, 'numPr'), ...list.slice(1)], 'numId')
-        if (!adjacentId || adjacentId === '0') return false
-      }
       return value(get(adjacent, 'pStyle')) === value(get(direct, 'pStyle'))
     }
     return {
@@ -369,12 +408,12 @@ export class WordStyles {
       family(name, east, japanese, this.pkg.fonts)
     const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const underline = property(props, 'u')
-    const highlight = setting(props, 'highlight')
+    const shd = property(props, 'shd')
     const background =
-      highlight &&
-      /^(yellow|cyan|green|red|blue|magenta|black|white|darkGray|lightGray)$/i.test(highlight)
-        ? highlight
-        : hex(setting(props, 'shd', 'fill'))
+      highlights.get(setting(props, 'highlight') ?? '') ??
+      (shd && value(shd) !== 'nil'
+        ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
+        : undefined)
     return {
       face,
       size,
@@ -400,7 +439,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...cellMetrics(name, east),
+      ...cellMetrics(name, east, this.legacy),
       background,
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,
