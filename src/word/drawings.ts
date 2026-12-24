@@ -1,0 +1,68 @@
+import { get, num, px } from '../container/package.js'
+import { floatingLayers } from './legacy/pictures.js'
+import type { Item } from './model.js'
+import { descendant, wordShape } from './runs.js'
+import { number, twips, value } from './styles.js'
+
+// Resolve the object and its paragraph-local placement. Page and margin
+// origins are applied by pagination once the destination page is known.
+export function inlineDrawing(n: Element, width: number, x: number, lineTop: number) {
+  const anchor = get(n, 'anchor')
+  const container = anchor ?? get(n, 'inline')
+  const extent = get(container, 'extent')
+  const fill =
+    (anchor && floatingLayers.has(anchor) ? anchor : undefined) ??
+    wordShape(n) ??
+    descendant(n, 'chart') ??
+    descendant(n, 'relIds') ??
+    descendant(n, 'blipFill') ??
+    descendant(n, 'imagedata')
+
+  if (!fill) return
+  const style = descendant(n, 'shape')?.getAttribute('style') ?? ''
+  const dimension = (key: string) => {
+    const entry = style
+      .split(';')
+      .map((x) => x.trim())
+      .find((x) => x.startsWith(key + ':'))
+      ?.split(':')[1]
+    if (!entry) return 0
+    return (parseFloat(entry) || 0) * (entry.endsWith('pt') ? 4 / 3 : entry.endsWith('in') ? 96 : 1)
+  }
+  const w = px(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
+    h = px(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
+  if (!(w > 0 && h > 0) && !(anchor && floatingLayers.has(anchor))) return
+  const scale = anchor ? 1 : Math.min(1, width / w)
+  const image: Item = {
+    kind: 'image',
+    fill,
+    x,
+    y: 0,
+    width: w * scale,
+    height: h * scale,
+    behind: false,
+  }
+
+  if (!anchor) return { image, placement: 'inline' } as const
+  const horizontal = get(anchor, 'positionH'),
+    vertical = get(anchor, 'positionV')
+  const position = get(horizontal, 'align')?.textContent
+  image.x =
+    position === 'center'
+      ? (width - w) / 2
+      : position === 'right'
+        ? width - w
+        : px(number(get(horizontal, 'posOffset')?.textContent ?? ''))
+  if (horizontal?.getAttribute('relativeFrom') === 'character' && floatingLayers.has(image.fill))
+    image.x += x
+  image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
+  image.behind = ['1', 'true'].includes(anchor.getAttribute('behindDoc') ?? '')
+  if (get(anchor, 'wrapNone') || image.behind) {
+    if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
+    return { image, placement: 'float' } as const
+  }
+  image.width = Math.min(width, w)
+  image.height = (h * image.width) / w
+  image.x = Math.max(0, Math.min(width - image.width, image.x))
+  return { image, placement: 'block' } as const
+}

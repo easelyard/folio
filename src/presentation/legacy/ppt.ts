@@ -1,3 +1,5 @@
+import { legacyTiming } from './timing.js'
+import type { Timeline } from '../timing.js'
 import { Binary, type Streams } from '../../container/binary.js'
 import { LegacyParts, rgb } from '../../container/legacy.js'
 import {
@@ -21,8 +23,15 @@ import {
 import { registerTable } from './table.js'
 import { slidesDocument } from '../slides.js'
 import { persistence, slideList, type Slide } from './persistence.js'
-import { freeform, transform } from './shapes.js'
-import { flag, shapePaint, rectangle, presets, type Rect } from '../../drawing/officeArt.js'
+import { transform } from './shapes.js'
+import {
+  freeform,
+  flag,
+  shapePaint,
+  rectangle,
+  presets,
+  type Rect,
+} from '../../drawing/officeArt.js'
 const defaultScheme = [
   'FFFFFF',
   '000000',
@@ -69,8 +78,13 @@ function placeholderType(id: number) {
   return 4
 }
 
-export function binarySlides(streams: Streams, file: Binary) {
-  const { root, get } = persistence(file, streams('Current User'))
+export function binarySlides(
+  streams: Streams,
+  file: Binary,
+  password?: string,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const { root, get, session } = persistence(file, streams('Current User'), password)
   const atom = find(root, 1001)
   if (!atom || atom.i32(0) <= 0 || atom.i32(4) <= 0 || atom.i32(0) > 100000 || atom.i32(4) > 100000)
     throw Error('Invalid PowerPoint dimensions')
@@ -78,7 +92,7 @@ export function binarySlides(streams: Streams, file: Binary) {
     height = atom.i32(4)
   const firstNumber = atom.length >= 34 ? atom.u16(32) : 1
   const defaultNumbers = showSlideNumber(root)
-  const parts = new LegacyParts()
+  const parts = new LegacyParts(aliases)
   const add = parts.add.bind(parts)
   const pres = parts.create('ppt', 'presentation')
   add(pres, 'sldSz', { cx: emu(width), cy: emu(height) })
@@ -90,10 +104,13 @@ export function binarySlides(streams: Streams, file: Binary) {
       fonts[r.instance] = r.data.utf16(0, 32).split('\0')[0]
   }
   const drawingGroup = find(root, 1035)
-  const picture = pictureStore(drawingGroup, streams('Pictures'))
+  const pictures = streams('Pictures')
+  const picture = pictureStore(drawingGroup, session ? session.pictures(pictures) : pictures)
   const drawingDefaults = options(records(find(records(drawingGroup), 0xf000)))
   const defaults = masterStyles(environment)
   const masters = new Map<number, Master>()
+  const timelines = new Map<string, () => Timeline>()
+  const notice: { incompleteFills?: true } = {}
   let budget = 300000
 
   function draw(
@@ -104,6 +121,7 @@ export function binarySlides(streams: Streams, file: Binary) {
     isMaster: boolean,
     slideNumber?: number,
   ) {
+    const animations = new Map<number, Binary>()
     let hasNumber = false
     const showNumber = showSlideNumber(recordsOnSlide) ?? master.showNumber ?? defaultNumbers
     const atom = find(recordsOnSlide, 1007)
@@ -121,7 +139,9 @@ export function binarySlides(streams: Streams, file: Binary) {
     const dg = records(find(drawing, 0xf002))
     const defaultsForShapes = inherit(drawingDefaults, options(dg))
 
-    const { fill, outline: drawOutline } = shapePaint(parts, scheme, picture)
+    const { fill, outline: drawOutline } = shapePaint(parts, scheme, picture, () => {
+      notice.incompleteFills = true
+    })
 
     function placeholder(type: number) {
       return master.placeholders.get(type) ?? master.placeholders.get(baseTextType(type))
@@ -138,6 +158,8 @@ export function binarySlides(streams: Streams, file: Binary) {
       const local = options(group)
       if (flag(local, 959, 2, false)) return
       const client = records(find(group, 0xf011))
+      const animation = find(client, 0x1014)
+      if (animation && !isMaster) animations.set(id, animation)
       const ph = find(client, 3011)
       const phId = ph && ph.length >= 5 ? ph.u8(4) : 0
       const box = records(find(group, 0xf00d))
@@ -170,7 +192,7 @@ export function binarySlides(streams: Streams, file: Binary) {
       }
       if (isGroup) {
         if (!rect) return parent
-        const node = add(parent, 'grpSp')
+        const node = add(parent, 'grpSp', { legacyId: id })
         const xf = transform(parts, add(node, 'grpSpPr'), rect, flags, opts)
         if ((local.get(0x39f) ?? 0) & 1) {
           const rows = propertyArrays(group).get(0x3a0)
@@ -193,7 +215,7 @@ export function binarySlides(streams: Streams, file: Binary) {
         hasNumber = true
       }
       const line = kind === 20 || (kind >= 32 && kind <= 40)
-      const node = add(parent, line ? 'cxnSp' : 'sp')
+      const node = add(parent, line ? 'cxnSp' : 'sp', { legacyId: id })
       const pr = add(node, 'spPr')
       transform(parts, pr, rect, flags, opts)
       if (kind !== 0 || !freeform(parts, pr, group, opts)) {
@@ -239,6 +261,9 @@ export function binarySlides(streams: Streams, file: Binary) {
       }
     }
     visit(tree, dg, 0)
+    const tags = find(recordsOnSlide, 0x1388)
+    if (!isMaster && (tags || animations.size))
+      timelines.set(path, () => legacyTiming(tags, animations))
     if (!isMaster && showNumber && !hasNumber && master.numberShape) shape(tree, master.numberShape)
     // Missing placeholder anchors can still have live slide outline text.
     const missing = outline.filter((_, i) => !used.has(i))
@@ -310,5 +335,5 @@ export function binarySlides(streams: Streams, file: Binary) {
     draw(path, children, slide, master, false, firstNumber + i)
     parts.connect(add(list, 'sldId'), path)
   }
-  return slidesDocument(parts, 'ppt')
+  return { ...slidesDocument(parts, 'ppt', timelines), ...notice }
 }

@@ -129,7 +129,7 @@ export class Package {
     const root = parse(data, Math.min(600000, this.sheetElements))
     const count = root.ownerDocument.getElementsByTagName('*').length
     this.sheetElements -= count
-    if (root.localName !== tag) return
+    if (root.localName !== tag && !(tag === 'worksheet' && root.localName === 'chartsheet')) return
     this.paths.set(root.ownerDocument, path)
     return root
   }

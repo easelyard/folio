@@ -1,5 +1,6 @@
 import { tiff } from './tiff.js'
 import { BitmapEffects } from './bitmap.js'
+import { vectorPreview } from './metafile/vector.js'
 import { metafilePreview } from './metafile.js'
 import { get, num, parse, rel, px, type Parts } from '../container/package.js'
 import type { Context, Theme } from './style.js'
@@ -93,9 +94,17 @@ async function decode(data: Uint8Array, vector: boolean) {
   }
 }
 
+async function packageImage(data: Uint8Array, path: string, svg: boolean) {
+  if (!/\.(emf|wmf)$/i.test(path)) return decode(data, svg)
+  // Preserve a usable embedded bitmap even when other records are unknown.
+  const bitmap = await decode(metafilePreview(data) ?? data, false).catch(() => undefined)
+  return bitmap ?? vectorPreview(data)
+}
+
 export class Images {
   private effects = new BitmapEffects()
-  private cache = new Map<string, ReturnType<typeof decode>>()
+  private cache = new Map<string, ReturnType<typeof packageImage>>()
+  private vectors = new Set<string>()
   constructor(private pkg: Parts) {}
   async draw(
     c: Context,
@@ -115,13 +124,22 @@ export class Images {
       const data = this.pkg.bytes(path)
       if (!data) continue
       if (!this.cache.has(path)) {
-        if (this.cache.size >= 64) this.cache.delete(this.cache.keys().next().value!)
+        if (this.cache.size >= 64) {
+          const oldest = this.cache.keys().next().value!
+          this.cache.delete(oldest)
+          this.vectors.delete(oldest)
+        }
+        if (/\.(emf|wmf)$/i.test(path)) {
+          if (this.vectors.size >= 8) {
+            const oldest = this.vectors.values().next().value!
+            this.cache.delete(oldest)
+            this.vectors.delete(oldest)
+          }
+          this.vectors.add(path)
+        }
         this.cache.set(
           path,
-          decode(
-            /\.(emf|wmf)$/i.test(path) ? (metafilePreview(data) ?? data) : data,
-            /\.svg$/i.test(path) || node === vector,
-          ).catch(() => undefined),
+          packageImage(data, path, /\.svg$/i.test(path) || node === vector).catch(() => undefined),
         )
       }
       const img = await this.cache.get(path)

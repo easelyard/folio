@@ -1,6 +1,6 @@
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
-import { scriptFor, themeFace, substitute } from '../fonts/family.js'
+import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
@@ -46,10 +46,12 @@ export interface Font {
   leading: number
   ascent?: number
   eastAsianCell?: boolean
+  fixedJapanese?: boolean
   strike: boolean
   background?: string
   shift: number
   spacing: number
+  widthScale: number
 }
 
 // Windows FontFamily cell metrics in 2048 units/em. Word's automatic
@@ -72,7 +74,12 @@ function cellMetrics(name: string, east: boolean) {
   if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
 }
 
-function family(face: string, east: boolean, japanese: boolean) {
+function family(
+  face: string,
+  east: boolean,
+  japanese: boolean,
+  fonts?: ReadonlyMap<string, string>,
+) {
   const name = '"' + face.replace(/["\\\r\n]/g, '') + '", '
   if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
@@ -90,7 +97,7 @@ function family(face: string, east: boolean, japanese: boolean) {
   if (east) return name + fallback
   return (
     name +
-    (serif ? '"Times New Roman", "Liberation Serif", ' : 'Calibri, Carlito, Arial, ') +
+    (serif ? '"Times New Roman", "Liberation Serif", ' : calibriStack(fonts, face) + 'Arial, ') +
     fallback
   )
 }
@@ -147,6 +154,11 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   private theme: NodeRef
   private eastLanguage?: string
+  readonly compressPunctuation: boolean
+  readonly balanceWidths: boolean
+  readonly strictBreaks: boolean
+  readonly compatibilityMode: number
+  readonly mathProperties: NodeRef
 
   constructor(
     private pkg: Parts,
@@ -170,7 +182,21 @@ export class WordStyles {
     for (const n of children(numbering, 'abstractNum'))
       this.abstracts.set(value(n, 'abstractNumId') ?? '', n)
     this.theme = get(pkg.xml(pkg.link(main, 'theme')), 'themeElements')
-    this.eastLanguage = value(get(pkg.xml(pkg.link(main, 'settings')), 'themeFontLang'), 'eastAsia')
+    const settings = pkg.xml(pkg.link(main, 'settings'))
+    this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
+    this.mathProperties = get(settings, 'mathPr')
+    this.compressPunctuation = [
+      'compressPunctuation',
+      'compressPunctuationAndJapaneseKana',
+    ].includes(value(get(settings, 'characterSpacingControl')) ?? '')
+    this.balanceWidths = enabled(get(settings, 'compat', 'balanceSingleByteDoubleByteWidth'))
+    this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
+    const mode = children(get(settings, 'compat'), 'compatSetting').find(
+      (n) =>
+        value(n, 'name') === 'compatibilityMode' &&
+        value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
+    )
+    this.compatibilityMode = number(value(mode))
   }
 
   private chain(id?: string, fallback?: Element) {
@@ -328,7 +354,8 @@ export class WordStyles {
         : vertical === 'subscript'
           ? -base * 0.2
           : 0
-    const size = shift ? base * 0.67 : base
+    const size = reference ? (base * 7) / 12 : shift ? base * 0.67 : base
+    const fixedJapanese = /^MS ?(?:Gothic|Mincho|ゴシック|明朝)$/i.test(name.normalize('NFKC'))
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
     const face =
@@ -337,7 +364,8 @@ export class WordStyles {
       size +
       'px ' +
       (alias ? '"' + alias + '", ' : '') +
-      family(name, east, japanese)
+      family(name, east, japanese, this.pkg.fonts)
+    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const underline = property(props, 'u')
     const highlight = setting(props, 'highlight')
     const background =
@@ -359,10 +387,21 @@ export class WordStyles {
           ? 'single'
           : undefined,
       underlineColor: this.paint(underline, 'color'),
-      leading: east || japanese ? 1.2 : face.endsWith(', serif') ? 1.125 : 1.05,
+      fixedJapanese,
+      // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
+      // East Asian leading. Explicit grids and fixed lines override this.
+      leading:
+        east && fixedJapanese
+          ? 1.3
+          : east || japanese
+            ? 1.2
+            : face.endsWith(', serif')
+              ? 1.125
+              : 1.05,
       ...cellMetrics(name, east),
       background,
       spacing: twips(setting(props, 'spacing')),
+      widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,
     }
   }
 }

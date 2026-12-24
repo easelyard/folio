@@ -1,5 +1,5 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
-import { formatNumber } from '../render/numbers.js'
+import { formatNumber, formatCellNumber } from '../render/numbers.js'
 import { accent, color, type Theme } from '../drawing/style.js'
 
 export const val = (n: NodeRef, tag: string) => attr(get(n, tag), 'val')
@@ -54,10 +54,10 @@ function cache(source: NodeRef, lookup?: RangeLookup) {
     const values = lookup(formula)
     count = Math.max(count, values.length)
     values.forEach((value, i) => {
-      if (value !== '') points.set(i, value)
+      if (value.trim()) points.set(i, value)
     })
   }
-  return { points, count, format }
+  return { points, count, format, unresolved: !!formula && !node && !points.size }
 }
 
 export function chartColor(node: NodeRef, theme: Theme, fallback: string, line = false) {
@@ -79,6 +79,8 @@ export interface Point {
 export interface Series {
   node: Element
   name: string
+  caption?: string
+  ordinal: number
   color: string
   line: string
   points: (Point | undefined)[]
@@ -111,8 +113,10 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
   )
   if (axes.size > 32) throw Error('Too many chart axes')
   const blanks = val(chart, 'dispBlanksAs') ?? 'gap'
+  const visibleOnly = flag(chart, 'plotVisOnly', true)
   const groups: Group[] = []
   const categories: string[] = []
+  let dateCategories = false
   let serial = 0,
     count = 0,
     budget = 400000
@@ -154,19 +158,44 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
     const sparseLimit = 100000
     for (const ser of nodes) {
       const values = cache(get(ser, numericX ? 'yVal' : 'val'), lookup)
-      const cats = cache(get(ser, numericX ? 'xVal' : 'cat'), lookup)
+      const source = get(ser, numericX ? 'xVal' : 'cat')
+      const stringX = type === 'scatter' && !!(get(source, 'strRef') || get(source, 'strLit'))
+      const cats = cache(source, lookup)
+      const dateFormat =
+        category?.localName === 'dateAx' && (get(source, 'numRef') || get(source, 'numLit'))
+          ? attr(get(category, 'numFmt'), 'formatCode')
+          : undefined
+      const categoryFormat = cats.format ?? dateFormat
       const sizes = cache(get(ser, 'bubbleSize'), lookup)
       const length = Math.min(sparseLimit, Math.max(values.count, cats.count))
       if ((budget -= length) < 0 || serial >= 512) throw Error('Chart too large')
+      const ordinal = serial++
+      // A formula alone cannot establish visible values. Keep sparse
+      // caches, literal series and resolved workbook references intact.
+      if (visibleOnly && values.unresolved) continue
       if (!numericX) count = Math.max(count, length)
       const overrides = new Map(children(ser, 'dPt').map((n) => [num(get(n, 'idx'), 'val'), n]))
       const points = Array.from({ length }, (_, index): Point | undefined => {
         const cat = cats.points.get(index)
         if (!numericX && cat != null && categories[index] == null) {
           const n = numeric(cat)
-          categories[index] = cats.format && n != null ? formatted(n, cats.format, epoch) : cat
+          if (categoryFormat && n != null && !/^general$/i.test(categoryFormat)) {
+            const display = formatCellNumber(
+              String(Number(n.toPrecision(12))),
+              0,
+              categoryFormat,
+              epoch,
+            )
+            categories[index] = display.text
+            if (display.numberKind === 'date') dateCategories = true
+          } else categories[index] = cat
         }
-        const x = numericX && cats.count ? numeric(cat) : index + 1
+        // Text categories on a scatter axis use one-based ordinal X
+        // positions. Holes still occupy their original cache indices.
+        const x =
+          numericX && (cats.count || stringX)
+            ? (numeric(cat) ?? (stringX && cat?.trim() ? index + 1 : undefined))
+            : index + 1
         const raw =
           numeric(values.points.get(index)) ??
           (blanks === 'zero' && !values.points.has(index) ? 0 : undefined)
@@ -176,13 +205,16 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
         return { index, x, raw, low: 0, high: raw, size: size ?? 1, node: overrides.get(index) }
       })
       // Series indices span chart groups, independently of plot and legend order.
-      const index = num(get(ser, 'idx'), 'val', serial)
-      const palette = Number.isSafeInteger(index) && index >= 0 ? index : serial
+      const index = num(get(ser, 'idx'), 'val', ordinal)
+      const palette = Number.isSafeInteger(index) && index >= 0 ? index : ordinal
       const fill = chartColor(ser, theme, accent(theme, palette))
       const line = chartColor(ser, theme, fill, true)
+      const caption = title(ser) || cache(get(ser, 'tx'), lookup).points.get(0)
       series.push({
         node: ser,
-        name: title(ser) || cache(get(ser, 'tx'), lookup).points.get(0) || 'Series ' + (serial + 1),
+        ordinal,
+        caption,
+        name: caption || 'Series ' + (ordinal + 1),
         color: fill,
         line,
         points,
@@ -191,7 +223,6 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
           ? new Map(children(get(ser, 'dLbls'), 'dLbl').map((n) => [num(get(n, 'idx'), 'val'), n]))
           : sharedLabels,
       })
-      serial++
     }
     if (stacked) {
       const positive: number[] = [],
@@ -219,7 +250,7 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
         series,
       })
   }
-  return { groups, categories, count, blanks }
+  return { groups, categories, count, blanks, dateCategories }
 }
 
 interface ScaleOptions {
@@ -227,12 +258,21 @@ interface ScaleOptions {
   percent?: boolean
   intervals?: number
   padding?: number
+  nearest?: boolean
+  integerTicks?: boolean
 }
 
 export function scale(
   axis: NodeRef,
   values: number[],
-  { zero, percent, intervals = 5, padding = 0.14 }: ScaleOptions = {},
+  {
+    zero,
+    percent,
+    intervals = 5,
+    padding = 0.14,
+    nearest = false,
+    integerTicks = false,
+  }: ScaleOptions = {},
 ) {
   const scaling = get(axis, 'scaling')
   const base = numeric(val(scaling, 'logBase'))
@@ -298,11 +338,23 @@ export function scale(
     if (b != null) min = max - (Math.abs(max) * 0.1 || 1)
     else max = min + (Math.abs(min) * 0.1 || 1)
   }
-  const rough = (max - min) / Math.max(2, Math.min(10, intervals)) || 1
+  // Integral observations with multiple whole intervals do not need
+  // fractional subdivisions just because there is room for more labels.
+  const minimum = integerTicks && span >= 2 ? 1 : 0
+  const rough = Math.max(minimum, (max - min) / Math.max(2, Math.min(10, intervals))) || 1
   const power = 10 ** Math.floor(Math.log10(rough)) || 1
   const unit = numeric(val(axis, 'majorUnit'))
+  // For automatic category plots choose the nearest 1/2/5 step by
+  // geometric distance. Bound tick density after rounding outwards.
+  const nice = [1, 2, 5, 10].map((n) => n * power)
   const step =
-    unit && unit > 0 ? unit : ([1, 2, 5, 10].find((n) => n * power >= rough) ?? 10) * power
+    unit && unit > 0
+      ? unit
+      : (nice.find((n, i) => {
+          if (!nearest) return n >= rough
+          const count = Math.ceil(max / n) - Math.floor(min / n)
+          return rough <= Math.sqrt(n * (nice[i + 1] ?? n)) && count <= Math.max(4, intervals * 1.5)
+        }) ?? 10 * power)
   if (a == null) min = Math.floor(min / step + 1e-10) * step
   if (b == null) max = Math.ceil(max / step - 1e-10) * step
   const reverse = val(scaling, 'orientation') === 'maxMin'

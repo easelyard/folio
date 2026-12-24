@@ -1,7 +1,7 @@
 import { setTextFont } from '../render/advances.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { scriptFor, themeFace, substitute } from '../fonts/family.js'
+import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
 import { type Formula } from './math.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, paint, type Context, type Theme } from './style.js'
@@ -9,6 +9,8 @@ export type Run = {
   box?: Formula
   symbol?: boolean
   text: string
+  caps?: string
+  displayText?: string
   font: string
   size: number
   width: number
@@ -17,12 +19,15 @@ export type Run = {
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
   eastScript?: string
+  meiryoUI?: boolean
+  glyphLimit?: number
   shift: number
   underline: boolean
   strike: boolean
   tracking: number
 }
 export type Row = {
+  paragraph?: number
   runs: Run[]
   top: number
   height: number
@@ -114,10 +119,16 @@ function family(
   }
   const alias = substitute(theme.fonts, name)
   const prefix = alias ? quote(alias) + ', ' : ''
-  return { face: prefix + fallbackFamily(name, ea, script), script }
+  const meiryoUI = ea && !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
+  return { face: prefix + fallbackFamily(name, ea, script, theme.fonts), script, meiryoUI }
 }
 
-function fallbackFamily(name: string | undefined, ea: boolean, script: string) {
+function fallbackFamily(
+  name: string | undefined,
+  ea: boolean,
+  script: string,
+  fonts?: ReadonlyMap<string, string>,
+) {
   const japanese = script === 'Jpan'
   if (ea && script === 'Hang')
     return (name ? quote(name) + ', ' : '') + '"Malgun Gothic", "Noto Sans CJK KR", sans-serif'
@@ -141,7 +152,7 @@ function fallbackFamily(name: string | undefined, ea: boolean, script: string) {
     : '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
   return (
     (name ? quote(name) + ', ' : '') +
-    (ea ? '' : serif ? '"Times New Roman", ' : 'Calibri, Carlito, Arial, ') +
+    (ea ? '' : serif ? '"Times New Roman", ' : calibriStack(fonts, name) + 'Arial, ') +
     fallback
   )
 }
@@ -210,15 +221,18 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, script } = family(
+    const { face, script, meiryoUI } = family(
       faces,
       theme,
       ea,
       role === 'major' || (role !== 'minor' && title),
       rs,
     )
+    const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
+    const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')
     const font =
       (yes(prop(rs, 'i')) ? 'italic ' : '') +
+      (caps === 'small' ? 'small-caps ' : '') +
       (yes(prop(rs, 'b')) ? 'bold ' : '') +
       fontSize +
       'px ' +
@@ -239,6 +253,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
       yes(attr(linkSetting, 'val') ?? '1')
     return {
       text: '',
+      caps,
       font,
       size,
       width: 0,
@@ -250,6 +265,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
           ? paint(c, theme, fill, w, h)
           : undefined,
       eastScript: ea ? script : undefined,
+      meiryoUI,
       upright: upright && (ea || vertical === 'wordArtVert'),
       shift,
       tracking: pt(number(rs, 'spc')),
@@ -296,9 +312,10 @@ export function setBullet(
       brush: undefined,
       size,
       text: glyph,
+      displayText: undefined,
       font:
         glyph !== label || !typeface
-          ? base.font.replace(/[\d.]+px/, size + 'px')
+          ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
           : size + 'px ' + quote(substitute(theme.fonts, typeface) ?? typeface) + ', sans-serif',
       ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
       underline: base.markerInk === undefined && base.underline,

@@ -1,3 +1,4 @@
+import { paintShape } from '../drawing/shape.js'
 import { paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
 import type { Font } from './styles.js'
@@ -6,10 +7,10 @@ import { drawBorders } from './borders.js'
 import { diagram } from '../drawing/diagram.js'
 import { drawFormula } from '../drawing/math.js'
 import { chartPart, drawChart } from '../charts/chart.js'
-import { get, type Parts } from '../container/package.js'
+import { get, num, attr, yes, type Parts } from '../container/package.js'
 import { pages, record, type PaintContext } from '../render/pages.js'
 import { Images } from '../drawing/images.js'
-import { fontContext } from './paragraph.js'
+import { fontContext } from './typography.js'
 import { paginate, type PaperPage } from './pagination.js'
 import type { Theme } from '../drawing/style.js'
 function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
@@ -72,7 +73,26 @@ async function draw(
     c.translate(item.x, item.y)
     const legacy = floatingLayers.get(item.fill)
     if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
-    else if (item.fill.localName === 'chart') {
+    else if (item.fill.localName === 'wsp') {
+      const shape = item.fill,
+        pr = get(shape, 'spPr'),
+        xf = get(pr, 'xfrm')
+      const { width: w, height: h } = item
+      c.translate(w / 2, h / 2)
+      c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
+      c.scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+      c.translate(-w / 2, -h / 2)
+      await paintShape(c, theme, images, undefined, {
+        shape,
+        pr,
+        props: [pr],
+        chain: [shape],
+        groupFill: undefined,
+        groupScale: 1,
+        w,
+        h,
+      })
+    } else if (item.fill.localName === 'chart') {
       const chart = chartPart(pkg, item.fill)
       if (chart) await drawChart(paint, pkg, chart, theme, item.width, item.height, images)
     } else if (item.fill.localName === 'relIds')
@@ -95,7 +115,7 @@ async function draw(
     } else {
       const font = item.font
       const scale = fontContext(c, font)
-      const advance = (s: string) => c.measureText(s).width / scale
+      const advance = (s: string) => (c.measureText(s).width / scale) * font.widthScale
       const text = item.field
         ? String(
             item.field === 'PAGE'
@@ -126,6 +146,12 @@ async function draw(
           const count = Math.min(1024, Math.floor(w / Math.max(1, advance(mark))))
           if (count > 0) paintText(c, mark.repeat(count), x, y + font.size * 0.86, scale, w)
         }
+      } else if (font.widthScale !== 1) {
+        c.save()
+        c.translate(x, 0)
+        c.scale(font.widthScale, 1)
+        paintText(c, text, 0, y + font.size * 0.86, scale)
+        c.restore()
       } else paintText(c, text, x, y + font.size * 0.86, scale)
       if (font.underline === 'words') {
         for (const word of text.matchAll(/\S+/gu)) {

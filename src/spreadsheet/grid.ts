@@ -1,3 +1,12 @@
+import { calibriStack, substitute } from '../fonts/family.js'
+
+export function cellFamily(name: string, aliases?: ReadonlyMap<string, string>) {
+  const alias = substitute(aliases, name)
+  if (/^calibri$/i.test(name)) return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases)
+  const face = alias ?? name
+  if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(face)) return '"' + face + '", '
+}
+
 export const validIndex = (i: number, limit: number) => Number.isInteger(i) && i >= 0 && i < limit
 
 // Style records are shared; conditional formatting replaces the affected

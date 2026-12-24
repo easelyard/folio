@@ -8,8 +8,8 @@ export interface Value {
   raw: number | string
 }
 
-function matches(op: string | undefined, raw: number | string, inputs: string[]) {
-  const [a, b] = inputs.map((s) => (/^".*"$/.test(s) ? s.slice(1, -1) : Number(s)))
+type Scalar = Value['raw']
+function matches(op: string | undefined, raw: Scalar, [a, b]: Scalar[]) {
   if (a == null || Number.isNaN(a)) return false
   switch (op) {
     case 'equal':
@@ -30,6 +30,75 @@ function matches(op: string | undefined, raw: number | string, inputs: string[])
       return raw < a || raw > b
     default:
       return false
+  }
+}
+
+function numericValues(selection: Value[]) {
+  return selection
+    .map((v) => v.raw)
+    .filter((v) => typeof v === 'number')
+    .sort((a, b) => a - b)
+}
+
+// Only literal comparison operands and rule attributes are data. Never
+// interpret the companion formula Excel writes for text conditions.
+function predicate(
+  rule: Element,
+  type: string,
+  selection: Value[],
+): ((raw: Scalar) => boolean) | undefined {
+  if (type === 'cellIs') {
+    const op = attr(rule, 'operator')
+    const inputs = children(rule, 'formula')
+      .slice(0, 2)
+      .map((n) => {
+        const s = n.textContent?.trim() ?? ''
+        if (s.length > 32769) return NaN
+        if (/^"(?:[^"]|"")*"$/.test(s)) return s.slice(1, -1).replaceAll('""', '"')
+        return s ? Number(s) : NaN
+      })
+    if ((op === 'between' || op === 'notBetween') && (inputs.length < 2 || Number.isNaN(inputs[1])))
+      return
+    return (raw) => matches(op, raw, inputs)
+  }
+  if (type === 'top10') {
+    const rank = num(rule, 'rank')
+    if (!Number.isInteger(rank) || rank < 1) return
+    const sorted = numericValues(selection)
+    if (!sorted.length) return
+    const count = Math.min(
+      sorted.length,
+      yes(attr(rule, 'percent')) ? Math.ceil((sorted.length * rank) / 100) : rank,
+    )
+    const bottom = yes(attr(rule, 'bottom'))
+    const cutoff = sorted[bottom ? count - 1 : sorted.length - count]
+    return (raw) => typeof raw === 'number' && (bottom ? raw <= cutoff : raw >= cutoff)
+  }
+  if (type === 'duplicateValues' || type === 'uniqueValues') {
+    const key = (raw: Scalar) => (typeof raw === 'string' ? raw.toUpperCase() : raw)
+    const counts = new Map<Scalar, number>()
+    for (const { raw } of selection) {
+      const k = key(raw)
+      counts.set(k, (counts.get(k) ?? 0) + 1)
+    }
+    return (raw) => (counts.get(key(raw)) === 1) === (type === 'uniqueValues')
+  }
+  const needle = attr(rule, 'text')?.toUpperCase()
+  if (!needle) return
+  return (raw) => {
+    if (typeof raw !== 'string') return false
+    const value = raw.toUpperCase()
+    switch (type) {
+      case 'beginsWith':
+        return value.startsWith(needle)
+      case 'endsWith':
+        return value.endsWith(needle)
+      case 'notContainsText':
+      case 'notContains':
+        return !value.includes(needle)
+      default:
+        return value.includes(needle)
+    }
   }
 }
 
@@ -83,13 +152,32 @@ export function conditional(
   rules.sort((a, b) => num(a.rule, 'priority') - num(b.rule, 'priority'))
   const patches = new Map<Cell, Partial<CSSStyleDeclaration>>()
   const stopped = new Set<Cell>()
-  let budget = 10_000_000
+  let budget = 10_000_000,
+    characters = 64_000_000
+  if (!values.length) return
   for (const { group, rule } of rules) {
     const type = attr(rule, 'type')
-    if (type !== 'cellIs' && type !== 'colorScale') continue
-    const ranges = (attr(group, 'sqref') ?? '').split(/\s+/).map((s) => s.split(':').map(position))
+    if (
+      !type ||
+      ![
+        'cellIs',
+        'colorScale',
+        'top10',
+        'duplicateValues',
+        'uniqueValues',
+        'containsText',
+        'notContainsText',
+        'notContains',
+        'beginsWith',
+        'endsWith',
+      ].includes(type)
+    )
+      continue
+    const refs = attr(group, 'sqref') ?? ''
+    if (refs.length > 1_000_000 || (characters -= refs.length) < 0) break
+    const ranges = refs.split(/\s+/).map((s) => s.split(':', 2).map(position))
     // Work over stored cells only. A rule may address an entire million-row column.
-    budget -= ranges.length * Math.max(1, values.length)
+    budget -= ranges.length * values.length
     if (budget < 0) break
     const selection = values.filter(({ row, col }) =>
       ranges.some(
@@ -101,7 +189,13 @@ export function conditional(
       patches.set(cell, { ...style, ...patches.get(cell) })
       if (yes(attr(rule, 'stopIfTrue'))) stopped.add(cell)
     }
-    if (type === 'cellIs') {
+    if (type !== 'colorScale') {
+      if (!selection.length) continue
+      characters -= (attr(rule, 'text')?.length ?? 0) * selection.length
+      for (const { raw } of selection) if (typeof raw === 'string') characters -= raw.length
+      if (characters < 0) break
+      const test = predicate(rule, type, selection)
+      if (!test) continue
       const dxf = dxfs[num(rule, 'dxfId', -1)]
       const pattern = get(dxf, 'fill', 'patternFill')
       const bg = color(get(pattern, 'bgColor')) ?? color(get(pattern, 'fgColor'))
@@ -109,17 +203,15 @@ export function conditional(
       const style: Partial<CSSStyleDeclaration> = {}
       if (bg) style.backgroundColor = bg
       if (ink) style.color = ink
-      if (get(dxf, 'font', 'b')) style.fontWeight = 'bold'
-      const inputs = children(rule, 'formula').map((n) => n.textContent?.trim() ?? '')
-      for (const { cell, raw } of selection)
-        if (matches(attr(rule, 'operator'), raw, inputs)) update(cell, style)
+      const bold = get(dxf, 'font', 'b'),
+        italic = get(dxf, 'font', 'i')
+      if (bold) style.fontWeight = yes(attr(bold, 'val') ?? '1') ? 'bold' : 'normal'
+      if (italic) style.fontStyle = yes(attr(italic, 'val') ?? '1') ? 'italic' : 'normal'
+      for (const { cell, raw } of selection) if (test(raw)) update(cell, style)
     } else {
       const scale = get(rule, 'colorScale')
       const colors = children(scale, 'color').map(color)
-      const sorted = selection
-        .map((v) => v.raw)
-        .filter((v) => typeof v === 'number')
-        .sort((a, b) => a - b)
+      const sorted = numericValues(selection)
       if (!sorted.length || ![2, 3].includes(colors.length)) continue
       const stops = children(scale, 'cfvo').map((n) => threshold(n, sorted))
       if (stops.length !== colors.length || !stops.every(Number.isFinite)) continue

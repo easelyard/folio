@@ -75,15 +75,16 @@ export function pictureStore(drawing?: Binary, pictures?: Binary) {
   const cache = new Map<number, Uint8Array | undefined>()
   return (index: number) => {
     if (cache.has(index)) return cache.get(index)
-    const bse = entries[index - 1]?.data
-    if (!bse || bse.length < 36) return
+    const slot = entries[index - 1]
+    if (slot?.type !== 0xf007) return
+    const bse = slot.data
+    // MS-ODRAW §2.2.32: zero cRef denotes an empty slot. A positive
+    // count does not assign an order or a quota to fillBlip lookups.
+    if (bse.length < 36 || !bse.u32(24)) return
     const at = 36 + bse.u8(33)
+    if (at > bse.length) return
     const entry =
-      at + 8 <= bse.length
-        ? recordAt(bse, at)
-        : pictures
-          ? recordAt(pictures, bse.u32(28))
-          : undefined
+      at === bse.length && pictures ? recordAt(pictures, bse.u32(28)) : recordAt(bse, at)
     const bytes = entry && blip(entry.type, entry.instance, entry.data)
     cache.set(index, bytes)
     return bytes

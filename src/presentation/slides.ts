@@ -1,3 +1,7 @@
+import { storyboard, shapeId, hiddenParagraphs } from './storyboard.js'
+import type { Timeline } from './timing.js'
+import type { Storyboard } from '../api.js'
+import { LegacyParts } from '../container/legacy.js'
 import { slideColor } from '../drawing/colors.js'
 import { paintShape } from '../drawing/shape.js'
 import { table } from './table.js'
@@ -12,7 +16,6 @@ import {
   children,
   get,
   num,
-  Package,
   type Parts,
   px,
   rel,
@@ -42,7 +45,7 @@ function textFrame(
   width: number,
   height: number,
   scale: number,
-  reflow: boolean,
+  reflow: 'legacy' | 'drawing' | undefined,
 ) {
   const ctx = page.canvas
   let sx = scale,
@@ -52,11 +55,22 @@ function textFrame(
     const { a, b, c, d } = page.inverse.multiply(ctx.getTransform())
     const horizontal = Math.hypot(a, b)
     const vertical = Math.abs(a * d - b * c) / horizontal
-    // Extreme scales typically map an illustration's internal coordinates.
-    if (horizontal >= 1 / 16 && horizontal <= 16 && vertical >= 1 / 16 && vertical <= 16) {
-      sx = horizontal
-      sy = vertical
-      shear = (a * c + b * d) / (sx * sx)
+    // OfficeArtChildAnchor uses the parent FSPGR's arbitrary coordinates,
+    // whereas MS-PPT TextCFException.fontSize is always in points. Even a
+    // very small child-to-slide ratio must be removed from legacy text.
+    const ordinary =
+      horizontal >= 1 / 16 && horizontal <= 16 && vertical >= 1 / 16 && vertical <= 16
+    if (ordinary || reflow === 'legacy') {
+      const skew = (a * c + b * d) / (horizontal * horizontal)
+      if (
+        horizontal > 0 &&
+        vertical > 0 &&
+        Number.isFinite(width * horizontal + height * vertical + Math.abs(skew / vertical))
+      ) {
+        sx = horizontal
+        sy = vertical
+        shear = skew
+      }
     }
   }
   const w = width * sx,
@@ -75,6 +89,7 @@ async function render(
   c: Context,
   width: number,
   height: number,
+  hidden?: ReadonlySet<string>,
 ) {
   const layoutPath = pkg.link(path, 'slideLayout')
   const masterPath = pkg.link(layoutPath, 'slideMaster')
@@ -134,6 +149,8 @@ async function render(
         continue
       }
       if (!['sp', 'pic', 'cxnSp', 'grpSp', 'graphicFrame'].includes(shape.localName)) continue
+      const id = hidden && !inherited ? shapeId(shape) : undefined
+      if (id && hidden?.has(id)) continue
       const ph = placeholder(shape)
       if (inherited && ph) continue
       if (yes(attr(get(shape.firstElementChild, 'cNvPr'), 'hidden'))) continue
@@ -234,7 +251,11 @@ async function render(
           tw,
           th,
           groupScale,
-          depth > 0 && pkg instanceof Package && !get(props[0], 'scene3d'),
+          depth === 0 || get(props[0], 'scene3d')
+            ? undefined
+            : pkg instanceof LegacyParts
+              ? 'legacy'
+              : 'drawing',
         )
         const key = title ? 'titleStyle' : ph && masterType === 'body' ? 'bodyStyle' : 'otherStyle'
         text(
@@ -247,6 +268,9 @@ async function render(
           frame.w,
           frame.h,
           title,
+          undefined,
+          false,
+          hidden && id ? hiddenParagraphs(hidden, id) : undefined,
         )
       }
       c.restore()
@@ -257,7 +281,7 @@ async function render(
   await layer(tree(slide), false)
 }
 
-export function slidesDocument(pkg: Parts, main: string) {
+export function slidesDocument(pkg: Parts, main: string, legacy?: Map<string, () => Timeline>) {
   const pres = pkg.xml(main),
     size = get(pres, 'sldSz')
   const width = px(num(size, 'cx')),
@@ -269,11 +293,16 @@ export function slidesDocument(pkg: Parts, main: string) {
   )
   const images = new Images(pkg)
   const sizeOf = () => ({ width, height, top: 0, bottom: 0 })
+  let cached: Storyboard | null | undefined
+  const draw = (index: number, page: PaintContext, hidden?: ReadonlySet<string>) =>
+    render(page, pkg, images, pres, slides[index], page.canvas, width, height, hidden)
   return {
     width,
     height,
-    ...pages(slides.length, sizeOf, (index, page) =>
-      render(page, pkg, images, pres, slides[index], page.canvas, width, height),
-    ),
+    storyboard(): Storyboard | undefined {
+      if (cached === undefined) cached = storyboard(pkg, slides, sizeOf, draw, legacy) ?? null
+      return cached ?? undefined
+    },
+    ...pages(slides.length, sizeOf, draw),
   }
 }

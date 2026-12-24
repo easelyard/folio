@@ -2,18 +2,21 @@ import type { OfficeDocument, OpenOptions, PackageLimits, Presentation } from '.
 import { prepareFonts } from './fonts/registry.js'
 import { binarySlides } from './presentation/legacy/ppt.js'
 import { binaryWord } from './word/legacy/doc.js'
-import { compound, readCompound } from './container/binary.js'
+import { officeInput } from './container/encryption/open.js'
 import { binaryWorkbook } from './spreadsheet/legacy/xls.js'
 import { Package } from './container/package.js'
 import { slidesDocument } from './presentation/slides.js'
 import { workbook } from './spreadsheet/workbook.js'
 import { wordDocument } from './word/document.js'
 
+export { PasswordError } from './api.js'
 export type {
   PackageLimits,
   OpenOptions,
   FontOwner,
   Pages,
+  SlideFrame,
+  Storyboard,
   PageSize,
   TextItem,
   OfficeDocument,
@@ -49,8 +52,10 @@ function load(data: Uint8Array, limits: PackageLimits = {}) {
 }
 
 export async function openPresentation(input: Input, limits?: OpenOptions): Promise<Presentation> {
-  const { pkg, main } = load(await bytes(input, limits), limits)
-  const dispose = await prepareFonts(pkg, main, limits)
+  const data = await officeInput(await bytes(input, limits), limits)
+  if (typeof data === 'function') throw Error('Expected an Open XML presentation')
+  const { pkg, main } = load(data, limits)
+  const dispose = await prepareFonts(pkg.fonts, limits, pkg, main)
   let slides
   try {
     slides = slidesDocument(pkg, main)
@@ -63,6 +68,7 @@ export async function openPresentation(input: Input, limits?: OpenOptions): Prom
     width: slides.width,
     height: slides.height,
     slideCount: slides.pageCount,
+    storyboard: slides.storyboard,
     async renderSlide(index, target) {
       await slides.renderPage(index, target)
     },
@@ -70,19 +76,28 @@ export async function openPresentation(input: Input, limits?: OpenOptions): Prom
 }
 
 export async function openDocument(input: Input, limits?: OpenOptions): Promise<OfficeDocument> {
-  const data = await bytes(input, limits)
-  if (compound(data)) {
-    const streams = readCompound(data, limits ?? {})
-    const slides = streams('PowerPoint Document')
-    if (slides) return { kind: 'ppt', ...binarySlides(streams, slides) }
-    const word = streams('WordDocument')
-    if (word) return { kind: 'doc', ...binaryWord(streams, word) }
-    const book = streams('Workbook') ?? streams('Book')
-    if (book) return { kind: 'xls', ...binaryWorkbook(book) }
-    throw Error('Unsupported compound document')
+  const data = await officeInput(await bytes(input, limits), limits)
+  if (typeof data === 'function') {
+    const aliases = new Map<string, string>()
+    const dispose = await prepareFonts(aliases, limits)
+    try {
+      const streams = data
+      const slides = streams('PowerPoint Document')
+      if (slides)
+        return { dispose, kind: 'ppt', ...binarySlides(streams, slides, limits?.password, aliases) }
+      const word = streams('WordDocument')
+      if (word)
+        return { dispose, kind: 'doc', ...binaryWord(streams, word, limits?.password, aliases) }
+      const book = streams('Workbook') ?? streams('Book')
+      if (book) return { dispose, kind: 'xls', ...binaryWorkbook(book, limits?.password, aliases) }
+      throw Error('Unsupported compound document')
+    } catch (error) {
+      dispose?.()
+      throw error
+    }
   }
   const { pkg, main } = load(data, limits)
-  const dispose = await prepareFonts(pkg, main, limits)
+  const dispose = await prepareFonts(pkg.fonts, limits, pkg, main)
   try {
     switch (pkg.xml(main)?.localName) {
       case 'presentation':

@@ -61,10 +61,32 @@ export function flag(opts: Map<number, number>, id: number, bit: number, fallbac
   return value & (bit << 16) ? !!(value & bit) : fallback
 }
 
+// Legacy DIBs arrive wrapped in a BMP file header. Only use complete,
+// uncompressed one-bit scanlines as a two-color pattern mask.
+function patternMask(image: Uint8Array) {
+  if (image.length < 62 || image[0] !== 66 || image[1] !== 77) return false
+  const view = new DataView(image.buffer, image.byteOffset, image.byteLength)
+  const pixels = view.getUint32(10, true)
+  const header = view.getUint32(14, true)
+  const width = view.getInt32(18, true),
+    height = Math.abs(view.getInt32(22, true))
+  return (
+    header >= 40 &&
+    pixels >= 14 + header + 8 &&
+    view.getUint16(26, true) === 1 &&
+    view.getUint16(28, true) === 1 &&
+    view.getUint32(30, true) === 0 &&
+    width > 0 &&
+    height > 0 &&
+    Math.ceil(width / 32) * 4 * height <= image.length - pixels
+  )
+}
+
 export function shapePaint(
   parts: LegacyParts,
   scheme: string[],
   picture: (id: number) => Uint8Array | undefined,
+  onIncompleteFill?: () => void,
 ) {
   const add = parts.add.bind(parts)
   function fill(
@@ -110,26 +132,24 @@ export function shapePaint(
     if (type === 1 || type === 2 || type === 3) {
       const index = opts.get(390)
       const image = index && picture(index)
-      // Pattern BLIPs are monochrome masks. Never recolor a stale photograph.
-      const mask =
-        image && image.length >= 54 && image[0] === 66 && image[1] === 77 && image[28] === 1
-      if (image && (type !== 1 || mask)) {
-        const node = parts.image(pr, image)
-        const blip = node.firstElementChild!
-        if (type === 1) {
-          const duo = add(blip, 'duotone')
-          ink(duo, front, opacity)
-          ink(duo, back, backOpacity)
-        } else if (opacity !== 1) add(blip, 'alphaModFix', { amt: percent(opacity) })
-        add(node, type === 3 ? 'stretch' : 'tile')
+      if (!image || (type === 1 && !patternMask(image))) {
+        onIncompleteFill?.()
+        // Only a pattern has an authored foreground (MS-ODRAW §2.3.7.2).
+        // Approximate it only when the caller can disclose the substitution.
+        if (onIncompleteFill && type === 1 && opts.has(385))
+          ink(add(pr, 'solidFill'), front, opacity)
+        else add(pr, 'noFill')
         return
       }
+      const node = parts.image(pr, image)
+      const blip = node.firstElementChild!
       if (type === 1) {
-        const pattern = add(pr, 'pattFill', { prst: 'diagCross' })
-        ink(add(pattern, 'fgClr'), front, opacity)
-        ink(add(pattern, 'bgClr'), back, backOpacity)
-        return
-      }
+        const duo = add(blip, 'duotone')
+        ink(duo, front, opacity)
+        ink(duo, back, backOpacity)
+      } else if (opacity !== 1) add(blip, 'alphaModFix', { amt: percent(opacity) })
+      add(node, type === 3 ? 'stretch' : 'tile')
+      return
     }
     if (type >= 4 && type <= 8) {
       const gradient = add(pr, 'gradFill')
@@ -212,4 +232,57 @@ export function shapePaint(
     }
   }
   return { fill, outline }
+}
+
+export function freeform(
+  parts: LegacyParts,
+  pr: Element,
+  group: ArtRecord[],
+  opts: Map<number, number>,
+) {
+  const arrays = propertyArrays(group)
+  const vertices = arrays.get(325),
+    segments = arrays.get(326)
+  if (!vertices) return false
+  const stride = vertices.u16(4) === 0xfff0 ? 4 : vertices.u16(4)
+  const count = vertices.u16(0)
+  if (![4, 8].includes(stride) || count < 2 || 6 + count * stride > vertices.length) return false
+  const left = (opts.get(320) ?? 0) | 0,
+    top = (opts.get(321) ?? 0) | 0
+  const w = ((opts.get(322) ?? 21600) | 0) - left,
+    h = ((opts.get(323) ?? 21600) | 0) - top
+  const path = parts.add(parts.add(parts.add(pr, 'custGeom'), 'pathLst'), 'path', { w, h })
+  let index = 0
+  const point = (at: number) => (stride === 4 ? vertices.i16(at) : vertices.i32(at))
+  function command(name: string, n: number) {
+    const node = parts.add(path, name)
+    for (let i = 0; i < n; i++) {
+      const at = 6 + stride * index++
+      parts.add(node, 'pt', { x: point(at) - left, y: point(at + stride / 2) - top })
+    }
+  }
+  if (segments) {
+    for (let i = 0; i < segments.u16(0) && 8 + i * 2 <= segments.length; i++) {
+      const code = segments.u16(6 + i * 2),
+        kind = code >>> 13
+      if (kind === 4) break
+      if (kind === 3) {
+        command('close', 0)
+        continue
+      }
+      if (kind > 4) {
+        const escape = (code >>> 8) & 31
+        if (escape === 10) path.setAttribute('fill', 'none')
+        if (escape === 11) path.setAttribute('stroke', '0')
+        continue
+      }
+      const points = kind === 1 ? 3 : 1
+      const repeat = kind === 2 ? 1 : code & 8191 || 1
+      for (let j = 0; j < repeat && index + points <= count; j++)
+        command(['lnTo', 'cubicBezTo', 'moveTo'][kind], points)
+    }
+  }
+  while (index < count) command(index ? 'lnTo' : 'moveTo', 1)
+  if (!segments && opts.get(324) === 1) command('close', 0)
+  return true
 }

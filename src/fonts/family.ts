@@ -25,3 +25,11 @@ export function themeFace(theme: NodeRef, major: boolean, east: boolean, script:
 export function substitute(fonts: ReadonlyMap<string, string> | undefined, name?: string) {
   return name ? fonts?.get(name.trim().toLowerCase()) : undefined
 }
+
+// A separate key space keeps the fallback out of caller and embedded aliases.
+export const bundledFamilies = new WeakMap<ReadonlyMap<string, string>, string>()
+
+export function calibriStack(fonts: ReadonlyMap<string, string> | undefined, name = 'Calibri') {
+  const bundled = fonts && /^calibri$/i.test(name.trim()) && bundledFamilies.get(fonts)
+  return 'Calibri, Carlito, ' + (bundled ? '"' + bundled + '", ' : '')
+}

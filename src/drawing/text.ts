@@ -1,11 +1,12 @@
 import { paintText } from '../render/advances.js'
 import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
-import { children, get, px, type NodeRef } from '../container/package.js'
+import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { type Context, type Theme } from './style.js'
 import { type Run, prop, number, percentage, apply } from './typography.js'
 import { layoutText } from './lines.js'
 function draw(c: Context, r: Run, x: number, y: number) {
+  const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
@@ -13,9 +14,9 @@ function draw(c: Context, r: Run, x: number, y: number) {
     c.save()
     c.translate(x + r.width / 2, y - r.size * 0.36)
     c.rotate(-Math.PI / 2)
-    paintText(c, r.text, -c.measureText(r.text).width / (2 * factor), r.size * 0.36, factor)
+    paintText(c, glyphs, -c.measureText(glyphs).width / (2 * factor), r.size * 0.36, factor)
     c.restore()
-  } else if (r.text !== '\t') paintText(c, r.text, x, y, factor)
+  } else if (r.text !== '\t') paintText(c, glyphs, x, y, factor, r.glyphLimit)
   if (r.underline) c.fillRect(x, y + r.size * 0.1, r.width, Math.max(0.7, r.size * 0.05))
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
 }
@@ -32,6 +33,7 @@ export function text(
   title = false,
   cell?: Element,
   measureOnly = false,
+  hidden?: (paragraph: number) => boolean,
 ) {
   const body = bodies[0]
   if (!body) return 0
@@ -78,22 +80,60 @@ export function text(
   }
   const layout = (adjustment: number) => layoutText(frame, adjustment)
   let result = layout(scale)
+  // Default horizontal insets can split a centered worksheet label even
+  // when the word fits the shape. Keep explicit margins and hard breaks.
+  if (
+    wrap &&
+    !fit &&
+    (!vertical || vertical === 'horz') &&
+    result.rows.length > 1 &&
+    result.y > h &&
+    body.namespaceURI?.endsWith('/spreadsheetDrawing') &&
+    prop(props, 'anchor') === 'ctr' &&
+    !prop(props, 'lIns') &&
+    !prop(props, 'rIns') &&
+    prop([get(body, 'p', 'pPr')], 'algn') === 'ctr' &&
+    result.rows.every(
+      (row) =>
+        !row.bullet && !row.trailing && row.runs.every((run) => !run.box && !/\s/.test(run.text)),
+    )
+  ) {
+    const single = layoutText({ ...frame, wrap: false }, scale)
+    const line = single.rows[0]
+    if (
+      single.rows.length === 1 &&
+      single.y <= h &&
+      left + line.left >= 0 &&
+      left + line.left + line.width <= w
+    )
+      result = single
+  }
   if (measureOnly) {
     c.restore()
     return upright || vertical === 'vert' || vertical === 'vert270'
       ? 0
       : result.y + top + inset('B', 45720)
   }
-  // Normal autofit permits shrinking text when substitute fonts wrap earlier.
-  // Keep fixed-size boxes and shape-to-text autofit at their declared size.
-  if (fit && height > 0 && result.y > height + 0.5 && scale > 0.5) {
+  // An explicit PowerPoint fontScale records the saved layout, even
+  // when the text extends beyond the shape. Do not fit it a second time.
+  const authoredScale =
+    !cell && body.namespaceURI?.includes('/presentationml/') && fit?.hasAttribute('fontScale')
+  const anchor = prop(props, 'anchor')
+  const placement = (y: number) =>
+    anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
+  const fits = ({ y, bounds }: typeof result) => {
+    if (!bounds) return y <= height + 0.5
+    const offset = placement(y)
+    return bounds.start + offset >= -0.5 && bounds.end + offset <= height + 0.5
+  }
+  if (fit && !authoredScale && height > 0 && !fits(result) && scale > 0.5) {
     let low = 0.5,
       high = scale
     let best = layout(low)
-    for (let step = 0; step < 6 && best.y <= height + 0.5; step++) {
+    for (let step = 0; step < 6 && fits(best); step++) {
       const candidate = (low + high) / 2
       const attempt = layout(candidate)
-      if (attempt.y <= height + 0.5) {
+      if (fits(attempt)) {
         low = candidate
         best = attempt
       } else high = candidate
@@ -101,15 +141,15 @@ export function text(
     if (best.y < result.y) result = best
   }
   const { rows, y } = result
-  const anchor = prop(props, 'anchor')
-  const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
-  const angle = (number(props, 'rot') * Math.PI) / 10800000
+  const offset = placement(y)
+  const angle = yes(prop(props, 'upright')) ? 0 : (number(props, 'rot') * Math.PI) / 10800000
   if (angle) {
     c.translate(w / 2, h / 2)
     c.rotate(angle)
     c.translate(-w / 2, -h / 2)
   }
   for (const row of rows) {
+    if (hidden?.(row.paragraph ?? 0)) continue
     let x = left + row.left
     const baseline = top + offset + row.top
     const selectionTop = (size: number) =>

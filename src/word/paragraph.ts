@@ -1,11 +1,11 @@
-import { setTextFont } from '../render/advances.js'
-import { floatingLayers } from './legacy/pictures.js'
+import { balancedAdvance, east, fitRuns, placeFit, fontContext, tokens } from './typography.js'
+import { inlineDrawing } from './drawings.js'
 import { paragraphRuns, descendant } from './runs.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import { finishLine } from './lines.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
-import { children, get, num, px, type NodeRef } from '../container/package.js'
+import { children, get, type NodeRef } from '../container/package.js'
 import {
   WordStyles,
   enabled,
@@ -17,23 +17,11 @@ import {
   type Font,
 } from './styles.js'
 
-export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
-  if (depth > 40) throw Error('Excessive document nesting')
-  for (const n of children(parent)) {
-    if (['p', 'tbl', 'sectPr'].includes(n.localName)) yield n
-    else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(n.localName))
-      yield* blocks(n, depth + 1)
-  }
-}
-
-const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
-const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
-const closing = /^[，。！？、：；）】》”’…,.!?:;)]$/u
-const opening = /^[（【《“‘(]$/u
-
-export function fontContext(c: CanvasRenderingContext2D, font: Font) {
-  return setTextFont(c, font.face, font.spacing)
-}
+const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛゜ゝゞヽヾ］｝,.!?:;)]$/u
+const opening = /^[（【《“‘「『〈〔［｛(]$/u
+const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
+const hangable = /^[、。，．]$/u
+const ideograph = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 
 function tabStops(props: NodeRef[]) {
   const stops = new Map<number, Element>()
@@ -75,13 +63,24 @@ export class Layout {
     )
     const base = this.styles.font([get(p, 'pPr', 'rPr'), ...runs], false)
     const align = setting(props, 'jc')
+    const defaultOn = (key: string) => !property(props, key) || enabled(property(props, key))
+    const kinsoku = defaultOn('kinsoku')
+    const overflow = enabled(property(props, 'overflowPunct'))
+    const letters = defaultOn('autoSpaceDE'),
+      digits = defaultOn('autoSpaceDN')
+    const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
     const indent = (name: string) => {
-      const chars = setting(props, 'ind', name + 'Chars')
-      return chars == null ? twips(setting(props, 'ind', name)) : (number(chars) * base.size) / 100
+      for (const layer of props) {
+        const ind = get(layer, 'ind')
+        const chars = value(ind, name + 'Chars')
+        if (chars !== undefined) return (number(chars) * base.size) / 100
+        const explicit = value(ind, name)
+        if (explicit !== undefined) return twips(explicit)
+      }
     }
-    const left = indent('start') || indent('left')
-    const right = indent('end') || indent('right')
-    const first = indent('firstLine') - indent('hanging')
+    const left = indent('start') ?? indent('left') ?? 0
+    const right = indent('end') ?? indent('right') ?? 0
+    const first = (indent('firstLine') ?? 0) - (indent('hanging') ?? 0)
     const spacing = setting(props, 'spacing', 'line')
     const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
     const gridEnabled =
@@ -92,6 +91,10 @@ export class Layout {
     let items: Item[] = []
     let lineTop = 0
     let breakHint = false
+    let savedAt = -1
+    const compress = this.styles.compressPunctuation && (align === 'both' || align === 'distribute')
+    const hangClosing = compress && defaultOn('overflowPunct')
+    let capacity = 0
     let x = left + (marker ? 0 : first)
     const end = width - right
     // Right and centre tab stops align the following field, not the cursor.
@@ -110,7 +113,7 @@ export class Layout {
       tabField = undefined
     }
 
-    const metrics = { base, rule, grid: gridEnabled ? grid : 0, spacing, end, align }
+    const metrics = { base, rule, grid: gridEnabled ? grid : 0, spacing, end, align, hangClosing }
     const finish = (last = false) => {
       alignTab()
 
@@ -118,11 +121,13 @@ export class Layout {
       lines.push(line)
       lineTop += line.height
       breakHint = false
+      savedAt = -1
+      capacity = 0
       items = []
       x = left
     }
 
-    const add = (text: string, font: Font, field?: string, split = true, note?: Note) => {
+    const measure = (text: string, font: Font) => {
       if (--this.budget < 0) throw Error('Document layout too large')
       if (font !== this.activeFont) {
         this.fontScale = fontContext(this.c, font)
@@ -130,32 +135,90 @@ export class Layout {
       }
       const measured = this.c.measureText(text).width / this.fontScale
       const em = font.size + font.spacing
-      const length = east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured
-      if (x + length > end + 0.01 && !/^\s+$/.test(text)) {
+      return (east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured) * font.widthScale
+    }
+    const add = (text: string, font: Font, field?: string, split = true, note?: Note) => {
+      const original = font
+      let length = measure(text, font)
+      if (this.styles.balanceWidths && !field && !note)
+        ({ font, length } = balancedAdvance(text, font, length))
+      const prev = items.at(-1)
+      const prior =
+        prev?.kind === 'text' && !prev.note && !prev.font.shift && !prev.fitted
+          ? (prev.text.at(-1) ?? '')
+          : ''
+      let gap = 0
+      if (prior && text && !note && !font.shift && prev?.kind === 'text') {
+        if (ideograph.test(prior) && autoSpace(text[0])) gap = prev.font.size / 4
+        else if (ideograph.test(text[0]) && autoSpace(prior)) gap = font.size / 4
+      }
+      // Closing punctuation has a trailing half-cell of whitespace in
+      // full-width fonts. Reserve it for fitting, without scaling glyphs.
+      const shrink =
+        compress &&
+        length > 0 &&
+        !font.shift &&
+        /^[、。，．）」』】〕〉》］｝]$/u.test(text) &&
+        Math.abs(length - (font.size + font.spacing) * font.widthScale) < 1 / 64
+          ? Math.min(length / 2, (font.size * font.widthScale) / 2)
+          : 0
+      // A terminal half-cell can hang, but cannot contribute extra
+      // capacity to any subsequent character.
+      const available = () =>
+        end + capacity + shrink + (hangClosing && items.length ? shrink : 0) + 0.01
+      const hanging = !compress && overflow && items.length > 0 && x <= end && hangable.test(text)
+      if (x + gap + length > available() && !hanging && !/^\s+$/.test(text)) {
+        gap = 0
         if (split && length > end - left && text.length > 1 && !field && !note) {
-          for (const ch of text) add(ch, font, undefined, false)
+          for (const ch of text) add(ch, original, undefined, false)
           return
         }
-        if (items.length) {
+        if (savedAt > 0 && savedAt <= items.length && !tabField) {
+          // A saved boundary is a candidate only when this line actually
+          // wraps. A stale marker inside a short line adds no whitespace.
+          const tail = items.splice(savedAt)
+          const last = items.at(-1)!
+          x = last.x + last.width
+          finish()
+          breakHint = true
+          if (tail.length) {
+            const delta = x - tail[0].x
+            for (const item of tail) {
+              item.x += delta
+              if (item.kind === 'text') capacity += item.shrink ?? 0
+            }
+            items = tail
+            x = tail.at(-1)!.x + tail.at(-1)!.width
+          }
+        }
+        if (items.length && x + length > available()) {
           const last = items.at(-1)!
           if (
             items.length > 1 &&
             last.kind === 'text' &&
-            (opening.test(last.text) || closing.test(text) || note)
+            (note ||
+              (kinsoku &&
+                (opening.test(last.text) ||
+                  closing.test(text) ||
+                  (this.styles.strictBreaks && strictClosing.test(text)))))
           ) {
             items.pop()
-            x -= last.width
+            x = last.x
             finish()
             last.x = x
             items.push(last)
+            capacity = last.shrink ?? 0
             x += last.width
           } else finish()
         }
       }
+      x += gap
       if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
         const separator = text.indexOf('.')
         if (separator >= 0)
-          tabField.decimal = x + this.c.measureText(text.slice(0, separator)).width / this.fontScale
+          tabField.decimal =
+            x +
+            (this.c.measureText(text.slice(0, separator)).width / this.fontScale) * font.widthScale
       }
       items.push({
         kind: 'text',
@@ -163,11 +226,13 @@ export class Layout {
         font,
         field,
         note,
+        shrink: shrink || undefined,
         x,
         y: 0,
         width: length,
         height: font.size,
       })
+      capacity += shrink
       x += length
     }
 
@@ -175,7 +240,7 @@ export class Layout {
       const font = this.styles.font([markerStyle, ...runs], east.test(marker))
       this.fontScale = fontContext(this.c, font)
       this.activeFont = font
-      const markerWidth = this.c.measureText(marker).width / this.fontScale
+      const markerWidth = (this.c.measureText(marker).width / this.fontScale) * font.widthScale
       const start = Math.max(0, left + first)
       items.push({
         kind: 'text',
@@ -193,12 +258,26 @@ export class Layout {
     if (prefix) add(prefix.label + ' ', base)
 
     let trailingPageBreak = false
-    for (const run of paragraphRuns(p, runs, this.styles, this.notes)) {
+    const inline = paragraphRuns(p, runs, this.styles, this.notes)
+    for (const run of fitRuns(inline, measure)) {
       if (run.kind !== 'hint') trailingPageBreak = run.kind === 'break' && run.page && !run.column
       switch (run.kind) {
+        case 'fit': {
+          if (x + run.target > end + 0.01 && items.length) finish()
+          x = placeFit(items, x, run)
+          break
+        }
         case 'math': {
           const r = run.node
-          const box = formula(this.c, r, base.size, base.ink)
+          const box = formula(
+            this.c,
+            r,
+            base.size,
+            base.ink,
+            1,
+            r.localName === 'oMathPara',
+            this.styles.mathProperties,
+          )
           if (!box.width) continue
           const scale = Math.min(1, Math.max(1, end - left) / box.width)
           if (items.length && x + box.width * scale > end) finish()
@@ -224,8 +303,8 @@ export class Layout {
           add(run.text, run.font, run.field, run.split, run.note)
           break
         case 'hint':
-          if (items.length) finish(true)
-          breakHint = true
+          if (items.length) savedAt = items.length
+          else breakHint = true
           break
         case 'tab': {
           const latin = run.font
@@ -262,40 +341,17 @@ export class Layout {
 
         case 'drawing': {
           const { node: n, font: asian } = run
-          const drawing = inlineDrawing(n, width, x)
+          const drawing = inlineDrawing(n, width, x, lineTop)
           if (!drawing) {
             const box = descendant(n, 'txbxContent')
             if (box)
               for (const t of box.getElementsByTagNameNS('*', 't')) add(t.textContent ?? '', asian)
             break
           }
-          const { anchor, image, w, h } = drawing
-          if (anchor) {
-            const horizontal = get(anchor, 'positionH'),
-              vertical = get(anchor, 'positionV')
-            const position = get(horizontal, 'align')?.textContent
-            image.x =
-              position === 'center'
-                ? (width - w) / 2
-                : position === 'right'
-                  ? width - w
-                  : px(number(get(horizontal, 'posOffset')?.textContent ?? ''))
-            if (
-              horizontal?.getAttribute('relativeFrom') === 'character' &&
-              floatingLayers.has(image.fill)
-            )
-              image.x += x
-            image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
-            image.behind = ['1', 'true'].includes(anchor.getAttribute('behindDoc') ?? '')
-            if (get(anchor, 'wrapNone') || image.behind) {
-              if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
-              floats.push(image)
-              break
-            }
+          const { image, placement } = drawing
+          if (placement === 'float') floats.push(image)
+          else if (placement === 'block') {
             if (items.length) finish()
-            image.width = Math.min(width, w)
-            image.height = (h * image.width) / w
-            image.x = Math.max(0, Math.min(width - image.width, image.x))
             items.push(image)
             finish()
           } else {
@@ -338,43 +394,4 @@ export class Layout {
       breakBefore: enabled(property(props, 'pageBreakBefore')),
     }
   }
-}
-
-function inlineDrawing(n: Element, width: number, x: number) {
-  const anchor = get(n, 'anchor')
-  const container = anchor ?? get(n, 'inline')
-  const extent = get(container, 'extent')
-  const fill =
-    (anchor && floatingLayers.has(anchor) ? anchor : undefined) ??
-    descendant(n, 'chart') ??
-    descendant(n, 'relIds') ??
-    descendant(n, 'blipFill') ??
-    descendant(n, 'imagedata')
-
-  if (!fill) return
-  const style = descendant(n, 'shape')?.getAttribute('style') ?? ''
-  const dimension = (key: string) => {
-    const entry = style
-      .split(';')
-      .map((x) => x.trim())
-      .find((x) => x.startsWith(key + ':'))
-      ?.split(':')[1]
-    if (!entry) return 0
-    return (parseFloat(entry) || 0) * (entry.endsWith('pt') ? 4 / 3 : entry.endsWith('in') ? 96 : 1)
-  }
-  const w = px(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
-    h = px(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
-  if (!(w > 0 && h > 0) && !(anchor && floatingLayers.has(anchor))) return
-  const scale = anchor ? 1 : Math.min(1, width / w)
-  const image: Item = {
-    kind: 'image',
-    fill,
-    x,
-    y: 0,
-    width: w * scale,
-    height: h * scale,
-    behind: false,
-  }
-
-  return { anchor, image, w, h }
 }

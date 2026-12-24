@@ -7,6 +7,7 @@ const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/rel
 // Reuse the existing layout vocabulary directly in detached XML documents.
 // No serialization, reparsing, temporary archive or application DOM insertion.
 export class LegacyParts implements Parts {
+  constructor(readonly fonts?: ReadonlyMap<string, string>) {}
   readonly paths = new WeakMap<Document, string>()
   private roots = new Map<string, Element>()
   private media = new Map<string, Uint8Array>()

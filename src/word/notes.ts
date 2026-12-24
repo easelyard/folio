@@ -1,6 +1,6 @@
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 import { number, sequence, value } from './styles.js'
-import type { Note } from './model.js'
+import type { Note, Line, Paragraph } from './model.js'
 
 // IDs link references to parts; displayed numbering follows reference order.
 // Separator and continuation definitions are not ordinary document notes.
@@ -37,4 +37,27 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
     }
   }
   return markers
+}
+
+// A note may continue at any legal paragraph line boundary. Bundle the
+// first and last pairs for widow control, or the entire kept paragraph.
+// Keep spacing with its line so a gap cannot start a continuation page.
+export function noteFragments(p: Paragraph, capacity: number) {
+  const fragments: Line[] = []
+  let current: Line = { height: 0, items: [] }
+  for (const [i, line] of p.lines.entries()) {
+    const before = i === 0 ? p.before : 0
+    const after = i === p.lines.length - 1 ? p.after : 0
+    const height = before + line.height + after
+    const keep = p.together || (p.widow && (i === 1 || i === p.lines.length - 1))
+    if (i && (!keep || current.height + height > capacity)) {
+      fragments.push(current)
+      current = { height: 0, items: [] }
+    }
+    for (const item of line.items)
+      current.items.push({ ...item, y: item.y + before + current.height })
+    current.height += height
+  }
+  fragments.push(current)
+  return fragments
 }

@@ -1,9 +1,10 @@
+import { workbookStream } from '../../container/encryption/legacy.js'
 import type { Cell, Sheet } from '../../api.js'
-import { drawingData, sheetPictures } from './pictures.js'
+import { DrawingStream, drawingData, sheetPictures } from './pictures.js'
 import { pictureStore } from '../../container/officeArt.js'
 import { Binary, encrypted } from '../../container/binary.js'
 import { formatCellNumber } from '../../render/numbers.js'
-import { alignmentStyles, validIndex, indexed } from '../grid.js'
+import { cellFamily, alignmentStyles, validIndex, indexed } from '../grid.js'
 
 type Style = Partial<CSSStyleDeclaration>
 type XF = { style: Style; format: number }
@@ -17,12 +18,12 @@ const errors: Record<number, string> = {
   42: '#N/A',
 }
 
-function* records(book: Binary, start: number) {
+function* records(book: Binary, start: number, verified = false) {
   let depth = 0
   for (let pos = start; pos + 4 <= book.length; ) {
     const type = book.u16(pos),
       size = book.u16(pos + 2)
-    if (type === 0x2f) throw encrypted() // FilePass
+    if (type === 0x2f && !verified) throw encrypted() // FilePass
     if (type === 0x809) depth++
     if (type === 0x0a && --depth <= 0) return
     const part = book.slice(pos + 4, size)
@@ -97,7 +98,12 @@ class Strings {
   }
 }
 
-function xfStyle(xf: Binary, fonts: Binary[], palette: string[]): XF {
+function xfStyle(
+  xf: Binary,
+  fonts: Binary[],
+  palette: string[],
+  aliases?: ReadonlyMap<string, string>,
+): XF {
   const style: Style = {}
   const color = (index: number) => (palette[index] ? '#' + palette[index] : undefined)
   const fontId = xf.u16(0)
@@ -105,7 +111,8 @@ function xfStyle(xf: Binary, fonts: Binary[], palette: string[]): XF {
   const font = fonts[fontId > 4 ? fontId - 1 : fontId]
   if (font && font.length >= 16) {
     const name = new Strings([font], 14).read(true)
-    if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(name)) style.fontFamily = '"' + name + '", sans-serif'
+    const family = cellFamily(name, aliases)
+    if (family) style.fontFamily = family + 'sans-serif'
     style.fontSize = Math.max(1, Math.min(400, font.u16(0) / 20)) + 'pt'
     if (font.u16(6) >= 600) style.fontWeight = 'bold'
     if (font.u16(2) & 2) style.fontStyle = 'italic'
@@ -157,7 +164,12 @@ function rk(raw: number) {
   return raw & 1 ? n / 100 : n
 }
 
-export function binaryWorkbook(book: Binary) {
+export function binaryWorkbook(
+  source: Binary,
+  password?: string,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const book = workbookStream(source, password)
   if (book.u16(0) !== 0x809 || book.u16(4) !== 0x600 || book.u16(6) !== 5)
     throw Error('Expected a BIFF8 workbook')
   const tabs: { name: string; offset: number; index: number }[] = []
@@ -172,7 +184,7 @@ export function binaryWorkbook(book: Binary) {
   const group: Binary[] = []
   let date1904 = false,
     budget = 2_000_000
-  for (const { type, part, parts } of records(book, 0)) {
+  for (const { type, part, parts } of records(book, 0, book !== source)) {
     if (--budget < 0) throw Error('Workbook too large')
     switch (type) {
       case 0xeb:
@@ -218,13 +230,14 @@ export function binaryWorkbook(book: Binary) {
     }
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
-  const styles = xfs.map((xf) => xfStyle(xf, fonts, palette))
+  const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, aliases))
   const picture = pictureStore(drawingData(group))
   const offsets = new Set<number>()
   const sheets: Sheet[] = tabs.map(({ name, offset }) => {
     if (offsets.has(offset) || book.u16(offset) !== 0x809) throw Error('Invalid worksheet offset')
     offsets.add(offset)
     const cells = new Map<number, Cell>()
+    const columnStyles = new Map<number, Style>()
     const heights = new Map<number, number>(),
       widths = new Map<number, number>()
     let rows = 1,
@@ -239,7 +252,7 @@ export function binaryWorkbook(book: Binary) {
     const rowHeight = (i: number) => heights.get(i) ?? defaultHeight
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
-    const drawing: Binary[] = []
+    const drawing = new DrawingStream()
     function put(row: number, col: number, index: number, value: string | number | boolean) {
       if (--budget < 0) throw Error('Workbook too large')
       if (!validIndex(col, 256) || !validIndex(row, 65536)) return
@@ -263,7 +276,9 @@ export function binaryWorkbook(book: Binary) {
       const cell = (v: string | number | boolean) => put(p.u16(0), p.u16(2), p.u16(4), v)
       switch (type) {
         case 0xec:
-          for (const chunk of parts) drawing.push(chunk)
+        case 0x5d:
+        case 0x1b6:
+          drawing.append(type, parts)
           break
         case 0xfd:
           cell(strings[p.u32(6)] ?? '')
@@ -319,6 +334,9 @@ export function binaryWorkbook(book: Binary) {
         case 0x7d:
           for (let i = p.u16(0); i <= Math.min(255, p.u16(2)); i++) {
             if (--budget < 0) throw Error('Excessive column records')
+            const style = styles[p.u16(6)]?.style
+            if (style && p.u16(6) !== 0) columnStyles.set(i, style)
+            else columnStyles.delete(i)
             widths.set(i, p.u16(8) & 1 ? 0 : Math.round((p.u16(4) * 7) / 256))
           }
           break
@@ -371,8 +389,13 @@ export function binaryWorkbook(book: Binary) {
       columnWidth: (i) => (validIndex(i, columns) ? columnWidth(i) : 0),
       frozenRows: frozen ? Math.min(splitY, rows) : 0,
       frozenColumns: frozen ? Math.min(splitX, columns) : 0,
-      cell: (row, col) =>
-        validIndex(row, rows) && validIndex(col, columns) ? cells.get(row * 256 + col) : undefined,
+      cell(row, col) {
+        if (!validIndex(row, rows) || !validIndex(col, columns)) return
+        const cell = cells.get(row * 256 + col)
+        if (cell) return cell
+        const style = columnStyles.get(col)
+        if (style) return { text: '', style }
+      },
       *entries() {
         for (const [key, cell] of cells) {
           const row = key >>> 8,

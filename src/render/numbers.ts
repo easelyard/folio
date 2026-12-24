@@ -174,11 +174,13 @@ export function formatCellNumber(
   if (!Number.isFinite(value)) return { text: raw }
   const fallback = (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? 'yyyy-mm-dd' : ''
   const format = custom ?? builtins[id] ?? fallback
-  const general = (): Cell => ({
+  const general = (shorten = false): Cell => ({
     text: Number(value.toPrecision(15)).toString(),
     numberKind: 'number',
+    ...(shorten ? { general: true as const } : {}),
   })
-  if (!format || format.length > 512 || /^(general|@)$/i.test(format)) return general()
+  if (!format || /^general$/i.test(format)) return general(true)
+  if (format.length > 512 || format === '@') return general()
   // Split only unquoted sections. Preserve text and alignment pads, but
   // omit the repeat-to-fill token: its count depends on the final cell width.
   const sections = ['']
@@ -206,7 +208,7 @@ export function formatCellNumber(
   })
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
   const japanese = /\[\$[^\]]*-(?:0*411|ja-JP)\]/i.test(part)
-  if (/general/i.test(mask)) return general()
+  if (/general/i.test(mask)) return general(true)
   if (/[ymdhs]|g+e+|aaa/i.test(mask)) {
     // Durations have no calendar epoch. Format the magnitude before applying the sign.
     if (/\[[hms]+\]/i.test(mask)) {

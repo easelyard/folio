@@ -1,5 +1,5 @@
 import { slideColor } from './colors.js'
-import { relief, reflect } from './effects.js'
+import { fillOverlay, relief, reflect } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
@@ -42,7 +42,7 @@ export async function paintShape(
     : own?.localName === 'grpFill'
       ? groupFill
       : own
-  const brush =
+  let brush =
     yes(attr(shape, 'useBgFill')) && !bgFill
       ? slideColor(theme, 'bg1')
       : paint(c, theme, fill, w, h, color(ref, theme))
@@ -66,7 +66,29 @@ export async function paintShape(
   const effectStyle = children(get(theme.root, 'fmtScheme', 'effectStyleLst'))[
     num(effectRef, 'idx') - 1
   ]
-  const shadow = get(effects ?? get(effectStyle, 'effectLst'), 'outerShdw')
+  const effectList = effects ?? get(effectStyle, 'effectLst')
+  const overlay = get(effectList, 'fillOverlay')
+  const bitmap = fill?.localName === 'blipFill' ? fill : undefined
+  if (overlay && (brush || bitmap)) {
+    const original = brush
+    brush =
+      (await fillOverlay(
+        c,
+        theme,
+        overlay,
+        w,
+        h,
+        color(effectRef, theme, color(ref, theme)),
+        (ctx) => {
+          if (bitmap) return images.draw(ctx, bitmap, w, h, theme)
+          if (original) {
+            ctx.fillStyle = original
+            ctx.fillRect(0, 0, w, h)
+          }
+        },
+      )) ?? original
+  }
+  const shadow = get(effectList, 'outerShdw')
   if (shadow) {
     const m = c.getTransform()
     const scale = Math.hypot(m.a, m.b)
@@ -78,16 +100,16 @@ export async function paintShape(
     c.shadowOffsetY = dist * Math.sin(angle)
   }
   const { paths, rect } = geometry(pr, w, h, connector)
-  const reflection = get(effects ?? get(effectStyle, 'effectLst'), 'reflection')
+  const reflection = get(effectList, 'reflection')
   if (reflection)
     await reflect(c, reflection, w, h, async (ctx) => {
       for (const part of paths)
         if (part.fill) {
           if (brush) fillPath(ctx, part, brush)
-          if (fill?.localName === 'blipFill') {
+          else if (bitmap) {
             ctx.save()
             ctx.clip(part.path)
-            await images.draw(ctx, fill, w, h, theme)
+            await images.draw(ctx, bitmap, w, h, theme)
             ctx.restore()
           }
         }
@@ -95,14 +117,14 @@ export async function paintShape(
   for (const part of paths) {
     if (part.fill && brush) relief(c, props[0], part.path, false)
     if (brush) fillPath(c, part, brush)
-    if (part.fill && fill?.localName === 'blipFill') {
+    else if (part.fill && bitmap) {
       c.save()
       c.clip(part.path)
-      await images.draw(c, fill, w, h, theme)
+      await images.draw(c, bitmap, w, h, theme)
       c.restore()
     }
     if (part.fill && brush) c.shadowColor = 'transparent'
-    if (part.fill && (brush || fill?.localName === 'blipFill')) relief(c, props[0], part.path, true)
+    if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
     if (part.stroke && outline) c.stroke(part.path)
   }
   if (outline && paths.some((p) => p.stroke)) {

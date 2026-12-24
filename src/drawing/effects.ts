@@ -1,5 +1,5 @@
 import { attr, get, num, px, type NodeRef } from '../container/package.js'
-import { clamp, type Context } from './style.js'
+import { clamp, fillNode, paint, type Theme, type Context } from './style.js'
 
 // Project the shape's local plane. Keep the camera model affine and cap depth
 // and blur work independently of the backing-store size.
@@ -63,6 +63,60 @@ export function relief(c: Context, pr: NodeRef, path: Path2D, front: boolean) {
     }
   }
   c.restore()
+}
+
+// ECMA-376 §20.1.8.29, §20.1.10.11. Blend only the two fills, never
+// the slide beneath them. Return a local brush so the normal path fill
+// applies the shape mask once, before painting outlines and text.
+const blends = new Map<string, GlobalCompositeOperation>([
+  ['mult', 'multiply'],
+  ['screen', 'screen'],
+  ['over', 'overlay'],
+  ['darken', 'darken'],
+  ['lighten', 'lighten'],
+])
+export async function fillOverlay(
+  c: Context,
+  theme: Theme,
+  effect: Element,
+  w: number,
+  h: number,
+  base: string,
+  drawBase: (ctx: Context) => void | Promise<void>,
+) {
+  const mode = blends.get(attr(effect, 'blend') ?? '')
+  const fill = fillNode(effect)
+  if (
+    !mode ||
+    !fill ||
+    !['solidFill', 'gradFill', 'pattFill'].includes(fill.localName) ||
+    !(w > 0 && h > 0)
+  )
+    return
+  const m = c.getTransform()
+  const sx = Math.hypot(m.a, m.b),
+    sy = Math.hypot(m.c, m.d)
+  if (!Number.isFinite(w * sx + h * sy) || !sx || !sy) return
+  const tile = document.createElement('canvas')
+  const ratio = Math.min(
+    1,
+    2048 / Math.max(w * sx, h * sy),
+    Math.sqrt(2_000_000 / (w * sx * h * sy)),
+  )
+  tile.width = Math.max(1, Math.floor(w * sx * ratio))
+  tile.height = Math.max(1, Math.floor(h * sy * ratio))
+  const ctx = tile.getContext('2d')
+  if (!ctx) return
+  ctx.scale(tile.width / w, tile.height / h)
+  const overlay = paint(ctx, theme, fill, w, h, base)
+  if (!overlay) return
+  await drawBase(ctx)
+  ctx.globalCompositeOperation = mode
+  ctx.fillStyle = overlay
+  ctx.fillRect(0, 0, w, h)
+  const pattern = c.createPattern(tile, 'no-repeat')
+  pattern?.setTransform(new DOMMatrix().scale(w / tile.width, h / tile.height))
+  return pattern ?? undefined
 }
 
 export async function reflect(

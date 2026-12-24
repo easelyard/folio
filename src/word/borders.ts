@@ -16,6 +16,13 @@ export function shading(styles: WordStyles, layers: NodeRef[]) {
   return styles.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
 }
 
+// Resolve logical names within a layer before moving to inherited properties.
+export function sideProperty(group: NodeRef, key: string, rtl = false) {
+  const logical =
+    key === 'left' ? (rtl ? 'end' : 'start') : key === 'right' ? (rtl ? 'start' : 'end') : undefined
+  return (logical && get(group, logical)) ?? get(group, key)
+}
+
 // ECMA-376 §17.3.4. Line sizes are eighths of a point, space is in points.
 // Keep explicit none/nil in the cascade so inherited rules stay suppressed.
 export function edge(
@@ -23,10 +30,10 @@ export function edge(
   borders: NodeRef[],
   key: string,
   priority = 0,
+  rtl = false,
 ): Edge | undefined {
-  const alias = key === 'left' ? 'start' : key === 'right' ? 'end' : undefined
   for (const group of borders) {
-    const n = get(group, key) ?? (alias ? get(group, alias) : undefined)
+    const n = sideProperty(group, key, rtl)
     if (!n) continue
     const kind = value(n) ?? 'single'
     const width = ['nil', 'none'].includes(kind)

@@ -1,5 +1,5 @@
 import { hierarchy } from './hierarchy.js'
-import { attr, children, get, num, px, rel, type Parts } from '../container/package.js'
+import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
 import { geometry, fillPath } from './presets.js'
 import { color, fillNode, matrix, paint, stroke, type Theme } from './style.js'
 import { record, type PaintContext } from '../render/pages.js'
@@ -53,7 +53,12 @@ export async function diagram(
       if (width < 0 || height < 0) continue
       c.save()
       c.translate(x + width / 2, y + height / 2)
-      c.rotate((num(transform, 'rot') * Math.PI) / 10800000)
+      const angle = (num(transform, 'rot') * Math.PI) / 10800000
+      const horizontal = yes(attr(transform, 'flipH')) ? -1 : 1
+      const vertical = yes(attr(transform, 'flipV')) ? -1 : 1
+      c.rotate(angle)
+      c.save()
+      c.scale(horizontal, vertical)
       c.translate(-width / 2, -height / 2)
       const ref = get(n, 'style', 'fillRef')
       const fill = get(n, 'blipFill') ?? fillNode(pr) ?? matrix(theme, ref)
@@ -70,21 +75,27 @@ export async function diagram(
         }
         if (outline && shape.stroke) c.stroke(shape.path)
       }
-      const tx = get(n, 'txXfrm'),
-        txOff = get(tx, 'off'),
-        txExt = get(tx, 'ext')
-      if (txOff) c.translate(px(num(txOff, 'x')) - x, px(num(txOff, 'y')) - y)
-      else if (!tx) c.translate(rect[0], rect[1])
-      text(
-        page,
-        c,
-        theme,
-        [get(n, 'txBody') ?? get(n, 't')],
-        [],
-        get(n, 'style', 'fontRef'),
-        px(num(txExt, 'cx')) || (tx ? width : rect[2]),
-        px(num(txExt, 'cy')) || (tx ? height : rect[3]),
-      )
+      c.restore()
+      const body = get(n, 'txBody') ?? get(n, 't')
+      if (body) {
+        const tx = get(n, 'txXfrm'),
+          txOff = get(tx, 'off'),
+          txExt = get(tx, 'ext')
+        const tw = txExt ? px(num(txExt, 'cx')) : tx ? width : rect[2]
+        const th = txExt ? px(num(txExt, 'cy')) : tx ? height : rect[3]
+        const dx = txOff ? px(num(txOff, 'x')) - x : tx ? 0 : rect[0]
+        const dy = txOff ? px(num(txOff, 'y')) - y : tx ? 0 : rect[1]
+        // Shape flips move the text frame without mirroring the glyphs.
+        // The additional text transform acts about that frame's own center.
+        c.translate(horizontal * (dx + (tw - width) / 2), vertical * (dy + (th - height) / 2))
+        if (yes(attr(get(body, 'bodyPr'), 'upright'))) c.rotate(-angle)
+        else {
+          c.rotate((num(tx, 'rot') * Math.PI) / 10800000)
+          c.scale(yes(attr(tx, 'flipH')) ? -1 : 1, yes(attr(tx, 'flipV')) ? -1 : 1)
+        }
+        c.translate(-tw / 2, -th / 2)
+        if (tw > 0 && th > 0) text(page, c, theme, [body], [], get(n, 'style', 'fontRef'), tw, th)
+      }
       c.restore()
     }
   } else if (!data || !hierarchy(page, pkg, ref, data, theme, w, h)) {

@@ -1,8 +1,9 @@
 import type { Item, Line } from './model.js'
-import { edge, shading } from './borders.js'
-import { sides, type Borders } from './model.js'
+import { edge, shading, sideProperty } from './borders.js'
+import { sides, type Borders, type Edge } from './model.js'
 import { children, get, type NodeRef } from '../container/package.js'
-import { blocks, type Layout } from './paragraph.js'
+import type { Layout } from './paragraph.js'
+import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
 
 interface CellLayout {
@@ -12,6 +13,7 @@ interface CellLayout {
   fill?: string
   borders: Borders
   align?: string
+  seams?: { x: number; width: number; borders: Borders }[]
   omitTop?: boolean
   omitBottom?: boolean
 }
@@ -61,6 +63,17 @@ function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>)
     top = 0
   for (const [i, { cell, row }] of parts.entries()) {
     cell.fill ??= owner.fill
+    // Continuations inherit the owning cell's declared perimeter unless
+    // they carry a more specific border, including explicit nil.
+    for (const side of ['left', 'right', 'bottom'] as const) {
+      const inherited = owner.borders[side]
+      if (
+        inherited &&
+        inherited.priority >= 2 &&
+        inherited.priority > (cell.borders[side]?.priority ?? 0)
+      )
+        cell.borders[side] = inherited
+    }
     cell.omitTop = i !== 0
     cell.omitBottom = i !== parts.length - 1
     cell.align = 'top'
@@ -87,6 +100,60 @@ function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>)
   }
 }
 
+function sharedEdge(a?: Edge, b?: Edge) {
+  let winner = a
+  if (
+    !a ||
+    (b &&
+      (b.priority > a.priority ||
+        (b.priority === a.priority && (!b.width || (a.width && b.width > a.width)))))
+  )
+    winner = b
+  return winner && { ...winner, width: winner.width / 2 }
+}
+
+// Sweep adjacent rows in visual order. A gridSpan can meet several cells,
+// each with a different winning edge. Keep unshared portions at full width.
+function joinRows(upper: CellLayout[], lower: CellLayout[]) {
+  let i = 0,
+    j = 0
+  const finish = (
+    cell: CellLayout,
+    side: 'top' | 'bottom',
+    start: number,
+    end: number,
+    rule?: Edge,
+  ) => {
+    if (rule?.width && end > start)
+      (cell.seams ??= []).push({ x: start, width: end - start, borders: { [side]: rule } })
+  }
+  let top = upper[0]?.x,
+    bottom = lower[0]?.x
+  while (i < upper.length || j < lower.length) {
+    const a = upper[i],
+      b = lower[j]
+    const ax = a ? a.x + a.width : Infinity,
+      bx = b ? b.x + b.width : Infinity
+    const end = Math.min(ax, bx)
+    const start = Math.max(top ?? Infinity, bottom ?? Infinity)
+    if (a && !a.omitBottom) finish(a, 'bottom', top, Math.min(start, end), a.borders.bottom)
+    if (b && !b.omitTop) finish(b, 'top', bottom, Math.min(start, end), b.borders.top)
+    if (start < end && !a.omitBottom && !b.omitTop) {
+      const edge = sharedEdge(a.borders.bottom, b.borders.top)
+      finish(a, 'bottom', start, end, edge)
+      finish(b, 'top', start, end, edge)
+    }
+    if (ax === end) {
+      delete a.borders.bottom
+      top = upper[++i]?.x
+    } else if (a) top = Math.max(top, end)
+    if (bx === end) {
+      delete b.borders.top
+      bottom = lower[++j]?.x
+    } else if (b) bottom = Math.max(bottom, end)
+  }
+}
+
 export function tableRows(table: Element, width: number, layout: Layout, depth = 0): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
@@ -110,35 +177,6 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     }
   const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
   const fallback = id === 'TableGrid'
-  let previousRow = new Map<string, Borders>()
-  function reconcile(
-    a: Borders | undefined,
-    side: 'bottom' | 'right',
-    b: Borders,
-    other: 'top' | 'left',
-  ) {
-    if (!a) return
-    const x = a[side],
-      y = b[other]
-    const winner = !x
-      ? y
-      : !y
-        ? x
-        : x.priority !== y.priority
-          ? x.priority > y.priority
-            ? x
-            : y
-          : !x.width || !y.width
-            ? !x.width
-              ? x
-              : y
-            : x.width >= y.width
-              ? x
-              : y
-    // Each adjoining cell draws its half inside the cell. Fill order cannot
-    // erase the adjoining edge or double its visual weight.
-    a[side] = b[other] = winner && { ...winner, width: winner.width / 2 }
-  }
   const grid = children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w')))
   // Table direction controls logical alignment independently of the
   // text direction inside individual cells. Left and right are physical.
@@ -146,16 +184,16 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
   const align = value(property(base, 'jc')) ?? 'start'
   const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
   const leading = align !== 'center' && right === rtl
-  const ind = leading ? twips(value(property(base, 'tblInd'), 'w')) : 0
+  const indent = property(base, 'tblInd')
+  const ind = leading && (value(indent, 'type') ?? 'dxa') === 'dxa' ? twips(value(indent, 'w')) : 0
   const total = grid.reduce((a, b) => a + b, 0)
   const requested = measure(get(props, 'tblW'), width)
   const size = Math.max(1, Math.min(width - ind, requested || total || width))
-  const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
+  let origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
   const result: TableRow[] = []
   const merges: MergePart[][] = []
   let active = new Map<string, MergePart[]>()
   for (const [i, row] of rows.entries()) {
-    const currentRow = new Map<string, Borders>()
     const tr = get(row, 'trPr')
     const cells: CellLayout[] = []
     const current: TableRow = {
@@ -202,34 +240,41 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
             ? i === 0
             : side === 'bottom'
               ? i === rows.length - 1
-              : side === 'left'
+              : (side === 'left') !== rtl
                 ? column === 0
                 : column + columns >= count
         const key = outer ? side : side === 'left' || side === 'right' ? 'insideV' : 'insideH'
         borders[side] =
-          edge(layout.styles, [get(cp, 'tcBorders')], side, 4) ??
-          edge(layout.styles, explicitEdges, key, 3) ??
-          edge(layout.styles, cellEdges, side, 2) ??
-          edge(layout.styles, styleEdges, key, 1) ??
+          edge(layout.styles, [get(cp, 'tcBorders')], side, 4, rtl) ??
+          edge(layout.styles, explicitEdges, key, 3, rtl) ??
+          edge(layout.styles, cellEdges, side, 2, rtl) ??
+          edge(layout.styles, styleEdges, key, 1, rtl) ??
           (fallback
             ? { color: '#000000', width: 2 / 3, kind: 'single', priority: 0, space: 0 }
             : undefined)
       }
-      const range = column + ':' + columns
-      reconcile(previousRow.get(range), 'bottom', borders, 'top')
-      reconcile(cells.at(-1)?.borders, 'right', borders, 'left')
-      currentRow.set(range, borders)
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
         : columns / count
       const w = Math.max(1, size * fraction)
       const cellMargins = [cp, ...cellsProps].map((n) => get(n, 'tcMar'))
       const tableMargins = tableProps.map((n) => get(n, 'tblCellMar'))
+      const margins = [...cellMargins, ...tableMargins]
+      const padding = (key: string, fallback: number) => {
+        const n = margins.map((layer) => sideProperty(layer, key, rtl)).find(Boolean)
+        return value(n, 'type') === 'nil' ? 0 : twips(value(n, 'w'), fallback)
+      }
+      // Word compatibility before mode 15 aligns the leading cell text
+      // with the indent. Only offset by an authored cell margin.
+      const mode = layout.styles.compatibilityMode
+      if (i === 0 && column === 0 && leading && !depth && mode >= 11 && mode < 15) {
+        const inset = padding(rtl ? 'right' : 'left', 0)
+        const delta = rtl ? inset : -inset
+        origin += delta
+        x += delta
+      }
       const margin = (key: (typeof sides)[number], fallback: number) =>
-        Math.max(
-          borders[key]?.width ?? 0,
-          twips(value(property(cellMargins, key) ?? property(tableMargins, key), 'w'), fallback),
-        )
+        Math.max(borders[key]?.width ?? 0, padding(key, fallback))
       const left = margin('left', 7)
       const content = Math.max(1, w - left - margin('right', 7))
       const lines: Line[] = [{ items: [], height: margin('top', 2) }]
@@ -248,7 +293,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       for (const line of lines) for (const item of line.items) item.x += left
       lines.push({ items: [], height: margin('bottom', 2) })
       const cell: CellLayout = {
-        x,
+        x: rtl ? origin + size - (x - origin) - w : x,
         width: w,
         lines,
         fill: shading(layout.styles, [cp, ...cellsProps, ...tableProps]),
@@ -269,12 +314,20 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       x += w
       column += columns
     }
-    previousRow = currentRow
+    if (rtl) cells.reverse()
     active = next
     result.push(current)
   }
   const measured = merges.map(measureMerge)
   for (const group of measured) mergeColumn(group)
+  for (const [i, { cells }] of result.entries()) {
+    for (let k = 1; k < cells.length; k++) {
+      const a = cells[k - 1].borders,
+        b = cells[k].borders
+      a.right = b.left = sharedEdge(a.right, b.left)
+    }
+    if (i) joinRows(result[i - 1].cells, cells)
+  }
   return result
 }
 
@@ -289,6 +342,7 @@ export function* splitRow(
   do {
     const items: Item[] = []
     const backgrounds: Item[] = []
+    const seams: Item[] = []
     const complete = row.height <= capacity && first
     let height = complete ? row.height : 0
     for (const [i, cell] of row.cells.entries()) {
@@ -305,6 +359,8 @@ export function* splitRow(
         y += line.height
       }
       height = Math.max(height, y)
+      for (const segment of cell.seams ?? [])
+        seams.push({ kind: 'rect', ...segment, y: 0, height: 0 })
       backgrounds.push({
         kind: 'rect',
         x: cell.x,
@@ -318,7 +374,8 @@ export function* splitRow(
       })
     }
     for (const background of backgrounds) background.height = height
+    for (const seam of seams) seam.height = height
     first = false
-    capacity = (yield { items: [...backgrounds, ...items], height }) ?? capacity
+    capacity = (yield { items: [...backgrounds, ...seams, ...items], height }) ?? capacity
   } while (row.cells.some((cell, i) => indices[i] < cell.lines.length))
 }

@@ -7,10 +7,24 @@ import { checkBoundaries } from './boundaries.mjs'
 const zipLicense = await readFile('node_modules/fflate/LICENSE', 'utf8')
 const fontLicense = await readFile('node_modules/mtx-decompressor/LICENSE', 'utf8')
 const geometry = await presetConstants()
+const carlito = 'node_modules/@fontsource/carlito'
+const fallback = await Promise.all(
+  ['400-normal', '700-normal', '400-italic', '700-italic'].map((face) =>
+    readFile(`${carlito}/files/carlito-latin-${face}.woff2`, 'base64'),
+  ),
+)
 const notice = [
   (await readFile('vendor/ecma-376/NOTICE', 'utf8')).trim(),
   'fflate',
   zipLicense.trim(),
+  'Carlito Latin (SIL Open Font License 1.1)',
+  (await readFile(carlito + '/LICENSE', 'utf8')).trim(),
+  '@noble/hashes',
+  (await readFile('node_modules/@noble/hashes/LICENSE', 'utf8')).trim(),
+  '@noble/ciphers',
+  (await readFile('node_modules/@noble/ciphers/LICENSE', 'utf8')).trim(),
+  'CryptoJS 4.2.0 (legacy document compatibility)',
+  (await readFile('node_modules/crypto-js/LICENSE', 'utf8')).trim(),
   'mtx-decompressor 1.9.0 by ChristopherVR, based on libeot by Brennan Vincent.',
   'The unmodified source of this MPL-2.0 component is available at',
   'https://github.com/ChristopherVR/mtx-decompressor/tree/2af067aa0ae6dbbd21faa0677c2f6e9bfa191602',
@@ -28,7 +42,7 @@ async function bundle(entry, options = {}) {
     platform: 'browser',
     write: false,
     metafile: true,
-    define: geometry,
+    define: { ...geometry, LATIN_FALLBACK: JSON.stringify(fallback) },
     ...options,
   })
   checkBoundaries(metafile.inputs)

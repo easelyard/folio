@@ -7,15 +7,32 @@ export interface PackageLimits {
   maxUncompressedBytes?: number
 }
 
+const passwordMessages = {
+  PASSWORD_REQUIRED: 'A password is required to open this document',
+  PASSWORD_INCORRECT: 'Incorrect document password',
+  UNSUPPORTED_ENCRYPTION: 'Unsupported Office encryption',
+  INTEGRITY_FAILED: 'Encrypted document integrity check failed',
+}
+export class PasswordError extends Error {
+  constructor(readonly code: keyof typeof passwordMessages) {
+    super(passwordMessages[code])
+    this.name = 'PasswordError'
+  }
+}
+
 export interface OpenOptions extends PackageLimits {
+  /** Password supplied by the reader to open this document. */
+  password?: string
   /** Substitute installed local family names. Values are names, never font sources. */
   fontAliases?: Readonly<Record<string, string>>
   /** Preview permitted embedded Office fonts by default. Set false to disable. Call dispose after reading. */
   embeddedFonts?: boolean
+  /** Use bundled Latin faces after local Calibri and Carlito. Defaults to true. */
+  bundledFonts?: boolean
 }
 
 export interface FontOwner {
-  /** Removes any embedded fonts registered by this document. */
+  /** Removes bundled and embedded fonts registered by this document. */
   dispose?(): void
 }
 
@@ -45,7 +62,24 @@ export interface Pages {
   ): Promise<TextItem[]>
 }
 
-export interface Presentation {
+/** Zero-based source position in a static presentation view. */
+export interface SlideFrame {
+  readonly slideIndex: number
+  readonly stepIndex?: number
+  /** Some effects could not be resolved. The original slide remains available. */
+  readonly partial?: boolean
+}
+
+export interface Storyboard extends Pages {
+  readonly frames: readonly SlideFrame[]
+}
+
+interface SlideReader {
+  /** Optional static build states sharing the parent document's resources. */
+  storyboard(): Storyboard | undefined
+}
+
+export interface Presentation extends SlideReader {
   dispose?(): void
   readonly slideCount: number
   readonly width: number
@@ -56,6 +90,8 @@ export interface Presentation {
 export interface Cell {
   /** Full display value, or the source serial for invalid dates. */
   text: string
+  /** A numeric value using General can display fewer significant digits in the grid. */
+  general?: true
   numberKind?: 'number' | 'date' | 'invalid-date'
   style?: Partial<CSSStyleDeclaration>
   rowSpan?: number
@@ -94,10 +130,15 @@ export interface Sheet {
 
 export type OfficeDocument = FontOwner &
   (
-    | ({ kind: 'ppt' } & Pages)
+    | ({
+        kind: 'ppt'
+        /** A legacy image fill was omitted or approximated during import. */
+        incompleteFills?: true
+      } & Pages &
+        SlideReader)
     | ({ kind: 'doc' } & Pages)
     | ({ kind: 'docx' } & Pages)
-    | ({ kind: 'pptx' } & Pages)
+    | ({ kind: 'pptx' } & Pages & SlideReader)
     | { kind: 'xlsx'; sheets: Sheet[]; activeSheet?: number }
     | { kind: 'xls'; sheets: Sheet[]; activeSheet?: number }
   )

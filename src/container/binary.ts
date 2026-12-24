@@ -1,4 +1,4 @@
-import type { PackageLimits } from '../api.js'
+import { PasswordError, type PackageLimits } from '../api.js'
 
 const unicode = new TextDecoder('utf-16le', { ignoreBOM: true })
 
@@ -47,7 +47,7 @@ export class Binary {
   }
 }
 
-export const encrypted = () => Error('Encrypted Office documents are unsupported')
+export const encrypted = () => new PasswordError('UNSUPPORTED_ENCRYPTION')
 export const compound = (data: Uint8Array) =>
   [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((v, i) => data[i] === v)
 
@@ -155,7 +155,6 @@ export function readCompound(data: Uint8Array, limits: PackageLimits) {
       entries.set(name, entry)
     }
   }
-  if (entries.has('encryptedpackage') || entries.has('encryptioninfo')) throw encrypted()
   const opened = new Map<string, Binary>()
   return (stream: string) => {
     const key = stream.toLowerCase()

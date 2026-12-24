@@ -2,12 +2,21 @@ import { bulletGlyph } from '../fonts/symbols.js'
 import type { Note } from './model.js'
 import { supportedMath } from '../drawing/math.js'
 import { children, get, type NodeRef } from '../container/package.js'
-import { enabled, property, value, type WordStyles, type Font } from './styles.js'
+import { enabled, property, value, setting, type WordStyles, type Font } from './styles.js'
 
-type Inline =
+export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
+  if (depth > 40) throw Error('Excessive document nesting')
+  for (const n of children(parent)) {
+    if (['p', 'tbl', 'sectPr'].includes(n.localName)) yield n
+    else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(n.localName))
+      yield* blocks(n, depth + 1)
+  }
+}
+
+export type Inline =
   | { kind: 'math'; node: Element }
   | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
-  | { kind: 'content'; text: string; latin: Font; asian: Font }
+  | { kind: 'content'; text: string; latin: Font; asian: Font; fit?: NodeRef }
   | { kind: 'tab'; font: Font }
   | { kind: 'break'; page: boolean; column: boolean }
   | { kind: 'hint' }
@@ -45,6 +54,19 @@ export function descendant(n: Element, tag: string) {
   return n.getElementsByTagNameNS('*', tag)[0]
 }
 
+export function wordShape(drawing: Element) {
+  const shape = get(
+    get(drawing, 'anchor') ?? get(drawing, 'inline'),
+    'graphic',
+    'graphicData',
+    'wsp',
+  )
+  const props = get(shape, 'spPr')
+  return (get(props, 'prstGeom') || get(props, 'custGeom')) && !get(shape, 'txbx')
+    ? shape
+    : undefined
+}
+
 // Resolve the Word run cascade and field markers before measuring the line.
 // Stream complete text runs so tokenization need not allocate a DOM-sized list.
 export function* paragraphRuns(
@@ -76,7 +98,10 @@ export function* paragraphRuns(
         const fallback = get(n, 'Fallback')?.firstElementChild
         if (
           drawing &&
-          ['blipFill', 'chart', 'relIds', 'txbxContent'].some((name) => descendant(drawing, name))
+          (wordShape(drawing) ||
+            ['blipFill', 'chart', 'relIds', 'txbxContent'].some((name) =>
+              descendant(drawing, name),
+            ))
         )
           n = drawing
         else if (fallback) n = fallback
@@ -89,7 +114,8 @@ export function* paragraphRuns(
           const note = notes.get(n)
           if (note) {
             const reference = n.localName.endsWith('Reference')
-            const font = styles.font(rp, false, false, reference)
+            const superscript = reference || setting(rp, 'vertAlign') === 'superscript'
+            const font = styles.font(rp, false, false, superscript)
             yield {
               kind: 'text',
               text: note.label,
@@ -131,7 +157,13 @@ export function* paragraphRuns(
             break
           }
 
-          yield { kind: 'content', text: n.textContent ?? '', latin, asian }
+          yield {
+            kind: 'content',
+            text: n.textContent ?? '',
+            latin,
+            asian,
+            fit: property(rp, 'fitText'),
+          }
           break
         }
         case 'tab':

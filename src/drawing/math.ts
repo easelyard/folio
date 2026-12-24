@@ -1,3 +1,4 @@
+import { delimiter, groupArrow } from './delimiter.js'
 import { attr, children, get, yes, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
 
@@ -59,6 +60,100 @@ function runSize(properties: Element) {
   return size > 0 && size <= 600 ? size : undefined
 }
 
+function on(node: NodeRef, key: string) {
+  return !!get(node, key) && yes(prop(node, key) ?? '1')
+}
+
+// ECMA-376 §22.1.2.34: odd ampersands mark alignment points,
+// even ones mark spacers. Nested objects own their own alignment.
+function arrayCells(e: Element, parse: (node: Element, text?: string) => Formula) {
+  const cells: Formula[] = []
+  let parts: Formula[] = []
+  for (const item of children(e)) {
+    if (item.localName.endsWith('Pr')) continue
+    if (item.localName !== 'r' || children(item, 'rPr').some((p) => on(p, 'nor'))) {
+      parts.push(parse(item))
+      continue
+    }
+    const text = children(item, 't')
+      .map((t) => t.textContent)
+      .join('')
+    let chunk = ''
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '\\' && text[i + 1] === '&') {
+        chunk += '&'
+        i++
+        continue
+      }
+      if (text[i] !== '&') {
+        chunk += text[i]
+        continue
+      }
+      parts.push(parse(item, chunk))
+      cells.push(row(parts))
+      parts = []
+      chunk = ''
+    }
+    parts.push(parse(item, chunk))
+  }
+  cells.push(row(parts))
+  return cells
+}
+
+function stackRows(
+  matrix: Formula[][],
+  isMatrix: boolean,
+  props: NodeRef,
+  n: number,
+  axis: number,
+) {
+  const aligned = !isMatrix && matrix.some((cells) => cells.length > 1)
+  const gap = isMatrix ? n * 0.7 : 0
+  const rule = Number(prop(props, 'rSpRule') ?? 0)
+  const spacing = Number(prop(props, 'rSp') ?? 0)
+  const authored = Number.isFinite(spacing) && spacing > 0 ? spacing : 0
+  const step =
+    rule === 3 && authored
+      ? (authored * 4) / 3
+      : 1.2 * n * (rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 && authored ? authored / 2 : 1)
+  const widths: number[] = []
+  let height = 0
+  let previous = 0
+  const lines = matrix.map((cells, index) => {
+    let above = 0,
+      below = 0
+    for (const [i, cell] of cells.entries()) {
+      widths[i] = Math.max(widths[i] ?? 0, cell.width)
+      above = Math.max(above, cell.above)
+      below = Math.max(below, cell.below)
+    }
+    const baseline = index === 0 ? above : Math.max(previous + step, height + above + n * 0.15)
+    previous = baseline
+    height = baseline + below
+    return { cells, baseline }
+  })
+  const parts: Piece[] = []
+  const justify = prop(props, 'baseJc')
+  const origin =
+    justify === 'top'
+      ? (lines[0]?.baseline ?? 0)
+      : justify === 'bottom'
+        ? previous
+        : height / 2 - axis
+  for (const { cells, baseline } of lines) {
+    let x = 0
+    for (const [i, cell] of cells.entries()) {
+      parts.push([
+        cell,
+        x + (widths[i] - cell.width) * (aligned ? (i % 2 ? 0 : 1) : 0.5),
+        baseline - origin,
+      ])
+      x += widths[i] + gap
+    }
+  }
+  return combine(widths.reduce((s, v) => s + v, 0) + Math.max(0, widths.length - 1) * gap, parts)
+}
+
 export function formula(
   c: CanvasRenderingContext2D,
   node: Element,
@@ -66,6 +161,7 @@ export function formula(
   ink: string,
   fontScale = 1,
   display = node.localName === 'oMathPara',
+  mathProperties?: NodeRef,
 ): Formula {
   for (const props of node.getElementsByTagNameNS('*', 'rPr')) {
     const authored = runSize(props)
@@ -77,6 +173,7 @@ export function formula(
   let budget = 12000
   c.save()
   c.letterSpacing = '0px'
+  c.textBaseline = 'alphabetic'
   function glyph(text: string, n: number, italic = false, bold = false, color = ink): Formula {
     if (!text) return empty
     const face =
@@ -85,17 +182,20 @@ export function formula(
       n +
       'px "Cambria Math", "STIX Two Math", "DejaVu Serif", serif'
     c.font = face
-    const width = c.measureText(text).width
+    const bounds = c.measureText(text)
+    const width = bounds.width
+    const above = Math.max(0.82 * n, bounds.actualBoundingBoxAscent || 0),
+      below = Math.max(0.23 * n, bounds.actualBoundingBoxDescent || 0)
     return {
       width,
-      above: 0.82 * n,
-      below: 0.23 * n,
+      above,
+      below,
       draw(page, x, y) {
         const ctx = page.canvas
         ctx.font = face
         ctx.fillStyle = color
         ctx.fillText(text, x, y)
-        record(page, text, x, y - 0.82 * n, width, 1.05 * n)
+        record(page, text, x, y - above, width, above + below)
       },
     }
   }
@@ -111,7 +211,7 @@ export function formula(
       },
     }
   }
-  function parse(e: NodeRef, n: number, depth: number): Formula {
+  function parse(e: NodeRef, n: number, depth: number, fragment?: string): Formula {
     if (!e) return empty
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
@@ -133,35 +233,31 @@ export function formula(
       const extra = Math.max(above.width, below.width)
       const x = before ? 0 : base.width
       const parts: Piece[] = [[base, before ? extra : 0, 0]]
-      if (above.width) parts.push([above, x, -Math.max(0.47 * n, base.above * 0.72)])
-      if (below.width) parts.push([below, x, Math.max(0.27 * n, base.below * 0.9)])
+      const rise = Math.max(0.47 * n, base.above * 0.72)
+      const drop = Math.max(0.27 * n, base.below * 0.9)
+      const clearance =
+        above.width && below.width
+          ? Math.max(0, above.below + below.above + 0.12 * n - rise - drop) / 2
+          : 0
+      if (above.width) parts.push([above, x, -rise - clearance])
+      if (below.width) parts.push([below, x, drop + clearance])
       return combine(base.width + extra, parts)
     }
     function stretch(text: string, body: Formula) {
-      const box = glyph(text, n)
-      const scale = Math.max(1, (body.above + body.below) / (1.05 * n))
-      const dy = (body.below - body.above) / 2 + 0.295 * n * scale
-      return {
-        width: box.width,
-        above: box.above * scale - dy,
-        below: box.below * scale + dy,
-        draw(page: PaintContext, x: number, y: number) {
-          const ctx = page.canvas
-          ctx.save()
-          ctx.translate(x, y + dy)
-          ctx.scale(1, scale)
-          box.draw(page, 0, 0)
-          ctx.restore()
-        },
-      }
+      if (!text) return empty
+      if (body.above + body.below > 1.05 * n && '{}[]()√'.includes(text) && text.length === 1)
+        return delimiter(text, body, n, ink)
+      return glyph(text, n)
     }
     switch (tag) {
       case 't':
         return glyph(e.textContent ?? '', n)
       case 'r': {
-        const text = children(e, 't')
-          .map((t) => t.textContent)
-          .join('')
+        const text =
+          fragment ??
+          children(e, 't')
+            .map((t) => t.textContent)
+            .join('')
         const properties = children(e, 'rPr')
         const style = properties.map((p) => prop(p, 'sty')).find(Boolean)
         const host = properties.find(
@@ -182,7 +278,7 @@ export function formula(
           return get(host, name) ? yes(prop(host, name) ?? '1') : fallback
         }
         const normal =
-          properties.some((p) => get(p, 'nor')) || e.parentElement?.localName === 'fName'
+          properties.some((p) => on(p, 'nor')) || e.parentElement?.localName === 'fName'
         const rgb = attr(get(host, 'solidFill', 'srgbClr'), 'val') ?? prop(host, 'color')
         const color = rgb && /^[a-f0-9]{6}$/i.test(rgb) ? '#' + rgb : ink
         const bold = enabled('b', style === 'b' || style === 'bi')
@@ -233,13 +329,18 @@ export function formula(
         return scripts(child('e'), child('sup', small), child('sub', small), tag === 'sPre')
       case 'rad': {
         const body = child('e')
-        const deg = prop(props, 'degHide') === '1' ? empty : child('deg', small * 0.8)
+        const deg = on(props, 'degHide') ? empty : child('deg', small * 0.8)
         const clearance = n * 0.095
-        const root = stretch('√', {
-          ...body,
-          above: body.above + clearance,
-          below: body.below + n * 0.035,
-        })
+        const root = delimiter(
+          '√',
+          {
+            ...body,
+            above: body.above + clearance,
+            below: body.below + n * 0.035,
+          },
+          n,
+          ink,
+        )
         const start = Math.max(0, deg.width - root.width * 0.45)
         const x = start + root.width
         return combine(x + body.width + 0.08 * n, [
@@ -250,13 +351,20 @@ export function formula(
         ])
       }
       case 'nary': {
-        const sign = glyph(prop(props, 'chr') ?? '∫', n * 1.4)
-        const top = prop(props, 'supHide') === '1' ? empty : child('sup', small)
-        const bottom = prop(props, 'subHide') === '1' ? empty : child('sub', small)
+        const ch = prop(props, 'chr') ?? '∫'
+        const operator = glyph(ch, n * (display ? 1.6 : 1.4))
+        const sign = combine(operator.width, [
+          [operator, 0, axis + (operator.above - operator.below) / 2],
+        ])
+        const top = on(props, 'supHide') ? empty : child('sup', small)
+        const bottom = on(props, 'subHide') ? empty : child('sub', small)
+        const integral = /[∫-∳]/u.test(ch)
+        const fallback =
+          prop(mathProperties, integral ? 'intLim' : 'naryLim') ??
+          (!display || integral ? 'subSup' : 'undOvr')
+        const location = get(props, 'limLoc') ? (prop(props, 'limLoc') ?? 'undOvr') : fallback
         const symbol =
-          prop(props, 'limLoc') === 'subSup'
-            ? scripts(sign, top, bottom)
-            : limits(sign, top, bottom)
+          location === 'subSup' ? scripts(sign, top, bottom) : limits(sign, top, bottom)
         return row([symbol, child('e')], n * 0.14)
       }
       case 'limLow':
@@ -271,11 +379,12 @@ export function formula(
           boxes.flatMap((b, i) => (i ? [glyph(prop(props, 'sepChr') ?? '|', n), b] : [b])),
           n * 0.06,
         )
+        const bounds = yes(prop(props, 'grow') ?? '1') ? body : empty
         return row(
           [
-            stretch(prop(props, 'begChr') ?? '(', body),
+            stretch(prop(props, 'begChr') ?? '(', bounds),
             body,
-            stretch(prop(props, 'endChr') ?? ')', body),
+            stretch(prop(props, 'endChr') ?? ')', bounds),
           ],
           0.06 * n,
         )
@@ -286,52 +395,31 @@ export function formula(
         const body = child('e')
         const ch = prop(props, 'chr') ?? (tag === 'groupChr' ? '⏟' : '̂')
         const mark =
-          tag === 'bar' || ch === '̅'
-            ? bar(body.width, n)
-            : glyph(
-                ({ '̂': 'ˆ', '̃': '˜', '̇': '˙', '̈': '¨', '⃗': '→' } as Record<string, string>)[ch] ??
-                  ch,
-                n * 0.7,
-              )
-        const bottom = prop(props, 'pos') === 'bot' || (tag === 'groupChr' && !prop(props, 'pos'))
+          tag === 'groupChr' && /^[←→↔]$/.test(ch)
+            ? groupArrow(ch, body.width, n, ink)
+            : tag === 'bar' || ch === '̅'
+              ? bar(body.width, n)
+              : glyph(
+                  ({ '̂': 'ˆ', '̃': '˜', '̇': '˙', '̈': '¨', '⃗': '→' } as Record<string, string>)[
+                    ch
+                  ] ?? ch,
+                  n * 0.7,
+                )
+        const bottom = tag !== 'acc' && prop(props, 'pos') !== 'top'
+        const alignBottom = !!get(props, 'vertJc') && (prop(props, 'vertJc') ?? 'bot') === 'bot'
+        if (tag === 'groupChr' && bottom === alignBottom) {
+          return bottom ? limits(mark, body, empty) : limits(mark, empty, body)
+        }
         return bottom ? limits(body, empty, mark) : limits(body, mark, empty)
       }
       case 'm':
       case 'eqArr': {
+        if ((budget -= e.childElementCount) < 0) throw Error('Office Math too complex')
         const matrix =
           tag === 'm'
             ? children(e, 'mr').map((r) => children(r, 'e').map((v) => parse(v, n, depth + 1)))
-            : items('e').map((v) => [v])
-        const widths: number[] = []
-        let height = 0
-        const lines = matrix.map((cells) => {
-          let above = 0,
-            below = 0
-          for (const [i, cell] of cells.entries()) {
-            widths[i] = Math.max(widths[i] ?? 0, cell.width)
-            above = Math.max(above, cell.above)
-            below = Math.max(below, cell.below)
-          }
-          const baseline = height + above
-          height += above + below + 0.24 * n
-          return { cells, baseline }
-        })
-        const parts: Piece[] = []
-        for (const { cells, baseline } of lines) {
-          let x = 0
-          for (const [i, cell] of cells.entries()) {
-            parts.push([
-              cell,
-              x + (widths[i] - cell.width) / 2,
-              baseline - (height - 0.24 * n) / 2 + axis,
-            ])
-            x += widths[i] + n * 0.7
-          }
-        }
-        return combine(
-          widths.reduce((s, v) => s + v, 0) + Math.max(0, widths.length - 1) * n * 0.7,
-          parts,
-        )
+            : children(e, 'e').map((arg) => arrayCells(arg, (v, t) => parse(v, n, depth + 2, t)))
+        return stackRows(matrix, tag === 'm', props, n, axis)
       }
       default:
         return row(

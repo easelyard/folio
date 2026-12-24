@@ -26,7 +26,16 @@ export interface Note {
 export type Item = Box &
   (
     | { kind: 'formula'; box: Formula; scale: number }
-    | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; leader?: string }
+    | {
+        kind: 'text'
+        text: string
+        font: Font
+        field?: string
+        note?: Note
+        leader?: string
+        fitted?: boolean
+        shrink?: number
+      }
     | { kind: 'image'; fill: Element; behind: boolean }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )

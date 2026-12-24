@@ -1,5 +1,6 @@
 import type { Cell, Sheet } from '../api.js'
 import { conditional, type Value } from './conditional.js'
+import { accent, tint } from '../drawing/colors.js'
 import { Images } from '../drawing/images.js'
 import {
   attr,
@@ -22,6 +23,41 @@ function position(address: string) {
   for (const c of match[1].toUpperCase()) column = column * 26 + c.charCodeAt(0) - 64
   const row = Number(match[2])
   if (row && row <= maxRows && column <= maxCols) return { row: row - 1, col: column - 1 }
+}
+
+// The first seven variants in each family use neutral, then theme accents.
+function tableStyles(pkg: Package, path: string, root: Element, theme: NodeRef) {
+  return children(get(root, 'tableParts'), 'tablePart').flatMap((link) => {
+    const table = pkg.xml(pkg.link(path, undefined, rel(link)))
+    const info = get(table, 'tableStyleInfo')
+    const match = /^TableStyle(Light|Medium|Dark)([1-9]\d?)$/i.exec(attr(info, 'name') ?? '')
+    const [a, b = a] = (attr(table, 'ref') ?? '').split(':').map(position)
+    if (!match || !a || !b || a.row > b.row || a.col > b.col) return []
+    const index = (Number(match[2]) - 1) % 7
+    const light = match[1].toLowerCase() === 'light'
+    const ink = index
+      ? accent({ root: get(theme, 'themeElements'), map: undefined }, index - 1)
+      : '#000000'
+    const band = { backgroundColor: index ? tint(ink, light ? 0.08 : 0.2) : '#f2f2f2' }
+    const rule = '1px solid ' + ink
+    const header = light
+      ? { fontWeight: 'bold', borderTop: rule, borderBottom: rule }
+      : { fontWeight: 'bold', backgroundColor: ink, color: '#ffffff' }
+    const first = a.row + num(table, 'headerRowCount', 1)
+    const last = b.row - num(table, 'totalsRowCount')
+    const stripes = yes(attr(info, 'showRowStripes'))
+    return [
+      {
+        a,
+        b,
+        style(row: number) {
+          if (row < first) return header
+          if (row > last) return { fontWeight: 'bold', borderTop: rule }
+          if (stripes && (row - first) % 2 === 0) return band
+        },
+      },
+    ]
+  })
 }
 
 function richString(node: NodeRef) {
@@ -103,6 +139,11 @@ export function workbook(pkg: Package, path: string) {
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     let rows = 0,
       columns = 0
+    const tables = tableStyles(pkg, sheetPath, root, part('theme'))
+    for (const { b } of tables) {
+      rows = Math.max(rows, b.row + 1)
+      columns = Math.max(columns, b.col + 1)
+    }
     for (const col of children(get(root, 'cols'), 'col')) {
       const width = yes(attr(col, 'hidden')) ? 0 : pixels(num(col, 'width', defaultWidth / 7))
       const start = num(col, 'min', NaN) - 1,
@@ -122,6 +163,8 @@ export function workbook(pkg: Package, path: string) {
       row = next
       const height = (num(line, 'ht', defaultHeight * 0.75) * 4) / 3
       heights.set(row, yes(attr(line, 'hidden')) ? 0 : Math.max(0, Math.min(1000, height)))
+      if ((budget -= tables.length) < 0) throw Error('Workbook too large')
+      const active = tables.filter(({ a, b }) => row >= a.row && row <= b.row)
       const rowStyle = attr(line, 's')
       let col = -1
       for (const node of children(line, 'c')) {
@@ -161,6 +204,14 @@ export function workbook(pkg: Package, path: string) {
               ? 'center'
               : undefined
         cell.style = aligned(xf?.style, align)
+        if (active.length) {
+          if ((budget -= active.length) < 0) throw Error('Workbook too large')
+          const style = active.find(({ a, b }) => col >= a.col && col <= b.col)?.style(row)
+          if (style) {
+            cell.style = { ...style, ...cell.style }
+            if ('color' in style && !xf?.customFont) cell.style.color = style.color
+          }
+        }
         const { text } = cell
         cells.set(key(row, col), cell)
         const numeric = cell.numberKind !== undefined
@@ -215,7 +266,9 @@ export function workbook(pkg: Package, path: string) {
       columns: Math.max(1, columns),
       frozenRows: frozen('ySplit', rows),
       frozenColumns: frozen('xSplit', columns),
-      showGridLines: !['0', 'false', 'off'].includes(attr(view, 'showGridLines') ?? '1'),
+      showGridLines:
+        root.localName !== 'chartsheet' &&
+        !['0', 'false', 'off'].includes(attr(view, 'showGridLines') ?? '1'),
       rowHeight: (i) => (validIndex(i, Math.max(1, rows)) ? rowHeight(i) : 0),
       columnWidth: (i) => (validIndex(i, Math.max(1, columns)) ? columnWidth(i) : 0),
       pictures: media.pictures,
@@ -226,8 +279,18 @@ export function workbook(pkg: Package, path: string) {
           if (!cell.covered && rowHeight(row) > 0 && columnWidth(col) > 0) yield { row, col, cell }
         }
       },
-      cell: (row, col) =>
-        validIndex(row, rows) && validIndex(col, columns) ? cells.get(key(row, col)) : undefined,
+      cell(row, col) {
+        if (!validIndex(row, rows) || !validIndex(col, columns)) return
+        const cell = cells.get(key(row, col))
+        if (cell) return cell
+        const index = columnStyle.get(col)
+        const column = index ? formats[index]?.style : undefined
+        const style = tables
+          .find(({ a, b }) => row >= a.row && row <= b.row && col >= a.col && col <= b.col)
+          ?.style(row)
+        if (style || column)
+          return { text: '', style: style && column ? { ...style, ...column } : (style ?? column) }
+      },
     })
   }
   return { sheets, activeSheet }

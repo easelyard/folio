@@ -1,11 +1,12 @@
+import { presentationSession } from '../../container/encryption/legacy.js'
 import { Binary, encrypted } from '../../container/binary.js'
 import { recordAt, records, type ArtRecord } from '../../container/officeArt.js'
 
 // MS-PPT §2.1.2: start at CurrentUserAtom, newest persist mappings win.
 // Scanning all slide records would expose obsolete content from earlier edits.
-export function persistence(file: Binary, current: Binary | undefined) {
+export function persistence(file: Binary, current: Binary | undefined, password?: string) {
   if (!current || current.u16(2) !== 4086) throw Error('Missing PowerPoint current user')
-  if (current.u32(12) === 0xf3d1c4df) throw encrypted()
+  let sessionId = 0
   const offsets = new Map<number, number>()
   const visited = new Set<number>()
   let at = current.u32(16),
@@ -17,7 +18,10 @@ export function persistence(file: Binary, current: Binary | undefined) {
     const record = recordAt(file, at)
     if (!record || record.type !== 4085) throw Error('Missing PowerPoint user edit')
     const edit = record.data
-    if (edit.length >= 32 && edit.u32(28)) throw encrypted()
+    if (edit.length >= 32 && edit.u32(28)) {
+      if (visited.size !== 1 || edit.u32(8)) throw encrypted()
+      sessionId = edit.u32(28)
+    }
     documentId ||= edit.u32(16)
     const directory = recordAt(file, edit.u32(12))
     if (!directory || ![6001, 6002].includes(directory.type))
@@ -35,17 +39,27 @@ export function persistence(file: Binary, current: Binary | undefined) {
     }
     at = edit.u32(8)
   }
+  let session: ReturnType<typeof presentationSession> | undefined
+  if (sessionId || current.u32(12) === 0xf3d1c4df) {
+    const pos = offsets.get(sessionId)
+    const record = pos === undefined ? undefined : recordAt(file, pos)
+    if (!sessionId || record?.type !== 0x2f14) throw encrypted()
+    session = presentationSession(record.data, password)
+  }
   let referencedBytes = 0
   const get = (id: number) => {
     const pos = offsets.get(id)
-    const entry = pos === undefined ? undefined : recordAt(file, pos)
+    if (pos === undefined || (session && id === sessionId)) return
+    const entry = session
+      ? recordAt(session.object(file, pos, id, file.length * 2 - referencedBytes), 0)
+      : recordAt(file, pos)
     if (entry && (referencedBytes += entry.data.length) > file.length * 2)
       throw Error('Excessive PowerPoint persist references')
     return entry
   }
   const root = get(documentId)
   if (root?.type !== 1000) throw Error('Missing PowerPoint document')
-  return { root: records(root.data), get }
+  return { root: records(root.data), get, session }
 }
 
 export interface Slide {

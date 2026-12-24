@@ -1,3 +1,4 @@
+import { wordStreams } from '../../container/encryption/legacy.js'
 import { floatingPictures } from './pictures.js'
 import { Binary, encrypted, type Streams } from '../../container/binary.js'
 import { blip, LegacyParts } from '../../container/legacy.js'
@@ -101,13 +102,19 @@ function sectionProperties(parts: LegacyParts, section: Element, props: Properti
     parts.add(section, 'docGrid', { linePitch: pitch, type: 'lines' })
 }
 
-export function binaryWord(streams: Streams, doc: Binary) {
+export function binaryWord(
+  streams: Streams,
+  doc: Binary,
+  password?: string,
+  aliases?: ReadonlyMap<string, string>,
+) {
   if (doc.u16(0) !== 0xa5ec || doc.u16(2) < 0xc1) throw Error('Expected a Word 97–2003 document')
   const flags = doc.u16(10)
-  if (flags & 0x8100) throw encrypted()
-  const table = streams(flags & 0x200 ? '1Table' : '0Table')
+  if (flags & 0x8000) throw encrypted()
+  let table = streams(flags & 0x200 ? '1Table' : '0Table')
   if (!table) throw Error('Missing Word table stream')
-  const data = streams('Data')
+  let data = streams('Data')
+  if (flags & 0x100) ({ doc, table, data } = wordStreams(doc, table, data, password))
   // FibRgLw97 and FibRgFcLcb97 follow two counted arrays in the FIB.
   const lw = 34 + 2 * doc.u16(32)
   const pairs = lw + 2 + 4 * doc.u16(lw)
@@ -127,7 +134,7 @@ export function binaryWord(streams: Streams, doc: Binary) {
   if (mainLength > text.at(-1)!.end) throw Error('Missing Word body text')
   const chars = formatting(doc, range(12), false)
   const paras = formatting(doc, range(13), true, data)
-  const parts = new LegacyParts()
+  const parts = new LegacyParts(aliases)
   const add = parts.add.bind(parts)
   // MS-DOC Dop2000.Copts begins at 508. After Copts80, bit 27 of
   // the next word is fSplitPgBreakAndParaMark (§2.7.13).

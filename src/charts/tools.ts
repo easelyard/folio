@@ -1,4 +1,5 @@
-import { substitute, themeFace } from '../fonts/family.js'
+import { setTextFont, paintText } from '../render/advances.js'
+import { calibriStack, substitute, themeFace } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { accent, color, type Theme } from '../drawing/style.js'
@@ -30,7 +31,12 @@ export function chartContext(
   lookup?: RangeLookup,
 ) {
   const epoch = flag(space, 'date1904')
-  const { groups, categories, count, blanks } = readChart(chart, theme, epoch, lookup)
+  const { groups, categories, count, blanks, dateCategories } = readChart(
+    chart,
+    theme,
+    epoch,
+    lookup,
+  )
   const c = page.canvas
   const textSize = (node: NodeRef, fallback: number) => {
     const rp = get(node, 'txPr', 'p', 'pPr', 'defRPr') ?? get(node, 'txPr', 'p', 'endParaRPr')
@@ -53,11 +59,18 @@ export function chartContext(
       n +
       'px ' +
       family +
-      'Calibri, Carlito, Arial, "Microsoft YaHei", sans-serif'
+      calibriStack(theme.fonts, resolved) +
+      'Arial, "Microsoft YaHei", sans-serif'
     )
   }
   const baseFont = font(size)
   c.font = baseFont
+  function measure(text: string, n: number, bold = false, style?: NodeRef) {
+    const scale = setTextFont(c, font(n, bold, style), 0)
+    const width = c.measureText(text).width / scale
+    c.font = baseFont
+    return width
+  }
   let textBudget = 8000
   function label(
     text: string,
@@ -71,12 +84,12 @@ export function chartContext(
     style?: NodeRef,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    c.font = font(n, bold, style)
-    const width = Math.min(limit, c.measureText(text).width)
+    const scale = setTextFont(c, font(n, bold, style), 0)
+    const width = Math.min(limit, c.measureText(text).width / scale)
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
     c.fillStyle = fill
-    c.fillText(text, left, y, width)
+    paintText(c, text, left, y, scale, width)
     record(page, text, left, y - n / 2, width, n)
     c.font = baseFont
   }
@@ -174,6 +187,7 @@ export function chartContext(
     epoch,
     groups,
     categories,
+    dateCategories,
     count,
     blanks,
     textSize,
@@ -181,6 +195,7 @@ export function chartContext(
     ink,
     font,
     baseFont,
+    measure,
     label,
     line,
     invertNegative,

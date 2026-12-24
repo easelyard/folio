@@ -1,10 +1,11 @@
 import { get, num, px, type NodeRef } from '../container/package.js'
+import { axisAngle, categoryLayout } from './wrapping.js'
 import { chartColor, flag, formatted, scale, title, val } from './model.js'
 import { clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
 
 export function paintAxes(ctx: ChartContext, plot: Plot) {
-  const { c, label, line, category, epoch, gridInk, size, textSize, theme, count } = ctx
+  const { c, label, line, epoch, gridInk, size, textSize, theme, count } = ctx
   const {
     l,
     t,
@@ -19,6 +20,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     cat,
     catSize,
     catTitle,
+    labels,
     showCat,
     sideWidth,
     categoryRatio,
@@ -29,6 +31,31 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     c.translate(x, (t + b) / 2)
     c.rotate(-Math.PI / 2)
     label(text, 0, 0, height)
+    c.restore()
+  }
+  function numberLabel(
+    text: string,
+    x: number,
+    y: number,
+    limit: number,
+    n: number,
+    angle: number | undefined,
+    alongX: boolean,
+    high: boolean,
+  ) {
+    if (!angle) {
+      label(text, x, y, limit, alongX ? 'center' : high ? 'left' : 'right', n)
+      return
+    }
+    const length = Math.min(limit, ctx.measure(text, n))
+    const dx = (length * Math.abs(Math.cos(angle)) + n * Math.abs(Math.sin(angle))) / 2
+    const dy = (length * Math.abs(Math.sin(angle)) + n * Math.abs(Math.cos(angle))) / 2
+    const cx = alongX ? x : x + (high ? dx : -dx),
+      cy = alongX ? y + (high ? -1 : 1) * (dy - n / 2) : y
+    c.save()
+    c.translate(Math.max(dx, Math.min(ctx.w - dx, cx)), Math.max(dy, Math.min(ctx.h - dy, cy)))
+    c.rotate(angle)
+    label(text, 0, 0, limit, 'center', n)
     c.restore()
   }
   const axisLabels: (() => void)[] = []
@@ -81,6 +108,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const style = chartColor(grid, theme, gridInk, true)
       const gridWidth = Math.max(0.5, px(num(get(grid, 'spPr', 'ln'), 'w', 12700)))
       const axisSize = textSize(axis, size)
+      const angle = axisAngle(axis)
       const text = title(get(axis, 'title'))
       const span = sideWidth.get(axis) ?? 0
       const axisX = opposite ? r : valueX,
@@ -101,10 +129,23 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
         else tick(axis, axisX, y, false, opposite ? 1 : -1)
         if (pos === 'none') continue
         const value = formatted(mark, domain.format, epoch)
-        axisLabels.push(() => {
-          if (horizontal) label(value, x, yLabel, width / domain.ticks.length, 'center', axisSize)
-          else label(value, xLabel, y, span - size * 0.4, high ? 'left' : 'right', axisSize)
-        })
+        const limit = horizontal
+          ? width / domain.ticks.length
+          : angle
+            ? height / domain.ticks.length
+            : span - size * 0.4
+        axisLabels.push(() =>
+          numberLabel(
+            value,
+            horizontal ? x : xLabel,
+            horizontal ? yLabel : y,
+            limit,
+            axisSize,
+            angle,
+            horizontal,
+            high,
+          ),
+        )
       }
       const edge = chartColor(axis, theme, axisInk, true)
       if (horizontal) line(l, axisY, r, axisY, edge)
@@ -117,6 +158,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     if (!flag(cat, 'delete')) {
       if (numericX) {
         const grid = get(cat, 'majorGridlines')
+        const angle = axisAngle(cat)
         for (const mark of numericX.ticks) {
           const x = l + numericX.ratio(mark) * width
           if (grid)
@@ -131,30 +173,34 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
           tick(cat, x, catY, true, catSign)
           if (showCat)
             axisLabels.push(() =>
-              label(
+              numberLabel(
                 formatted(mark, numericX.format, epoch),
                 x,
                 labelY,
                 width / numericX.ticks.length,
-                'center',
                 catSize,
+                angle,
+                true,
+                catSign < 0,
               ),
             )
         }
       } else {
-        // Tick marks and labels have independent intervals. Measure a bounded
-        // sample of formatted categories, including long calendar labels.
-        const manual = Math.floor(num(get(cat, 'tickLblSkip'), 'val'))
+        // Tick marks and labels have independent intervals.
         const spacing = (horizontal ? height : width) / Math.max(1, between ? count : count - 1)
-        let extent = catSize * 1.2
-        if (!manual && showCat && !horizontal) {
-          c.save()
-          c.font = ctx.font(catSize)
-          for (let i = 0; i < count; i += Math.max(1, Math.ceil(count / 1000)))
-            extent = Math.max(extent, c.measureText(category(i)).width + catSize * 0.5)
-          c.restore()
-        }
-        const skip = manual > 0 ? manual : Math.max(1, Math.ceil(extent / spacing))
+        const plan =
+          horizontal && showCat
+            ? categoryLayout(
+                ctx,
+                cat,
+                catSize,
+                Math.max(1, catSign === 1 ? labelX : ctx.w - labelX),
+                height,
+                between,
+                true,
+              )
+            : labels
+        const skip = plan?.skip ?? 1
         const ticks = Math.floor(num(get(cat, 'tickMarkSkip'), 'val'))
         const tickStep = ticks > 0 ? ticks : Math.max(1, Math.ceil(2 / spacing))
         for (let i = 0; i < count + (between ? 1 : 0); i += tickStep) {
@@ -162,29 +208,13 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
           if (horizontal) tick(cat, catX, b - mark * height, false, -catSign)
           else tick(cat, l + mark * width, catY, true, catSign)
         }
-        const limit = Math.min(manual ? width : Math.min(extent, width), skip * spacing * 0.97)
-        let previous: number | undefined
-        for (let i = 0; showCat && i < count; i += skip) {
+        for (let i = 0; showCat && i < count && i / skip < 8000; i += skip) {
           const k = categoryRatio(i, cat),
             x = l + k * width,
             y = b - k * height
-          if (!manual && !horizontal) {
-            // The label renderer shifts text inwards at chart edges.
-            const center = Math.max(limit / 2, Math.min(ctx.w - limit / 2, x))
-            if (previous !== undefined && Math.abs(previous - center) < limit) continue
-            previous = center
-          }
           axisLabels.push(() => {
-            if (horizontal)
-              label(
-                category(i),
-                labelX,
-                y,
-                catSign === 1 ? labelX : ctx.w - labelX,
-                catSign === 1 ? 'right' : 'left',
-                catSize,
-              )
-            else label(category(i), x, labelY, limit, 'center', catSize)
+            if (horizontal) plan?.draw(i, labelX, y, catSign)
+            else plan?.draw(i, x, categoryY, catSign)
           })
         }
       }
@@ -193,7 +223,13 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       else line(l, catY, r, catY, edge)
       if (catTitle) {
         if (horizontal) verticalTitle(catTitle, size)
-        else label(catTitle, (l + r) / 2, b + size * 2.35, width)
+        else
+          label(
+            catTitle,
+            (l + r) / 2,
+            b + size * 2.35 + (catSign > 0 && labels ? labels.depth - catSize * 1.5 : 0),
+            width,
+          )
       }
     }
   }

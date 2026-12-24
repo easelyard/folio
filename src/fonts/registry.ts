@@ -1,5 +1,6 @@
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type Package } from '../container/package.js'
+import { bundledFamilies } from './family.js'
 import { previewFace } from './preview.js'
 
 const wordAttr = (node: Element, key: string) =>
@@ -17,33 +18,60 @@ function fontList(pkg: Package, main: string) {
   if (base) return { list: pkg.xml(base), base, word: true }
 }
 
-export async function prepareFonts(pkg: Package, main: string, options: OpenOptions = {}) {
-  const aliases = pkg.fonts
+declare const LATIN_FALLBACK: readonly string[]
+
+async function bundled(aliases: Map<string, string>, fonts: FontFaceSet, loaded: FontFace[]) {
+  if (typeof LATIN_FALLBACK === 'undefined' || !LATIN_FALLBACK.length) return
+  const family = 'FolioCarlito' + ++serial
+  for (const [i, source] of LATIN_FALLBACK.entries()) {
+    try {
+      const bytes = Uint8Array.from(atob(source), (ch) => ch.charCodeAt(0))
+      const face = new FontFace(family, bytes, {
+        weight: i % 2 ? '700' : '400',
+        style: i < 2 ? 'normal' : 'italic',
+      })
+      await face.load()
+      fonts.add(face)
+      loaded.push(face)
+    } catch {
+      // A browser without WOFF2 support can still use system fonts.
+    }
+  }
+  if (loaded.length) bundledFamilies.set(aliases, family)
+}
+
+function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, string>) {
+  return () => {
+    for (const face of loaded) fonts.delete(face)
+    loaded.length = 0
+    bundledFamilies.delete(aliases)
+  }
+}
+
+export async function prepareFonts(
+  aliases: Map<string, string>,
+  options: OpenOptions = {},
+  pkg?: Package,
+  main?: string,
+) {
   for (const [key, value] of Object.entries(options.fontAliases ?? {})) {
     if (typeof value === 'string' && /^[\p{L}\p{N} ._-]{1,100}$/u.test(value))
       aliases.set(key.trim().toLowerCase(), value)
   }
-  if (
-    options.embeddedFonts === false ||
-    typeof FontFace === 'undefined' ||
-    typeof document === 'undefined' ||
-    !document.fonts
-  )
-    return
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return
+  const fonts = document.fonts
+  const loaded: FontFace[] = []
+  if (options.bundledFonts !== false) await bundled(aliases, fonts, loaded)
+  const dispose = cleanup(fonts, loaded, aliases)
+  const bundledCount = loaded.length
   let source
   try {
-    source = fontList(pkg, main)
+    if (pkg && main && options.embeddedFonts !== false) source = fontList(pkg, main)
   } catch {
-    return
+    // Ignore a malformed optional font list.
   }
-  if (!source?.list) return
+  if (!pkg || !source?.list) return bundledCount ? dispose : undefined
   const { list, base, word } = source
-  const loaded: FontFace[] = []
-  const fonts = document.fonts
-  const dispose = () => {
-    for (const face of loaded) fonts.delete(face)
-    loaded.length = 0
-  }
   const output = { remaining: MAX_BYTES }
   let bytesLeft = MAX_BYTES,
     attempts = 0
@@ -69,7 +97,7 @@ export async function prepareFonts(pkg: Package, main: string, options: OpenOpti
         if (
           !id ||
           variants.has(role) ||
-          loaded.length >= MAX_FACES ||
+          loaded.length - bundledCount >= MAX_FACES ||
           bytesLeft <= 0 ||
           output.remaining < 12 ||
           ++attempts > 128

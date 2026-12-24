@@ -1,3 +1,4 @@
+import { pie3D } from './pie3d.js'
 import { get, num } from '../container/package.js'
 import { chartColor, flag, formatted, scale, val, type Group } from './model.js'
 import { circular, tau, clamp, type ChartContext } from './tools.js'
@@ -6,7 +7,8 @@ import type { DataLabels } from './labels.js'
 
 export function paintRadial(ctx: ChartContext, plot: Plot, output: DataLabels) {
   for (const group of ctx.groups) {
-    if (circular(group)) pie(ctx, plot, output, group)
+    if (group.node.localName === 'pie3DChart') pie3D(ctx, plot, output, group)
+    else if (circular(group)) pie(ctx, plot, output, group)
     else if (group.type === 'radar') radar(ctx, plot, output, group)
   }
 }

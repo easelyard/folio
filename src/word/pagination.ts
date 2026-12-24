@@ -1,10 +1,11 @@
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
-import { readNotes } from './notes.js'
+import { readNotes, noteFragments } from './notes.js'
 import { children, get, rel, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
-import { Layout, blocks } from './paragraph.js'
+import { Layout } from './paragraph.js'
+import { blocks } from './runs.js'
 import { tableRows, splitRow, type TableRow } from './table.js'
 
 interface Section {
@@ -111,17 +112,31 @@ function place(page: PaperPage, items: Item[], x: number, y: number) {
 
 function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infinity) {
   const lines: Line[] = []
+  let keepNext = false
   for (const block of blocks(root)) {
     if (block.localName === 'tbl') {
+      keepNext = false
       for (const row of tableRows(block, width, layout)) {
         for (const fragment of splitRow(row, capacity)) lines.push(fragment)
       }
     } else if (block.localName === 'p') {
       const p = layout.paragraph(block, width)
-      if (p.before) lines.push({ items: [], height: p.before })
       p.lines[0].items.push(...p.floats)
-      lines.push(...p.lines)
-      if (p.after) lines.push({ items: [], height: p.after })
+      if (root?.localName === 'footnote') {
+        const fragments = noteFragments(p, capacity)
+        const prior = lines.at(-1)
+        if (keepNext && prior && prior.height + fragments[0].height <= capacity) {
+          const first = fragments.shift()!
+          for (const item of first.items) prior.items.push({ ...item, y: item.y + prior.height })
+          prior.height += first.height
+        }
+        for (const line of fragments) lines.push(line)
+        keepNext = p.keepNext
+      } else {
+        if (p.before) lines.push({ items: [], height: p.before })
+        lines.push(...p.lines)
+        if (p.after) lines.push({ items: [], height: p.after })
+      }
     }
   }
   return lines
@@ -133,7 +148,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
   const noteLayout = new Layout(new WordStyles(pkg, path), markers)
-  const printed = new Set<Note>()
+  const scheduled = new Set<Note>()
   const endnotes: Element[] = []
   const decorations = new Map<string, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
@@ -216,11 +231,23 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       ],
     }
 
+    const continuation: Line = { ...separator, items: [{ ...separator.items[0], width: content }] }
+    interface Notes {
+      lines: Line[]
+      height: number
+      minimum: number
+    }
+    const prepared = new Map<Line, Notes>()
+    const continuations = new Map<Line, Line[]>()
     function notesFor(line: Line) {
+      const prior = prepared.get(line)
+      if (prior) return prior
       const lines: Line[] = []
+      let height = 0,
+        minimum = 0
       for (const item of line.items) {
-        if (item.kind !== 'text' || !item.note?.body || printed.has(item.note)) continue
-        printed.add(item.note)
+        if (item.kind !== 'text' || !item.note?.body || scheduled.has(item.note)) continue
+        scheduled.add(item.note)
         if (item.note.end) {
           endnotes.push(item.note.body)
           continue
@@ -231,9 +258,86 @@ export function paginate(pkg: Parts, path: string, body: Element) {
           noteLayout,
           Math.max(1, full() - separator.height),
         )
-        for (const fragment of note) lines.push(fragment)
+        // Earlier notes must precede the last reference's first legal
+        // fragment. Only the remainder of that final note may flow.
+        if (note.length) minimum = height + note[0].height
+        for (const fragment of note) {
+          lines.push(fragment)
+          height += fragment.height
+        }
       }
-      return lines
+      const notes = { lines, height, minimum }
+      if (lines.length) prepared.set(line, notes)
+      return notes
+    }
+
+    // A saved page boundary is useful when the following run of content
+    // fits on a fresh page but cannot fit here. Look ahead only as far as
+    // the next boundary or one page, reusing measured paragraphs and notes.
+    const measured = new Map<number, Paragraph>()
+    function at(index: number) {
+      const cached = measured.get(index)
+      if (cached) return cached
+      const p = layout.paragraph(section.content[index], content, pitch)
+      measured.set(index, p)
+      return p
+    }
+    let lastBoundary = page
+    function hint(index: number, first: number, gap: number, initial = false) {
+      const advanced = lastBoundary !== page
+      lastBoundary = page
+      const canBreak = !initial && !advanced && page.items.length > 0 && y > page.start
+      if (!initial && !canBreak && y > page.start) return
+      let bodyHeight = 0,
+        noteHeight = 0,
+        after = 0
+      let last: Line | undefined, tail: Notes | undefined
+      let minimum = 0,
+        endsAtHint = false
+      scan: for (
+        let i = index;
+        i < section.content.length && section.content[i].localName === 'p';
+        i++
+      ) {
+        const p = at(i)
+        if (i !== index && p.breakBefore) break
+        for (let j = i === index ? first : 0; j < p.lines.length; j++) {
+          const line = p.lines[j]
+          if (line.pageBreak) break scan
+          if (line.breakHint && (i !== index || j !== first)) {
+            endsAtHint = true
+            break scan
+          }
+          last = line
+          if (i !== index && !j) bodyHeight += Math.max(after, p.before)
+          bodyHeight += line.height
+          const notes = notesFor(line)
+          if (notes.lines.length) {
+            minimum = noteHeight + notes.minimum
+            noteHeight += notes.height
+            tail = notes
+          }
+          if (bodyHeight + minimum + (noteHeight ? separator.height : 0) > full() + 0.01) return
+        }
+        after = p.after
+      }
+      // A stale hint followed by an oversized final segment must not
+      // introduce a new page solely to accommodate a long note.
+      if (!endsAtHint && bodyHeight + noteHeight + separator.height > full() + 0.01 && noteHeight)
+        return
+      const rule = noteHeight && !page.notes.length ? separator.height : 0
+      if (canBreak && bodyHeight > 0 && bodyHeight + noteHeight + rule + gap > available() + 0.01) {
+        page = newPage()
+        lastBoundary = page
+      }
+      if (!endsAtHint || !last || !tail) return
+      const room = available() - bodyHeight - (page.notes.length ? 0 : separator.height)
+      if (minimum > room + 0.01 || noteHeight <= room + 0.01) return
+      // Keep enough space for all body lines up to the saved boundary.
+      // Append the remaining note fragments after those lines have printed.
+      let cut = tail.lines.length
+      while (cut > 1 && noteHeight > room + 0.01) noteHeight -= tail.lines[--cut].height
+      if (cut < tail.lines.length) continuations.set(last, tail.lines.splice(cut))
     }
 
     // Reserve space from the bottom up. Place the notes only after the final
@@ -242,9 +346,9 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       for (const line of lines) {
         if (line.height <= 0) continue
         const room = available() - (page.notes.length ? 0 : separator.height)
-        if (line.height > room && (page.notes.length || y > page.start)) page = newPage()
+        if (line.height > room + 0.01 && (page.notes.length || y > page.start)) page = newPage()
         if (!page.notes.length) {
-          page.notes.push(separator)
+          page.notes.push(y === page.start ? continuation : separator)
           page.noteHeight = separator.height
         }
         const limit = Math.max(1, full() - separator.height)
@@ -265,24 +369,19 @@ export function paginate(pkg: Parts, path: string, body: Element) {
 
     function print(line: Line) {
       if (line.pageBreak) {
-        page = newPage()
+        // A continued note can already have opened the following page.
+        if (y > page.start || !page.notes.length) page = newPage()
         return
       }
-      // A saved break may already have been reached by natural pagination,
-      // a section change or an explicit break. Ignore stale hints near the top.
-      if (line.breakHint && y - page.start > full() * 0.55) page = newPage()
       const notes = notesFor(line)
+      prepared.delete(line)
       let need = line.height
-      if (notes.length) {
-        const total = notes.reduce((sum, fragment) => sum + fragment.height, 0)
-        let first = 0
-        for (const fragment of notes) {
-          first += fragment.height
-          if (fragment.items.length) break
-        }
-        need +=
-          (page.notes.length ? 0 : separator.height) +
-          (total + line.height + separator.height <= full() ? total : first)
+      if (notes.lines.length) {
+        const minimum =
+          notes.minimum + line.height + separator.height <= full()
+            ? notes.minimum
+            : notes.lines[0].height
+        need += (page.notes.length ? 0 : separator.height) + minimum
       }
       if (need > available() + 0.01 && (y > page.start || page.notes.length)) page = newPage()
       if (line.height > full()) {
@@ -296,7 +395,12 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
       place(page, line.items, left, y)
       y += Math.min(line.height, full())
-      reserve(notes)
+      reserve(notes.lines)
+      const rest = continuations.get(line)
+      if (rest) {
+        continuations.delete(line)
+        reserve(rest)
+      }
     }
 
     function required(p: Paragraph) {
@@ -311,15 +415,27 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       return height
     }
 
-    function paragraph(p: Paragraph, following: number) {
+    function paragraph(p: Paragraph, following: number, index: number) {
       const lines = p.lines
       const gap = Math.max(p.before, after)
+      if (lines[0]?.breakHint) hint(index, 0, gap)
       const need = required(p) + (p.keepNext ? following : 0)
       if (y > page.start && (p.breakBefore || (need <= full() && need + gap > available())))
         page = newPage()
       if (y > page.start) y += gap
       else if (section.count === 1 && page.items.length === 0 && p.before + need <= available())
         y += p.before
+      // The opening segment has no preceding marker. Account for its
+      // first-paragraph spacing before planning any outgoing continuation.
+      if (
+        index === 0 &&
+        !lines[0]?.breakHint &&
+        !continuous &&
+        section.content.some(
+          (block) => block.getElementsByTagNameNS('*', 'lastRenderedPageBreak').length,
+        )
+      )
+        hint(index, 0, 0, true)
       for (const image of p.floats) {
         if (image.kind !== 'image') continue
         const anchor = image.fill.closest('*|anchor')
@@ -339,7 +455,14 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         place(page, [image], ox, oy)
       }
       for (let i = 0; i < lines.length; i++) {
-        if (p.widow && i === lines.length - 2 && i >= 2 && y > page.start) {
+        if (i && lines[i].breakHint) hint(index, i, 0)
+        if (
+          p.widow &&
+          !lines[i + 1]?.breakHint &&
+          i === lines.length - 2 &&
+          i >= 2 &&
+          y > page.start
+        ) {
           const pair = lines[i].height + lines[i + 1].height
           if (pair > available() && pair <= full()) page = newPage()
         }
@@ -399,20 +522,25 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     }
 
     let pending: Paragraph | undefined
-    for (const block of section.content) {
+    function flush(index: number, following: number) {
+      if (!pending) return
+      paragraph(pending, following, index)
+      measured.delete(index)
+      pending = undefined
+    }
+    for (const [index, block] of section.content.entries()) {
       if (block.localName === 'p') {
-        const p = layout.paragraph(block, content, pitch)
+        const p = at(index)
         if (pending)
-          paragraph(pending, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
+          flush(index - 1, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
         pending = p
       } else {
         const rows = tableRows(block, content, layout)
-        if (pending) paragraph(pending, pending.after + (rows[0]?.height ?? 0))
-        pending = undefined
+        if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
         table(rows)
       }
     }
-    if (pending) paragraph(pending, 0)
+    flush(section.content.length - 1, 0)
     if (section === parts.at(-1) && endnotes.length) {
       let first = true
       for (const note of endnotes) {

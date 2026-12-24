@@ -14,12 +14,35 @@ import {
   runFormat,
   setBullet,
 } from './typography.js'
+
+// A full-width substitute loses Meiryo UI's proportional kana. Measure
+// the actual CSS stack without tracking before using script averages.
+function fullWidthKana(c: TextFrame['c'], font: string) {
+  c.save()
+  c.font = font.replace(/[\d.]+px/, '256px')
+  c.letterSpacing = '0px'
+  const full = Array.from('かなカナ').every(
+    (ch) => Math.abs(c.measureText(ch).width - 256) < 1 / 64,
+  )
+  c.restore()
+  return full
+}
+
+function kanaAdvance(ch: string) {
+  if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return 0.782
+  if (/[ァ-ヺー-ヿ]/u.test(ch)) return 0.743
+  if (ch === '、' || ch === '。') return 0.672
+  if (ch === '「' || ch === '」') return 0.5
+  return 1
+}
+
 function wrapParagraph(
   frame: TextFrame,
   para: Element,
   ps: NodeRef[],
   scale: number,
   marker: boolean,
+  presentation: boolean,
 ) {
   const { c, width, wrap, vertical, styles } = frame
   const pp = ps[0]
@@ -66,13 +89,23 @@ function wrapParagraph(
     const choice = get(r, 'Choice')
     return children(supportedMath(choice) ? choice : (get(r, 'Fallback') ?? choice))
   })
+  const mathOnly =
+    !marker &&
+    !runs.some(
+      (item) =>
+        (item.localName === 'r' || item.localName === 'fld') && get(item, 't')?.textContent?.trim(),
+    )
+  let equationAlign: string | undefined
   for (const r of runs) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
       const style = runStyle(get(r, 'rPr'), false)
       const expression = get(r, 'oMathPara') ?? get(r, 'oMath') ?? r
-      const display =
-        expression.localName === 'oMathPara' ||
-        !runs.some((item) => item.localName === 'r' && get(item, 't')?.textContent?.trim())
+      const display = expression.localName === 'oMathPara' || mathOnly
+      if (mathOnly) {
+        const jc = get(expression, 'oMathParaPr', 'jc')
+        const value = Array.from(jc?.attributes ?? []).find((a) => a.localName === 'val')?.value
+        equationAlign = value === 'left' ? 'l' : value === 'right' ? 'r' : 'ctr'
+      }
       const box = formula(c, expression, style.size, style.ink, scale, display)
       if (!box.width) continue
       const length = Math.min(box.width, Math.max(1, width - margin - right))
@@ -95,17 +128,30 @@ function wrapParagraph(
     const content = get(r, 't')?.textContent ?? ''
     const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
     if (japanese) asian.eastScript = 'Jpan'
+    const approximate =
+      presentation &&
+      asian.meiryoUI &&
+      !asian.shift &&
+      (!vertical || vertical === 'horz') &&
+      japanese &&
+      fullWidthKana(c, asian.font)
     const kinsoku = japanese && yes(prop(ps, 'eaLnBrk') ?? '1')
     if (content.length > 100000) throw Error('Text run too large')
     const add = (token: string, style: Run, split = true) => {
+      // DrawingML capitalization changes glyphs and advances only. Keep
+      // original text for search, including one-to-many case mappings.
+      const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
       const factor = apply(c, style)
       const measured = style.upright
         ? style.size + style.tracking
-        : c.measureText(token).width / factor
+        : c.measureText(displayText ?? token).width / factor
       // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
       // before accumulating widths, without widening proportional glyphs.
       const em = style.size + style.tracking
-      const len = style === asian && Math.abs(measured - em) < 1 / 64 ? em : measured
+      const full = style === asian && Math.abs(measured - em) < 1 / 64
+      const ratio = approximate && full ? kanaAdvance(token) : 1
+      const glyphLimit = ratio < 1 ? Math.max(0, style.size * ratio + style.tracking) : undefined
+      const len = glyphLimit ?? (full ? em : measured)
       if (wrap && row.left + row.width + len > width - right + 1e-9 && !/^\s+$/.test(token)) {
         if (split && token.length > 1 && (splitLatin || len > width - right - margin)) {
           for (const letter of token) add(letter, style, false)
@@ -139,7 +185,7 @@ function wrapParagraph(
           }
         }
       }
-      row.runs.push({ ...style, text: token, width: len })
+      row.runs.push({ ...style, text: token, displayText, width: len, glyphLimit })
       row.width += len
       row.height = Math.max(row.height, style.size)
     }
@@ -178,7 +224,11 @@ function wrapParagraph(
     endMark && prop([endMark, ...defs], 'sz') && runs.some((r) => r.localName === 'br')
       ? endStyle.size
       : 0
-  return { lines, base, right, endSize }
+  const japanese =
+    presentation &&
+    (lines.some((line) => line.runs.some((run) => run.eastScript === 'Jpan')) ||
+      (lines.length === 1 && !row.runs.length && runStyle(endMark, true).eastScript === 'Jpan'))
+  return { lines, base, right, endSize, equationAlign, japanese }
 }
 
 // Measure the resolved CSS font at a large nominal size to reduce pixel
@@ -209,6 +259,11 @@ export function layoutText(frame: TextFrame, scale: number) {
   const { bodies, styles, c, width, fit } = frame
   const body = bodies[0]
   const rows: Row[] = []
+  const presentation = !frame.cell && !!body?.namespaceURI?.includes('/presentationml/')
+  const pptFit = fit && presentation
+  const reduction = percentage(fit, 'lnSpcReduction', 0)
+  let contentStart = Infinity,
+    contentEnd = 0
   let y = 0,
     after = 0
   const counters = new Map<number, number>()
@@ -216,33 +271,55 @@ export function layoutText(frame: TextFrame, scale: number) {
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
   c.direction = 'ltr'
-  for (const para of children(body, 'p')) {
+  for (const [paragraph, para] of children(body, 'p').entries()) {
     const pp = get(para, 'pPr'),
       level = num(pp, 'lvl')
     const key = 'lvl' + (level + 1) + 'pPr'
     const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
     const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
-    const align = prop(ps, 'algn') ?? 'l'
     const bullet = ps
       .flatMap((n) => children(n))
       .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
     for (const k of counters.keys()) if (k > level) counters.delete(k)
     const marker = !!bullet && bullet.localName !== 'buNone'
 
-    const { lines, base, right, endSize } = wrapParagraph(frame, para, ps, scale, marker)
+    const { lines, base, right, endSize, equationAlign, japanese } = wrapParagraph(
+      frame,
+      para,
+      ps,
+      scale,
+      marker,
+      presentation,
+    )
+    const align =
+      prop([pp, get(bodies[0], 'lstStyle', key), get(bodies[0], 'lstStyle', 'defPPr')], 'algn') ??
+      equationAlign ??
+      prop(ps, 'algn') ??
+      'l'
     setBullet(frame, lines, bullet, ps, level, counters, base)
-    // Paragraph percentage spacing is relative to the text size. Apply
-    // font leading only to the line advance, not a second time to the gap.
-    if (rows.length) y += after + spacing(child(ps, 'spcBef'), lines[0].height || base.size)
+    // Japanese PowerPoint paragraphs use the natural single-line height
+    // for percentage gaps, including an empty paragraph's end mark.
+    const gapBase = (line: Row) => (line.height || base.size) * (japanese ? 1.2 : 1)
+    if (rows.length) y += after + spacing(child(ps, 'spcBef'), gapBase(lines[0]))
     const lineSpacing = child(ps, 'lnSpc')
-    const reduction = percentage(fit, 'lnSpcReduction', 0)
+    // PowerPoint treats omitted line spacing as 100% for normAutofit.
+    // Subtract percentage points from relative spacing only (ISO 29500
+    // §21.1.2.1.3). Point spacing and paragraph gaps remain independent.
+    const relative =
+      pptFit && reduction && !get(lineSpacing, 'spcPts')
+        ? Math.max(0, percentage(get(lineSpacing, 'spcPct'), 'val', 1) - reduction)
+        : undefined
+    const hasBreaks = pptFit && lines.length > 1 && get(para, 'br')
     for (const line of lines) {
       const size = line.height || base.size
       // The mark has no ink. It can increase the advance without resizing
       // the visible glyphs, their descent or their selection rectangles.
       const em = line === lines.at(-1) ? Math.max(size, endSize) : size
       const natural = em * 1.2
-      const advance = spacing(lineSpacing, natural, natural) * (1 - reduction)
+      const advance =
+        relative === undefined
+          ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
+          : natural * relative
       let below = size * 0.24
       let above = advance - below
       if (line.runs.some((r) => r.box)) {
@@ -264,6 +341,12 @@ export function layoutText(frame: TextFrame, scale: number) {
           above = advance - below
         }
       }
+      // Empty soft-break rows still position the paragraph at its anchor.
+      // Only omit them at the outer edges of the autofit bounds.
+      if (pptFit && (!hasBreaks || line.runs.length || line.bullet)) {
+        contentStart = Math.min(contentStart, y)
+        contentEnd = y + (above + below)
+      }
       line.top = y + above
       y += above + below
       // Exclude trailing whitespace from alignment, retain it in search text.
@@ -283,9 +366,14 @@ export function layoutText(frame: TextFrame, scale: number) {
         for (const r of gaps) r.width += extra / gaps.length
         if (gaps.length) line.width += extra
       }
+      line.paragraph = paragraph
       rows.push(line)
     }
-    after = spacing(child(ps, 'spcAft'), lines.at(-1)?.height || base.size)
+    after = spacing(child(ps, 'spcAft'), gapBase(lines.at(-1)!))
   }
-  return { rows, y }
+  const bounds =
+    pptFit && (contentStart > 0 || contentEnd < y)
+      ? { start: contentStart, end: contentEnd }
+      : undefined
+  return { rows, y, bounds }
 }

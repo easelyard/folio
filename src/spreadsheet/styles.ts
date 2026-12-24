@@ -1,5 +1,5 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
-import { indexed } from './grid.js'
+import { cellFamily, indexed } from './grid.js'
 export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<string, string>) {
   const scheme = get(theme, 'themeElements', 'clrScheme')
   const colors = [
@@ -58,9 +58,8 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     if (on('u') || on('strike'))
       style.textDecoration = (on('u') ? 'underline ' : '') + (on('strike') ? 'line-through' : '')
     const original = attr(get(font, 'name'), 'val')
-    const name = original && (aliases.get(original.toLowerCase()) ?? original)
-    if (name && /^[\p{L}\p{N} ._-]{1,100}$/u.test(name))
-      style.fontFamily = '"' + name + '", "Microsoft YaHei", sans-serif'
+    const family = original && cellFamily(original, aliases)
+    if (family) style.fontFamily = family + '"Microsoft YaHei", sans-serif'
     if (get(font, 'sz'))
       style.fontSize = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val'))) + 'pt'
     const ink = color(get(font, 'color'))
@@ -93,7 +92,7 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
       style[`border${side}`] = width + 'px ' + rule + ' ' + (color(get(edge, 'color')) ?? 'black')
     }
     const id = index('numFmtId')
-    return { style, id, format: codes.get(id) }
+    return { style, id, customFont: index('fontId') !== 0, format: codes.get(id) }
   })
   return { formats, color, dxfs: children(get(root, 'dxfs'), 'dxf') }
 }

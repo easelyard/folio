@@ -1,8 +1,22 @@
+import { paintShape } from '../drawing/shape.js'
+import { text } from '../drawing/text.js'
+import { fillNode, type Theme } from '../drawing/style.js'
+import type { PaintContext } from '../render/pages.js'
 import type { TextItem, Picture, Sheet } from '../api.js'
 import { diagram } from '../drawing/diagram.js'
 import { chartPart, drawChart } from '../charts/chart.js'
 import { Images } from '../drawing/images.js'
-import { children, get, num, px, rel, type NodeRef, type Package } from '../container/package.js'
+import {
+  attr,
+  yes,
+  children,
+  get,
+  num,
+  px,
+  rel,
+  type NodeRef,
+  type Package,
+} from '../container/package.js'
 import { maxRows, maxCols, validIndex } from './grid.js'
 import type { RangeLookup } from '../charts/model.js'
 export function drawings(
@@ -21,11 +35,12 @@ export function drawings(
     pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing'))),
   )
   for (const anchor of children(drawing)) {
+    const shape = children(anchor).find((n) => ['sp', 'cxnSp', 'grpSp'].includes(n.localName))
     const fill = get(anchor, 'pic', 'blipFill')
     const ref = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'chart')
     const chart = ref && chartPart(pkg, ref)
     const diagramRef = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'relIds')
-    if (!fill && !chart && !diagramRef) continue
+    if (!shape && !fill && !chart && !diagramRef) continue
     const from = get(anchor, 'from'),
       to = get(anchor, 'to')
     const coordinate = (n: NodeRef, name: string) => {
@@ -35,8 +50,8 @@ export function drawings(
     const row = coordinate(from, 'row'),
       col = coordinate(from, 'col')
     if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
-    const x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
-    const y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
+    let x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
+    let y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
     const extent = get(anchor, 'ext') ?? get(anchor, 'pic', 'spPr', 'xfrm', 'ext')
     let width = px(num(extent, 'cx')),
       height = px(num(extent, 'cy'))
@@ -67,6 +82,17 @@ export function drawings(
         Math.max(columns, endCol + (coordinate(to, 'colOff') > 0 ? 1 : 0)),
       )
     }
+    // A horizontal or vertical connector still needs a canvas for its stroke.
+    if (shape?.localName === 'cxnSp') {
+      if (width === 0) {
+        x -= 1
+        width = 2
+      }
+      if (height === 0) {
+        y -= 1
+        height = 2
+      }
+    }
     if (!(width > 0 && height > 0) || width > 50000 || height > 50000) continue
     rows = Math.max(rows, row + 1)
     columns = Math.max(columns, col + 1)
@@ -84,7 +110,7 @@ export function drawings(
         rows = Math.max(rows, i + 1)
       }
     }
-    const textItems: TextItem[] | undefined = chart || diagramRef ? [] : undefined
+    const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
     pictures.push({
       ...(textItems ? { textItems } : {}),
       row,
@@ -109,6 +135,7 @@ export function drawings(
           const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
           if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
           else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
+          else if (shape) await sheetShape(page, images, theme, shape, width, height)
         } else if (fill)
           await images.draw(c, fill, canvas.width, canvas.height, {
             root: get(themePart, 'themeElements'),
@@ -119,4 +146,67 @@ export function drawings(
   }
 
   return { pictures, rows, columns, budget }
+}
+
+export async function sheetShape(
+  page: PaintContext,
+  images: Images,
+  theme: Theme,
+  shape: Element,
+  w: number,
+  h: number,
+  depth = 0,
+  groupFill?: NodeRef,
+) {
+  if (depth > 40) throw Error('Too many nested workbook drawings')
+  const group = shape.localName === 'grpSp'
+  const pr = get(shape, group ? 'grpSpPr' : 'spPr')
+  const xf = get(pr, 'xfrm')
+  if (yes(attr(get(shape.firstElementChild, 'cNvPr'), 'hidden'))) return
+  const c = page.canvas
+  c.save()
+  c.translate(w / 2, h / 2)
+  c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
+  c.scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+  c.translate(-w / 2, -h / 2)
+  if (group) {
+    const origin = get(xf, 'chOff'),
+      extent = get(xf, 'chExt')
+    const sx = w / num(extent, 'cx'),
+      sy = h / num(extent, 'cy')
+    const fill = fillNode(pr) ?? groupFill
+    if (Number.isFinite(sx + sy))
+      for (const child of children(shape)) {
+        if (!['sp', 'cxnSp', 'grpSp', 'pic'].includes(child.localName)) continue
+        const transform = get(get(child, 'spPr') ?? get(child, 'grpSpPr'), 'xfrm')
+        const off = get(transform, 'off'),
+          ext = get(transform, 'ext')
+        const width = num(ext, 'cx') * sx,
+          height = num(ext, 'cy') * sy
+        if (!off || !ext || Math.max(width, height) > 50000) continue
+        c.save()
+        c.translate(
+          (num(off, 'x') - num(origin, 'x')) * sx,
+          (num(off, 'y') - num(origin, 'y')) * sy,
+        )
+        await sheetShape(page, images, theme, child, width, height, depth + 1, fill)
+        c.restore()
+      }
+  } else {
+    c.save()
+    const [x, y, tw, th] = await paintShape(c, theme, images, undefined, {
+      shape,
+      chain: [shape],
+      props: [pr],
+      pr,
+      groupFill,
+      groupScale: 1,
+      w,
+      h,
+    })
+    c.restore()
+    c.translate(x, y)
+    text(page, c, theme, [get(shape, 'txBody')], [], get(shape, 'style', 'fontRef'), tw, th)
+  }
+  c.restore()
 }

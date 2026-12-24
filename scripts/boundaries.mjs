@@ -2,8 +2,9 @@
 // explicit list keeps format fixes out of the browser UI and other parsers.
 const infrastructure = ['container', 'fonts', 'render', 'drawing', 'charts']
 const allowed = {
-  'index.ts': [...infrastructure, 'word', 'presentation', 'spreadsheet'],
-  container: [],
+  'api.ts': [],
+  'index.ts': ['api.ts', ...infrastructure, 'word', 'presentation', 'spreadsheet'],
+  container: ['api.ts'],
   render: [],
   fonts: ['container'],
   drawing: ['container', 'fonts', 'render'],
@@ -24,8 +25,16 @@ export function checkBoundaries(inputs) {
     const owner = file.split('/')[1]
     if (!Object.hasOwn(allowed, owner)) throw Error('Unknown module ' + owner)
     for (const { path } of inputs[file].imports) {
+      // esbuild lists a generated array define as a virtual input on every module.
+      if (path === '<define:LATIN_FALLBACK>') continue
       if (path.startsWith('node_modules/fflate/') && owner === 'container') continue
       if (path.startsWith('node_modules/mtx-decompressor/') && owner === 'fonts') continue
+      if (
+        file.startsWith('src/container/encryption/') &&
+        (/^node_modules\/@noble\/(hashes|ciphers)\//.test(path) ||
+          /^node_modules\/crypto-js\/(core|rc4)\.js$/.test(path))
+      )
+        continue
       const target = path.split('/')[1]
       if (!path.startsWith('src/') || (owner !== target && !allowed[owner].includes(target)))
         throw Error('Unexpected dependency from ' + file + ' to ' + path)

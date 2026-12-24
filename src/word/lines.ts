@@ -7,6 +7,7 @@ interface LineMetrics {
   spacing: string | undefined
   end: number
   align: string | undefined
+  hangClosing: boolean
 }
 
 export function finishLine(
@@ -56,12 +57,15 @@ export function finishLine(
     ? ascent + descent
     : Math.max(size * (auto ? font.leading : 1.2), above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
+  // Auto spacing applies to the text line. An equation enlarges its
+  // minimum extents, without multiplying the entire expression's height.
+  const autoHeight = !grid && (above || below) ? size * 1.2 : natural
   const line =
     rule === 'exact'
       ? twips(spacing, natural)
       : rule === 'atLeast'
         ? Math.max(natural, twips(spacing))
-        : (natural * number(spacing, 240)) / 240
+        : (autoHeight * number(spacing, 240)) / 240
   const height = Math.max(1, line, imageHeight, above + below)
   // Automatic spacing changes the distance to the next line, while the
   // first baseline stays at the font's cell ascent.
@@ -80,13 +84,41 @@ export function finishLine(
     visible = items.length
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
-    if (item.kind !== 'text' || !/^\s+$/.test(item.text)) break
+    if (item.kind !== 'text' || item.fitted || !/^\s+$/.test(item.text)) break
     used -= item.width
     visible--
   }
+  // Resolve only the excess actually needed. A closing mark at the
+  // justified edge sheds its trailing side bearing before distribution.
+  if (used > end && visible) {
+    const tail = items[visible - 1]
+    const terminal = tail.kind === 'text' ? (tail.shrink ?? 0) : 0
+    let capacity = 0
+    for (let i = 0; i < visible - 1; i++) {
+      const item = items[i]
+      if (item.kind === 'text') capacity += item.shrink ?? 0
+    }
+    // When the terminal mark must hang, fit the preceding content
+    // to the margin independently. Its half-cell remains in the text box.
+    const excess = used - end - terminal
+    const hang = metrics.hangClosing && visible > 1 && excess > capacity + 0.01 ? terminal : 0
+    const fraction = capacity ? Math.min(1, Math.max(0, excess - hang) / capacity) : 0
+    let shift = 0
+    for (const item of items) {
+      item.x -= shift
+      if (item.kind === 'text' && item.shrink) {
+        const removed = item.shrink * (item === tail ? 1 : fraction)
+        item.width -= removed
+        shift += removed
+      }
+    }
+    used -= shift
+  }
   const extra = Math.max(0, end - used)
   let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
-  const justify = align === 'distribute' || (!last && align === 'both')
+  const justify =
+    (align === 'distribute' || (!last && align === 'both')) &&
+    !items.some((item) => item.kind === 'text' && item.fitted)
   let gaps = 0
   if (justify) {
     for (let i = 0; i < visible; i++) {
@@ -116,6 +148,10 @@ export function finishLine(
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
+      !item.shrink &&
+      !prev.shrink &&
+      !item.fitted &&
+      !prev.fitted &&
       !item.note &&
       !prev.note &&
       !item.field &&
