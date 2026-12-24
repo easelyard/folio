@@ -50,8 +50,8 @@ function wrapParagraph(
   const margin = px(number(ps, 'marL')),
     right = px(number(ps, 'marR'))
   const indent = px(number(ps, 'indent'))
-  // Body placeholders inherit hanging punctuation through the master body
-  // style. Document defaults and otherStyle do not enable it on plain shapes.
+  // Outside Japanese line endings, only body placeholders inherit hanging
+  // punctuation from the master body style.
   const hang = yes(
     styles[0]?.localName === 'bodyStyle'
       ? prop(
@@ -60,6 +60,15 @@ function wrapParagraph(
         )
       : attr(pp, 'hangingPunct'),
   )
+  // MS-OI29500 §§2.1.1383, 2.1.1388, 2.1.1406: Office inherits
+  // matching list levels, ignores defPPr and defaults hangingPunct on.
+  const japaneseHang =
+    presentation && (!vertical || vertical === 'horz')
+      ? (prop(
+          ps.filter((n) => n?.localName !== 'defPPr'),
+          'hangingPunct',
+        ) ?? '1')
+      : undefined
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const firstLeft = margin + (marker ? 0 : indent)
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0, indent })
@@ -157,7 +166,15 @@ function wrapParagraph(
           for (const letter of token) add(letter, style, false)
           return
         }
-        if (row.runs.length && !(hang && /^[，。！？、：；）】》」』,.!?]$/.test(token))) {
+        // Let one Japanese stop or comma finish an otherwise fitting line.
+        // Keep its full advance for painting and selection.
+        const canHang =
+          japaneseHang !== undefined &&
+          (token === '。' || token === '、') &&
+          (japanese || row.runs.at(-1)?.eastScript === 'Jpan')
+            ? yes(japaneseHang) && row.left + row.width <= width - right + 1e-9
+            : hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)
+        if (row.runs.length && !canHang) {
           // Move the preceding glyph with a Japanese closing mark, or
           // carry an opening bracket to the start of the following line.
           const last = row.runs.at(-1)!
