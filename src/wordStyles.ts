@@ -1,4 +1,4 @@
-import { children, get, type NodeRef, type Package } from './package'
+import { children, get, type NodeRef, type Parts } from './package'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
 // both strict and transitional namespaces and arbitrary prefix choices.
@@ -104,17 +104,23 @@ export function sequence(n: number, type: string) {
 export class WordStyles {
   private styles = new Map<string, Element>()
   private normal?: Element
+  private defaultTable?: Element
   private defaults: NodeRef
   private lists = new Map<string, Element>()
   private abstracts = new Map<string, Element>()
   private counts = new Map<string, number[]>()
   private theme: NodeRef
 
-  constructor(pkg: Package, main: string) {
+  constructor(
+    private pkg: Parts,
+    main: string,
+  ) {
     const styles = pkg.xml(pkg.link(main, 'styles'))
     this.defaults = get(styles, 'docDefaults')
     for (const style of children(styles, 'style')) {
       this.styles.set(value(style, 'styleId') ?? '', style)
+      if (value(style, 'type') === 'table' && ['1', 'true'].includes(value(style, 'default') ?? ''))
+        this.defaultTable = style
       if (value(style, 'type') === 'paragraph' && ['1', 'true'].includes(value(style, 'default') ?? ''))
         this.normal = style
     }
@@ -135,15 +141,50 @@ export class WordStyles {
     return styles
   }
 
-  paragraph(p: Element) {
+  table(id?: string) {
+    return this.chain(id, this.defaultTable)
+  }
+
+  paint(n: NodeRef, key: 'fill' | 'color') {
+    const prefix = key === 'fill' ? 'themeFill' : 'theme'
+    const mapped = value(n, key === 'fill' ? 'themeFill' : 'themeColor')
+    const aliases: Record<string, string> = {
+      text1: 'dk1',
+      text2: 'dk2',
+      background1: 'lt1',
+      background2: 'lt2',
+      dark1: 'dk1',
+      dark2: 'dk2',
+      light1: 'lt1',
+      light2: 'lt2',
+    }
+    const base = mapped && children(get(this.theme, 'clrScheme', aliases[mapped] ?? mapped))[0]
+    const rgb = base && hex(base.getAttribute('lastClr') ?? base.getAttribute('val') ?? undefined)
+    if (!rgb) return hex(value(n, key))
+    const shade = parseInt(value(n, prefix + 'Shade') ?? 'ff', 16) / 255
+    const tint = parseInt(value(n, prefix + 'Tint') ?? 'ff', 16) / 255
+    if (!Number.isFinite(shade + tint)) return rgb
+    return rgb.replace(/[0-9A-F]{2}/gi, (pair) =>
+      Math.round(Math.max(0, Math.min(255, 255 - (255 - parseInt(pair, 16) * shade) * tint)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+  }
+
+  paragraph(p: Element, table: NodeRef[] = []) {
     const direct = get(p, 'pPr')
     const styles = this.chain(value(get(direct, 'pStyle')), this.normal)
     const props: NodeRef[] = [
       direct,
       ...styles.map((n) => get(n, 'pPr')),
+      ...table.map((n) => get(n, 'pPr')),
       get(this.defaults, 'pPrDefault', 'pPr'),
     ]
-    const runs = [...styles.map((n) => get(n, 'rPr')), get(this.defaults, 'rPrDefault', 'rPr')]
+    const runs = [
+      ...styles.map((n) => get(n, 'rPr')),
+      ...table.map((n) => get(n, 'rPr')),
+      get(this.defaults, 'rPrDefault', 'rPr'),
+    ]
     const list = props.map((n) => get(n, 'numPr'))
     const id = setting(list, 'numId') ?? '0'
     const depth = Math.max(0, Math.min(8, Math.floor(number(setting(list, 'ilvl')))))
@@ -202,6 +243,7 @@ export class WordStyles {
         undefined
       if (name) break
     }
+    if (name) name = this.pkg.fonts?.get(name.toLowerCase()) ?? name
     const base = Math.max(1, Math.min(600, (number(setting(props, 'sz'), 22) * 2) / 3))
     const vertical = setting(props, 'vertAlign')
     const shift =

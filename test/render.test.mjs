@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { legacyWorkbook } from './workbook.mjs'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
@@ -60,12 +61,12 @@ test('offline reader preserves document order, page breaks and stored cell value
     'xl/_rels/workbook.xml.rels': strToU8(
       `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/></Relationships>`,
     ),
-    'xl/worksheets/a.xml':
-      strToU8(`<worksheet><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c></row></sheetData>
+    'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
+      <c r="C1" t="inlineStr"><is><t>分類</t><rPh sb="0" eb="2"><t>ブンルイ</t></rPh></is></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
   })
   const result = await page.evaluate(
-    async ({ module, bytes, word, book }) => {
+    async ({ module, bytes, word, book, legacy }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openPresentation, openDocument } = await import(url)
       URL.revokeObjectURL(url)
@@ -78,7 +79,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       await deck.renderSlide(1, canvas)
       const doc = await openDocument(new Uint8Array(word))
       const text = await doc.renderPage(1, document.createElement('canvas'), { compact: true })
-      const cell = (await openDocument(new Uint8Array(book))).sheets[0].cell(0, 0)
+      const sheet = (await openDocument(new Uint8Array(book))).sheets[0]
+      const cell = sheet.cell(0, 0)
+      const xls = await openDocument(new Uint8Array(legacy))
       const rejected = await Promise.allSettled([
         deck.renderSlide(2, canvas),
         openPresentation(new Blob(['bad'])),
@@ -87,17 +90,25 @@ test('offline reader preserves document order, page breaks and stored cell value
         first,
         wordPages: doc.pageCount,
         text: text.map((item) => item.text).join(''),
-        cell: [cell.text, cell.colSpan],
+        cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
+        legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
         second: pixel(50),
         size: [deck.width, deck.height, deck.slideCount],
         errors: rejected.map((r) => r.status),
       }
     },
-    { module, bytes: Array.from(zipSync(parts)), word: [...word], book: [...book] },
+    {
+      module,
+      bytes: Array.from(zipSync(parts)),
+      word: [...word],
+      book: [...book],
+      legacy: [...legacyWorkbook()],
+    },
   )
   assert.equal(result.wordPages, 2)
   assert.equal(result.text, 'Harbor')
-  assert.deepEqual(result.cell, ['5', 2])
+  assert.deepEqual(result.cell, ['5', 2, '分類'])
+  assert.deepEqual(result.legacy, ['xls', 'Bay', '12.75'])
   assert.deepEqual(result.size, [100, 100, 2])
   assert.deepEqual(result.first, [
     [255, 255, 255, 255],

@@ -1,4 +1,5 @@
-import { get, num, parse, rel, type Package } from './package'
+import { metafilePreview } from './metafile'
+import { get, num, parse, rel, px, type Parts } from './package'
 import type { Context } from './style'
 
 const tags = new Set(
@@ -59,15 +60,17 @@ function svg(data: Uint8Array) {
 
 async function decode(data: Uint8Array, vector: boolean) {
   const type =
-    data[0] === 137
-      ? 'png'
-      : data[0] === 255 && data[1] === 216
-        ? 'jpeg'
-        : data[0] === 71
-          ? 'gif'
-          : data[0] === 82
-            ? 'webp'
-            : ''
+    data[0] === 66 && data[1] === 77
+      ? 'bmp'
+      : data[0] === 137
+        ? 'png'
+        : data[0] === 255 && data[1] === 216
+          ? 'jpeg'
+          : data[0] === 71
+            ? 'gif'
+            : data[0] === 82
+              ? 'webp'
+              : ''
   const blob = vector ? svg(data) : type ? new Blob([data.slice()], { type: 'image/' + type }) : undefined
   if (!blob) return
   const url = URL.createObjectURL(blob)
@@ -83,14 +86,14 @@ async function decode(data: Uint8Array, vector: boolean) {
 
 export class Images {
   private cache = new Map<string, ReturnType<typeof decode>>()
-  constructor(private pkg: Package) {}
+  constructor(private pkg: Parts) {}
   async draw(c: Context, fill: Element, w: number, h: number) {
-    const blip = get(fill, 'blip')
+    const blip = fill.localName === 'imagedata' ? fill : get(fill, 'blip')
     if (!blip) return
     const base = this.pkg.paths.get(fill.ownerDocument)!
     const vector = blip.getElementsByTagNameNS('*', 'svgBlip')[0]
     for (const node of [vector, blip]) {
-      const id = rel(node, 'embed')
+      const id = rel(node, 'embed') ?? rel(node)
       if (!id) continue
       const path = this.pkg.link(base, undefined, id)
       const data = this.pkg.bytes(path)
@@ -99,7 +102,10 @@ export class Images {
         if (this.cache.size >= 64) this.cache.delete(this.cache.keys().next().value!)
         this.cache.set(
           path,
-          decode(data, /\.svg$/i.test(path) || node === vector).catch(() => undefined),
+          decode(
+            /\.(emf|wmf)$/i.test(path) ? (metafilePreview(data) ?? data) : data,
+            /\.svg$/i.test(path) || node === vector,
+          ).catch(() => undefined),
         )
       }
       const img = await this.cache.get(path)
@@ -113,9 +119,43 @@ export class Images {
       }
       c.save()
       c.globalAlpha *= num(get(blip, 'alphaModFix'), 'amt', 100000) / 100000
-      c.drawImage(img, ...rect(src, img.naturalWidth, img.naturalHeight), ...rect(dst, w, h))
+      const lum = get(blip, 'lum')
+      const filters = []
+      if (get(blip, 'grayscl')) filters.push('grayscale(1)')
+      if (get(blip, 'biLevel')) filters.push('grayscale(1)', 'contrast(30)')
+      if (lum)
+        filters.push(
+          'brightness(' + Math.max(0, 1 + num(lum, 'bright') / 100000) + ')',
+          'contrast(' + Math.max(0, 1 + num(lum, 'contrast') / 100000) + ')',
+        )
+      if (get(blip, 'blur'))
+        filters.push('blur(' + Math.max(0, Math.min(24, px(num(get(blip, 'blur'), 'rad')))) + 'px)')
+      if (filters.length) c.filter = filters.join(' ')
+      const tile = get(fill, 'tile')
+      if (tile) {
+        const pattern = c.createPattern(img, 'repeat')
+        if (pattern) {
+          pattern.setTransform(
+            new DOMMatrix()
+              .translate(px(num(tile, 'tx')), px(num(tile, 'ty')))
+              .scale(num(tile, 'sx', 100000) / 100000, num(tile, 'sy', 100000) / 100000),
+          )
+          c.fillStyle = pattern
+          c.fillRect(0, 0, w, h)
+        }
+      } else c.drawImage(img, ...rect(src, img.naturalWidth, img.naturalHeight), ...rect(dst, w, h))
       c.restore()
       break
     }
   }
+}
+
+// Legacy spreadsheet pictures use the same restricted bitmap decoder without
+// creating a synthetic relationship for a single, already resolved image.
+export async function renderBitmap(canvas: HTMLCanvasElement, data: Uint8Array) {
+  const c = canvas.getContext('2d')
+  if (!c) throw Error('Canvas unavailable')
+  canvas.width = canvas.width
+  const image = await decode(data, false).catch(() => undefined)
+  if (image) c.drawImage(image, 0, 0, canvas.width, canvas.height)
 }

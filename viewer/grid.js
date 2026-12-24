@@ -97,15 +97,19 @@ export function sheetReader(doc, stage, tabs, onZoom) {
         el.dataset.row = row
         el.dataset.col = col
         el.setAttribute('role', 'gridcell')
-        el.setAttribute('aria-label', address)
+        el.setAttribute('aria-label', address + (data?.text ? ' ' + data.text : ''))
+        el.setAttribute('aria-rowindex', row + 1)
+        el.setAttribute('aria-colindex', col + 1)
         el.title = data?.text ?? ''
         if (selected?.row === row && selected?.col === col) el.classList.add('selected')
         if (found?.index === active && found.row === row && found.col === col) el.classList.add('hit')
       }
+    const visible = new Set()
     for (const pic of sheet.pictures) {
       const l = gutter + cols[pic.col] + pic.x,
         t = top + rows[pic.row] + pic.y
       if (l + pic.width < dx || l > dx + width || t + pic.height < dy || t > dy + height) continue
+      visible.add(pic)
       const canvas = pictureCache.get(pic) ?? document.createElement('canvas')
       if (!pictureCache.has(pic)) {
         pictureCache.set(pic, canvas)
@@ -120,8 +124,10 @@ export function sheetReader(doc, stage, tabs, onZoom) {
         })
         pic.render(canvas).catch(() => canvas.remove())
       }
+      canvas.classList.toggle('hit', found?.picture === pic)
       nodes.append(canvas)
     }
+    for (const pic of pictureCache.keys()) if (!visible.has(pic)) pictureCache.delete(pic)
     for (const r of y)
       cell(
         'axis' + (r < fy ? ' pinned' : ''),
@@ -145,11 +151,14 @@ export function sheetReader(doc, stage, tabs, onZoom) {
   }
   const pictureCache = new Map()
   function open(index) {
+    if (!Number.isInteger(index) || !doc.sheets[index]) return
     active = index
     sheet = doc.sheets[index]
-    if (!sheet) throw Error('No visible sheets')
+    grid.classList.toggle('no-lines', sheet.showGridLines === false)
+    grid.setAttribute('aria-rowcount', sheet.rows)
+    grid.setAttribute('aria-colcount', sheet.columns)
     sheetButtons.forEach((b, i) => b.setAttribute('aria-pressed', i === index))
-    sheetButtons[index].scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    sheetButtons[index].scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' })
     selected = undefined
     pictureCache.clear()
     rows = offsets(sheet.rows, sheet.rowHeight)
@@ -158,6 +167,7 @@ export function sheetReader(doc, stage, tabs, onZoom) {
     grid.style.height = rows.at(-1) + top + 'px'
     stage.scrollTo(0, 0)
     draw()
+    onZoom(active, scale)
   }
   function select(row, col, scroll = true) {
     if (row < 0 || col < 0 || row >= sheet.rows || col >= sheet.columns) return
@@ -202,7 +212,7 @@ export function sheetReader(doc, stage, tabs, onZoom) {
     while (col >= 0 && col < sheet.columns && !sheet.columnWidth(col)) col += e.key === 'ArrowLeft' ? -1 : 1
     select(row, col)
   }
-  open(0)
+  open(doc.activeSheet ?? 0)
   const resize = new ResizeObserver(draw)
   resize.observe(stage)
   stage.onscroll = () => {
@@ -210,24 +220,44 @@ export function sheetReader(doc, stage, tabs, onZoom) {
     frame = requestAnimationFrame(draw)
   }
   return {
+    go: open,
     zoom(value) {
       const before = scale
       scale = value ?? 1
       grid.style.zoom = scale
       stage.scrollTo((stage.scrollLeft * scale) / before, (stage.scrollTop * scale) / before)
       draw()
-      onZoom(0, scale)
+      onZoom(active, scale)
     },
     async search(query, signal) {
       const result = []
       let count = 0
-      for (const [index, s] of doc.sheets.entries())
+      const scratch = document.createElement('canvas')
+      const matches = (value) => {
+        query.lastIndex = 0
+        return query.test(value)
+      }
+      for (const [index, s] of doc.sheets.entries()) {
         for (const { row, col, cell } of s.entries()) {
           if (++count % 5000 === 0) await new Promise((r) => setTimeout(r, 0))
           if (signal.aborted) return []
-          if (cell.text.toLowerCase().includes(query)) result.push({ index, row, col })
+          if (matches(cell.text)) result.push({ index, row, col })
           if (result.length === 10000) return result
         }
+        for (const picture of s.pictures) {
+          if (signal.aborted) return []
+          if (!picture.textItems) continue
+          if (!picture.textItems.length && !pictureCache.has(picture)) {
+            const ratio = 400 / Math.max(picture.width, picture.height)
+            scratch.width = Math.max(1, Math.round(picture.width * ratio))
+            scratch.height = Math.max(1, Math.round(picture.height * ratio))
+            await picture.render(scratch).catch(() => {})
+          }
+          if (picture.textItems.some((item) => matches(item.text)))
+            result.push({ index, row: picture.row, col: picture.col, picture })
+          if (result.length === 10000) return result
+        }
+      }
       return result
     },
     focus(hit) {
@@ -235,12 +265,17 @@ export function sheetReader(doc, stage, tabs, onZoom) {
       if (!hit) return draw()
       if (active !== hit.index) open(hit.index)
       select(hit.row, hit.col)
+      if (hit.picture) {
+        stage.scrollTo(cols[hit.col] * scale, rows[hit.row] * scale)
+        draw()
+      }
     },
     destroy() {
       cancelAnimationFrame(frame)
       resize.disconnect()
       stage.classList.remove('sheet')
       stage.onkeydown = stage.oncopy = stage.onscroll = null
+      pictureCache.clear()
       tabs.replaceChildren()
     },
   }

@@ -13,10 +13,13 @@ export function textRect(pr: NodeRef, w: number, h: number): [number, number, nu
     right = 0,
     bottom = 0
   switch (kind) {
+    case 'flowChartConnector':
+    case 'wedgeEllipseCallout':
     case 'ellipse':
       x = right = (w * (1 - Math.SQRT1_2)) / 2
       y = bottom = (h * (1 - Math.SQRT1_2)) / 2
       break
+    case 'flowChartDecision':
     case 'diamond':
       x = right = w / 4
       y = bottom = h / 4
@@ -185,16 +188,42 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
     for (let i = 2; i < pts.length; i += 2) p.lineTo(pts[i], pts[i + 1])
     p.closePath()
   }
+  const extra: ShapePath[] = []
+  const detail = new Path2D()
+  let decorated = false
+  function segment(...pts: number[]) {
+    decorated = true
+    detail.moveTo(pts[0], pts[1])
+    for (let i = 2; i < pts.length; i += 2) detail.lineTo(pts[i], pts[i + 1])
+  }
   let fill = true
   if (/^(line$|straightConnector|bentConnector|curvedConnector)/.test(kind)) {
     fill = false
     p.moveTo(0, 0)
-    const mid = w * adj(50000, 'adj1')
-    if (kind === 'bentConnector2') p.lineTo(w, 0)
-    else if (kind.startsWith('bent')) {
-      p.lineTo(mid, 0)
-      p.lineTo(mid, h)
-    } else if (kind.startsWith('curved')) p.bezierCurveTo(mid, 0, mid, h, w, h)
+    const mid = w * adj(50000, 'adj1'),
+      bend = h * adj(50000, 'adj2'),
+      tail = w * adj(75000, 'adj3')
+    const count = Number(kind.at(-1))
+    if (kind.startsWith('bent')) {
+      if (count === 2) p.lineTo(w, 0)
+      else {
+        p.lineTo(mid, 0)
+        p.lineTo(mid, count === 3 ? h : bend)
+        if (count === 4) p.lineTo(w, bend)
+        if (count === 5) {
+          p.lineTo(tail, bend)
+          p.lineTo(tail, h)
+        }
+      }
+    } else if (kind.startsWith('curved')) {
+      if (count === 2) p.quadraticCurveTo(w, 0, w, h)
+      else if (count === 3) p.bezierCurveTo(mid, 0, mid, h, w, h)
+      else {
+        const dx = count === 4 ? w : tail
+        p.bezierCurveTo(mid, 0, 0, bend, mid, bend)
+        p.bezierCurveTo(dx, bend, dx, h, w, h)
+      }
+    }
     p.lineTo(w, h)
   } else
     switch (kind) {
@@ -203,9 +232,23 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
         p.moveTo(0, h)
         p.lineTo(w, 0)
         break
+      case 'flowChartConnector':
+      case 'flowChartOr':
+      case 'flowChartSummingJunction':
       case 'ellipse':
+        if (kind === 'flowChartOr') {
+          segment(x, 0, x, h)
+          segment(0, y, w, y)
+        }
+        if (kind === 'flowChartSummingJunction') {
+          const dx = x * Math.SQRT1_2,
+            dy = y * Math.SQRT1_2
+          segment(x - dx, y - dy, x + dx, y + dy)
+          segment(x - dx, y + dy, x + dx, y - dy)
+        }
         p.ellipse(x, y, x, y, 0, 0, 2 * Math.PI)
         break
+      case 'flowChartAlternateProcess':
       case 'roundRect':
       case 'flowChartTerminator':
       case 'round1Rect':
@@ -288,6 +331,10 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
         poly(d, 0, w - d, 0, w, d, w, h - d, w - d, h, d, h, 0, h - d, 0, d)
         break
       }
+      case 'flowChartMerge':
+        poly(0, 0, w, 0, x, h)
+        break
+      case 'flowChartExtract':
       case 'triangle':
         poly(w * clamp(adj(50000)), 0, w, h, 0, h)
         break
@@ -304,11 +351,15 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
         poly(d, 0, w, 0, w - d, h, 0, h)
         break
       }
+      case 'flowChartManualOperation':
+        poly(0, 0, w, 0, w * 0.8, h, w * 0.2, h)
+        break
       case 'trapezoid': {
         const d = s * adj(25000)
         poly(d, 0, w - d, 0, w, h, 0, h)
         break
       }
+      case 'flowChartPreparation':
       case 'hexagon': {
         const d = s * adj(25000)
         poly(0, y, d, 0, w - d, 0, w, y, w - d, h, d, h)
@@ -349,9 +400,218 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
         )
         break
       }
+      case 'flowChartOffpageConnector':
+        poly(0, 0, w, 0, w, h * 0.75, x, h, 0, h * 0.75)
+        break
+      case 'flowChartManualInput':
+        poly(0, h * 0.2, w, 0, w, h, 0, h)
+        break
+      case 'flowChartPunchedCard':
+        poly(s * 0.2, 0, w, 0, w, h, 0, h, 0, s * 0.2)
+        break
+      case 'flowChartCollate':
+        poly(0, 0, w, 0, 0, h, w, h)
+        break
+      case 'flowChartSort':
+        poly(x, 0, w, y, x, h, 0, y)
+        segment(0, y, w, y)
+        break
+      case 'flowChartPredefinedProcess':
+        p.rect(0, 0, w, h)
+        segment(w * 0.12, 0, w * 0.12, h)
+        segment(w * 0.88, 0, w * 0.88, h)
+        break
+      case 'flowChartInternalStorage':
+        p.rect(0, 0, w, h)
+        segment(w * 0.12, 0, w * 0.12, h)
+        segment(0, h * 0.15, w, h * 0.15)
+        break
+      case 'flowChartDocument':
+      case 'flowChartMultidocument':
+      case 'flowChartPunchedTape': {
+        const multi = kind === 'flowChartMultidocument'
+        const a = multi ? w * 0.86 : w,
+          d = multi ? h * 0.15 : 0
+        if (multi) {
+          for (const f of [1, 0.5]) {
+            const sheet = new Path2D()
+            sheet.rect((w - a) * f, d * (1 - f), a, h * 0.72)
+            extra.push({ path: sheet, fill: true, stroke: true })
+          }
+        }
+        if (kind === 'flowChartPunchedTape') {
+          p.moveTo(0, h * 0.12)
+          p.bezierCurveTo(x, h * 0.42, x, -h * 0.18, w, h * 0.12)
+        } else {
+          p.moveTo(0, d)
+          p.lineTo(a, d)
+        }
+        p.lineTo(a, h * 0.85)
+        p.bezierCurveTo(a * 0.55, h * 0.5, a * 0.45, h * 1.22, 0, h * 0.85)
+        p.closePath()
+        break
+      }
+      case 'can':
+      case 'flowChartMagneticDisk':
+      case 'flowChartOnlineStorage': {
+        const d = Math.min(y * 0.75, s * clamp(adj(18000)))
+        p.ellipse(x, d, x, d, 0, Math.PI, 2 * Math.PI)
+        p.lineTo(w, h - d)
+        p.ellipse(x, h - d, x, d, 0, 0, Math.PI)
+        p.closePath()
+        decorated = true
+        detail.ellipse(x, d, x, d, 0, 0, Math.PI)
+        break
+      }
+      case 'flowChartDelay':
+        p.moveTo(0, 0)
+        p.lineTo(x, 0)
+        p.ellipse(x, y, x, y, 0, -Math.PI / 2, Math.PI / 2)
+        p.lineTo(0, h)
+        p.closePath()
+        break
+      case 'flowChartDisplay':
+        p.moveTo(s * 0.2, 0)
+        p.lineTo(w - s * 0.2, 0)
+        p.quadraticCurveTo(w + s * 0.2, y, w - s * 0.2, h)
+        p.lineTo(s * 0.2, h)
+        p.lineTo(0, y)
+        p.closePath()
+        break
+      case 'pentagon':
+      case 'heptagon':
+      case 'decagon':
+      case 'dodecagon': {
+        const count = kind === 'pentagon' ? 5 : kind === 'heptagon' ? 7 : kind === 'decagon' ? 10 : 12
+        poly(
+          ...Array.from({ length: count }, (_, i) => [
+            x + x * Math.sin((i * 2 * Math.PI) / count),
+            y - y * Math.cos((i * 2 * Math.PI) / count),
+          ]).flat(),
+        )
+        break
+      }
+      case 'wedgeEllipseCallout':
+      case 'wedgeRectCallout':
+      case 'wedgeRoundRectCallout': {
+        const dx = adj(-20833, 'adj1'),
+          dy = adj(62500, 'adj2'),
+          tx = x + w * dx,
+          ty = y + h * dy
+        if (kind === 'wedgeEllipseCallout') {
+          const angle = Math.atan2(dy, dx)
+          p.ellipse(x, y, x, y, 0, angle + 0.19, angle + Math.PI * 2 - 0.19)
+          p.lineTo(tx, ty)
+          p.closePath()
+        } else {
+          const radius = kind === 'wedgeRoundRectCallout' ? s * Math.min(0.3, clamp(adj(16667, 'adj3'))) : 0
+          const side = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 3 : 1) : dy < 0 ? 0 : 2
+          const corners = [
+            [0, 0],
+            [w, 0],
+            [w, h],
+            [0, h],
+          ]
+          p.moveTo(radius, 0)
+          for (let i = 0; i < 4; i++) {
+            const [a, b] = corners[i],
+              [u, v] = corners[(i + 1) % 4],
+              [m, n] = corners[(i + 2) % 4]
+            if (i === side) {
+              const center = (i % 2 ? dy : dx) * (i < 2 ? 1 : -1) < 0 ? 0.27 : 0.73
+              p.lineTo(a + (u - a) * (center - 0.09), b + (v - b) * (center - 0.09))
+              p.lineTo(tx, ty)
+              p.lineTo(a + (u - a) * (center + 0.09), b + (v - b) * (center + 0.09))
+            }
+            p.arcTo(u, v, m, n, radius)
+          }
+          p.closePath()
+        }
+        break
+      }
       default: {
         const count = Number(kind.match(/^star(4|5|6|7|8|10|12|16|24|32)$/)?.[1])
-        if (count) {
+        if (/^(?:accent|border|accentBorder)?callout[123]$/i.test(kind)) {
+          p.rect(0, 0, w, h)
+          const points = []
+          for (let i = 0; i <= Number(kind.at(-1)); i++) {
+            points.push(
+              w * adj(i ? -38333 : -8333, 'adj' + (2 * i + 2)),
+              h * adj(i ? 112500 : 18750, 'adj' + (2 * i + 1)),
+            )
+          }
+          segment(...points)
+          if (kind.startsWith('accent')) segment(points[0], 0, points[0], h)
+        } else if (kind.startsWith('actionButton')) {
+          p.rect(0, 0, w, h)
+          const d = s * 0.3
+          if (/Forward|Next|End|Movie|Back|Previous|Beginning/.test(kind)) {
+            const a = /Back|Previous|Beginning/.test(kind) ? -d : d
+            segment(x - a, y - d, x + a, y, x - a, y + d, x - a, y - d)
+            if (/End|Beginning/.test(kind)) segment(x + a, y - d, x + a, y + d)
+          } else if (kind.endsWith('Home'))
+            segment(
+              x - d,
+              y,
+              x,
+              y - d,
+              x + d,
+              y,
+              x + d * 0.65,
+              y,
+              x + d * 0.65,
+              y + d,
+              x - d * 0.65,
+              y + d,
+              x - d * 0.65,
+              y,
+              x - d,
+              y,
+            )
+          else if (kind.endsWith('Document'))
+            segment(
+              x - d * 0.7,
+              y - d,
+              x + d * 0.3,
+              y - d,
+              x + d * 0.7,
+              y - d * 0.6,
+              x + d * 0.7,
+              y + d,
+              x - d * 0.7,
+              y + d,
+              x - d * 0.7,
+              y - d,
+            )
+          else if (kind.endsWith('Sound'))
+            segment(
+              x - d,
+              y - d * 0.35,
+              x - d * 0.45,
+              y - d * 0.35,
+              x + d * 0.3,
+              y - d,
+              x + d * 0.3,
+              y + d,
+              x - d * 0.45,
+              y + d * 0.35,
+              x - d,
+              y + d * 0.35,
+              x - d,
+              y - d * 0.35,
+            )
+          else if (kind.endsWith('Information')) {
+            segment(x, y - d * 0.2, x, y + d * 0.65)
+            segment(x, y - d * 0.65, x, y - d * 0.5)
+            detail.moveTo(x + d, y)
+            detail.arc(x, y, d, 0, Math.PI * 2)
+          } else if (kind.endsWith('Help')) {
+            segment(x, y + d * 0.7, x, y + d)
+            detail.moveTo(x - d * 0.6, y - d * 0.5)
+            detail.bezierCurveTo(x - d * 0.6, y - d * 1.3, x + d * 0.9, y - d, x + d * 0.55, y - d * 0.2)
+            detail.lineTo(x, y + d * 0.3)
+          }
+        } else if (count) {
           const pts = []
           for (let i = 0; i < 2 * count; i++) {
             const a = (i * Math.PI) / count - Math.PI / 2,
@@ -362,7 +622,9 @@ export function paths(pr: NodeRef, w: number, h: number, connector: boolean): Sh
         } else p.rect(0, 0, w, h)
       }
     }
-  return [{ path: p, fill, stroke: true }]
+  extra.push({ path: p, fill, stroke: !/^callout[123]$/i.test(kind) })
+  if (decorated) extra.push({ path: detail, fill: false, stroke: true })
+  return extra
 }
 
 export function arrow(c: Context, end: NodeRef, x: number, y: number, angle: number) {

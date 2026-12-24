@@ -1,5 +1,5 @@
 import { attr, children, get, num, yes, type NodeRef } from './package'
-import type { Cell } from './sheets'
+import type { Cell } from './api.js'
 
 export interface Value {
   row: number

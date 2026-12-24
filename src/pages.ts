@@ -1,25 +1,4 @@
-export interface TextItem {
-  text: string
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-export interface PageSize {
-  width: number
-  height: number
-  top: number
-  bottom: number
-}
-
-export interface Pages {
-  pageCount: number
-  pageSize(index: number): PageSize
-  /** Compact omits Word headers and footers. Coordinates remain full-page. */
-  renderPage(index: number, canvas: HTMLCanvasElement, options?: { compact?: boolean }): Promise<TextItem[]>
-}
-
+import type { TextItem, PageSize, Pages } from './api.js'
 export type PaintContext = {
   compact: boolean
   canvas: CanvasRenderingContext2D

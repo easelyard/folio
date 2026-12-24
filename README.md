@@ -1,36 +1,45 @@
 # Folio
 
-Folio reads DOCX, XLSX and PPTX entirely in a browser. Open a local file
-in the standalone reader, embed the viewer in your app or draw individual
-pages using the ES module. All three paths work without a conversion
-service or remote fonts. This private preview targets current desktop Chrome
-and Edge.
+Folio reads DOCX, XLSX, PPTX and Office 97–2003 DOC, XLS and PPT files in
+a browser. Open a standalone HTML file, embed a sandboxed reader or draw
+a page using the ES module. All three work offline. Documents stay on
+the device. This private preview targets current Chrome and Edge.
 
-## Run locally
+## Build and run
 
-Use Node.js 24 or newer with npm. Run `npm ci` and `npm run build`. Copy
-`dist/folio.html` to an offline machine and open it directly from disk.
-Drop a file on the window or choose one from disk. Use Ctrl+F or Cmd+F to
-find text, Enter and Shift+Enter to step through results, and Escape to
-close search. The bottom bar controls zoom, pages or sheet tabs.
+Use Node.js 24 or newer. Run `npm ci` and `npm run build`. Copy
+`dist/folio.html` to an offline device and open it from disk. Drop a
+document onto the window or use the file picker.
 
-Word opens with inter-page whitespace folded. Switch to the paper view
-to see margins, headers and footers. The two views share pagination.
-Presentations scroll vertically. For spreadsheets, click a cell to select
-it, use arrow keys to move and copy its displayed value.
+- Word opens with the gaps between pages folded. Switch to Paper for
+  margins, headers and footers. Both views use the same pagination.
+- Presentations scroll vertically. Open thumbnails or enter a page
+  number to jump. The reader releases canvases outside the reading window.
+- Switch sheets using the tabs, move between cells with the arrow keys
+  and copy a selected value. The grid renders visible and frozen cells.
+- Press Ctrl+F or Cmd+F to find text. Enter and Shift+Enter step through
+  matches. Escape dismisses the current panel. Click the zoom percentage
+  to reset. The interface supports Chinese, English and Japanese.
+
+To use the modules in an app, run `npm pack` after the build and install the
+resulting tarball. The documentation site and example files are maintained
+separately.
 
 ## Embed the reader
 
-Use a container with a defined height. The viewer module includes the
-reader and styles. It creates a sandboxed frame with an opaque origin,
-passes document bytes through a message channel and replaces the frame
-when opening another file.
+Give the container a height. The viewer module includes the application
+and styles. Each document opens in a sandboxed iframe with an opaque origin.
+The host supplies bytes through a private message channel.
 
 ```js
 import { createViewer, supports } from '@easelyard/folio/viewer'
 
 const viewer = createViewer(document.querySelector('#preview'), {
-  onEscape: () => viewer.destroy(),
+  language: 'en',
+  onChange: ({ kind, index, count, scale }) => {
+    console.log(kind, index + 1, count, scale)
+  },
+  onClose: () => viewer.destroy(),
 })
 
 async function preview(file) {
@@ -39,13 +48,23 @@ async function preview(file) {
 }
 ```
 
-`supports` checks the extension. The parser inspects the bytes. Handle
-rejections from `open` to offer a download or display an error. Destroying
-the viewer or opening another file cancels a pending open with AbortError.
-The optional `onStep(offset)` callback receives −1 or 1 for unmodified
-left and right keys outside spreadsheets, text selection and input fields.
-Apply host file access controls before calling the viewer. Host content
-policies must allow the local frame and bundled script and styles.
+`supports` checks an extension. Import it from `@easelyard/folio/formats`
+when routing before loading the viewer. Folio identifies the actual format
+from the bytes. Opening another document or calling `destroy()` cancels a
+pending open with `AbortError`. Handle other errors in the host and offer
+access to the original file.
+
+After `open` resolves, `goTo(index)` changes the page, slide or sheet.
+Indices start at zero. `zoom(scale)` accepts 0.15 to 4 and `zoom()` resets
+the view. Use `find(text)` for search, `setWordView('paper')` or
+`setWordView('continuous')` for Word and `setTheme('dark')` to change the
+interface. The theme can be `light`, `dark` or `system`. Destroy the viewer when the host unmounts.
+
+Set `language` to `'zh'`, `'en'` or `'ja'`, `theme` for the initial theme,
+and `tabIndex` for keyboard focus order. Optional `onStep(offset)` receives
+−1 or 1 for unmodified left and right arrows outside spreadsheets, inputs
+and text selections. `onEscape` fires when internal panels are closed.
+Providing `onClose` enables the close button.
 
 ## Work with document bytes
 
@@ -54,59 +73,80 @@ import { openDocument } from '@easelyard/folio'
 
 async function firstPage(file, canvas) {
   const doc = await openDocument(file)
-  if ('sheets' in doc) {
-    return doc.sheets[0]?.cell(0, 0)?.text
+  try {
+    if ('sheets' in doc) {
+      return doc.sheets[doc.activeSheet ?? 0]?.cell(0, 0)?.text
+    }
+    if (!doc.pageCount) return
+    const { width, height } = doc.pageSize(0)
+    canvas.width = Math.round(width * 2)
+    canvas.height = Math.round(height * 2)
+    const items = await doc.renderPage(0, canvas)
+    return items.map(item => item.text).join('')
+  } finally {
+    doc.dispose?.()
   }
-  if (!doc.pageCount) return
-  const { width, height } = doc.pageSize(0)
-  canvas.width = Math.round(width * 2)
-  canvas.height = Math.round(height * 2)
-  const items = await doc.renderPage(0, canvas)
-  return items.map(item => item.text).join('')
 }
 ```
 
-- Input accepts Blob (including File), ArrayBuffer or Uint8Array. Indices
-  start at zero. Drop references when finished.
-- Pages use CSS pixels at 96 dpi. Set canvas backing dimensions first.
-  Painting resets the canvas, fits the page while preserving aspect ratio
-  and returns positioned text fragments. Calls on one canvas run in order.
-  For compact Word mode pass `{ compact: true }` as the third argument and
-  crop the safe `top` and `bottom` distances from the full paper coordinates.
-- Sheets expose row heights, column widths, frozen counts, cell spans,
-  sparse entries and picture anchors. Hidden sheets are skipped. Formula
-  results come from the file's cached values. Folio does not calculate
-  formulas. Text and style values are for display. Use textContent for text.
-- `openPresentation(input)` retains the original PPTX API with `width`,
-  `height`, `slideCount` and `renderSlide(index, canvas)`.
-- For custom integrations, use local fonts and allow blob images. The
-  default limits are 50 MiB of input, 10,000 ZIP entries and 256 MiB of
-  declared expansion. Both open functions accept a second argument with
-  optional `maxBytes`, `maxEntries` and `maxUncompressedBytes`. Individual
-  XML, image, table and layout budgets also apply.
+Input accepts a Blob (including File), ArrayBuffer or Uint8Array. Keep
+the document until the final draw. Release registered fonts with
+`doc.dispose?.()` and drop references to documents and canvases afterwards.
 
-## Scope
+Pages use CSS pixels at 96 dpi. Set the backing dimensions before drawing.
+Painting resets the target, fits the page while preserving its aspect ratio
+and returns positioned text. Operations on one canvas run in order. For
+compact Word reading pass `{ compact: true }` to `renderPage` and crop the
+safe `top` and `bottom` distances from full paper coordinates.
 
-This is a static reader. Text layout, pagination, table styles, floating
-objects, numbering, drawings, font substitution, conditional formatting
-and complex number formats are approximate. Charts, equations, SmartArt,
-OLE and media may be absent. Macros, password-protected files and slide
-shows are unsupported. Linked external content is skipped. Parsing runs
-on the main thread. Use trusted documents and check critical content in
-the authoring application.
+Sheets expose dimensions, frozen counts, sparse entries, merged cells,
+styles and anchored pictures. Hidden sheets are skipped. `activeSheet`
+indexes the visible sheets. Formulas use stored results. An uncached XLSX
+formula may appear as inert text. Assign display text to `textContent`.
+The original PPTX interface `openPresentation` still exposes `width`,
+`height`, `slideCount` and `renderSlide(index, canvas)`.
 
-## Development
+## Offline operation and limits
 
-Run `npm run check` for strict TypeScript checks and `npm test` for a small
-offline browser test with generated in-memory parts. It uses local Chrome
-by default. Set `CHROME_PATH` to select a Chromium executable.
+The optional second argument to `openDocument`, `openPresentation` and
+`viewer.open` accepts `maxBytes` (50 MiB), `maxEntries` (10,000) and
+`maxUncompressedBytes` (256 MiB). XML, image, table and layout limits apply
+independently. Parsing runs on the main thread. Validate file access and
+handle resource limits before relying on a preview. Use trusted documents.
 
-For a standalone sample page, pass demo files explicitly to
-`node build.mjs report.docx data.xlsx slides.pptx` after building. The
-optional `dist/demo.html` contains those files and stays outside the package.
-Only use files you can share with the audience.
+Use `fontAliases` to map family names to installed local fonts. Enable
+`embeddedFonts` only where licensed. This option accepts some raw SFNT
+faces after embedding-rights and browser checks. Wrapped and obfuscated
+formats are skipped. The reader never loads remote fonts or linked files.
 
-Format references include ECMA-376 Part 1 (WordprocessingML,
-SpreadsheetML, PresentationML and DrawingML) and Part 2 (OPC).
-The ZIP decoder is fflate, with its MIT notice included in the build.
-Source and package remain private pending license and release review.
+A host content security policy must allow the local frame, the exact
+bundled script hash, inline styles and blob and data images. The standalone
+reader carries its own restrictive policy. The iframe uses `allow-scripts`
+without same-origin access.
+
+## Compatibility
+
+Binary files require a Word 97 or later piece table, BIFF8 workbook or
+PowerPoint 97–2003 document stream. Renaming HTML, CSV, plain text or RTF
+will not convert it. Folio skips macros and cannot open encrypted files.
+It provides static reading. Editing, formula calculation, slide shows,
+animations, transitions and presenter controls are outside its scope.
+
+Fonts, pagination, floating objects, table styles, conditional formatting,
+number formats and older drawing objects may differ from the authoring app.
+Common charts and a subset of Office Math are supported in modern formats.
+3D charts use 2D approximations. SmartArt uses stored shapes or hierarchical
+text. OLE and metafile support is limited to selected previews. Media and
+complex graphics may be absent. Verify critical content in the original app.
+
+## Development and attribution
+
+`npm run check` runs strict TypeScript checks. `npm test` builds the library
+and runs a small offline browser check with in-memory examples. Set
+`CHROME_PATH` to use a particular Chromium executable.
+
+Format references include ECMA-376 Parts 1 and 2 and the Microsoft Open
+Specifications MS-CFB, MS-XLS, MS-DOC, MS-PPT, MS-ODRAW, MS-EMF and MS-WMF.
+The bundled ZIP decoder is fflate. The build includes its MIT notice.
+The Folio icon is covered separately by `LICENSE-BRAND`. Source and package
+remain private pending license and release review.

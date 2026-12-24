@@ -1,6 +1,11 @@
+import type { PageSize } from './api.js'
+import { drawBorders } from './wordBorders'
+import { diagram } from './diagram'
+import { drawFormula } from './math'
+import { chartPart, drawChart } from './chart'
 import { readNotes } from './wordNotes'
-import { children, get, rel, type NodeRef, type Package } from './package'
-import { pages, record, type PageSize, type PaintContext } from './pages'
+import { children, get, rel, type NodeRef, type Parts } from './package'
+import { pages, record, type PaintContext } from './pages'
 import { Images } from './images'
 import { WordStyles, enabled, number, twips, value } from './wordStyles'
 import { Layout, blocks, fontContext, type Item, type Line, type Paragraph, type Note } from './wordLayout'
@@ -14,7 +19,7 @@ interface Section {
   count: number
 }
 
-function sections(pkg: Package, path: string, body: Element) {
+function sections(pkg: Parts, path: string, body: Element) {
   const result: Section[] = []
   const headers = new Map<string, string>(),
     footers = new Map<string, string>()
@@ -119,7 +124,7 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
   return lines
 }
 
-function paginate(pkg: Package, path: string, body: Element) {
+function paginate(pkg: Parts, path: string, body: Element) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
   const markers = readNotes(pkg, path, body, settings)
   const layout = new Layout(new WordStyles(pkg, path), markers)
@@ -276,13 +281,21 @@ function paginate(pkg: Package, path: string, body: Element) {
       reserve(notes)
     }
 
+    function required(p: Paragraph) {
+      // A three-line paragraph cannot split without leaving a single line.
+      const limit = p.together || p.keepNext ? p.lines.length : p.widow ? (p.lines.length === 3 ? 3 : 2) : 1
+      let height = 0
+      for (let i = 0; i < Math.min(limit, p.lines.length); i++) {
+        if (p.lines[i].pageBreak) break
+        height += p.lines[i].height
+      }
+      return height
+    }
+
     function paragraph(p: Paragraph, following: number) {
       const lines = p.lines
-      const height = lines.reduce((s, l) => s + l.height, 0)
       const gap = Math.max(p.before, after)
-      let need = p.together || p.keepNext ? height : lines[0].height
-      if (p.widow && lines.length > 1 && !p.together) need = Math.max(need, lines[0].height + lines[1].height)
-      if (p.keepNext) need += p.after + following
+      const need = required(p) + (p.keepNext ? following : 0)
       if (y > page.start && (p.breakBefore || (need <= full() && need + gap > available()))) page = newPage()
       if (y > page.start) y += gap
       for (const image of p.floats) {
@@ -319,7 +332,9 @@ function paginate(pkg: Package, path: string, body: Element) {
             print(header)
           }
       }
+      let leading = true
       for (const row of rows) {
+        leading &&= row.header
         if (
           y > page.start &&
           row.height > available() &&
@@ -331,11 +346,11 @@ function paginate(pkg: Package, path: string, body: Element) {
         while (!fragment.done) {
           const line = fragment.value
           print(line)
-          if (row.header) {
+          if (leading) {
             headers.push(line)
             headerHeight += line.height
           }
-          fragment = fragments.next(Math.max(1, full() - headerHeight))
+          fragment = fragments.next(headerHeight < full() * 0.5 ? full() - headerHeight : full())
           if (!fragment.done) next()
         }
       }
@@ -345,12 +360,13 @@ function paginate(pkg: Package, path: string, body: Element) {
     for (const block of section.content) {
       if (block.localName === 'p') {
         const p = layout.paragraph(block, content, pitch)
-        if (pending) paragraph(pending, p.lines[0].height + p.before)
+        if (pending) paragraph(pending, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
         pending = p
       } else {
-        if (pending) paragraph(pending, 0)
+        const rows = tableRows(block, content, layout)
+        if (pending) paragraph(pending, pending.after + (rows[0]?.height ?? 0))
         pending = undefined
-        table(tableRows(block, content, layout))
+        table(rows)
       }
     }
     if (pending) paragraph(pending, 0)
@@ -384,7 +400,14 @@ function paginate(pkg: Package, path: string, body: Element) {
   return output
 }
 
-async function draw(page: PaperPage, total: number, paint: PaintContext, images: Images) {
+async function draw(
+  page: PaperPage,
+  total: number,
+  paint: PaintContext,
+  images: Images,
+  pkg: Parts,
+  theme: import('./style').Theme,
+) {
   const items = paint.compact ? page.items : page.header.concat(page.items, page.footer)
   const c = paint.canvas
   c.fillStyle = '#fff'
@@ -399,29 +422,26 @@ async function draw(page: PaperPage, total: number, paint: PaintContext, images:
     if (item.kind !== 'image') return
     c.save()
     c.translate(item.x, item.y)
-    await images.draw(c, item.fill, item.width, item.height)
+    if (item.fill.localName === 'chart') {
+      const chart = chartPart(pkg, item.fill)
+      if (chart) drawChart(paint, pkg, chart, theme, item.width, item.height)
+    } else if (item.fill.localName === 'relIds')
+      await diagram(paint, pkg, images, item.fill, theme, item.width, item.height)
+    else await images.draw(c, item.fill, item.width, item.height)
     c.restore()
   }
   for (const item of items) {
     const { x, y, width, height } = item
     if (item.kind === 'image') {
       if (!item.behind) await image(item)
+    } else if (item.kind === 'formula') {
+      drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
     } else if (item.kind === 'rect') {
       if (item.fill) {
         c.fillStyle = item.fill
         c.fillRect(x, y, width, height)
       }
-      if (item.border) {
-        c.strokeStyle = item.border
-        c.beginPath()
-        c.moveTo(x, y)
-        c.lineTo(x, y + height)
-        if (!item.omitBottom) c.lineTo(x + width, y + height)
-        else c.moveTo(x + width, y + height)
-        c.lineTo(x + width, y)
-        if (!item.omitTop) c.lineTo(x, y)
-        c.stroke()
-      }
+      drawBorders(c, item)
     } else {
       const font = item.font
       fontContext(c, font)
@@ -436,7 +456,20 @@ async function draw(page: PaperPage, total: number, paint: PaintContext, images:
         c.fillRect(x, y, w, height)
       }
       c.fillStyle = font.ink
-      c.fillText(text, x, y + font.size * 0.86)
+      if (text === '\t') {
+        const mark =
+          item.leader === 'dot'
+            ? '.'
+            : item.leader === 'hyphen'
+              ? '-'
+              : item.leader === 'underscore'
+                ? '_'
+                : ''
+        if (mark) {
+          const count = Math.min(1024, Math.floor(w / Math.max(1, c.measureText(mark).width)))
+          if (count > 0) c.fillText(mark.repeat(count), x, y + font.size * 0.86, w)
+        }
+      } else c.fillText(text, x, y + font.size * 0.86)
       if (font.underline) c.fillRect(x, y + 0.96 * height, w, Math.max(0.8, height * 0.05))
       if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
       record(paint, text, x, y, w, height)
@@ -444,14 +477,15 @@ async function draw(page: PaperPage, total: number, paint: PaintContext, images:
   }
 }
 
-export function wordDocument(pkg: Package, path: string) {
+export function wordDocument(pkg: Parts, path: string) {
   const body = get(pkg.xml(path), 'body')
   if (!body) throw Error('Missing Word document body')
   const output = paginate(pkg, path, body)
   const images = new Images(pkg)
+  const theme = { root: get(pkg.xml(pkg.link(path, 'theme')), 'themeElements'), map: undefined }
   return pages(
     output.length,
     (i) => output[i].size,
-    (i, page) => draw(output[i], output.length, page, images),
+    (i, page) => draw(output[i], output.length, page, images, pkg, theme),
   )
 }

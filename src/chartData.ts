@@ -1,0 +1,313 @@
+import { attr, children, get, num, yes, type NodeRef } from './package'
+import { formatNumber } from './formats'
+import { color, type Theme } from './style'
+
+export const val = (n: NodeRef, tag: string) => attr(get(n, tag), 'val')
+export const flag = (n: NodeRef, tag: string, fallback = false) =>
+  get(n, tag) ? yes(val(n, tag) ?? '1') : fallback
+
+export function title(node: NodeRef) {
+  const tx = get(node, 'tx')
+  const rich = children(get(tx, 'rich'), 'p')
+    .map((p) =>
+      children(p)
+        .map((r) => get(r, 't')?.textContent ?? '')
+        .join(''),
+    )
+    .join(' ')
+  return rich || get(tx, 'v')?.textContent || get(tx, 'strRef', 'strCache', 'pt', 'v')?.textContent || ''
+}
+
+export function formatted(value: number, format?: string, epoch = false) {
+  const raw = String(Number(value.toPrecision(12)))
+  return !format || /^general$/i.test(format) ? raw : formatNumber(raw, 0, format, epoch)
+}
+
+// ECMA-376 §21.2.2: idx is a position, not a sequence number. Keep holes
+// in the cache even when ptCount exceeds the number of serialized points.
+export type RangeLookup = (formula: string) => string[]
+function cache(source: NodeRef, lookup?: RangeLookup) {
+  const ref = children(source)[0]
+  const node = ref?.localName.endsWith('Ref') ? children(ref).find((n) => n.localName.endsWith('Cache')) : ref
+  const format = get(node, 'formatCode')?.textContent ?? undefined
+  const points = new Map<number, string>()
+  let count = Math.min(100000, Math.max(0, Math.floor(num(get(node, 'ptCount'), 'val'))))
+  const levels = children(node, 'lvl')
+  for (const level of levels.length ? levels.reverse() : [node]) {
+    for (const pt of children(level, 'pt')) {
+      const index = num(pt, 'idx', -1)
+      const text = get(pt, 'v')?.textContent
+      if (!Number.isInteger(index) || index < 0 || index >= 100000 || !text?.trim()) continue
+      points.set(index, levels.length && points.has(index) ? points.get(index) + ' / ' + text : text)
+      count = Math.max(count, index + 1)
+    }
+  }
+  const formula = get(ref, 'f')?.textContent
+  if (!points.size && lookup && formula) {
+    const values = lookup(formula)
+    count = Math.max(count, values.length)
+    values.forEach((value, i) => {
+      if (value !== '') points.set(i, value)
+    })
+  }
+  return { points, count, format }
+}
+
+export function chartColor(node: NodeRef, theme: Theme, fallback: string, line = false) {
+  const pr = get(node, 'spPr')
+  const shape = line ? get(pr, 'ln') : pr
+  if (get(shape, 'noFill')) return 'transparent'
+  return color(get(shape, 'solidFill') ?? get(shape, 'gradFill', 'gsLst', 'gs'), theme, fallback)
+}
+
+export function accent(theme: Theme, index: number) {
+  const key = 'accent' + ((index % 6) + 1)
+  const value = attr(children(get(theme.root, 'clrScheme', key))[0], 'val')
+  return value && /^[\da-f]{6}$/i.test(value)
+    ? '#' + value
+    : ['#4472c4', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47'][index % 6]
+}
+
+export interface Point {
+  index: number
+  x: number
+  raw: number
+  size: number
+  low: number
+  high: number
+  node?: Element
+}
+export interface Series {
+  node: Element
+  name: string
+  color: string
+  line: string
+  points: (Point | undefined)[]
+  format?: string
+  labels: Map<number, Element>
+}
+export interface Group {
+  node: Element
+  type: string
+  axis: NodeRef
+  category: NodeRef
+  numeric: boolean
+  horizontal: boolean
+  stacked: boolean
+  percent: boolean
+  series: Series[]
+}
+
+function numeric(text?: string) {
+  const v = Number(text)
+  return Number.isFinite(v) && Math.abs(v) < 1e100 ? v : undefined
+}
+
+export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?: RangeLookup) {
+  const plot = get(chart, 'plotArea')
+  const axes = new Map(
+    children(plot)
+      .filter((n) => n.localName.endsWith('Ax'))
+      .map((n) => [val(n, 'axId'), n]),
+  )
+  if (axes.size > 32) throw Error('Too many chart axes')
+  const blanks = val(chart, 'dispBlanksAs') ?? 'gap'
+  const groups: Group[] = []
+  const categories: string[] = []
+  let serial = 0,
+    count = 0,
+    budget = 400000
+  for (const node of children(plot)) {
+    const type = node.localName.replace(/(?:3D)?Chart$/, '')
+    if (
+      ![
+        'bar',
+        'line',
+        'area',
+        'pie',
+        'ofPie',
+        'doughnut',
+        'radar',
+        'scatter',
+        'bubble',
+        'stock',
+        'surface',
+      ].includes(type)
+    )
+      continue
+    const ids = children(node, 'axId').map((n) => axes.get(attr(n, 'val')))
+    const numericX = type === 'scatter' || type === 'bubble'
+    const category = numericX
+      ? ids[0]
+      : ids.find((n) => n?.localName === 'catAx' || n?.localName === 'dateAx')
+    const axis = ids.find((n) => n?.localName === 'valAx' && n !== category)
+    const grouping = val(node, 'grouping')
+    const percent = grouping === 'percentStacked'
+    const stacked = percent || grouping === 'stacked'
+    const series: Series[] = []
+    const nodes = children(node, 'ser').sort(
+      (a, b) => num(get(a, 'order'), 'val') - num(get(b, 'order'), 'val'),
+    )
+    const totals: number[] = []
+    const sharedLabels = new Map(
+      children(get(node, 'dLbls'), 'dLbl').map((n) => [num(get(n, 'idx'), 'val'), n]),
+    )
+    const sparseLimit = 100000
+    for (const ser of nodes) {
+      const values = cache(get(ser, numericX ? 'yVal' : 'val'), lookup)
+      const cats = cache(get(ser, numericX ? 'xVal' : 'cat'), lookup)
+      const sizes = cache(get(ser, 'bubbleSize'), lookup)
+      const length = Math.min(sparseLimit, Math.max(values.count, cats.count))
+      if ((budget -= length) < 0 || serial >= 512) throw Error('Chart too large')
+      if (!numericX) count = Math.max(count, length)
+      const overrides = new Map(children(ser, 'dPt').map((n) => [num(get(n, 'idx'), 'val'), n]))
+      const points = Array.from({ length }, (_, index): Point | undefined => {
+        const cat = cats.points.get(index)
+        if (!numericX && cat != null && categories[index] == null) {
+          const n = numeric(cat)
+          categories[index] = cats.format && n != null ? formatted(n, cats.format, epoch) : cat
+        }
+        const x = numericX && cats.count ? numeric(cat) : index + 1
+        const raw =
+          numeric(values.points.get(index)) ??
+          (blanks === 'zero' && !values.points.has(index) ? 0 : undefined)
+        const size = numeric(sizes.points.get(index))
+        if (raw == null || x == null || (type === 'bubble' && size == null)) return
+        totals[index] = (totals[index] ?? 0) + Math.abs(raw)
+        return { index, x, raw, low: 0, high: raw, size: size ?? 1, node: overrides.get(index) }
+      })
+      const fill = chartColor(ser, theme, accent(theme, serial))
+      const line = chartColor(ser, theme, fill, true)
+      series.push({
+        node: ser,
+        name: title(ser) || cache(get(ser, 'tx'), lookup).points.get(0) || 'Series ' + (serial + 1),
+        color: fill,
+        line,
+        points,
+        format: values.format,
+        labels: get(ser, 'dLbls')
+          ? new Map(children(get(ser, 'dLbls'), 'dLbl').map((n) => [num(get(n, 'idx'), 'val'), n]))
+          : sharedLabels,
+      })
+      serial++
+    }
+    if (stacked) {
+      const positive: number[] = [],
+        negative: number[] = []
+      for (const s of series)
+        for (const point of s.points) {
+          if (!point) continue
+          const value = percent ? point.raw / (totals[point.index] || 1) : point.raw
+          const stack = value < 0 ? negative : positive
+          point.low = stack[point.index] ?? 0
+          point.high = point.low + value
+          stack[point.index] = point.high
+        }
+    }
+    if (series.length)
+      groups.push({
+        node,
+        type,
+        axis,
+        category,
+        numeric: numericX,
+        horizontal: val(node, 'barDir') === 'bar',
+        stacked,
+        percent,
+        series,
+      })
+  }
+  return { groups, categories, count, blanks }
+}
+
+interface ScaleOptions {
+  zero?: boolean
+  percent?: boolean
+  intervals?: number
+  padding?: number
+}
+
+export function scale(
+  axis: NodeRef,
+  values: number[],
+  { zero, percent, intervals = 5, padding = 0.14 }: ScaleOptions = {},
+) {
+  const scaling = get(axis, 'scaling')
+  const base = numeric(val(scaling, 'logBase'))
+  if (base && base >= 2 && base <= 1000) {
+    const log = (v: number) => Math.log(v) / Math.log(base)
+    let low = Infinity,
+      high = -Infinity
+    for (const v of values)
+      if (v > 0) {
+        low = Math.min(low, v)
+        high = Math.max(high, v)
+      }
+    const a = numeric(val(scaling, 'min')),
+      b = numeric(val(scaling, 'max'))
+    const min = a && a > 0 ? log(a) : Number.isFinite(low) ? Math.floor(log(low)) : 0
+    const max = Math.max(min + 0.0001, b && b > 0 ? log(b) : high > 0 ? Math.ceil(log(high)) : min + 1)
+    const ticks = []
+    const step = Math.max(1, Math.ceil((max - min) / 12))
+    for (let i = Math.ceil(min); i <= max + 0.00001; i += step) ticks.push(base ** i)
+    return {
+      ticks,
+      format: attr(get(axis, 'numFmt'), 'formatCode'),
+      ratio: (v: number) => {
+        const ratio = v <= 0 ? -1 : (log(v) - min) / (max - min)
+        return val(scaling, 'orientation') === 'maxMin' ? 1 - ratio : ratio
+      },
+    }
+  }
+  let min = Infinity,
+    max = -Infinity
+  for (const v of values) {
+    min = Math.min(min, v)
+    max = Math.max(max, v)
+  }
+  if (!Number.isFinite(min)) min = 0
+  if (!Number.isFinite(max)) max = 1
+  // Keep a zero baseline for magnitude plots and for data whose spread is
+  // large relative to its distance from zero. Reserve headroom before rounding
+  // outwards. Percent stacks already have meaningful bounds at +/-100%.
+  const span = max - min
+  if (!percent && span > 0) {
+    const room = span * padding
+    if (min !== 0 || padding > 0.2) min -= room
+    if (max !== 0 || padding > 0.2) max += room
+  }
+  if (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3) {
+    min = Math.min(0, min)
+    max = Math.max(0, max)
+  }
+  if (min === max) {
+    const delta = Math.abs(min) * 0.1 || 1
+    max += delta
+    if (min) min -= delta
+  }
+  const a = numeric(val(scaling, 'min')),
+    b = numeric(val(scaling, 'max'))
+  if (a != null) min = a
+  if (b != null) max = b
+  if (max <= min) {
+    if (b != null) min = max - (Math.abs(max) * 0.1 || 1)
+    else max = min + (Math.abs(min) * 0.1 || 1)
+  }
+  const rough = (max - min) / Math.max(2, Math.min(10, intervals)) || 1
+  const power = 10 ** Math.floor(Math.log10(rough)) || 1
+  const unit = numeric(val(axis, 'majorUnit'))
+  const step = unit && unit > 0 ? unit : ([1, 2, 5, 10].find((n) => n * power >= rough) ?? 10) * power
+  if (a == null) min = Math.floor(min / step + 1e-10) * step
+  if (b == null) max = Math.ceil(max / step - 1e-10) * step
+  const reverse = val(scaling, 'orientation') === 'maxMin'
+  const ticks: number[] = []
+  const stride = step * Math.max(1, Math.ceil((max - min) / step / 20))
+  for (let i = 0; i <= 20 && min + i * stride <= max + stride * 1e-7; i++)
+    ticks.push(Math.abs(min + i * stride) < stride * 1e-9 ? 0 : min + i * stride)
+  const format = attr(get(axis, 'numFmt'), 'formatCode') ?? (percent ? '0%' : undefined)
+  return {
+    ticks,
+    format,
+    ratio: (v: number) => (reverse ? (max - v) / (max - min || 1) : (v - min) / (max - min || 1)),
+  }
+}

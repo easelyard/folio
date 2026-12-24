@@ -1,3 +1,5 @@
+import { t } from './labels.js'
+
 const px = (value) => value + 'px'
 
 // Clear only the pixels outside the reading window. Paper geometry stays put.
@@ -9,7 +11,7 @@ export function pageReader(doc, stage, onPage) {
     const size = doc.pageSize(index)
     const element = document.createElement('section')
     element.className = 'page'
-    element.setAttribute('aria-label', '第 ' + (index + 1) + ' 页')
+    element.setAttribute('aria-label', t('pageLabel', index))
     element.dataset.page = index
     list.append(element)
     return { size, element, top: 0, height: 0, offset: 0, index }
@@ -103,7 +105,7 @@ export function pageReader(doc, stage, onPage) {
       highlight(page)
     } catch {
       if (first && page.canvas === canvas) throw Error('Cannot display first page')
-      if (page.canvas === canvas) element.textContent = '第 ' + (index + 1) + ' 页无法显示'
+      if (page.canvas === canvas) element.textContent = t('pageFailed', index)
     }
   }
   function scroll() {
@@ -144,7 +146,7 @@ export function pageReader(doc, stage, onPage) {
     scroll()
   }
   function go(index) {
-    if (!pages[index]) return
+    if (!Number.isInteger(index) || !pages[index]) return
     stage.scrollTop = pages[index].offset - 6
     current = index
     onPage(index, scale)
@@ -164,6 +166,7 @@ export function pageReader(doc, stage, onPage) {
     ready: draw(pages[0], true),
     go,
     mode(value) {
+      if (value === compact) return
       compact = value
       cache.clear()
       active = undefined
@@ -194,9 +197,8 @@ export function pageReader(doc, stage, onPage) {
           }
           await new Promise((r) => setTimeout(r, 0))
         }
-        const text = cache.get(index).toLowerCase()
-        for (let i = text.indexOf(query); i >= 0; i = text.indexOf(query, i + query.length)) {
-          matches.push({ index, start: i, end: i + query.length })
+        for (const match of cache.get(index).matchAll(query)) {
+          matches.push({ index, start: match.index, end: match.index + match[0].length })
           if (matches.length === 10000) return matches
         }
       }
@@ -217,7 +219,8 @@ export function pageReader(doc, stage, onPage) {
       resize.disconnect()
       observer.disconnect()
       stage.onscroll = null
-      for (const page of visible) page.canvas = null
+      for (const page of pages) page.canvas = null
+      cache.clear()
       visible.clear()
     },
   }

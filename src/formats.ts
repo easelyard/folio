@@ -49,7 +49,16 @@ const months = 'January February March April May June July August September Octo
 )
 const days = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ')
 
-function calendar(serial: number, pattern: string, date1904: boolean) {
+// Calendar era and weekday tokens used by Japanese Excel formats.
+const eras = [
+  [20190501, '令和', 'R'],
+  [19890108, '平成', 'H'],
+  [19261225, '昭和', 'S'],
+  [19120730, '大正', 'T'],
+  [18680908, '明治', 'M'],
+] as const
+
+function calendar(serial: number, pattern: string, date1904: boolean, japanese: boolean) {
   const millis = Math.round(serial * 86400000)
   const day = Math.floor(millis / 86400000)
   // Excel counts the fictitious 1900-02-29 as day 60.
@@ -57,52 +66,72 @@ function calendar(serial: number, pattern: string, date1904: boolean) {
   const date = new Date(epoch + millis)
   if (!Number.isFinite(date.getTime())) return String(serial)
   const hour = date.getUTCHours()
+  const dateKey = date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate()
+  const era = eras.find(([start]) => start <= dateKey)
   const twelve = /AM\/PM|A\/P/i.test(pattern)
   let previous = ''
-  return pattern.replace(/"[^"]*"|\[[hms]+\]|am\/pm|a\/p|y+|m+|d+|h+|s+|\.0+/gi, (part, offset) => {
-    const key = part[0].toLowerCase()
-    const length = part.length
-    const minute = previous === 'h' || /^\s*:\s*s/i.test(pattern.slice(offset + length))
-    previous = key
-    switch (key) {
-      case '"':
-        return part.slice(1, -1)
-      case 'y':
-        return pad(date.getUTCFullYear(), 4).slice(length <= 2 ? -2 : 0)
-      case 'm': {
-        if (minute) return pad(date.getUTCMinutes(), length)
-        const month = date.getUTCMonth()
-        if (length >= 3) return months[month].slice(0, length === 3 ? 3 : length === 5 ? 1 : undefined)
-        return pad(month + 1, length)
+  return pattern.replace(
+    /"[^"]*"|\[[hms]+\]|am\/pm|a\/p|a{3,4}|g+|e+|y+|m+|d+|h+|s+|\.0+/gi,
+    (part, offset) => {
+      const key = part[0].toLowerCase()
+      const length = part.length
+      const minute = previous === 'h' || /^\s*:\s*s/i.test(pattern.slice(offset + length))
+      if (key !== '"') previous = key
+      switch (key) {
+        case '"':
+          return part.slice(1, -1)
+        case 'g':
+          if (!era) return ''
+          return length === 1 ? era[2] : length === 2 ? era[1][0] : era[1]
+        case 'e':
+          return pad(
+            era ? date.getUTCFullYear() - Math.floor(era[0] / 10000) + 1 : date.getUTCFullYear(),
+            length,
+          )
+        case 'y':
+          return pad(date.getUTCFullYear(), 4).slice(length <= 2 ? -2 : 0)
+        case 'm': {
+          if (minute) return pad(date.getUTCMinutes(), length)
+          const month = date.getUTCMonth()
+          if (length >= 3 && japanese) return month + 1 + '月'
+          if (length >= 3) return months[month].slice(0, length === 3 ? 3 : length === 5 ? 1 : undefined)
+          return pad(month + 1, length)
+        }
+        case 'd':
+          if (length > 2 && japanese) return '日月火水木金土'[date.getUTCDay()] + (length >= 4 ? '曜日' : '')
+          if (length > 2) return days[date.getUTCDay()].slice(0, length === 3 ? 3 : undefined)
+          return pad(!date1904 && day === 60 ? 29 : date.getUTCDate(), length)
+        case 'h':
+          return pad(twelve ? hour % 12 || 12 : hour, length)
+        case 's':
+          return pad(date.getUTCSeconds(), length)
+        case 'a':
+          if (!part.includes('/')) return '日月火水木金土'[date.getUTCDay()] + (length >= 4 ? '曜日' : '')
+          return (hour < 12 ? 'AM' : 'PM').slice(0, length === 3 ? 1 : 2)
+        case '.':
+          return '.' + pad(date.getUTCMilliseconds(), 3).slice(0, length - 1)
+        case '[': {
+          previous = part[1].toLowerCase()
+          const unit = previous === 'h' ? 3600000 : previous === 'm' ? 60000 : 1000
+          return pad(Math.floor(millis / unit), length - 2)
+        }
+        default:
+          return part
       }
-      case 'd':
-        if (length > 2) return days[date.getUTCDay()].slice(0, length === 3 ? 3 : undefined)
-        return pad(!date1904 && day === 60 ? 29 : date.getUTCDate(), length)
-      case 'h':
-        return pad(twelve ? hour % 12 || 12 : hour, length)
-      case 's':
-        return pad(date.getUTCSeconds(), length)
-      case 'a':
-        return (hour < 12 ? 'AM' : 'PM').slice(0, length === 3 ? 1 : 2)
-      case '.':
-        return '.' + pad(date.getUTCMilliseconds(), 3).slice(0, length - 1)
-      case '[': {
-        previous = part[1].toLowerCase()
-        const unit = previous === 'h' ? 3600000 : previous === 'm' ? 60000 : 1000
-        return pad(Math.floor(millis / unit), length - 2)
-      }
-      default:
-        return part
-    }
-  })
+    },
+  )
 }
 
+const decimalFormats = new Map<number, Intl.NumberFormat>()
+
 export function formatNumber(raw: string, id: number, custom: string | undefined, date1904: boolean) {
+  if (!raw.trim()) return ''
   const value = Number(raw)
-  if (!raw || !Number.isFinite(value)) return raw
+  if (!Number.isFinite(value)) return raw
   const fallback = (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? 'yyyy-mm-dd' : ''
   const format = custom ?? builtins[id] ?? fallback
-  if (!format || format.length > 512 || /^(general|@)$/i.test(format)) return raw
+  const general = () => Number(value.toPrecision(15)).toString()
+  if (!format || format.length > 512 || /^(general|@)$/i.test(format)) return general()
   const sections = format.split(';')
   const part = (value < 0 ? sections[1] : value === 0 ? sections[2] : undefined) ?? sections[0]
   const pattern = part
@@ -111,7 +140,9 @@ export function formatNumber(raw: string, id: number, custom: string | undefined
     .replace(/\[\$([^\]-]*)[^\]]*\]/g, '$1')
     .replace(/\[(?![hms]+\])[^\]]+\]/gi, '')
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
-  if (/[ymdhs]/i.test(mask) && !/general/i.test(mask)) return calendar(value, pattern, date1904)
+  const japanese = /\[\$[^\]]*-(?:0*411|ja-JP)\]/i.test(part)
+  if (/general/i.test(mask)) return general()
+  if (/[ymdhs]|g+e+|aaa/i.test(mask)) return calendar(value, pattern, date1904, japanese)
   const literal = (v: string) => v.replace(/"/g, '').trim()
   const match = /[0#?,]+(?:\.[0#?]+)?(?:E[+-]0+)?/i.exec(mask)
   if (!match) return mask.includes('@') ? raw : literal(pattern)
@@ -140,7 +171,17 @@ export function formatNumber(raw: string, id: number, custom: string | undefined
         : String(num / best))
     )
   } else {
-    let [a, b = ''] = n.toFixed(precision).split('.')
+    // Decimal rounding avoids binary ties such as 1.005 rounding down to 1.00.
+    let formatter = decimalFormats.get(precision)
+    if (!formatter) {
+      formatter = new Intl.NumberFormat('en-US', {
+        useGrouping: false,
+        minimumFractionDigits: precision,
+        maximumFractionDigits: precision,
+      })
+      decimalFormats.set(precision, formatter)
+    }
+    let [a, b = ''] = formatter.format(Number(n.toPrecision(15))).split('.')
     a = a.padStart(whole.replace(/[^0]/g, '').length, '0')
     if (whole.replace(/,+$/, '').includes(',')) a = a.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
     const min = fraction.lastIndexOf('0') + 1

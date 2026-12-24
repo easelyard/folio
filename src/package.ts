@@ -1,3 +1,4 @@
+import type { PackageLimits } from './api.js'
 import { unzipSync } from 'fflate'
 
 export type NodeRef = Element | null | undefined
@@ -35,28 +36,22 @@ function resolve(base: string, target: string) {
   return parts.join('/')
 }
 
-export function parse(data: Uint8Array) {
+export function parse(data: Uint8Array, maxElements = 200000) {
   if (data.length > 16_000_000) throw Error('XML part too large')
   const encoding = data[0] === 255 ? 'utf-16le' : data[0] === 254 ? 'utf-16be' : 'utf-8'
   const xml = new TextDecoder(encoding).decode(data)
   if (/<!DOCTYPE|<\?(?!xml\s)/i.test(xml)) throw Error('Unsupported XML declaration')
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
-  if (doc.getElementsByTagName('parsererror').length || doc.getElementsByTagName('*').length > 200000)
+  if (doc.getElementsByTagName('parsererror').length || doc.getElementsByTagName('*').length > maxElements)
     throw Error('Invalid or oversized XML')
   return doc.documentElement
 }
 
-export interface PackageLimits {
-  /** Maximum archive length in bytes. Defaults to 50 MiB. */
-  maxBytes?: number
-  /** Maximum number of ZIP entries, including directories. Defaults to 10,000. */
-  maxEntries?: number
-  /** Maximum combined uncompressed ZIP size in bytes. Defaults to 256 MiB. */
-  maxUncompressedBytes?: number
-}
-
 export class Package {
+  readonly fonts = new Map<string, string>()
   private files: Record<string, Uint8Array>
+  private deferred = new Map<string, number>()
+  private archive?: Uint8Array
   private parts = new Map<string, Element>()
   private links = new Map<string, Map<string, string>>()
   readonly paths = new WeakMap<Document, string>()
@@ -65,6 +60,11 @@ export class Package {
     const { maxEntries = 10000, maxUncompressedBytes = 256 * 1024 * 1024 } = limits
     let total = 0,
       count = 0
+    // fflate reads the central directory and checks every entry up front.
+    // Defer media and non-rendering parts in batches to bound repeat scans.
+    let group = 0,
+      size = 0,
+      entries = 0
     this.files = unzipSync(data, {
       filter: (entry) => {
         if (
@@ -73,24 +73,58 @@ export class Package {
           (total += entry.originalSize) > maxUncompressedBytes
         )
           throw Error('Document too large')
-        return (
-          !entry.name.endsWith('/') && !entry.name.split('/').some((p) => ['..', '__proto__'].includes(p))
-        )
+        const name = entry.name
+        if (name.endsWith('/') || name.split('/').some((p) => p === '..' || p === '__proto__')) return false
+        if (/\.(xml|rels)$/i.test(name) && !/\/(slides|notesSlides|charts|diagrams)\//.test(name)) return true
+        if (size + entry.originalSize > 8 * 1024 * 1024 || entries >= 64) {
+          group++
+          entries = size = 0
+        }
+        entries++
+        size += entry.originalSize
+        this.deferred.set(name, group)
+        return false
       },
     })
+    if (this.deferred.size) this.archive = data.slice()
   }
 
-  bytes(path: string) {
+  bytes(path: string, decode = true): Uint8Array | undefined {
+    const group = this.deferred.get(path)
+    if (group !== undefined && this.archive) {
+      const expanded = unzipSync(this.archive, { filter: (entry) => this.deferred.get(entry.name) === group })
+      for (const [name, bytes] of Object.entries(expanded)) {
+        this.files[name] = bytes
+        this.deferred.delete(name)
+      }
+      if (!this.deferred.size) this.archive = undefined
+    }
     if (Object.hasOwn(this.files, path)) return this.files[path]
-    if (path.includes('%')) {
+    if (decode && path.includes('%')) {
       try {
         const decoded = decodeURIComponent(path)
-        if (Object.hasOwn(this.files, decoded)) return this.files[decoded]
+        if (decoded !== path) return this.bytes(decoded, false)
       } catch {
         /* Malformed OPC URI */
       }
     }
     return undefined
+  }
+
+  // Dense worksheet data uses several XML elements per value. Parse only
+  // workbook-referenced parts under a separate cumulative budget and let the
+  // DOM go once the sparse cell model has been built.
+  private sheetElements = 1_500_000
+  sheetPart(path: string, tag: 'worksheet' | 'sst') {
+    const data = this.bytes(path)
+    if (!data) return
+    if (this.sheetElements <= 0) throw Error('Workbook XML too large')
+    const root = parse(data, Math.min(600000, this.sheetElements))
+    const count = root.ownerDocument.getElementsByTagName('*').length
+    this.sheetElements -= count
+    if (root.localName !== tag) return
+    this.paths.set(root.ownerDocument, path)
+    return root
   }
 
   xml(path: string) {
@@ -123,4 +157,9 @@ export class Package {
     }
     return this.links.get(base)!.get(type ? 'type/' + type : 'id/' + (id ?? '')) ?? ''
   }
+}
+
+// Both OPC and legacy Office readers supply the layout engines with local parts.
+export type Parts = Pick<Package, 'xml' | 'bytes' | 'link' | 'paths'> & {
+  fonts?: ReadonlyMap<string, string>
 }

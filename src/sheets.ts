@@ -1,45 +1,38 @@
+import type { TextItem, Cell, Picture, Sheet } from './api.js'
+import { diagram } from './diagram'
+import { chartPart, drawChart } from './chart'
 import { conditional, type Value } from './conditional'
 import { Images } from './images'
 import { attr, children, get, num, px, rel, yes, type NodeRef, type Package } from './package'
 import { formatNumber } from './formats'
 
-export interface Cell {
-  text: string
-  style?: Partial<CSSStyleDeclaration>
-  rowSpan?: number
-  colSpan?: number
-  covered?: boolean
-  ownerRow?: number
-  ownerCol?: number
-}
+export const validIndex = (i: number, limit: number) => Number.isInteger(i) && i >= 0 && i < limit
 
-export interface Picture {
-  row: number
-  col: number
-  x: number
-  y: number
-  width: number
-  height: number
-  render(canvas: HTMLCanvasElement): Promise<void>
-}
-
-export interface Sheet {
-  pictures: Picture[]
-  entries(): Iterable<{ row: number; col: number; cell: Cell }>
-  name: string
-  rows: number
-  columns: number
-  frozenRows: number
-  frozenColumns: number
-  rowHeight(row: number): number
-  columnWidth(col: number): number
-  cell(row: number, col: number): Cell | undefined
+// Style records are shared; conditional formatting replaces the affected
+// cell's style rather than mutating the shared alignment variants.
+export function alignmentStyles() {
+  type Style = Partial<CSSStyleDeclaration>
+  const variants = new Map<Style | undefined, Map<string, Style>>()
+  return (style: Style | undefined, align?: string) => {
+    if (!align || style?.textAlign) return style
+    let map = variants.get(style)
+    if (!map) {
+      map = new Map()
+      variants.set(style, map)
+    }
+    let result = map.get(align)
+    if (!result) {
+      result = { ...style, textAlign: align }
+      map.set(align, result)
+    }
+    return result
+  }
 }
 
 const maxRows = 1048576,
   maxCols = 16384
 const key = (row: number, col: number) => row * maxCols + col
-const indexed = (
+export const indexed = (
   '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF ' +
   '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF ' +
   '800000 008000 000080 808000 800080 008080 C0C0C0 808080 ' +
@@ -61,12 +54,20 @@ function position(address: string) {
 
 function richString(node: NodeRef) {
   return children(node)
-    .map((n) => (n.localName === 't' ? n.textContent : get(n, 't')?.textContent))
+    .filter((n) => n.namespaceURI === node?.namespaceURI && (n.localName === 't' || n.localName === 'r'))
+    .map((n) =>
+      n.localName === 't'
+        ? n.textContent
+        : children(n, 't')
+            .filter((t) => t.namespaceURI === n.namespaceURI)
+            .map((t) => t.textContent)
+            .join(''),
+    )
     .join('')
     .replace(/_x([a-f\d]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
 }
 
-function styles(root: NodeRef, theme: NodeRef) {
+function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<string, string>) {
   const scheme = get(theme, 'themeElements', 'clrScheme')
   const colors = [
     'lt1',
@@ -122,7 +123,8 @@ function styles(root: NodeRef, theme: NodeRef) {
     if (on('i')) style.fontStyle = 'italic'
     if (on('u') || on('strike'))
       style.textDecoration = (on('u') ? 'underline ' : '') + (on('strike') ? 'line-through' : '')
-    const name = attr(get(font, 'name'), 'val')
+    const original = attr(get(font, 'name'), 'val')
+    const name = original && (aliases.get(original.toLowerCase()) ?? original)
     if (name && /^[\p{L}\p{N} ._-]{1,100}$/u.test(name))
       style.fontFamily = '"' + name + '", "Microsoft YaHei", sans-serif'
     if (get(font, 'sz')) style.fontSize = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val'))) + 'pt'
@@ -158,19 +160,46 @@ function pixels(width: number) {
   return Math.max(0, Math.min(3000, Math.floor(width * 7 + 0.5)))
 }
 
-export function workbook(pkg: Package, path: string): Sheet[] {
+export function workbook(pkg: Package, path: string) {
   const book = pkg.xml(path)
   const part = (type: string) => pkg.xml(pkg.link(path, type))
   const date1904 = yes(attr(get(book, 'workbookPr'), 'date1904'))
-  const strings = children(part('sharedStrings'), 'si').map(richString)
+  const strings = children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si').map(richString)
+  const aligned = alignmentStyles()
+  const activeTab = num(get(book, 'bookViews', 'workbookView'), 'activeTab', 0)
+  let activeSheet = 0
   const images = new Images(pkg)
-  const { formats, color, dxfs } = styles(part('styles'), part('theme'))
+  const { formats, color, dxfs } = styles(part('styles'), part('theme'), pkg.fonts)
   const sheets: Sheet[] = []
+  const rawNumbers = new WeakMap<Cell, number>()
+  // For charts with no serialized cache, accept only local, one-dimensional
+  // A1 references. Never evaluate a formula or follow a workbook link.
+  function lookup(formula: string, current: string) {
+    const match =
+      /^(?:(?:'((?:[^']|'')+)'|([^!\[\]]+))!)?(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?$/i.exec(
+        formula,
+      )
+    if (!match) return []
+    const name = match[1]?.replace(/''/g, "'") ?? match[2] ?? current
+    const sheet = sheets.find((s) => s.name === name)
+    const a = position(match[3]),
+      b = position(match[4] ?? match[3])
+    if (!sheet || !a || !b || (a.row !== b.row && a.col !== b.col)) return []
+    const length = Math.max(b.row - a.row, b.col - a.col) + 1
+    if (length > 100000 || length < 1) return []
+    return Array.from({ length }, (_, i) => {
+      const cell = sheet.cell(a.row + (a.row === b.row ? 0 : i), a.col + (a.col === b.col ? 0 : i))
+      return cell ? String(rawNumbers.get(cell) ?? cell.text) : ''
+    })
+  }
   let budget = 2_000_000
-  for (const tab of children(get(book, 'sheets'), 'sheet')) {
+  for (const [index, tab] of children(get(book, 'sheets'), 'sheet').entries()) {
     if (['hidden', 'veryHidden'].includes(attr(tab, 'state') ?? '')) continue
-    const root = pkg.xml(pkg.link(path, undefined, rel(tab)))
-    if (root?.localName !== 'worksheet') continue
+    const sheetPath = pkg.link(path, undefined, rel(tab))
+    const root = pkg.sheetPart(sheetPath, 'worksheet')
+    if (!root) continue
+    if (index === activeTab) activeSheet = sheets.length
+    const hasRules = !!get(root, 'conditionalFormatting')
     const defaults = get(root, 'sheetFormatPr')
     const defaultWidth = pixels(num(defaults, 'defaultColWidth', 9.14))
     const defaultHeight = Math.max(1, Math.min(1000, (num(defaults, 'defaultRowHeight', 15) * 4) / 3))
@@ -186,8 +215,10 @@ export function workbook(pkg: Package, path: string): Sheet[] {
       columns = 0
     for (const col of children(get(root, 'cols'), 'col')) {
       const width = yes(attr(col, 'hidden')) ? 0 : pixels(num(col, 'width', defaultWidth / 7))
-      const end = Math.min(maxCols, num(col, 'max'))
-      for (let i = Math.max(0, num(col, 'min') - 1); i < end; i++) {
+      const start = num(col, 'min', NaN) - 1,
+        end = num(col, 'max', NaN)
+      if (!validIndex(start, maxCols) || !validIndex(end - 1, maxCols)) continue
+      for (let i = start; i < end; i++) {
         if (--budget < 0) throw Error('Workbook too large')
         widths.set(i, width)
         columnStyle.set(i, num(col, 'style'))
@@ -195,32 +226,53 @@ export function workbook(pkg: Package, path: string): Sheet[] {
     }
     let row = -1
     for (const line of children(get(root, 'sheetData'), 'row')) {
-      row = num(line, 'r', row + 2) - 1
-      if (row < 0 || row >= maxRows) continue
+      const rowRef = attr(line, 'r')
+      const next = rowRef === undefined ? row + 1 : Number(rowRef) - 1
+      if (!validIndex(next, maxRows)) continue
+      row = next
       const height = (num(line, 'ht', defaultHeight * 0.75) * 4) / 3
       heights.set(row, yes(attr(line, 'hidden')) ? 0 : Math.max(0, Math.min(1000, height)))
+      const rowStyle = attr(line, 's')
       let col = -1
       for (const node of children(line, 'c')) {
         if (--budget < 0) throw Error('Workbook too large')
-        col = position(attr(node, 'r') ?? '')?.col ?? col + 1
-        if (col >= maxCols) continue
-        const xf = formats[num(node, 's', num(line, 's', columnStyle.get(col)))]
+        const address = attr(node, 'r')
+        if (address === undefined) col++
+        else {
+          const pos = position(address)
+          if (!pos || pos.row !== row) continue
+          col = pos.col
+        }
+        if (!validIndex(col, maxCols)) continue
+        const xf = formats[num(node, 's', rowStyle == null ? columnStyle.get(col) : Number(rowStyle))]
         const type = attr(node, 't') ?? 'n'
-        const raw = get(node, 'v')?.textContent ?? ''
+        const cached = get(node, 'v')
+        const raw = cached?.textContent ?? ''
+        const value = type === 'str' ? raw : raw.trim()
         const formula = get(node, 'f')?.textContent
-        let text = raw
-        if (type === 'inlineStr') text = richString(get(node, 'is'))
-        else if (!raw && formula && !get(node, 'v')) text = '=' + formula
-        else if (type === 's') text = strings[Number(raw)] ?? ''
-        else if (type === 'b') text = yes(raw) ? 'TRUE' : 'FALSE'
-        else if (type === 'n') text = formatNumber(raw, xf?.id ?? 0, xf?.format, date1904)
-        const style = xf?.style
-        const align =
-          type === 'n' || type === 'd' ? 'right' : type === 'b' || type === 'e' ? 'center' : undefined
-        const cell = { text, style: align && !style?.textAlign ? { ...style, textAlign: align } : style }
+        // A stored formula without a cache is useful for reading, but never
+        // execute it. An explicit empty string result remains empty.
+        const uncached = formula && (!cached || (!value && type !== 'str'))
+        let text = value
+        if (uncached) text = '=' + formula
+        else if (type === 'inlineStr') text = richString(get(node, 'is'))
+        else if (type === 's') text = /^\d+$/.test(value) ? (strings[Number(value)] ?? '') : ''
+        else if (type === 'b')
+          text = /^(1|true)$/i.test(value) ? 'TRUE' : /^(0|false)$/i.test(value) ? 'FALSE' : ''
+        else if (type === 'n' && value) text = formatNumber(value, xf?.id ?? 0, xf?.format, date1904)
+        const align = uncached
+          ? undefined
+          : type === 'n' || type === 'd'
+            ? 'right'
+            : type === 'b' || type === 'e'
+              ? 'center'
+              : undefined
+        const cell = { text, style: aligned(xf?.style, align) }
         cells.set(key(row, col), cell)
-        if (text)
-          values.push({ row, col, cell, raw: type === 'n' && raw && Number.isFinite(+raw) ? +raw : text })
+        const numeric = type === 'n' && value !== '' && Number.isFinite(+value)
+        // Preserve formatted numeric inputs for charts on other worksheets.
+        if (numeric && (text === '' || +text !== +value)) rawNumbers.set(cell, +value)
+        if (hasRules && text) values.push({ row, col, cell, raw: numeric ? +value : text })
         rows = Math.max(rows, row + 1)
         columns = Math.max(columns, col + 1)
       }
@@ -235,12 +287,10 @@ export function workbook(pkg: Package, path: string): Sheet[] {
         for (let x = a.col; x <= b.col; x++) {
           if (--budget < 0) throw Error('Workbook too large')
           const k = key(y, x)
-          cells.set(
-            k,
-            y === a.row && x === a.col
-              ? { text: '', ...cells.get(k), rowSpan: b.row - y + 1, colSpan: b.col - x + 1 }
-              : { text: '', covered: true, ownerRow: a.row, ownerCol: a.col },
-          )
+          if (y === a.row && x === a.col) {
+            const anchor = cells.get(k) ?? { text: '' }
+            cells.set(k, Object.assign(anchor, { rowSpan: b.row - y + 1, colSpan: b.col - x + 1 }))
+          } else cells.set(k, { text: '', covered: true, ownerRow: a.row, ownerCol: a.col })
         }
       }
     }
@@ -250,24 +300,35 @@ export function workbook(pkg: Package, path: string): Sheet[] {
     )
     for (const anchor of children(drawing)) {
       const fill = get(anchor, 'pic', 'blipFill')
-      if (!fill) continue
+      const ref = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'chart')
+      const chart = ref && chartPart(pkg, ref)
+      const diagramRef = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'relIds')
+      if (!fill && !chart && !diagramRef) continue
       const from = get(anchor, 'from'),
         to = get(anchor, 'to')
       const coordinate = (n: NodeRef, name: string) => {
-        const amount = Number(get(n, name)?.textContent)
-        return Number.isFinite(amount) ? Math.trunc(amount) : 0
+        const amount = Number(get(n, name)?.textContent ?? 0)
+        return Number.isSafeInteger(amount) ? amount : NaN
       }
       const row = coordinate(from, 'row'),
         col = coordinate(from, 'col')
-      if (row < 0 || row >= maxRows || col < 0 || col >= maxCols) continue
+      if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
       const x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
       const y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
       const extent = get(anchor, 'ext') ?? get(anchor, 'pic', 'spPr', 'xfrm', 'ext')
       let width = px(num(extent, 'cx')),
         height = px(num(extent, 'cy'))
+      if (!Number.isFinite(x + y)) continue
       if (to) {
-        const endCol = Math.min(maxCols, coordinate(to, 'col'))
-        const endRow = Math.min(maxRows, coordinate(to, 'row'))
+        const endCol = coordinate(to, 'col')
+        const endRow = coordinate(to, 'row')
+        if (
+          !validIndex(endCol, maxCols + 1) ||
+          !validIndex(endRow, maxRows + 1) ||
+          endCol < col ||
+          endRow < row
+        )
+          continue
         width = px(coordinate(to, 'colOff')) - x
         height = px(coordinate(to, 'rowOff')) - y
         for (let i = col; i < endCol; i++) {
@@ -278,13 +339,29 @@ export function workbook(pkg: Package, path: string): Sheet[] {
           if (--budget < 0) throw Error('Workbook too large')
           height += rowHeight(i)
         }
-        rows = Math.max(rows, endRow)
-        columns = Math.max(columns, endCol)
+        rows = Math.min(maxRows, Math.max(rows, endRow + (coordinate(to, 'rowOff') > 0 ? 1 : 0)))
+        columns = Math.min(maxCols, Math.max(columns, endCol + (coordinate(to, 'colOff') > 0 ? 1 : 0)))
       }
       if (!(width > 0 && height > 0) || width > 50000 || height > 50000) continue
       rows = Math.max(rows, row + 1)
       columns = Math.max(columns, col + 1)
+      if (!to) {
+        let remaining = x + width
+        for (let i = col; i < maxCols && remaining > 0; i++) {
+          if (--budget < 0) throw Error('Workbook too large')
+          remaining -= columnWidth(i)
+          columns = Math.max(columns, i + 1)
+        }
+        remaining = y + height
+        for (let i = row; i < maxRows && remaining > 0; i++) {
+          if (--budget < 0) throw Error('Workbook too large')
+          remaining -= rowHeight(i)
+          rows = Math.max(rows, i + 1)
+        }
+      }
+      const textItems: TextItem[] | undefined = chart || diagramRef ? [] : undefined
       pictures.push({
+        ...(textItems ? { textItems } : {}),
         row,
         col,
         x,
@@ -295,14 +372,26 @@ export function workbook(pkg: Package, path: string): Sheet[] {
           const c = canvas.getContext('2d')
           if (!c) throw Error('Canvas unavailable')
           canvas.width = canvas.width
-          await images.draw(c, fill, canvas.width, canvas.height)
+          if (textItems) {
+            c.scale(canvas.width / width, canvas.height / height)
+            textItems.length = 0
+            const page = { canvas: c, inverse: c.getTransform().inverse(), items: textItems, compact: false }
+            const theme = { root: get(part('theme'), 'themeElements'), map: undefined, fonts: pkg.fonts }
+            if (chart)
+              drawChart(page, pkg, chart, theme, width, height, (formula) =>
+                lookup(formula, attr(tab, 'name') ?? ''),
+              )
+            else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
+          } else if (fill) await images.draw(c, fill, canvas.width, canvas.height)
         },
       })
     }
-    const pane = get(root, 'sheetViews', 'sheetView', 'pane')
+    const views = children(get(root, 'sheetViews'), 'sheetView')
+    const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
+    const pane = get(view, 'pane')
     const frozen = (name: string, limit: number) =>
-      attr(pane, 'state')?.startsWith('frozen')
-        ? Math.max(0, Math.min(limit, Math.floor(num(pane, name))))
+      ['frozen', 'frozenSplit'].includes(attr(pane, 'state') ?? '') && Number.isInteger(num(pane, name))
+        ? Math.max(0, Math.min(limit, num(pane, name)))
         : 0
     sheets.push({
       name: attr(tab, 'name') ?? 'Sheet ' + (sheets.length + 1),
@@ -310,8 +399,9 @@ export function workbook(pkg: Package, path: string): Sheet[] {
       columns: Math.max(1, columns),
       frozenRows: frozen('ySplit', rows),
       frozenColumns: frozen('xSplit', columns),
-      rowHeight,
-      columnWidth,
+      showGridLines: !['0', 'false', 'off'].includes(attr(view, 'showGridLines') ?? '1'),
+      rowHeight: (i) => (validIndex(i, Math.max(1, rows)) ? rowHeight(i) : 0),
+      columnWidth: (i) => (validIndex(i, Math.max(1, columns)) ? columnWidth(i) : 0),
       pictures,
       *entries() {
         for (const [index, cell] of cells) {
@@ -321,8 +411,8 @@ export function workbook(pkg: Package, path: string): Sheet[] {
         }
       },
       cell: (row, col) =>
-        row < 0 || col < 0 || col >= columns || row >= rows ? undefined : cells.get(key(row, col)),
+        validIndex(row, rows) && validIndex(col, columns) ? cells.get(key(row, col)) : undefined,
     })
   }
-  return sheets
+  return { sheets, activeSheet }
 }

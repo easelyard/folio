@@ -1,3 +1,5 @@
+import { paragraphBox, type Borders } from './wordBorders'
+import { formula, supportedMath, type Formula } from './math'
 import { children, get, num, px, type NodeRef } from './package'
 import { WordStyles, enabled, number, property, setting, twips, value, type Font } from './wordStyles'
 
@@ -16,9 +18,10 @@ export interface Note {
 
 export type Item = Box &
   (
-    | { kind: 'text'; text: string; font: Font; field?: string; note?: Note }
+    | { kind: 'formula'; box: Formula; scale: number }
+    | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; leader?: string }
     | { kind: 'image'; fill: Element; behind: boolean }
-    | { kind: 'rect'; fill?: string; border?: string; omitTop?: boolean; omitBottom?: boolean }
+    | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )
 
 export interface Line {
@@ -51,10 +54,13 @@ export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
 function* inline(parent: NodeRef, depth = 0): Generator<Element> {
   if (depth > 40) throw Error('Excessive inline nesting')
   for (const n of children(parent)) {
-    if (n.localName === 'r') yield n
-    else if (n.localName === 'AlternateContent')
-      yield* inline(get(n, 'Choice') ?? get(n, 'Fallback'), depth + 1)
-    else if (
+    if (['r', 'oMath', 'oMathPara'].includes(n.localName)) yield n
+    else if (n.localName === 'AlternateContent') {
+      const choice = get(n, 'Choice'),
+        fallback = get(n, 'Fallback')
+      const useFallback = choice?.getElementsByTagNameNS('*', 'oMath').length && !supportedMath(choice)
+      yield* inline(useFallback && fallback ? fallback : (choice ?? fallback), depth + 1)
+    } else if (
       [
         'hyperlink',
         'sdt',
@@ -92,7 +98,7 @@ export class Layout {
   private activeFont?: Font
 
   constructor(
-    private styles: WordStyles,
+    readonly styles: WordStyles,
     private notes = new WeakMap<Element, Note>(),
   ) {
     const c = document.createElement('canvas').getContext('2d')
@@ -100,8 +106,8 @@ export class Layout {
     this.c = c
   }
 
-  paragraph(p: Element, width: number, grid = 0): Paragraph {
-    const { props, runs, marker, markerStyle } = this.styles.paragraph(p)
+  paragraph(p: Element, width: number, grid = 0, table: NodeRef[] = []): Paragraph {
+    const { props, runs, marker, markerStyle } = this.styles.paragraph(p, table)
     const base = this.styles.font([get(p, 'pPr', 'rPr'), ...runs], false)
     const align = setting(props, 'jc')
     const indent = (name: string) => {
@@ -121,14 +127,40 @@ export class Layout {
     let breakHint = false
     let x = left + (marker ? 0 : first)
     const end = width - right
+    // Right and centre tab stops align the following field, not the cursor.
+    // Delay the move until the whole field has been measured.
+    let tabField: { index: number; target: number; align: string } | undefined
+    function alignTab() {
+      if (!tabField) return
+      const { index, target, align } = tabField
+      const tab = items[index]
+      const length = x - tab.x
+      const offset = Math.max(0, target - tab.x - length * (align === 'center' ? 0.5 : 1))
+      tab.width = offset
+      for (let i = index + 1; i < items.length; i++) items[i].x += offset
+      x += offset
+      tabField = undefined
+    }
     const finish = (last = false) => {
+      alignTab()
       let size = base.size,
-        imageHeight = 0
+        imageHeight = 0,
+        above = 0,
+        below = 0
       for (const item of items) {
         if (item.kind === 'text') size = Math.max(size, item.font.size + Math.abs(item.font.shift))
-        else imageHeight = Math.max(imageHeight, item.height)
+        else if (item.kind === 'formula') {
+          above = Math.max(above, item.box.above * item.scale)
+          below = Math.max(below, item.box.below * item.scale)
+        } else imageHeight = Math.max(imageHeight, item.height)
       }
-      let natural = size * 1.2
+      // Keep both descenders and a tall inline equation within the same
+      // baseline box. Snap the resulting advance to the document line grid.
+      if (above || below) {
+        above = Math.max(above, size * 0.86)
+        below = Math.max(below, size * 0.2)
+      }
+      let natural = Math.max(size * 1.2, above + below)
       if (gridEnabled && grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
       const line =
         rule === 'exact'
@@ -136,8 +168,11 @@ export class Layout {
           : rule === 'atLeast'
             ? Math.max(natural, twips(spacing))
             : (natural * number(spacing, 240)) / 240
-      const height = Math.max(1, line, imageHeight)
-      const baseline = imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36
+      const height = Math.max(1, line, imageHeight, above + below)
+      const baseline = Math.max(
+        above,
+        Math.min(height - below, imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36),
+      )
       let used = x,
         visible = items.length
       for (let i = items.length - 1; i >= 0; i--) {
@@ -159,7 +194,11 @@ export class Layout {
       for (const item of items) {
         item.x += offset
         item.y =
-          item.kind === 'text' ? baseline - item.font.size * 0.86 - item.font.shift : height - item.height
+          item.kind === 'text'
+            ? baseline - item.font.size * 0.86 - item.font.shift
+            : item.kind === 'formula'
+              ? baseline - item.box.above * item.scale
+              : height - item.height
         if (justify) {
           if (gaps === 0 && visible > 1) offset += extra / (visible - 1)
           else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
@@ -243,6 +282,24 @@ export class Layout {
       field: string | undefined
     const fieldName = (code: string) => /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
     for (const r of inline(p)) {
+      if (r.localName === 'oMath' || r.localName === 'oMathPara') {
+        const box = formula(this.c, r, base.size, base.ink)
+        if (!box.width) continue
+        const scale = Math.min(1, Math.max(1, end - left) / box.width)
+        if (items.length && x + box.width * scale > end) finish()
+        const centered = r.localName === 'oMathPara' && !align
+        items.push({
+          kind: 'formula',
+          box,
+          scale,
+          x: centered ? left + (end - left - box.width * scale) / 2 : x,
+          y: 0,
+          width: box.width * scale,
+          height: (box.above + box.below) * scale,
+        })
+        x += box.width * scale
+        continue
+      }
       const rp = this.styles.run(get(r, 'rPr'), runs)
       if (enabled(property(rp, 'vanish'))) continue
       const link = r.parentElement?.localName === 'hyperlink'
@@ -253,7 +310,13 @@ export class Layout {
         if (n.localName === 'AlternateContent') {
           const choice = get(n, 'Choice') ?? get(n, 'Fallback')
           const drawing = get(choice, 'drawing')
-          if (drawing) n = drawing
+          const fallback = get(n, 'Fallback')?.firstElementChild
+          if (
+            drawing &&
+            ['blipFill', 'chart', 'relIds', 'txbxContent'].some((name) => descendant(drawing, name))
+          )
+            n = drawing
+          else if (fallback) n = fallback
         }
         switch (n.localName) {
           case 'footnoteReference':
@@ -304,20 +367,26 @@ export class Layout {
             break
           }
           case 'tab': {
+            alignTab()
             const stop = tabs.find((t) => twips(value(t, 'pos')) > x + 0.1)
             const next = stop ? twips(value(stop, 'pos')) : (Math.floor(x / 48) + 1) * 48
-            if (next > end && items.length) finish()
+            const alignment = value(stop) ?? 'left'
+            const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
+            if (next > end + 0.5 && items.length && !alignField) finish()
             else {
               items.push({
                 kind: 'text',
                 text: '\t',
+                leader: value(stop, 'leader'),
                 font: latin,
                 x,
                 y: 0,
                 width: next - x,
                 height: latin.size,
               })
-              x = next
+              if (alignField)
+                tabField = { index: items.length - 1, target: Math.min(end, next), align: alignment }
+              else x = next
             }
             break
           }
@@ -336,18 +405,34 @@ export class Layout {
               lines.push({ items: [], height: 0, pageBreak: true })
             } else finish(true)
             break
+          case 'object':
+          case 'pict':
           case 'drawing': {
             const anchor = get(n, 'anchor')
             const container = anchor ?? get(n, 'inline')
             const extent = get(container, 'extent')
-            const fill = descendant(n, 'blipFill')
+            const fill =
+              descendant(n, 'chart') ??
+              descendant(n, 'relIds') ??
+              descendant(n, 'blipFill') ??
+              descendant(n, 'imagedata')
             if (!fill) {
               const box = descendant(n, 'txbxContent')
               if (box) for (const t of box.getElementsByTagNameNS('*', 't')) add(t.textContent ?? '', asian)
               break
             }
-            const w = px(num(extent, 'cx')),
-              h = px(num(extent, 'cy'))
+            const style = descendant(n, 'shape')?.getAttribute('style') ?? ''
+            const dimension = (key: string) => {
+              const entry = style
+                .split(';')
+                .map((x) => x.trim())
+                .find((x) => x.startsWith(key + ':'))
+                ?.split(':')[1]
+              if (!entry) return 0
+              return (parseFloat(entry) || 0) * (entry.endsWith('pt') ? 4 / 3 : entry.endsWith('in') ? 96 : 1)
+            }
+            const w = px(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
+              h = px(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
             if (!(w > 0 && h > 0)) break
             const scale = anchor ? 1 : Math.min(1, width / w)
             const image: Item = {
@@ -393,6 +478,7 @@ export class Layout {
       }
     }
     if (items.length || !lines.length) finish(true)
+    paragraphBox(this.styles, props, lines, width, left, right)
     const space = (key: string) => {
       const count = setting(props, 'spacing', key + 'Lines')
       return count ? number(count) * base.size * 0.012 : twips(setting(props, 'spacing', key))

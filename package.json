@@ -1,6 +1,6 @@
 {
   "name": "@easelyard/folio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Read Word, Excel and PowerPoint files in an offline browser.",
   "license": "UNLICENSED",
@@ -13,13 +13,22 @@
     "./viewer": {
       "types": "./dist/viewer.d.ts",
       "import": "./dist/viewer.js"
+    },
+    "./formats": {
+      "types": "./dist/support.d.ts",
+      "import": "./dist/support.js"
     }
   },
   "files": [
+    "LICENSE-BRAND",
     "dist/index.js",
-    "dist/*.d.ts",
+    "dist/index.d.ts",
+    "dist/api.d.ts",
+    "dist/support.d.ts",
+    "dist/viewer.d.ts",
     "dist/folio.html",
-    "dist/viewer.js"
+    "dist/viewer.js",
+    "dist/support.js"
   ],
   "sideEffects": false,
   "scripts": {
@@ -27,11 +36,9 @@
     "build": "tsc --emitDeclarationOnly && node build.mjs",
     "test": "npm run build && node --test test/render.test.mjs"
   },
-  "dependencies": {
-    "fflate": "^0.8.4"
-  },
   "devDependencies": {
     "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
     "playwright-core": "^1.66.1",
     "typescript": "~7.1.2"
   }

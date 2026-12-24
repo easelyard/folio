@@ -1,10 +1,10 @@
-import { children, get, type NodeRef, type Package } from './package'
+import { children, get, type NodeRef, type Parts } from './package'
 import { number, sequence, value } from './wordStyles'
 import type { Note } from './wordLayout'
 
 // IDs link references to parts; displayed numbering follows reference order.
 // Separator and continuation definitions are not ordinary document notes.
-export function readNotes(pkg: Package, main: string, body: Element, settings: NodeRef) {
+export function readNotes(pkg: Parts, main: string, body: Element, settings: NodeRef) {
   const markers = new WeakMap<Element, Note>()
   for (const kind of ['footnote', 'endnote']) {
     const part = pkg.xml(pkg.link(main, kind + 's'))

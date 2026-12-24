@@ -1,13 +1,14 @@
+import { edge, shading, sides, type Borders } from './wordBorders'
 import { children, get, type NodeRef } from './package'
 import { blocks, type Item, type Layout, type Line } from './wordLayout'
-import { enabled, hex, number, twips, value } from './wordStyles'
+import { enabled, number, property, twips, value } from './wordStyles'
 
 interface CellLayout {
   x: number
   width: number
   lines: Line[]
   fill?: string
-  border?: string
+  borders: Borders
   align?: string
   omitTop?: boolean
   omitBottom?: boolean
@@ -75,22 +76,61 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = children(table, 'tr')
+  const id = value(get(props, 'tblStyle'))
+  const styles = layout.styles.table(id)
+  const base = [props, ...styles.map((n) => get(n, 'tblPr'))]
+  const look = property(base, 'tblLook')
+  const flags = parseInt(value(look) ?? '0', 16)
+  const enabledRegion = (name: string, mask: number) =>
+    value(look, name) != null ? ['1', 'true', 'on'].includes(value(look, name)!) : !!(flags & mask)
+  const firstRow = enabledRegion('firstRow', 32)
+  const firstCol = enabledRegion('firstColumn', 128)
+  const conditions = new Map<string, Element[]>()
+  for (const style of styles)
+    for (const region of children(style, 'tblStylePr')) {
+      const name = value(region, 'type') ?? ''
+      if (!conditions.has(name)) conditions.set(name, [])
+      const variants = conditions.get(name)!
+      if (variants.length < 24) variants.push(region)
+    }
+  const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
+  const fallback = id === 'TableGrid'
+  let previousRow = new Map<string, Borders>()
+  function reconcile(a: Borders | undefined, side: 'bottom' | 'right', b: Borders, other: 'top' | 'left') {
+    if (!a) return
+    const x = a[side],
+      y = b[other]
+    const winner = !x
+      ? y
+      : !y
+        ? x
+        : x.priority !== y.priority
+          ? x.priority > y.priority
+            ? x
+            : y
+          : !x.width || !y.width
+            ? !x.width
+              ? x
+              : y
+            : x.width >= y.width
+              ? x
+              : y
+    // Each adjoining cell draws its half inside the cell. Fill order cannot
+    // erase the adjoining edge or double its visual weight.
+    a[side] = b[other] = winner && { ...winner, width: winner.width / 2 }
+  }
   const grid = children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w')))
-  const ind = twips(value(get(props, 'tblInd'), 'w'))
+  const ind = twips(value(property(base, 'tblInd'), 'w'))
   const total = grid.reduce((a, b) => a + b, 0)
   const requested = measure(get(props, 'tblW'), width)
   const size = Math.max(1, Math.min(width - ind, requested || total || width))
   const align = value(get(props, 'jc'))
   const origin = align === 'center' ? (width - size) / 2 : align === 'right' ? width - size : ind
-  const borders = get(props, 'tblBorders')
-  const border =
-    borders && !children(borders).some(enabled)
-      ? undefined
-      : (hex(value(get(borders, 'insideH'), 'color')) ?? '#999999')
   const result: TableRow[] = []
   const merges: MergePart[][] = []
   let active = new Map<string, MergePart[]>()
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
+    const currentRow = new Map<string, Borders>()
     const tr = get(row, 'trPr')
     const cells: CellLayout[] = []
     const current: TableRow = {
@@ -107,18 +147,68 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     for (const node of nodes) {
       const cp = get(node, 'tcPr')
       const columns = span(node)
+      const regions = [
+        firstRow && i === 0 ? 'firstRow' : '',
+        enabledRegion('lastRow', 64) && i === rows.length - 1 ? 'lastRow' : '',
+        firstCol && column === 0 ? 'firstCol' : '',
+        enabledRegion('lastColumn', 256) && column + columns >= count ? 'lastCol' : '',
+        !enabledRegion('noHBand', 512) && i >= Number(firstRow)
+          ? Math.floor((i - Number(firstRow)) / bandSize) % 2
+            ? 'band2Horz'
+            : 'band1Horz'
+          : '',
+        !enabledRegion('noVBand', 1024) && column >= Number(firstCol)
+          ? (column - Number(firstCol)) % 2
+            ? 'band2Vert'
+            : 'band1Vert'
+          : '',
+        'wholeTable',
+      ].flatMap((name) => (name ? (conditions.get(name) ?? []) : []))
+      const context = [...regions, ...styles]
+      const cellsProps = context.map((n) => get(n, 'tcPr'))
+      const tableProps = [get(row, 'tblPrEx'), props, ...context.map((n) => get(n, 'tblPr'))]
+      const cellEdges = cellsProps.map((n) => get(n, 'tcBorders'))
+      const explicitEdges = tableProps.slice(0, 2).map((n) => get(n, 'tblBorders'))
+      const styleEdges = tableProps.slice(2).map((n) => get(n, 'tblBorders'))
+      const borders: Borders = {}
+      for (const side of sides) {
+        const outer =
+          side === 'top'
+            ? i === 0
+            : side === 'bottom'
+              ? i === rows.length - 1
+              : side === 'left'
+                ? column === 0
+                : column + columns >= count
+        const key = outer ? side : side === 'left' || side === 'right' ? 'insideV' : 'insideH'
+        borders[side] =
+          edge(layout.styles, [get(cp, 'tcBorders')], side, 4) ??
+          edge(layout.styles, explicitEdges, key, 3) ??
+          edge(layout.styles, cellEdges, side, 2) ??
+          edge(layout.styles, styleEdges, key, 1) ??
+          (fallback ? { color: '#000000', width: 2 / 3, kind: 'single', priority: 0, space: 0 } : undefined)
+      }
+      const range = column + ':' + columns
+      reconcile(previousRow.get(range), 'bottom', borders, 'top')
+      reconcile(cells.at(-1)?.borders, 'right', borders, 'left')
+      currentRow.set(range, borders)
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
         : columns / count
       const w = Math.max(1, size * fraction)
-      const margin = (key: string, fallback: number) =>
-        twips(value(get(cp, 'tcMar', key) ?? get(props, 'tblCellMar', key), 'w'), fallback)
+      const cellMargins = [cp, ...cellsProps].map((n) => get(n, 'tcMar'))
+      const tableMargins = tableProps.map((n) => get(n, 'tblCellMar'))
+      const margin = (key: (typeof sides)[number], fallback: number) =>
+        Math.max(
+          borders[key]?.width ?? 0,
+          twips(value(property(cellMargins, key) ?? property(tableMargins, key), 'w'), fallback),
+        )
       const left = margin('left', 7)
       const content = Math.max(1, w - left - margin('right', 7))
       const lines: Line[] = [{ items: [], height: margin('top', 2) }]
       for (const block of blocks(node)) {
         if (block.localName === 'p') {
-          const para = layout.paragraph(block, content)
+          const para = layout.paragraph(block, content, 0, context)
           if (para.before) lines.push({ items: [], height: para.before })
           if (para.floats.length) para.lines[0].items.push(...para.floats)
           lines.push(...para.lines)
@@ -134,9 +224,9 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
         x,
         width: w,
         lines,
-        fill: hex(value(get(cp, 'shd'), 'fill')),
-        align: value(get(cp, 'vAlign')),
-        border,
+        fill: shading(layout.styles, [cp, ...cellsProps, ...tableProps]),
+        align: value(property([cp, ...cellsProps], 'vAlign')),
+        borders,
       }
       cells.push(cell)
       const merge = get(cp, 'vMerge')
@@ -155,6 +245,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       x += w
       column += columns
     }
+    previousRow = currentRow
     active = next
     result.push(current)
   }
@@ -191,7 +282,7 @@ export function* splitRow(row: TableRow, capacity: number): Generator<Line, void
         width: cell.width,
         height: 0,
         fill: cell.fill,
-        border: cell.border,
+        borders: cell.borders,
         omitTop: cell.omitTop,
         omitBottom: cell.omitBottom,
       })
