@@ -1,3 +1,4 @@
+import { colorScale } from './gradient.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import type { Cell } from '../api.js'
 
@@ -102,41 +103,6 @@ function predicate(
   }
 }
 
-function threshold(n: Element, data: number[]) {
-  const first = data[0],
-    last = data[data.length - 1]
-  const percent = Math.max(0, Math.min(1, num(n, 'val') / 100))
-  switch (attr(n, 'type')) {
-    case 'min':
-      return first
-    case 'max':
-      return last
-    case 'num':
-      return num(n, 'val')
-    case 'percent':
-      return first + percent * (last - first)
-    case 'percentile': {
-      const index = percent * (data.length - 1)
-      const low = data[Math.floor(index)]
-      return low + (index % 1) * (data[Math.ceil(index)] - low)
-    }
-    default:
-      return NaN
-  }
-}
-
-function blend(a: string, b: string, t: number) {
-  const amount = Math.min(1, Math.max(0, t))
-  const rgb = [1, 3, 5].map((i) => {
-    const x = parseInt(a.slice(i, i + 2), 16),
-      y = parseInt(b.slice(i, i + 2), 16)
-    return Math.round(x + (y - x) * amount)
-      .toString(16)
-      .padStart(2, '0')
-  })
-  return '#' + rgb.join('')
-}
-
 type Address = { row: number; col: number }
 
 export function conditional(
@@ -211,17 +177,16 @@ export function conditional(
     } else {
       const scale = get(rule, 'colorScale')
       const colors = children(scale, 'color').map(color)
-      const sorted = numericValues(selection)
-      if (!sorted.length || ![2, 3].includes(colors.length)) continue
-      const stops = children(scale, 'cfvo').map((n) => threshold(n, sorted))
-      if (stops.length !== colors.length || !stops.every(Number.isFinite)) continue
+      const controls = children(scale, 'cfvo').map((n) => ({
+        type: attr(n, 'type'),
+        value: num(n, 'val'),
+      }))
+      const gradient = colorScale(numericValues(selection), controls, colors)
+      if (!gradient) continue
       for (const { cell, raw } of selection) {
         if (typeof raw !== 'number') continue
-        const i = colors.length === 3 && raw > stops[1] ? 1 : 0
-        const a = colors[i],
-          b = colors[i + 1]
-        const fraction = (raw - stops[i]) / (stops[i + 1] - stops[i] || 1)
-        if (a && b) update(cell, { backgroundColor: blend(a, b, fraction) })
+        const backgroundColor = gradient(raw)
+        if (backgroundColor) update(cell, { backgroundColor })
       }
     }
   }

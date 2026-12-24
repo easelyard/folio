@@ -1,5 +1,7 @@
 import { workbookStream } from '../../container/encryption/legacy.js'
 import type { Cell, Sheet } from '../../api.js'
+import { extendedFills, workbookColors } from './colors.js'
+import { ConditionalFills } from './conditional.js'
 import { DrawingStream, drawingData, sheetPictures } from './pictures.js'
 import { pictureStore } from '../../container/officeArt.js'
 import { Binary, encrypted } from '../../container/binary.js'
@@ -182,11 +184,26 @@ export function binaryWorkbook(
   const formats = new Map<number, string>()
   const palette = [...indexed]
   const group: Binary[] = []
+  const extensions: Binary[] = [],
+    theme: Binary[] = []
+  let check: Binary | undefined,
+    inTheme = false
   let date1904 = false,
     budget = 2_000_000
   for (const { type, part, parts } of records(book, 0, book !== source)) {
     if (--budget < 0) throw Error('Workbook too large')
+    if (type !== 0x87f) inTheme = type === 0x896
     switch (type) {
+      case 0x87c:
+        check = part
+        break
+      case 0x87d:
+        if (extensions.length < 4050) extensions.push(part)
+        break
+      case 0x896:
+      case 0x87f:
+        if (inTheme && theme.length <= 128) theme.push(part)
+        break
       case 0xeb:
         for (const chunk of parts) group.push(chunk)
         break
@@ -231,6 +248,10 @@ export function binaryWorkbook(
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
   const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, aliases))
+  const color = workbookColors(palette, theme)
+  for (const [index, fill] of extendedFills(xfs, check, extensions, color))
+    styles[index].style.backgroundColor = fill
+  let fillBudget = 10000000
   const picture = pictureStore(drawingData(group))
   const offsets = new Set<number>()
   const sheets: Sheet[] = tabs.map(({ name, offset }) => {
@@ -253,6 +274,7 @@ export function binaryWorkbook(
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
     const drawing = new DrawingStream()
+    const conditional = new ConditionalFills(color)
     function put(row: number, col: number, index: number, value: string | number | boolean) {
       if (--budget < 0) throw Error('Workbook too large')
       if (!validIndex(col, 256) || !validIndex(row, 65536)) return
@@ -266,6 +288,7 @@ export function binaryWorkbook(
       const style = xf?.style
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
       cell.style = aligned(style, align)
+      if (typeof value === 'number') conditional.remember(cell, value)
       cells.set(row * 256 + col, cell)
       rows = Math.max(rows, row + 1)
       columns = Math.max(columns, col + 1)
@@ -273,6 +296,7 @@ export function binaryWorkbook(
     }
     for (const { type, part: p, parts } of records(book, offset)) {
       if (--budget < 0) throw Error('Workbook too large')
+      conditional.record(type, p)
       const cell = (v: string | number | boolean) => put(p.u16(0), p.u16(2), p.u16(4), v)
       switch (type) {
         case 0xec:
@@ -353,6 +377,7 @@ export function binaryWorkbook(
           break
       }
     }
+    fillBudget = conditional.apply(cells, fillBudget)
     for (const part of merges) {
       for (let i = 0; i < part.u16(0); i++) {
         const start = 2 + i * 8
