@@ -73,7 +73,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="E1" s="1"><v>12500</v></c><c r="F1" s="1"><v>42</v></c>
       <c r="G1" s="2"><v>-1</v></c></row>
       <row r="2"><c r="A2" t="str"><v>Station observations and notes</v></c>
-      <c r="C2" t="str"><v>Next</v></c></row></sheetData>
+      <c r="B2" s="1"/><c r="C2" t="str"><v>Next</v></c></row>
+      <row r="3"><c r="A3" t="str"><v>Station observations and notes</v></c>
+      <c r="B3" t="str"><f>""</f><v/></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
   })
   const result = await page.evaluate(
@@ -146,6 +148,7 @@ test('offline reader preserves document order, page breaks and stored cell value
     const label = await at(1, 0).locator('span').boundingBox()
     const blank = await at(1, 1).boundingBox()
     assert.ok(label.x + label.width > blank.x && label.x + label.width <= blank.x + blank.width)
+    assert.equal(await at(2, 0).locator('span').count(), 0)
     await at(1, 1).click()
     assert.equal(await page.locator('#address').innerText(), 'B2')
     await value.click()

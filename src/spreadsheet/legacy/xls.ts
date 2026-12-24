@@ -275,7 +275,7 @@ export function binaryWorkbook(
     const merges: Binary[] = []
     const drawing = new DrawingStream()
     const conditional = new ConditionalFills(color)
-    function put(row: number, col: number, index: number, value: string | number | boolean) {
+    function put(row: number, col: number, index: number, value: string | number | boolean | null) {
       if (--budget < 0) throw Error('Workbook too large')
       if (!validIndex(col, 256) || !validIndex(row, 65536)) return
       if (typeof value === 'number' && !Number.isFinite(value)) value = '#NUM!'
@@ -284,7 +284,9 @@ export function binaryWorkbook(
       const cell: Cell =
         typeof value === 'number'
           ? formatCellNumber(String(value), fmt, formats.get(fmt), date1904)
-          : { text: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : value }
+          : value === null
+            ? { text: '', blank: true }
+            : { text: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : value }
       const style = xf?.style
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
       cell.style = aligned(style, align)
@@ -297,7 +299,7 @@ export function binaryWorkbook(
     for (const { type, part: p, parts } of records(book, offset)) {
       if (--budget < 0) throw Error('Workbook too large')
       conditional.record(type, p)
-      const cell = (v: string | number | boolean) => put(p.u16(0), p.u16(2), p.u16(4), v)
+      const cell = (v: string | number | boolean | null) => put(p.u16(0), p.u16(2), p.u16(4), v)
       switch (type) {
         case 0xec:
         case 0x5d:
@@ -321,11 +323,11 @@ export function binaryWorkbook(
         case 0xbe: {
           const step = type === 0xbd ? 6 : 2
           for (let j = 4, col = p.u16(2); j + step <= p.length - 2; j += step, col++)
-            put(p.u16(0), col, p.u16(j), step === 6 ? rk(p.u32(j + 2)) : '')
+            put(p.u16(0), col, p.u16(j), step === 6 ? rk(p.u32(j + 2)) : null)
           break
         }
         case 0x201:
-          cell('')
+          cell(null)
           break
         case 0x205:
           cell(p.u8(7) ? (errors[p.u8(6)] ?? '#ERROR!') : !!p.u8(6))
@@ -392,12 +394,11 @@ export function binaryWorkbook(
           for (let col = c; col <= d; col++) {
             if (--budget < 0) throw Error('Excessive merged cells')
             const k = row * 256 + col
-            cells.set(
-              k,
-              row === a && col === c
-                ? { text: '', ...cells.get(k), rowSpan: b - a + 1, colSpan: d - c + 1 }
-                : { text: '', covered: true, ownerRow: a, ownerCol: c },
-            )
+            if (row === a && col === c) {
+              const anchor = cells.get(k) ?? { text: '' }
+              delete anchor.blank
+              cells.set(k, { ...anchor, rowSpan: b - a + 1, colSpan: d - c + 1 })
+            } else cells.set(k, { text: '', covered: true, ownerRow: a, ownerCol: c })
           }
       }
     }
@@ -419,7 +420,7 @@ export function binaryWorkbook(
         const cell = cells.get(row * 256 + col)
         if (cell) return cell
         const style = columnStyles.get(col)
-        if (style) return { text: '', style }
+        if (style) return { text: '', blank: true, style }
       },
       *entries() {
         for (const [key, cell] of cells) {

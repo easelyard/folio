@@ -3,6 +3,10 @@ import { contentWidth } from './layout.js'
 
 type Gap = [number, number]
 
+function unoccupied(cell?: Cell) {
+  return !cell || cell.blank
+}
+
 // A visible blank can contain part of a label that begins offscreen.
 // Remember the two edge gaps for each visible row so a scroll across sparse
 // columns does not repeatedly walk back to the start or end of a sheet.
@@ -15,7 +19,7 @@ export function overflowColumns(sheet: Sheet, cols: Float64Array) {
     const end = columns.at(-1) ?? frozen - 1
     return (row: number) => {
       const gaps: Gap[] = []
-      const blank = (i: number) => cols[i] < cols[i + 1] && !sheet.cell(row, i)
+      const blank = (i: number) => cols[i] < cols[i + 1] && unoccupied(sheet.cell(row, i))
       function neighbor(edge: number, left: boolean) {
         if (edge < frozen || (!left && edge === sheet.columns - 1)) return []
         if (left && edge === frozen) return []
@@ -74,7 +78,7 @@ export function textOverflow(
       // The sparse model ends at the last used column, even when the
       // worksheet has room for a longer label to its right.
       if (i >= sheet.columns) return need
-      if (cols[i + 1] === cols[i] || sheet.cell(row, i)) break
+      if (cols[i + 1] === cols[i] || !unoccupied(sheet.cell(row, i))) break
       space += cols[i + 1] - cols[i]
     }
     return Math.min(space, need)

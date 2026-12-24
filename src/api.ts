@@ -88,6 +88,8 @@ export interface Presentation extends SlideReader {
 }
 
 export interface Cell {
+  /** Only formatting is present. A formula returning an empty string is not blank. */
+  blank?: true
   /** Full display value, or the source serial for invalid dates. */
   text: string
   /** A numeric value using General can display fewer significant digits in the grid. */

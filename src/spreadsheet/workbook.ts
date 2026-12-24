@@ -183,7 +183,8 @@ export function workbook(pkg: Package, path: string) {
         const cached = get(node, 'v')
         const raw = cached?.textContent ?? ''
         const value = type === 'str' ? raw : raw.trim()
-        const formula = get(node, 'f')?.textContent
+        const expression = get(node, 'f')
+        const formula = expression?.textContent
         // A stored formula without a cache is useful for reading, but never
         // execute it. An explicit empty string result remains empty.
         const uncached = formula && (!cached || (!value && type !== 'str'))
@@ -191,6 +192,8 @@ export function workbook(pkg: Package, path: string) {
           type === 'n' && value
             ? formatCellNumber(value, xf?.id ?? 0, xf?.format, date1904)
             : { text: value }
+        // Empty shared formulas and cached empty strings still carry content.
+        if (type === 'n' && !expression && !cached && !get(node, 'is')) cell.blank = true
         if (uncached) cell.text = '=' + formula
         else if (type === 'inlineStr') cell.text = richString(get(node, 'is'))
         else if (type === 's') cell.text = /^\d+$/.test(value) ? (strings[Number(value)] ?? '') : ''
@@ -234,6 +237,7 @@ export function workbook(pkg: Package, path: string) {
           const k = key(y, x)
           if (y === a.row && x === a.col) {
             const anchor = cells.get(k) ?? { text: '' }
+            delete anchor.blank
             cells.set(k, Object.assign(anchor, { rowSpan: b.row - y + 1, colSpan: b.col - x + 1 }))
           } else cells.set(k, { text: '', covered: true, ownerRow: a.row, ownerCol: a.col })
         }
@@ -289,7 +293,11 @@ export function workbook(pkg: Package, path: string) {
           .find(({ a, b }) => row >= a.row && row <= b.row && col >= a.col && col <= b.col)
           ?.style(row)
         if (style || column)
-          return { text: '', style: style && column ? { ...style, ...column } : (style ?? column) }
+          return {
+            text: '',
+            blank: true,
+            style: style && column ? { ...style, ...column } : (style ?? column),
+          }
       },
     })
   }
