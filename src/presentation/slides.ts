@@ -82,12 +82,15 @@ async function render(
     layout = pkg.xml(layoutPath),
     master = pkg.xml(masterPath)
   if (!slide) throw Error('Missing slide')
-  // An explicit masterClrMapping on the slide bypasses a layout override.
-  const mapping = get(slide, 'clrMapOvr') ?? get(layout, 'clrMapOvr')
   const theme: Theme = {
     fonts: pkg.fonts,
     root: get(pkg.xml(pkg.link(masterPath, 'theme')), 'themeElements'),
-    map: get(mapping, 'overrideClrMapping') ?? get(master, 'clrMap'),
+    // PowerPoint compatibility: masterClrMapping inherits the nearest
+    // effective mapping, including a layout override on the way to the master.
+    map:
+      get(slide, 'clrMapOvr', 'overrideClrMapping') ??
+      get(layout, 'clrMapOvr', 'overrideClrMapping') ??
+      get(master, 'clrMap'),
   }
   const layoutShapes = new Map<number, Element>(),
     masterShapes = new Map<string, Element>()
