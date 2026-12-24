@@ -71,7 +71,9 @@ export interface Font {
   leading: number
   ascent?: number
   eastAsianCell?: boolean
+  legacyCell?: ReturnType<typeof eastAsianCell>
   fixedJapanese?: boolean
+  pgothic?: boolean
   strike: boolean
   background?: string
   shift: number
@@ -85,6 +87,7 @@ function eastAsianCell(ascent: number, descent: number) {
   const line = ascent + descent
   return {
     ascent: (ascent + 0.15 * line) / 2048,
+    descent: descent / 2048,
     leading: (1.3 * line) / 2048,
     eastAsianCell: true,
   }
@@ -96,14 +99,18 @@ const calibri = { ascent: 1950 / 2048, leading: 2500 / 2048 }
 // clipping clearance and are not the natural baseline pitch.
 const aptos = { ascent: 1923 / 2048, leading: (1923 + 577) / 2048 }
 
+function familyCell(name: string) {
+  if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return yahei
+  if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
+}
+
 function cellMetrics(name: string, east: boolean, legacy: boolean) {
   if (!legacy && !east && /^Aptos(?: Display)?$/i.test(name)) return aptos
   // Times New Roman GDI line spacing and its metric-compatible substitute.
   if (!legacy && !east && /^(Times New Roman|Liberation Serif)$/i.test(name))
     return { leading: 2355 / 2048 }
   if (!east) return /^Calibri(?: Light)?$/i.test(name) ? calibri : undefined
-  if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return yahei
-  if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
+  return familyCell(name)
 }
 
 function family(
@@ -111,12 +118,14 @@ function family(
   east: boolean,
   japanese: boolean,
   fonts?: ReadonlyMap<string, string>,
+  alternates = '',
 ) {
   const name = '"' + face.replace(/["\\\r\n]/g, '') + '", '
   if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
       name +
+      alternates +
       (/Mincho|明朝|Serif/i.test(face)
         ? '"Yu Mincho", "Noto Serif CJK JP", serif'
         : '"MS Gothic", "Yu Gothic", Meiryo, "Noto Sans CJK JP", sans-serif')
@@ -396,7 +405,14 @@ export class WordStyles {
           ? -base * 0.2
           : 0
     const size = reference ? (base * 7) / 12 : shift ? base * 0.67 : base
-    const fixedJapanese = /^MS ?(?:Gothic|Mincho|ゴシック|明朝)$/i.test(name.normalize('NFKC'))
+    const normalized = name.normalize('NFKC')
+    const fixedJapanese = /^MS ?(?:Gothic|Mincho|ゴシック|明朝)$/i.test(normalized)
+    const japaneseFace = east && japanese && !this.legacy && !alias
+    const pgothic = japaneseFace && /^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)
+    let alternates = ''
+    if (pgothic) alternates = /ゴシック/.test(normalized) ? '"MS PGothic", ' : '"ＭＳ Ｐゴシック", '
+    if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(normalized))
+      alternates = '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
     const face =
@@ -405,7 +421,7 @@ export class WordStyles {
       size +
       'px ' +
       (alias ? '"' + alias + '", ' : '') +
-      family(name, east, japanese, this.pkg.fonts)
+      family(name, east, japanese, this.pkg.fonts, alternates)
     const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
@@ -429,6 +445,7 @@ export class WordStyles {
           : undefined,
       underlineColor: this.paint(underline, 'color'),
       fixedJapanese,
+      pgothic,
       // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
       // East Asian leading. Explicit grids and fixed lines override this.
       leading:
@@ -440,6 +457,7 @@ export class WordStyles {
               ? 1.125
               : 1.05,
       ...cellMetrics(name, east, this.legacy),
+      legacyCell: this.legacy && !alias ? familyCell(name) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,

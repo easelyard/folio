@@ -48,6 +48,7 @@ export interface Line {
   height: number
   pageBreak?: boolean
   breakHint?: boolean
+  gridTail?: number
 }
 
 export interface Paragraph {

@@ -10,29 +10,81 @@ export function fontContext(c: CanvasRenderingContext2D, font: Font) {
   return setTextFont(c, font.face, font.spacing)
 }
 
+// One canvas, font cache and work budget per document layout.
+export class WordMeasure {
+  private budget = 1_000_000
+  private activeFont?: Font
+  private fontScale = 1
+  fullKana = false
+
+  constructor(private readonly c: CanvasRenderingContext2D) {}
+
+  readonly measure = (text: string, font: Font) => {
+    if (--this.budget < 0) throw Error('Document layout too large')
+    const em = font.size + font.spacing
+    if (font !== this.activeFont) {
+      this.fontScale = fontContext(this.c, font)
+      this.activeFont = font
+      this.fullKana =
+        !!font.pgothic &&
+        Math.abs(this.c.measureText('かなカナ').width / this.fontScale / 4 - em) < 1 / 64
+    }
+    const measured = this.c.measureText(text).width / this.fontScale
+    return (east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured) * font.widthScale
+  }
+
+  markerWidth(marker: string, font: Font) {
+    this.fontScale = fontContext(this.c, font)
+    this.activeFont = font
+    return (this.c.measureText(marker).width / this.fontScale) * font.widthScale
+  }
+
+  decimalOffset(text: string, font: Font) {
+    return (this.c.measureText(text).width / this.fontScale) * font.widthScale
+  }
+}
+
+// Approximate MS PGothic class advances only for a full-em substitute.
+// Leave kanji and unmeasured character classes at their natural advances.
+function pgothicCells(text: string) {
+  if (/^[ぁ-ゖ]$/u.test(text)) return 0.911
+  if (/^[ァ-ヺ]$/u.test(text)) return 0.87
+  if (/^[０-９]$/u.test(text)) return 0.688
+  if (/^[、。　]$/u.test(text)) return 0.672
+  if (/^[（）「」]$/u.test(text)) return 0.5
+  if (text === 'ー') return 0.969
+  return 0
+}
+
 export function balancedAdvance(text: string, font: Font, length: number) {
+  let cells = 0
+  if (
+    !font.shift &&
+    !font.vertical &&
+    font.pgothic &&
+    length === (font.size + font.spacing) * font.widthScale
+  )
+    cells = pgothicCells(text)
   // Fixed Japanese faces use a two-to-one grid. Substitution with
   // a proportional browser face must not change these advances.
-  if (font.fixedJapanese && !font.shift && length > 0) {
-    const cells = /^[ -~]+$/.test(text)
+  if (font.fixedJapanese && !font.shift)
+    cells = /^[ -~]+$/.test(text)
       ? text.length / 2
       : /^[\u3000-\u30ff\u3400-\u9fff\uff01-\uff60]$/u.test(text)
         ? 1
         : 0
-    if (cells) {
-      const advance = (cells * font.size + font.spacing * text.length) * font.widthScale
-      if (advance > 0 && Math.abs(length - advance) > 1 / 64) {
-        font = { ...font, widthScale: (font.widthScale * advance) / length }
-        length = advance
-      }
+  if (cells && length > 0) {
+    const advance = (cells * font.size + font.spacing * text.length) * font.widthScale
+    if (advance > 0 && Math.abs(length - advance) > 1 / 64) {
+      font = { ...font, widthScale: (font.widthScale * advance) / length }
+      length = advance
     }
   }
-
   return { font, length }
 }
 
 type Grapheme = { text: string; font: Font; width: number }
-interface FittedRun {
+export interface FittedRun {
   kind: 'fit'
   fitted: Grapheme[]
   target: number

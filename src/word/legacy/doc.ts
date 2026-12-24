@@ -151,6 +151,13 @@ export function binaryWord(
   properties.styles(range(1))
   properties.numbering(range(73, true), range(74))
   const body = add(parts.create('word', 'document'), 'body')
+  // FibBase.fFarEast is installation evidence only. Never infer the
+  // language of a run from FibBase.lid or the style-name language.
+  // Exclude fLoadOverride and the Word 6, Word 97 and alternate FE
+  // line-breaking options in Copts (§§2.7.12–13).
+  const alternateBreaks =
+    dop.length >= 516 && (dop.u32(508) & (1 << 25) || dop.u32(512) & ((1 << 9) | (1 << 20)))
+  if (!(flags & 0x6000) && !alternateBreaks) body.setAttribute('legacyWestern', '1')
   const sections = new Map<number, Properties>()
   const sed = range(6)
   const count = Math.floor((sed.length - 4) / 16)
@@ -185,6 +192,7 @@ export function binaryWord(
       row: Element | undefined,
       cell: Element | undefined
     const fields: { instruction: string; result: boolean; dynamic: boolean }[] = []
+    let hasField = false
     let cp = from
     let lo = 0,
       hi = text.length
@@ -199,6 +207,8 @@ export function binaryWord(
     }
     function finish(mark: string, format: Properties, style?: number, markProps?: Properties) {
       const p = start()
+      if (hasField || fields.length) p.setAttribute('legacyField', '1')
+      hasField = false
       const pp = add(p, 'pPr')
       properties.paragraph(pp, format, style)
       // The mark's CHPX supplies numbering glyphs as well as empty-line
@@ -250,6 +260,7 @@ export function binaryWord(
           const code = piece.text.charCodeAt(cp - piece.start)
           const field = fields.at(-1)
           if (code === 19 || code === 20 || code === 21) {
+            hasField = true
             if (code === 19) {
               if (fields.length >= 64) throw Error('Excessive Word field nesting')
               fields.push({ instruction: '', result: false, dynamic: false })

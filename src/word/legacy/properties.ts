@@ -223,6 +223,8 @@ export class DocProperties {
   paragraph(node: Element, props: Properties, style?: number) {
     const add = this.parts.add.bind(this.parts)
     if (style !== undefined) add(node, 'pStyle', { val: style })
+    if (props.has(0x2433) || props.get(0x2434)?.u8(0) === 0)
+      node.setAttribute('legacyBreakControl', '1')
     if (props.has(0xc60d) || props.has(0xc615)) tabChanges(this.parts, node, props)
     boxBorders(this.parts, node, props)
     const align = (props.get(0x2461) ?? props.get(0x2403))?.u8(0)
@@ -276,6 +278,14 @@ export class DocProperties {
 
   character(node: Element, props: Properties) {
     const add = this.parts.add.bind(this.parts)
+    // Retain both language slots independently through the style cascade.
+    // These private attributes never participate in theme font selection.
+    const western = props.get(0x4873) ?? props.get(0x486d)
+    const asian = props.get(0x4874) ?? props.get(0x486e)
+    if (western) node.setAttribute('lid0', String(western.u16(0)))
+    if (asian) node.setAttribute('lid1', String(asian.u16(0)))
+    if (props.has(0xca78) || props.get(0x286f)?.u8(0) === 1)
+      node.setAttribute('legacyBreakControl', '1')
     const style = props.get(0x4a30)?.u16(0)
     if (style !== undefined) add(node, 'rStyle', { val: style })
     for (const [id, tag] of [

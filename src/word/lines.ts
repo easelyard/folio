@@ -1,4 +1,10 @@
-import { ascent as cellAscent, cellHeight, characterBorders, verticalInset } from './characters.js'
+import {
+  ascent as cellAscent,
+  cellHeight,
+  characterBorders,
+  runCell,
+  verticalInset,
+} from './characters.js'
 import type { Item, Line } from './model.js'
 import { twips, number, type Font } from './styles.js'
 interface LineMetrics {
@@ -11,12 +17,91 @@ interface LineMetrics {
   hangClosing: boolean
 }
 
+function plainText(item: Item): item is Extract<Item, { kind: 'text' }> {
+  return (
+    item.kind === 'text' &&
+    !item.field &&
+    !item.note &&
+    !item.fitted &&
+    !item.shrink &&
+    !item.font.vertical &&
+    !item.font.border &&
+    !item.font.shift
+  )
+}
+
+// §17.3.1.45: retain styled fragments of a space-delimited word together.
+export function wordStart(items: Item[], room: number) {
+  let start = items.length
+  while (start) {
+    const part = items[start - 1]
+    if (part.kind === 'text' && part.text === ' ') return start < items.length ? start : -1
+    if (!plainText(part) || !/^\p{Script=Latin}+$/u.test(part.text)) break
+    room -= part.width
+    if (room < 0) break
+    start--
+  }
+  return -1
+}
+
+// ECMA-376 §17.18.44: "both" adjusts interword space, not letters.
+// Reserve at most a quarter of each plain space on a Latin line. This
+// is a conservative fitting allowance, not a prescribed Word cutoff.
+export function fitInterwordSpaces(items: Item[], next: string, excess: number) {
+  const token = /^[\p{Script=Latin}\p{M}0-9.,;:!?'’“”"()/-]+$/u
+  if (!token.test(next)) return false
+  let latin = /\p{Script=Latin}/u.test(next)
+  let available = 0
+  let word = false
+  for (const item of items) {
+    if (!plainText(item)) return false
+    if (item.text === ' ') {
+      if (!word || item.width <= 0 || item.font.spacing) return false
+      available += item.width / 4
+      word = false
+    } else {
+      if (!token.test(item.text)) return false
+      latin ||= /\p{Script=Latin}/u.test(item.text)
+      word = true
+    }
+  }
+  if (!latin || available < excess) return false
+  for (const item of items) {
+    if (item.kind === 'text' && item.text === ' ') item.shrink = item.width / 4
+  }
+  return true
+}
+
+// Grid pitch is an advance (§17.6.5). Only unused space below the
+// final visible text cell may extend past the body boundary.
+export function gridTail(line: Line) {
+  let bottom = 0
+  let visible = false
+  for (const item of line.items) {
+    if (
+      item.kind !== 'text' ||
+      item.note ||
+      item.field ||
+      item.fitted ||
+      item.font.vertical ||
+      item.font.border ||
+      item.text === '\t'
+    )
+      return 0
+    if (item.text.trim()) visible = true
+    const cell = runCell(item)
+    bottom = Math.max(bottom, item.y + item.height, cell.y + cell.height)
+  }
+  return visible ? Math.max(0, line.height - bottom) : 0
+}
+
 export function finishLine(
   items: Item[],
   x: number,
   last: boolean,
   breakHint: boolean,
   metrics: LineMetrics,
+  marker?: Font,
 ): Line {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
@@ -26,6 +111,18 @@ export function finishLine(
   let decorated = false,
     runAbove = 0,
     runBelow = 0
+  // An ASCII number may share the East Asian body family under a
+  // localized name. Its larger CHPX size needs separate top clearance.
+  const raisedMarker =
+    marker?.legacyCell &&
+    items.some(
+      (item) =>
+        item.kind === 'text' &&
+        item.font.eastAsianCell &&
+        item.font.legacyCell === marker.legacyCell &&
+        marker.size > item.font.size &&
+        item.text.trim(),
+    )
   let dominant: Font | undefined
   let hasEastAsianCell = false
   let ascent = 0,
@@ -37,6 +134,7 @@ export function finishLine(
         const font = item.font
         if (!dominant || font.leading > dominant.leading) dominant = font
         if (font.eastAsianCell) hasEastAsianCell = true
+        if (raisedMarker && font === marker) continue
         const top = cellAscent(font) + font.shift
         if (font.border || font.vertical) {
           const pad = font.border ? verticalInset(font.border) : 0
@@ -93,6 +191,13 @@ export function finishLine(
             imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36,
           ),
         )
+  // Apply automatic line spacing to the body only. Move its baseline
+  // and bottom together, retaining room for the marker's actual descent.
+  if (useCells && raisedMarker && marker?.legacyCell) {
+    const extra = Math.max(0, marker.size * marker.legacyCell.ascent - baseline)
+    baseline += extra
+    height = Math.max(height + extra, baseline + marker.size * marker.legacyCell.descent)
+  }
   if (rule !== 'exact' && (runAbove || runBelow)) {
     baseline = Math.max(baseline, runAbove)
     height = Math.max(height, baseline + runBelow)

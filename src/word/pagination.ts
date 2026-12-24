@@ -223,6 +223,9 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     let page = continuous ? last : newPage()
     const available = () => page.end - page.noteHeight - y
     const full = () => page.end - page.start
+    // Only the terminal line of a candidate block can shed leading.
+    // Keep the entire advance above a footnote area.
+    const tailSpace = (line?: Line) => (page.noteHeight ? 0 : (line?.gridTail ?? 0))
 
     const separator: Line = {
       height: 12,
@@ -317,10 +320,14 @@ export function paginate(pkg: Parts, path: string, body: Element) {
             noteHeight += notes.height
             tail = notes
           }
-          if (bodyHeight + minimum + (noteHeight ? separator.height : 0) > full() + 0.01) return
+          const need = noteHeight
+            ? bodyHeight + minimum + separator.height
+            : bodyHeight - tailSpace(line)
+          if (need > full() + 0.01) return
         }
         after = p.after
       }
+      if (!noteHeight) bodyHeight -= tailSpace(last)
       // A stale hint followed by an oversized final segment must not
       // introduce a new page solely to accommodate a long note.
       if (!endsAtHint && bodyHeight + noteHeight + separator.height > full() + 0.01 && noteHeight)
@@ -375,7 +382,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
       const notes = notesFor(line)
       prepared.delete(line)
-      let need = line.height
+      let need = line.height - tailSpace(line)
       if (notes.lines.length) {
         const minimum =
           notes.minimum + line.height + separator.height <= full()
@@ -394,7 +401,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         }
       }
       place(page, line.items, left, y)
-      y += Math.min(line.height, full())
+      y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
       const rest = continuations.get(line)
       if (rest) {
@@ -403,23 +410,26 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
     }
 
-    function required(p: Paragraph) {
+    function required(p: Paragraph, terminal = true) {
       // A three-line paragraph cannot split without leaving a single line.
       const limit =
         p.together || p.keepNext ? p.lines.length : p.widow ? (p.lines.length === 3 ? 3 : 2) : 1
       let height = 0
+      let last: Line | undefined
       for (let i = 0; i < Math.min(limit, p.lines.length); i++) {
         if (p.lines[i].pageBreak) break
-        height += p.lines[i].height
+        last = p.lines[i]
+        height += last.height
       }
-      return height
+      return terminal ? height - tailSpace(last) : height
     }
 
     function paragraph(p: Paragraph, following: number, index: number) {
       const lines = p.lines
       const gap = Math.max(p.before, after)
       if (lines[0]?.breakHint) hint(index, 0, gap)
-      const need = required(p) + (p.keepNext ? following : 0)
+      const next = p.keepNext ? following : 0
+      const need = required(p, !next) + next
       if (y > page.start && (p.breakBefore || (need <= full() && need + gap > available())))
         page = newPage()
       if (y > page.start) y += gap
@@ -463,7 +473,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
           i >= 2 &&
           y > page.start
         ) {
-          const pair = lines[i].height + lines[i + 1].height
+          const pair = lines[i].height + lines[i + 1].height - tailSpace(lines[i + 1])
           if (pair > available() && pair <= full()) page = newPage()
         }
         print(lines[i])
