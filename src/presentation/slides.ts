@@ -86,6 +86,7 @@ async function render(
   images: Images,
   pres: Element,
   path: string,
+  slideNumber: number,
   c: Context,
   width: number,
   height: number,
@@ -271,6 +272,7 @@ async function render(
           undefined,
           false,
           hidden && id ? hiddenParagraphs(hidden, id) : undefined,
+          slideNumber,
         )
       }
       c.restore()
@@ -292,10 +294,22 @@ export function slidesDocument(pkg: Parts, main: string, legacy?: Map<string, ()
     pkg.link(main, undefined, rel(n)),
   )
   const images = new Images(pkg)
+  const firstNumber = num(pres, 'firstSlideNum', 1)
   const sizeOf = () => ({ width, height, top: 0, bottom: 0 })
   let cached: Storyboard | null | undefined
   const draw = (index: number, page: PaintContext, hidden?: ReadonlySet<string>) =>
-    render(page, pkg, images, pres, slides[index], page.canvas, width, height, hidden)
+    render(
+      page,
+      pkg,
+      images,
+      pres,
+      slides[index],
+      firstNumber + index,
+      page.canvas,
+      width,
+      height,
+      hidden,
+    )
   return {
     width,
     height,

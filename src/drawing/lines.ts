@@ -98,11 +98,18 @@ function wrapParagraph(
     const choice = get(r, 'Choice')
     return children(supportedMath(choice) ? choice : (get(r, 'Fallback') ?? choice))
   })
+  // Layout and master XML is shared by many slides. Resolve fields for
+  // this render before measuring, without replacing their cached text.
+  const runText = (r: Element) =>
+    r.localName === 'fld' &&
+    frame.slideNumber !== undefined &&
+    attr(r, 'type')?.toLowerCase() === 'slidenum'
+      ? String(frame.slideNumber)
+      : (get(r, 't')?.textContent ?? '')
   const mathOnly =
     !marker &&
     !runs.some(
-      (item) =>
-        (item.localName === 'r' || item.localName === 'fld') && get(item, 't')?.textContent?.trim(),
+      (item) => (item.localName === 'r' || item.localName === 'fld') && runText(item).trim(),
     )
   let equationAlign: string | undefined
   for (const r of runs) {
@@ -134,7 +141,7 @@ function wrapParagraph(
     const rp = get(r, 'rPr'),
       latin = runStyle(rp, false),
       asian = runStyle(rp, true)
-    const content = get(r, 't')?.textContent ?? ''
+    const content = runText(r)
     const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
     if (japanese) asian.eastScript = 'Jpan'
     const approximate =

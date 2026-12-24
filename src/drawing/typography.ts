@@ -184,6 +184,7 @@ export interface TextFrame {
   c: Context
   theme: Theme
   bodies: NodeRef[]
+  slideNumber?: number
   styles: NodeRef[]
   ref: NodeRef
   w: number

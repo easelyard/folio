@@ -22,10 +22,14 @@ export type Inline =
   | { kind: 'hint' }
   | { kind: 'drawing'; node: Element; font: Font }
 
+const fieldName = (code: string) =>
+  /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
+
 function* inline(parent: NodeRef, depth = 0): Generator<Element> {
   if (depth > 40) throw Error('Excessive inline nesting')
   for (const n of children(parent)) {
     if (['r', 'oMath', 'oMathPara'].includes(n.localName)) yield n
+    else if (n.localName === 'fldSimple' && fieldName(value(n, 'instr') ?? '')) yield n
     else if (n.localName === 'AlternateContent') {
       const choice = get(n, 'Choice'),
         fallback = get(n, 'Fallback')
@@ -78,11 +82,24 @@ export function* paragraphRuns(
   let instruction = '',
     reading = false,
     field: string | undefined
-  const fieldName = (code: string) =>
-    /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
   for (const r of inline(p)) {
     if (r.localName === 'oMath' || r.localName === 'oMathPara') {
       yield { kind: 'math', node: r }
+      continue
+    }
+    // A simple page field represents one value, whether its cache has
+    // no runs, one run, or several. Retain the result's run formatting.
+    if (r.localName === 'fldSimple') {
+      if (reading) continue
+      const cached = descendant(r, 't')
+      const rp = styles.run(get(cached?.parentElement ?? get(r, 'r'), 'rPr'), runs)
+      if (!enabled(property(rp, 'vanish')))
+        yield {
+          kind: 'text',
+          text: cached?.textContent || '1',
+          font: styles.font(rp, false, r.parentElement?.localName === 'hyperlink'),
+          field: fieldName(value(r, 'instr') ?? ''),
+        }
       continue
     }
     const rp = styles.run(get(r, 'rPr'), runs)
@@ -90,7 +107,6 @@ export function* paragraphRuns(
     const link = r.parentElement?.localName === 'hyperlink'
     const latin = styles.font(rp, false, link)
     const asian = styles.font(rp, true, link)
-    const simple = fieldName(value(r.parentElement, 'instr') ?? '')
     for (let n of children(r)) {
       if (n.localName === 'AlternateContent') {
         const choice = get(n, 'Choice') ?? get(n, 'Fallback')
@@ -151,8 +167,8 @@ export function* paragraphRuns(
           break
         case 't': {
           if (reading) break
-          if (field || simple) {
-            yield { kind: 'text', text: n.textContent || '1', font: latin, field: field ?? simple }
+          if (field) {
+            yield { kind: 'text', text: n.textContent || '1', font: latin, field }
             field = undefined
             break
           }

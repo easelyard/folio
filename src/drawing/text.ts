@@ -34,6 +34,7 @@ export function text(
   cell?: Element,
   measureOnly = false,
   hidden?: (paragraph: number) => boolean,
+  slideNumber?: number,
 ) {
   const body = bodies[0]
   if (!body) return 0
@@ -66,6 +67,7 @@ export function text(
     c,
     theme,
     bodies,
+    slideNumber,
     styles,
     ref,
     w,
