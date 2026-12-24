@@ -59,6 +59,7 @@ export function pageReader(
     current = initial,
     version = 0
   const cache = new Map<number, string>()
+  let lastSwitch: { from: number; to: number } | undefined
   const visible = new Set<PageSlot>()
   const observer = new IntersectionObserver(
     (entries) => {
@@ -107,6 +108,7 @@ export function pageReader(
     }
   }
   function scroll() {
+    if (lastSwitch && lastSwitch.to !== stage.scrollTop) lastSwitch = undefined
     const atEnd =
       stage.scrollTop > 0 && stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 1
     const y = atEnd
@@ -122,10 +124,28 @@ export function pageReader(
     current = left
     onPage(current, scale)
   }
-  function layout() {
+  function readingPoint(page: PageSlot, at: number, switching: boolean) {
+    const position = (slot: PageSlot, point: number) => slot.offset + (point - slot.top) * scale
+    if (switching) {
+      // A paper margin can disappear entirely. Preserve progress through
+      // the gap between the two bodies instead of scrolling past the next one.
+      const start = (p: PageSlot) => position(p, p.size.top)
+      const end = (p: PageSlot) => position(p, p.size.height - p.size.bottom)
+      const next = at < start(page) ? page : pages[page.index + 1]
+      const previous = next && pages[next.index - 1]
+      if (previous && at >= end(previous) && at <= start(next) && end(previous) < start(next)) {
+        const fraction = (at - end(previous)) / (start(next) - end(previous))
+        return () => end(previous) + fraction * (start(next) - end(previous))
+      }
+    }
+    const point = (at - page.offset) / scale + page.top
+    return () => position(page, Math.max(page.top, point))
+  }
+  function layout(switching = false) {
     const anchor = pages[current]
     const y = Math.min(stage.clientHeight * 0.33, anchor.height * 0.5)
-    const point = (stage.scrollTop + y - anchor.offset) / scale + anchor.top
+    const from = stage.scrollTop
+    const locate = readingPoint(anchor, from + y, switching)
     const initial = anchor.height === 0
     const padding = parseFloat(getComputedStyle(list).paddingLeft)
     const maxWidth = pages.reduce((m, p) => Math.max(m, p.size.width), 1)
@@ -145,9 +165,12 @@ export function pageReader(
         Math.max(padding, stage.clientHeight - pages[pages.length - 1].height),
       )
     }
-    if (initial) stage.scrollTop = anchor.offset - padding
-    else if (stage.scrollTop > 0)
-      stage.scrollTop = Math.max(0, anchor.offset + Math.max(0, (point - anchor.top) * scale) - y)
+    // A short document can fit entirely after folding. A switch back
+    // without scrolling must recover the position lost to scroll clamping.
+    if (switching && lastSwitch?.to === from) stage.scrollTop = lastSwitch.from
+    else if (initial) stage.scrollTop = anchor.offset - padding
+    else if (from > 0) stage.scrollTop = Math.max(0, locate() - y)
+    lastSwitch = switching ? { from, to: stage.scrollTop } : undefined
     for (const page of visible) draw(page)
     scroll()
   }
@@ -182,7 +205,7 @@ export function pageReader(
       cache.clear()
       active = undefined
       version++
-      layout()
+      layout(true)
     },
     zoom(value) {
       zoom = value
