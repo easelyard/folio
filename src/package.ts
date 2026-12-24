@@ -4,7 +4,12 @@ export type NodeRef = Element | null | undefined
 export const children = (e: NodeRef, name?: string) =>
   Array.from(e?.children ?? []).filter((n) => !name || n.localName === name)
 export function get(e: NodeRef, ...path: string[]): Element | undefined {
-  for (const name of path) e = children(e, name)[0]
+  for (const name of path) {
+    let child = e?.firstElementChild
+    while (child && child.localName !== name) child = child.nextElementSibling
+    if (!child) return
+    e = child
+  }
   return e ?? undefined
 }
 export const attr = (e: NodeRef, key: string) => e?.getAttribute(key) ?? undefined
@@ -41,19 +46,33 @@ export function parse(data: Uint8Array) {
   return doc.documentElement
 }
 
+export interface PackageLimits {
+  /** Maximum archive length in bytes. Defaults to 50 MiB. */
+  maxBytes?: number
+  /** Maximum number of ZIP entries, including directories. Defaults to 10,000. */
+  maxEntries?: number
+  /** Maximum combined uncompressed ZIP size in bytes. Defaults to 256 MiB. */
+  maxUncompressedBytes?: number
+}
+
 export class Package {
   private files: Record<string, Uint8Array>
   private parts = new Map<string, Element>()
   private links = new Map<string, Map<string, string>>()
   readonly paths = new WeakMap<Document, string>()
 
-  constructor(data: Uint8Array) {
+  constructor(data: Uint8Array, limits: PackageLimits) {
+    const { maxEntries = 10000, maxUncompressedBytes = 256 * 1024 * 1024 } = limits
     let total = 0,
       count = 0
     this.files = unzipSync(data, {
       filter: (entry) => {
-        if (++count > 20000 || entry.originalSize > 64_000_000 || (total += entry.originalSize) > 320_000_000)
-          throw Error('Presentation too large')
+        if (
+          ++count > maxEntries ||
+          entry.originalSize > 64_000_000 ||
+          (total += entry.originalSize) > maxUncompressedBytes
+        )
+          throw Error('Document too large')
         return (
           !entry.name.endsWith('/') && !entry.name.split('/').some((p) => ['..', '__proto__'].includes(p))
         )

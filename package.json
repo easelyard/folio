@@ -1,20 +1,25 @@
 {
   "name": "@easelyard/folio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Render PPTX slides on a canvas in an offline browser.",
+  "description": "Read Word, Excel and PowerPoint files in an offline browser.",
   "license": "UNLICENSED",
   "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./viewer": {
+      "types": "./dist/viewer.d.ts",
+      "import": "./dist/viewer.js"
     }
   },
   "files": [
     "dist/index.js",
-    "dist/index.d.ts",
-    "dist/folio.html"
+    "dist/*.d.ts",
+    "dist/folio.html",
+    "dist/viewer.js"
   ],
   "sideEffects": false,
   "scripts": {

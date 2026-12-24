@@ -36,7 +36,7 @@ const parts = {
   </Relationships>`),
 }
 
-test('offline module paints slides in presentation order, respects geometry and rejects invalid inputs', async (t) => {
+test('offline reader preserves document order, page breaks and stored cell values', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -47,10 +47,27 @@ test('offline module paints slides in presentation order, respects geometry and 
     if (!request.url().startsWith('blob:')) requests.push(request.url())
   })
   const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const word = zipSync({
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+      <w:body><w:p><w:r><w:t>海湾</w:t><w:br w:type="page"/><w:t>Harbor</w:t></w:r></w:p></w:body>
+    </w:document>`),
+  })
+  const book = zipSync({
+    'xl/workbook.xml': strToU8(
+      `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
+    ),
+    'xl/_rels/workbook.xml.rels': strToU8(
+      `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/></Relationships>`,
+    ),
+    'xl/worksheets/a.xml':
+      strToU8(`<worksheet><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c></row></sheetData>
+      <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
+  })
   const result = await page.evaluate(
-    async ({ module, bytes }) => {
+    async ({ module, bytes, word, book }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation } = await import(url)
+      const { openPresentation, openDocument } = await import(url)
       URL.revokeObjectURL(url)
       const deck = await openPresentation(new Uint8Array(bytes))
       const canvas = document.createElement('canvas')
@@ -59,19 +76,28 @@ test('offline module paints slides in presentation order, respects geometry and 
       await deck.renderSlide(0, canvas)
       const first = [pixel(0), pixel(4), pixel(50)]
       await deck.renderSlide(1, canvas)
+      const doc = await openDocument(new Uint8Array(word))
+      const text = await doc.renderPage(1, document.createElement('canvas'), { compact: true })
+      const cell = (await openDocument(new Uint8Array(book))).sheets[0].cell(0, 0)
       const rejected = await Promise.allSettled([
         deck.renderSlide(2, canvas),
         openPresentation(new Blob(['bad'])),
       ])
       return {
         first,
+        wordPages: doc.pageCount,
+        text: text.map((item) => item.text).join(''),
+        cell: [cell.text, cell.colSpan],
         second: pixel(50),
         size: [deck.width, deck.height, deck.slideCount],
         errors: rejected.map((r) => r.status),
       }
     },
-    { module, bytes: Array.from(zipSync(parts)) },
+    { module, bytes: Array.from(zipSync(parts)), word: [...word], book: [...book] },
   )
+  assert.equal(result.wordPages, 2)
+  assert.equal(result.text, 'Harbor')
+  assert.deepEqual(result.cell, ['5', 2])
   assert.deepEqual(result.size, [100, 100, 2])
   assert.deepEqual(result.first, [
     [255, 255, 255, 255],

@@ -1,79 +1,112 @@
 # Folio
 
-Render static PPTX slides on an HTML canvas. The browser reads the file locally.
-No conversion service, remote font download or framework is required. This
-private preview targets current desktop Chromium browsers.
+Folio reads DOCX, XLSX and PPTX entirely in a browser. Open a local file
+in the standalone reader, embed the viewer in your app or draw individual
+pages using the ES module. All three paths work without a conversion
+service or remote fonts. This private preview targets current desktop Chrome
+and Edge.
 
-## Try it offline
+## Run locally
 
-With Node.js 24 and npm, run `npm ci` and `npm run build`. Open
-`dist/folio.html` directly in a browser. You can copy that file alone to an
-offline machine. Drop a PPTX onto the window or use the file picker. Use the
-arrow keys, Page Up, Page Down, Home, End or the page field to navigate.
-Escape exits full screen.
+Use Node.js 24 or newer with npm. Run `npm ci` and `npm run build`. Copy
+`dist/folio.html` to an offline machine and open it directly from disk.
+Drop a file on the window or choose one from disk. Use Ctrl+F or Cmd+F to
+find text, Enter and Shift+Enter to step through results, and Escape to
+close search. The bottom bar controls zoom, pages or sheet tabs.
 
-## Embed the renderer
+Word opens with inter-page whitespace folded. Switch to the paper view
+to see margins, headers and footers. The two views share pagination.
+Presentations scroll vertically. For spreadsheets, click a cell to select
+it, use arrow keys to move and copy its displayed value.
 
-Import the bundled ES module from a browser application. TypeScript declarations
-ship alongside it. For example, given a file input and a canvas on the page:
+## Embed the reader
+
+Use a container with a defined height. The viewer module includes the
+reader and styles. It creates a sandboxed frame with an opaque origin,
+passes document bytes through a message channel and replaces the frame
+when opening another file.
 
 ```js
-import { openPresentation } from './dist/index.js'
+import { createViewer, supports } from '@easelyard/folio/viewer'
 
-const canvas = document.querySelector('canvas')
-document.querySelector('input[type=file]').onchange = async (event) => {
-  const [file] = event.target.files
-  if (!file) return
-  try {
-    const deck = await openPresentation(file)
-    if (!deck.slideCount) throw new Error('Empty presentation')
-    const scale = 1920 / Math.max(deck.width, deck.height)
-    canvas.width = Math.round(deck.width * scale)
-    canvas.height = Math.round(deck.height * scale)
-    await deck.renderSlide(0, canvas)
-  } catch (error) {
-    console.error('Could not display the presentation', error)
-  }
+const viewer = createViewer(document.querySelector('#preview'), {
+  onEscape: () => viewer.destroy(),
+})
+
+async function preview(file) {
+  if (!supports(file.name)) throw new Error('Unsupported file extension')
+  await viewer.open({ data: file, filename: file.name })
 }
 ```
 
-- `openPresentation(input)` accepts a Blob (including File), ArrayBuffer or
-  Uint8Array. It resolves to a presentation with `slideCount`, `width` and
-  `height`. Dimensions are CSS pixels at 96 dpi.
-- `await deck.renderSlide(index, canvas)` paints one zero-based slide in document
-  order. It resets the canvas and fits the slide into its backing dimensions,
-  preserving aspect ratio. Set dimensions before painting. Invalid indices
-  reject with RangeError. Calls on the same canvas run in order.
-- The caller controls navigation and lifetime. Drop references to the deck
-  when done. The viewer is separate from the module. For embedded pictures
-  allow `blob:` in the host page's image policy. Use local fonts and avoid
-  remote CSS font rules in offline hosts.
+`supports` checks the extension. The parser inspects the bytes. Handle
+rejections from `open` to offer a download or display an error. Destroying
+the viewer or opening another file cancels a pending open with AbortError.
+The optional `onStep(offset)` callback receives −1 or 1 for unmodified
+left and right keys outside spreadsheets, text selection and input fields.
+Apply host file access controls before calling the viewer. Host content
+policies must allow the local frame and bundled script and styles.
 
-## Coverage and limits
+## Work with document bytes
 
-Folio reads presentation relationships, slide layouts, masters and themes.
-It draws common preset and custom shapes, groups, text, tables, bitmap
-pictures and a restricted SVG subset. It skips external image relationships.
-Font availability, typesetting, automatic fitting, uncommon shapes, effects,
-SVG and table formatting can differ from the authoring application.
+```js
+import { openDocument } from '@easelyard/folio'
 
-Use the original application to check critical content. Unsupported elements
-can be missing, including charts, SmartArt, equations, OLE and media.
-The preview does not play animations or transitions, execute macros, unlock
-encrypted files or read legacy PPT files. Text is painted as pixels.
+async function firstPage(file, canvas) {
+  const doc = await openDocument(file)
+  if ('sheets' in doc) {
+    return doc.sheets[0]?.cell(0, 0)?.text
+  }
+  if (!doc.pageCount) return
+  const { width, height } = doc.pageSize(0)
+  canvas.width = Math.round(width * 2)
+  canvas.height = Math.round(height * 2)
+  const items = await doc.renderPage(0, canvas)
+  return items.map(item => item.text).join('')
+}
+```
 
-Parsing and rendering use the main thread. Input is capped at 160 MB, with
-additional package and XML limits. Large or malformed inputs may still
-consume significant memory and CPU. Use trusted files during incubation.
+- Input accepts Blob (including File), ArrayBuffer or Uint8Array. Indices
+  start at zero. Drop references when finished.
+- Pages use CSS pixels at 96 dpi. Set canvas backing dimensions first.
+  Painting resets the canvas, fits the page while preserving aspect ratio
+  and returns positioned text fragments. Calls on one canvas run in order.
+  For compact Word mode pass `{ compact: true }` as the third argument and
+  crop the safe `top` and `bottom` distances from the full paper coordinates.
+- Sheets expose row heights, column widths, frozen counts, cell spans,
+  sparse entries and picture anchors. Hidden sheets are skipped. Formula
+  results come from the file's cached values. Folio does not calculate
+  formulas. Text and style values are for display. Use textContent for text.
+- `openPresentation(input)` retains the original PPTX API with `width`,
+  `height`, `slideCount` and `renderSlide(index, canvas)`.
+- For custom integrations, use local fonts and allow blob images. The
+  default limits are 50 MiB of input, 10,000 ZIP entries and 256 MiB of
+  declared expansion. Both open functions accept a second argument with
+  optional `maxBytes`, `maxEntries` and `maxUncompressedBytes`. Individual
+  XML, image, table and layout budgets also apply.
+
+## Scope
+
+This is a static reader. Text layout, pagination, table styles, floating
+objects, numbering, drawings, font substitution, conditional formatting
+and complex number formats are approximate. Charts, equations, SmartArt,
+OLE and media may be absent. Macros, password-protected files and slide
+shows are unsupported. Linked external content is skipped. Parsing runs
+on the main thread. Use trusted documents and check critical content in
+the authoring application.
 
 ## Development
 
-Run `npm run check` for strict type checking. `npm test` builds the public
-module and checks it in a locally installed Chrome with networking disabled.
-Set `CHROME_PATH` to use another Chromium executable. The fixture is generated
-in memory.
+Run `npm run check` for strict TypeScript checks and `npm test` for a small
+offline browser test with generated in-memory parts. It uses local Chrome
+by default. Set `CHROME_PATH` to select a Chromium executable.
 
-The format references are ECMA-376 Part 1 (PresentationML and DrawingML)
-and Part 2 (Open Packaging Conventions). The build bundles fflate for ZIP
-decoding and includes its MIT notice. The project is private pending license
-and release review.
+For a standalone sample page, pass demo files explicitly to
+`node build.mjs report.docx data.xlsx slides.pptx` after building. The
+optional `dist/demo.html` contains those files and stays outside the package.
+Only use files you can share with the audience.
+
+Format references include ECMA-376 Part 1 (WordprocessingML,
+SpreadsheetML, PresentationML and DrawingML) and Part 2 (OPC).
+The ZIP decoder is fflate, with its MIT notice included in the build.
+Source and package remain private pending license and release review.
