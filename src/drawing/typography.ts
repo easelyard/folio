@@ -24,7 +24,7 @@ export type Run = {
   numericAdvance?: boolean
   glyphLimit?: number
   shift: number
-  underline: boolean
+  underline?: { kind: string; brush?: Run['brush']; width?: number; dash?: string }
   strike: boolean
   tracking: number
 }
@@ -218,6 +218,32 @@ export interface TextFrame {
   width: number
   rightInset: number
 }
+// ST_TextUnderlineType (§20.1.10.82) uses different names from prstDash.
+const underlineDashes = new Map([
+  ['dash', 'dash'],
+  ['dashLong', 'lgDash'],
+  ['dotted', 'dot'],
+  ['dotDash', 'dashDot'],
+  ['dotDotDash', 'lgDashDotDot'],
+])
+
+// ECMA-376 §21.1.2.3.12–15. Stroke and fill inherit independently.
+// Each follow-text element cancels the corresponding inherited override.
+function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['underline'] {
+  const kind = linked && !attr(rs[0], 'u') ? 'sng' : prop(rs, 'u')
+  if (!kind || kind === 'none') return
+  const stroke = rs.find((n) => get(n, 'uLn') || get(n, 'uLnTx'))
+  const line = get(stroke, 'uLnTx') ? child(rs, 'ln') : get(stroke, 'uLn')
+  const layer = rs.find((n) => get(n, 'uFill') || get(n, 'uFillTx'))
+  const fill = layer ? fillNode(get(layer, 'uFill')) : fillNode(line)
+  if (fill?.localName === 'noFill') return
+  const width = num(line, 'w')
+  const dash = attr(get(line, 'prstDash'), 'val') ?? underlineDashes.get(kind.replace(/Heavy$/, ''))
+  const brush = fill && paint(frame.c, frame.theme, fill, frame.w, frame.h)
+  // ST_LineWidth is bounded to 1584 points in EMUs.
+  return { kind, brush, dash, width: width > 0 && width <= 20116800 ? px(width) : undefined }
+}
+
 export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
   const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
@@ -297,7 +323,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, size
       upright: upright && (ea || vertical === 'wordArtVert'),
       shift,
       tracking: pt(number(rs, 'spc')),
-      underline: (link && !attr(rp, 'u')) || !['none', undefined].includes(prop(rs, 'u')),
+      underline: underlineStyle(frame, rs, !!link),
       strike: !['noStrike', undefined].includes(prop(rs, 'strike')),
     }
   }
@@ -406,7 +432,7 @@ function measureBullet(
         ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
         : size + 'px ' + bulletFamily(theme, typeface, script),
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
-    underline: base.markerInk === undefined && base.underline,
+    underline: base.markerInk === undefined ? base.underline : undefined,
   }
   const scale = apply(c, b)
   // Reserve the Wingdings marker's ink box, independent of a fallback

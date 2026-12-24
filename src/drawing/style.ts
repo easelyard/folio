@@ -3,7 +3,9 @@ import { clamp, color, gradientStops, type Theme } from './colors.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
 
 export type Context = CanvasRenderingContext2D
-export const fillNode = (n: NodeRef) => children(n).find((e) => e.localName.endsWith('Fill'))
+// DrawingML EG_FillProperties. Underline wrappers are separate run properties.
+const fills = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'])
+export const fillNode = (n: NodeRef) => children(n).find((e) => fills.has(e.localName))
 export function matrix(theme: Theme, ref: NodeRef, line = false) {
   const idx = num(ref, 'idx')
   const list = line ? 'lnStyleLst' : idx > 1000 ? 'bgFillStyleLst' : 'fillStyleLst'
@@ -128,6 +130,11 @@ const dashes: Record<string, number[]> = {
   sysDashDot: [3, 1, 1, 1],
   sysDashDotDot: [3, 1, 1, 1, 1, 1],
 }
+export function dashPattern(dash: string, width: number) {
+  const pattern = dashes[dash]
+  return Array.isArray(pattern) ? pattern.map((x) => x * width) : []
+}
+
 export function stroke(
   c: Context,
   theme: Theme,
@@ -163,7 +170,6 @@ export function stroke(
   const join = chain.find((n) => get(n, 'bevel') || get(n, 'round') || get(n, 'miter'))
   c.lineJoin = get(join, 'bevel') ? 'bevel' : get(join, 'round') ? 'round' : 'miter'
   const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
-  const pattern = dashes[dash]
-  c.setLineDash(Array.isArray(pattern) ? pattern.map((x) => x * width) : [])
+  c.setLineDash(dashPattern(dash, width))
   return true
 }

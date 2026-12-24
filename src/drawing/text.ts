@@ -2,7 +2,7 @@ import { paintText } from '../render/advances.js'
 import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
-import { type Context, type Theme } from './style.js'
+import { dashPattern, type Context, type Theme } from './style.js'
 import {
   type TextFrame,
   type Run,
@@ -13,6 +13,45 @@ import {
   numericAdvance,
 } from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
+function underline(c: Context, r: Run, x: number, y: number) {
+  const style = r.underline
+  if (!style || !(r.width > 0) || (style.kind === 'words' && /^\s+$/u.test(r.text))) return
+  const heavy = style.kind === 'heavy' || style.kind.endsWith('Heavy')
+  const weight = style.width ?? Math.max(0.7, r.size * 0.05) * (heavy ? 2 : 1)
+  const brush = style.brush ?? r.brush ?? r.ink
+  const wavy = style.kind.startsWith('wavy')
+  if (!wavy && (!style.dash || style.dash === 'solid')) {
+    c.fillStyle = brush
+    c.fillRect(x, y, r.width, weight)
+    if (style.kind === 'dbl') c.fillRect(x, y + 2 * weight, r.width, weight)
+    return
+  }
+  const path = new Path2D()
+  y += weight / 2
+  path.moveTo(x, y)
+  if (wavy) {
+    // Span the measured run with a bounded number of smooth half waves.
+    const count = Math.max(1, Math.min(512, Math.round(r.width / (r.size * 0.18))))
+    const step = r.width / count
+    for (let i = 0; i < count; i++) {
+      const peak = y + (i % 2 ? 1 : -1) * r.size * 0.1
+      path.quadraticCurveTo(x + (i + 0.5) * step, peak, x + (i + 1) * step, y)
+    }
+  } else path.lineTo(x + r.width, y)
+  c.save()
+  c.strokeStyle = brush
+  // Bound the number of dashes for subpixel stroke widths on long runs.
+  c.setLineDash(dashPattern(style.dash ?? '', Math.max(weight, r.width / 4096)))
+  c.lineWidth = weight
+  c.lineCap = 'butt'
+  c.stroke(path)
+  if (style.kind === 'wavyDbl' || style.kind === 'dbl') {
+    c.translate(0, weight * 2)
+    c.stroke(path)
+  }
+  c.restore()
+}
+
 function draw(c: Context, r: Run, x: number, y: number) {
   const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
@@ -31,7 +70,10 @@ function draw(c: Context, r: Run, x: number, y: number) {
     paintText(c, glyphs, -c.measureText(glyphs).width / (2 * factor), r.size * 0.36, factor)
     c.restore()
   } else if (r.text !== '\t') paintText(c, glyphs, x, y, factor, r.glyphLimit)
-  if (r.underline) c.fillRect(x, y + r.size * 0.1, r.width, Math.max(0.7, r.size * 0.05))
+  if (r.underline) {
+    underline(c, r, x, y + r.size * 0.1)
+    c.fillStyle = r.brush ?? r.ink
+  }
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
 }
 

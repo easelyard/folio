@@ -15,7 +15,12 @@ const slide = (fill) =>
       <a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm>
       <a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 6000"/></a:avLst></a:prstGeom>
       <a:solidFill><a:srgbClr val="${fill}"/></a:solidFill>
-    </p:spPr></p:sp>
+    </p:spPr>
+    <p:txBody><a:bodyPr/><a:p>
+      <a:pPr><a:defRPr sz="1400"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:defRPr></a:pPr>
+      <a:r><a:rPr u="sng"><a:uFill><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:uFill></a:rPr>
+      <a:t>Ink</a:t></a:r>
+    </a:p></p:txBody></p:sp>
     <p:pic><p:blipFill><a:blip r:embed="remote"/></p:blipFill>
       <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr>
     </p:pic>
@@ -89,6 +94,11 @@ test('offline reader preserves document order, page breaks and stored cell value
       const pixel = (pos) => [...canvas.getContext('2d').getImageData(pos, pos, 1, 1).data]
       await deck.renderSlide(0, canvas)
       const first = [pixel(0), pixel(4), pixel(50)]
+      // A text layer alone cannot establish visibility. Check the ink and
+      // underline independently of the exact font and rasterizer.
+      const ink = canvas.getContext('2d').getImageData(7, 0, 70, 42).data
+      const black = ink.some((r, i) => i % 4 === 0 && r < 64 && ink[i + 1] < 64)
+      const green = ink.some((g, i) => i % 4 === 1 && g > 64 && ink[i + 1] < 32)
       await deck.renderSlide(1, canvas)
       const doc = await openDocument(new Uint8Array(word))
       const text = await doc.renderPage(1, document.createElement('canvas'), { compact: true })
@@ -101,6 +111,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       ])
       return {
         first,
+        black,
+        green,
         wordPages: doc.pageCount,
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
@@ -120,6 +132,7 @@ test('offline reader preserves document order, page breaks and stored cell value
     },
   )
   assert.equal(result.wordPages, 2)
+  assert.ok(result.black && result.green)
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])
   assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
