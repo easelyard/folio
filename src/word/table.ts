@@ -140,12 +140,17 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     a[side] = b[other] = winner && { ...winner, width: winner.width / 2 }
   }
   const grid = children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w')))
-  const ind = twips(value(property(base, 'tblInd'), 'w'))
+  // Table direction controls logical alignment independently of the
+  // text direction inside individual cells. Left and right are physical.
+  const rtl = enabled(property(base, 'bidiVisual'))
+  const align = value(property(base, 'jc')) ?? 'start'
+  const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
+  const leading = align !== 'center' && right === rtl
+  const ind = leading ? twips(value(property(base, 'tblInd'), 'w')) : 0
   const total = grid.reduce((a, b) => a + b, 0)
   const requested = measure(get(props, 'tblW'), width)
   const size = Math.max(1, Math.min(width - ind, requested || total || width))
-  const align = value(get(props, 'jc'))
-  const origin = align === 'center' ? (width - size) / 2 : align === 'right' ? width - size : ind
+  const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
   const result: TableRow[] = []
   const merges: MergePart[][] = []
   let active = new Map<string, MergePart[]>()
