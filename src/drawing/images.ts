@@ -2,6 +2,7 @@ import { tiff } from './tiff.js'
 import { BitmapEffects } from './bitmap.js'
 import { vectorPreview } from './metafile/vector.js'
 import { metafilePreview } from './metafile.js'
+import { tilePattern } from './tiles.js'
 import { get, num, parse, rel, px, type Parts } from '../container/package.js'
 import type { Context, Theme } from './style.js'
 
@@ -175,13 +176,8 @@ export class Images {
       if (filters.length) c.filter = filters.join(' ')
       const tile = get(fill, 'tile')
       if (tile) {
-        const pattern = c.createPattern(source, 'repeat')
+        const pattern = tilePattern(c, source, data, fill, tile, w, h)
         if (pattern) {
-          pattern.setTransform(
-            new DOMMatrix()
-              .translate(px(num(tile, 'tx')), px(num(tile, 'ty')))
-              .scale(num(tile, 'sx', 100000) / 100000, num(tile, 'sy', 100000) / 100000),
-          )
           c.fillStyle = pattern
           c.fillRect(0, 0, w, h)
         }

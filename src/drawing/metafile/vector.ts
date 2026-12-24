@@ -1,3 +1,5 @@
+import { rgb } from '../../container/legacy.js'
+import { logicalFont } from './wmfText.js'
 import { Binary } from '../../container/binary.js'
 import { Surface, brush, pen, type Pair, type Frame } from './surface.js'
 
@@ -74,6 +76,49 @@ function region(surface: Surface, r: Binary) {
   surface.clip(path, mode === 5)
 }
 
+// MS-WMF §§2.2.1.5, 2.2.2.21. Each band has pairs of x endpoints
+// between two y coordinates, with a repeated point count at the end.
+function wmfRegion(r: Binary) {
+  if (r.length < 28 || r.u16(8) !== 6) throw Error('Invalid WMF region')
+  const path = new Path2D()
+  let at = 28,
+    remaining = 2048
+  const count = r.u16(16)
+  if (count > 1024) throw Error('Excessive WMF scans')
+  for (let i = 0; i < count; i++) {
+    const n = r.u16(at),
+      top = r.u16(at + 2),
+      bottom = r.u16(at + 4)
+    at += 6
+    if (n % 2 || (remaining -= n) < 0 || at + 2 * n + 2 > r.length || r.u16(at + 2 * n) !== n)
+      throw Error('Invalid WMF scan')
+    for (let j = 0; j < n; j += 2) {
+      const left = r.u16(at),
+        right = r.u16(at + 2)
+      if (right > left && bottom > top) path.rect(left, top, right - left, bottom - top)
+      at += 4
+    }
+    at += 2
+  }
+  return path
+}
+
+// GDI specifies endpoints by rays from the ellipse center, not angles
+// on its unit circle. Equal start and end rays describe a full turn.
+function arc(surface: Surface, r: Binary) {
+  const x = (r.i16(20) + r.i16(16)) / 2,
+    y = (r.i16(18) + r.i16(14)) / 2
+  const rx = Math.abs(r.i16(16) - x),
+    ry = Math.abs(r.i16(14) - y)
+  if (!rx || !ry) return
+  const angle = (at: number) => Math.atan2((r.i16(at) - y) / ry, (r.i16(at + 2) - x) / rx)
+  const start = angle(10),
+    end = angle(6)
+  const path = new Path2D()
+  path.ellipse(x, y, rx, ry, 0, start, start === end ? start - 2 * Math.PI : end, true)
+  surface.draw(path, false)
+}
+
 function bounds(data: Binary, emf: boolean, header: number): Frame | undefined {
   if (emf) {
     const x = data.i32(8),
@@ -135,8 +180,14 @@ export function vectorPreview(bytes: Uint8Array) {
             : 0
     if (kind >= 2 && kind <= 8) points = polygons(surface, r, emf, kind, !emf || type >= 85, points)
     else if (is(10, 0x20b)) s.origin = pair()
-    else if (is(9, 0x20c)) s.extent = pair()
-    else if (is(12, 0x20d)) s.viewport = pair()
+    else if (is(9, 0x20c)) {
+      const extent = pair()
+      if (emf || (extent[0] && extent[1])) s.extent = extent
+    } else if (!emf && (type === 0x20f || type === 0x211)) {
+      const key = type === 0x20f ? 'origin' : 'viewport'
+      const [x, y] = pair()
+      s[key] = [s[key][0] + x, s[key][1] + y]
+    } else if (is(12, 0x20d)) s.viewport = pair()
     else if (is(11, 0x20e)) s.size = pair()
     else if (is(19, 0x106)) s.rule = id() === 2 ? 'nonzero' : 'evenodd'
     else if (is(37, 0x12d)) surface.select(id())
@@ -154,8 +205,20 @@ export function vectorPreview(bytes: Uint8Array) {
         emf ? id() : undefined,
       )
     else if (emf && type === 95) surface.create(pen(r.u32(28), r.u32(32), r.u32(40)), id())
-    else if (!emf && [0xf7, 0x142, 0x1f9, 0x2fb, 0x6ff].includes(type))
-      surface.create({ kind: 'other' })
+    else if (!emf && type === 0x2fb)
+      surface.create(r.length >= 24 ? logicalFont(r) : { kind: 'other' })
+    else if (!emf && type === 0x6ff) {
+      if ((points -= r.length / 2) < 0) throw Error('Excessive WMF regions')
+      surface.create({ kind: 'region', path: wmfRegion(r) })
+    } else if (!emf && type === 0x12c) surface.selectClip(id())
+    else if (!emf && type === 0x817) arc(surface, r)
+    else if (!emf && type === 0x102) s.opaque = id() === 2
+    else if (!emf && type === 0x201) s.background = '#' + rgb(r.u32(6))
+    else if (!emf && type === 0x209) s.textColor = '#' + rgb(r.u32(6))
+    else if (!emf && type === 0x12e) s.align = id()
+    else if (!emf && type === 0x108) s.extra = r.i16(6)
+    else if (!emf && (type === 0xa32 || type === 0x521)) surface.text(r, type === 0xa32)
+    else if (!emf && [0xf7, 0x142, 0x1f9].includes(type)) surface.create({ kind: 'other' })
     else if (emf && type === 75) region(surface, r)
     else if (is(27, 0x214)) s.current = pair()
     else if (is(54, 0x213)) {

@@ -1,3 +1,5 @@
+import type { Binary } from '../../container/binary.js'
+import { logicalFont, textOut, type Font, type TextState } from './wmfText.js'
 import { rgb } from '../../container/legacy.js'
 
 export type Pair = [number, number]
@@ -5,6 +7,8 @@ export type Frame = [number, number, number, number]
 type Tool =
   | { kind: 'brush'; color?: string }
   | { kind: 'pen'; color?: string; width: number; style: number }
+  | Font
+  | { kind: 'region'; path: Path2D }
   | { kind: 'other' }
 
 export function pen(style: number, width: number, color: number): Tool {
@@ -23,14 +27,13 @@ function stock(id: number) {
   if (id <= 8) return pen(id === 8 ? 5 : 0, 0, id === 6 ? 0xffffff : 0)
 }
 
-interface State {
+interface State extends TextState {
   origin: Pair
   extent?: Pair
   viewport: Pair
   size?: Pair
   world: DOMMatrix
   regions: Path2D[]
-  current: Pair
   pen: Tool
   brush: Tool
   rule: CanvasFillRule
@@ -45,11 +48,18 @@ export class Surface {
   private painted = false
   private draws = 0
   private clips = 0
+  private characters = 65536
   state: State = {
     origin: [0, 0],
     viewport: [0, 0],
     world: new DOMMatrix(),
     current: [0, 0],
+    font: logicalFont(),
+    textColor: '#000000',
+    background: '#ffffff',
+    opaque: true,
+    align: 0,
+    extra: 0,
     regions: [],
     pen: pen(0, 0, 0),
     brush: brush(0, 0xffffff),
@@ -81,7 +91,29 @@ export class Surface {
   select(id: number) {
     const flag = this.emf ? 0x80000000 : 0x8000
     const tool = id >= flag ? stock(id - flag) : this.tools.get(id)
-    if (tool && tool.kind !== 'other') this.state[tool.kind] = tool
+    if (tool?.kind === 'font') this.state.font = tool
+    else if (tool?.kind === 'pen' || tool?.kind === 'brush') this.state[tool.kind] = tool
+  }
+  selectClip(id: number) {
+    const tool = this.tools.get(id)
+    // Index zero is also a valid region handle. A null selection with
+    // no such region restores the original playback clip.
+    if (tool?.kind === 'region') this.clip(tool.path, true)
+    else if (id === 0) this.clip(undefined, true)
+  }
+  text(r: Binary, extended: boolean) {
+    if (r.length < (extended ? 14 : 12)) return
+    const length = r.i16(extended ? 10 : 6)
+    if (length < 0 || length > 8192) return
+    if ((this.characters -= length) < 0 || ++this.draws > 20000)
+      throw Error('Excessive metafile text')
+    this.map()
+    this.c.save()
+    try {
+      if (textOut(this.c, this.state, r, extended, length)) this.painted = true
+    } finally {
+      this.c.restore()
+    }
   }
   save() {
     if (this.stack.length >= 64) throw Error('Excessive metafile state depth')
@@ -144,7 +176,8 @@ export class Surface {
     for (const region of this.state.regions) this.c.clip(region)
   }
   clip(path?: Path2D, replace = false) {
-    if (++this.clips > 128) throw Error('Excessive metafile clips')
+    if (++this.clips > (this.emf ? 128 : 4096) || (!replace && this.state.regions.length >= 128))
+      throw Error('Excessive metafile clips')
     if (replace) {
       this.state.regions = []
       this.restoreClips()

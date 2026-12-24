@@ -52,26 +52,28 @@ const rampSize = 256
 function boxGradient(c: Context, ramp: CanvasGradient, w: number, h: number, x: number, y: number) {
   const tile = document.createElement('canvas')
   const size = rampSize
-  tile.width = tile.height = size
+  // Extend the boundary texels for bilinear sampling outside the ramp.
+  const padded = size + 2
+  tile.width = tile.height = padded
   const ctx = tile.getContext('2d')!
   ctx.fillStyle = ramp
   ctx.fillRect(0, 0, size, 1)
   const row = new Uint32Array(ctx.getImageData(0, 0, size, 1).data.buffer)
-  const image = ctx.createImageData(size, size)
+  const image = ctx.createImageData(padded, padded)
   const pixels = new Uint32Array(image.data.buffer)
   const distance = (focus: number) =>
-    Array.from({ length: size }, (_, i) => {
-      const p = i / (size - 1)
+    Array.from({ length: padded }, (_, i) => {
+      const p = clamp((i - 1) / (size - 1))
       return p === focus ? 0 : p < focus ? (focus - p) / focus : (p - focus) / (1 - focus)
     })
   const dx = distance(clamp(x / w)),
     dy = distance(clamp(y / h))
-  for (let j = 0; j < size; j++)
-    for (let i = 0; i < size; i++)
-      pixels[j * size + i] = row[Math.round((size - 1) * Math.max(dx[i], dy[j]))]
+  for (let j = 0; j < padded; j++)
+    for (let i = 0; i < padded; i++)
+      pixels[j * padded + i] = row[Math.round((size - 1) * Math.max(dx[i], dy[j]))]
   ctx.putImageData(image, 0, 0)
   const brush = c.createPattern(tile, 'no-repeat')
-  brush?.setTransform(new DOMMatrix().scale(w / size, h / size))
+  brush?.setTransform(new DOMMatrix().scale(w / size, h / size).translate(-1, -1))
   return brush ?? undefined
 }
 
