@@ -80,17 +80,49 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     ? crossing === 'between'
     : cartesian.some((g) => ['line', 'bar', 'stock'].includes(g.type))
   const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
-  const plan = (width: number) => categoryLayout(ctx, cat, catSize, width, b - t, between)
+  const plan = (width: number) =>
+    categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds)
   let labels =
     first && !horizontal && !first.numeric && showCat && count && r > l ? plan(r - l) : undefined
   if (labels && !(manual && val(manual, 'layoutTarget') === 'inner')) {
-    const overhang = Math.min(labels.overhang, (r - l) * 0.2)
+    const above = catPos === 'high' || (catPos === 'nextTo' && base === 1)
     const before = l,
       after = r
-    l = Math.max(l, bounds.l + overhang)
-    r = Math.min(r, bounds.r - overhang)
-    if (r > l && (before !== l || after !== r)) labels = plan(r - l)
-    if (catPos === 'high') t += labels.depth
+    // Reserving space for horizontal end labels can itself trigger tilt.
+    const overhang = Math.min(labels.overhang, (after - before) * 0.2)
+    const symmetricLeft = Math.max(before, bounds.l + overhang)
+    const symmetricRight = Math.min(after, bounds.r - overhang)
+    if (!labels.tilt) {
+      l = symmetricLeft
+      r = symmetricRight
+      if (r > l && (before !== l || after !== r)) labels = plan(r - l)
+    }
+    if (labels.tilt) {
+      l = before
+      r = after
+      // A tick at fraction u moves by (1-u) of a left inset or u of
+      // a right inset. Fit the short side before the baseline side.
+      const { direction, half, reach } = labels.tilt
+      const rightward = above ? direction < 0 : direction > 0
+      for (const baseline of [false, true]) {
+        const left = baseline ? !rightward : rightward
+        for (let i = 0; i < count && i / labels.skip < 8000; i += labels.skip) {
+          const u = categoryRatio(i, cat)
+          const x = l + (r - l) * u
+          const extent = half + (baseline ? reach(i) : 0)
+          if (left && u < 1) l += Math.max(0, (bounds.l + extent - x) / (1 - u))
+          if (!left && u > 0) r -= Math.max(0, (x + extent - bounds.r) / u)
+        }
+      }
+      const fitted = r - l >= 8 ? plan(r - l) : undefined
+      if (fitted?.tilt) labels = fitted
+      else {
+        l = symmetricLeft
+        r = symmetricRight
+        if (r > l) labels = plan(r - l)
+      }
+    }
+    if (catPos === 'high' || (labels.tilt && above)) t += labels.depth
     else if (ctx.autoPlot && catPos === 'nextTo' && base > 0 && base < 1) {
       // Only reserve the portion of the label block below the plot.
       b = Math.min(b, h - size * 0.875)

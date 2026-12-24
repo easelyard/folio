@@ -1,6 +1,6 @@
 import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
-import type { ChartContext } from './tools.js'
+import type { Bounds, ChartContext } from './tools.js'
 
 // lblOffset is a percentage of the default distance. Outward tick
 // marks consume their own space before the text block begins.
@@ -56,6 +56,7 @@ export function categoryLayout(
   height: number,
   between: boolean,
   horizontal = false,
+  bounds?: Bounds,
 ) {
   const { count, category, c, label } = ctx
   const inset = labelGap(ctx, axis, size)
@@ -92,9 +93,12 @@ export function categoryLayout(
     rows = 1
   const interval = Math.max(1, manual)
   const stride = interval * Math.max(1, Math.ceil(count / (1000 * interval)))
+  const lengths: number[] = []
   for (let i = 0; i < count; i += stride) {
     const text = category(i)
-    longest = Math.max(longest, measure(text))
+    const length = measure(text)
+    lengths.push(length)
+    longest = Math.max(longest, length)
     if (horizontal || rotation) continue
     const lines = wrap(text)
     rows = Math.max(rows, lines.length)
@@ -108,13 +112,21 @@ export function categoryLayout(
   const fittedWidth = dates || crowded ? widest : Math.min(widest, available)
   const sin = Math.abs(Math.sin(angle)),
     cos = Math.abs(Math.cos(angle))
-  const limit = dates
+  const tilted = !!angle && !horizontal && ctx.autoPlot
+  const left = tilted && bounds ? bounds.l : 0
+  const right = tilted && bounds ? bounds.r : ctx.w
+  const naturalLimit = dates
     ? longest
     : horizontal
       ? Math.min(width, longest)
       : angle
         ? Math.min(longest, Math.max(size * 2, (height * 0.36 - size * cos) / Math.max(sin, 0.01)))
         : fittedWidth
+  // Keep a long projected baseline inside the space left by the legend.
+  const limit =
+    tilted && cos > 0
+      ? Math.min(naturalLimit, Math.max(0, right - left - size * sin) / cos)
+      : naturalLimit
   const depth = angle ? limit * sin + size * cos : size * (1 + (rows - 1) * 1.15)
   const pitch = horizontal
     ? angle
@@ -124,19 +136,29 @@ export function categoryLayout(
       ? Math.min(limit * cos + size * sin + gap, (size + gap) / Math.max(sin, 0.01))
       : fittedWidth + gap
   const skip = manual > 0 ? manual : Math.max(1, Math.ceil(pitch / spacing))
+  // The endpoint nearest the axis sits over the tick. Its half-height
+  // projects to both sides, but the baseline extends only to one side.
+  const direction = Math.sign(angle)
+  const lengthAt = (i: number) =>
+    Math.min(limit, i % stride ? measure(category(i)) : lengths[i / stride])
+  const reach = (i: number) => lengthAt(i) * cos
   const overhang = Math.max(0, (limit * cos + size * sin - (between ? spacing : 0)) / 2)
   function draw(i: number, x: number, y: number, sign: number) {
     const text = category(i)
     if (horizontal && !angle) {
       label(text, x, y, limit, sign === 1 ? 'right' : 'left', size, ink, bold, rp)
     } else if (angle) {
-      // Use one common centerline so shorter tilted labels cannot
-      // intersect their neighbours when the category widths differ.
-      const dx = (limit * cos + size * sin) / 2
-      const dy = depth / 2
+      const length = tilted ? lengthAt(i) : limit
+      const dx = (length * cos + size * sin) / 2
+      const dy = (length * sin + size * cos) / 2
+      const center = horizontal
+        ? x - sign * dx
+        : tilted
+          ? x + (direction * sign * length * cos) / 2
+          : x
       c.save()
       c.translate(
-        Math.max(dx, Math.min(ctx.w - dx, horizontal ? x - sign * dx : x)),
+        Math.max(left + dx, Math.min(right - dx, center)),
         Math.max(dy, Math.min(ctx.h - dy, horizontal ? y : y + sign * (inset + dy))),
       )
       c.rotate(angle)
@@ -161,6 +183,7 @@ export function categoryLayout(
     draw,
     skip,
     overhang,
+    tilt: tilted ? { direction, reach, half: (size * sin) / 2 } : undefined,
     depth: depth + size * 0.5 + extra,
   }
 }
