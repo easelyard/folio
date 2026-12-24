@@ -5,6 +5,7 @@ import {
   child,
   east,
   number,
+  numericAdvance,
   prop,
   type Row,
   type Run,
@@ -23,6 +24,28 @@ function fullWidthKana(c: TextFrame['c'], font: string) {
   )
   c.restore()
   return full
+}
+
+// If changing the generic family changes the digit width, the named
+// face did not supply those glyphs. Fail closed on ambiguous probes.
+function narrowDigitFallback(c: TextFrame['c'], font: string) {
+  const probe = font.replace(/[\d.]+px/, '256px')
+  const primary = probe.split(',', 1)[0]
+  c.save()
+  c.letterSpacing = '0px'
+  const digits = () => c.measureText('0123456789').width
+  c.font = probe
+  const width = digits()
+  c.font = primary + ', monospace'
+  const mono = digits()
+  c.font = primary + ', sans-serif'
+  const missing = digits() !== mono
+  c.restore()
+  return missing && width < 10 * 256 * 0.621
+}
+
+function numericBoundary(ch?: string) {
+  return !ch || /\s/.test(ch) || east.test(ch)
 }
 
 function kanaAdvance(ch: string) {
@@ -57,6 +80,11 @@ function measureToken(
   asian: boolean,
   approximate: boolean,
 ): Run {
+  if (style.numericAdvance) {
+    let width = 0
+    for (const ch of token) width += numericAdvance(style, ch)
+    return { ...style, text: token, width }
+  }
   // DrawingML capitalization changes glyphs and advances only. Keep
   // original text for search, including one-to-many case mappings.
   const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
@@ -209,7 +237,9 @@ export function lineBuilder(
     row.width += length
     row.height = Math.max(row.height, style.size)
   }
-  function addText(content: string, latin: Run, asian: Run, terminal: boolean) {
+  let inAddress = false
+  function addText(content: string, latin: Run, asian: Run, terminal: boolean, nextChar?: string) {
+    if (!row.runs.length) inAddress = false
     const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
     if (japanese) asian.eastScript = 'Jpan'
     if (marker && !lines[0].bullet && content.trim())
@@ -223,6 +253,7 @@ export function lineBuilder(
     const kinsoku =
       (japanese || (frame.cell && row.runs.at(-1)?.eastScript === 'Jpan')) && eastBreaks
     const end = terminal ? content.trimEnd().length : -1
+    let numeric: Run | undefined
     let offset = 0
     const add = (token: string, style: Run, split = true) => {
       const measured = measureToken(c, token, style, style === asian, !!approximate)
@@ -244,7 +275,8 @@ export function lineBuilder(
               (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
             : hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)
         if (row.runs.length && !canHang) {
-          const join = slideHorizontal && !splitLatin && split && style === latin
+          const join =
+            slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
           if (!join || !carryWord(token, len)) breakBefore(token, len, !!kinsoku)
         }
       }
@@ -256,6 +288,9 @@ export function lineBuilder(
       /\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu,
     ) ?? []) {
       offset += token.length
+      // An internationalized URL may span East Asian tokens and styled runs.
+      if (inAddress) inAddress = !/^\s/.test(token)
+      else if (token.includes('://')) inAddress = true
       if (token === '\n') newline()
       else if (token === '\t') tabs.insert(row, latin)
       else if (vertical === 'wordArtVert') {
@@ -275,7 +310,22 @@ export function lineBuilder(
             if (span + (carry ? last.width : 0) <= room + 1e-9) breakBefore(token, span, carry)
           }
         }
-        for (const part of parts) add(part, latin)
+        // Classify before splitting on slash so address paths never qualify.
+        let style = latin
+        if (
+          slideHorizontal &&
+          latin.meiryoDigits &&
+          /^\d+(?:[.:/]\d+)*$/.test(token) &&
+          !inAddress &&
+          numericBoundary(row.runs.at(-1)?.text.at(-1)) &&
+          numericBoundary(content[offset] ?? nextChar)
+        ) {
+          numeric ??= narrowDigitFallback(c, latin.font)
+            ? { ...latin, numericAdvance: true }
+            : latin
+          style = numeric
+        }
+        for (const part of parts) add(part, style)
       }
     }
   }

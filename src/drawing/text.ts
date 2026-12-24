@@ -3,14 +3,28 @@ import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { type Context, type Theme } from './style.js'
-import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
+import {
+  type TextFrame,
+  type Run,
+  prop,
+  number,
+  percentage,
+  apply,
+  numericAdvance,
+} from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
 function draw(c: Context, r: Run, x: number, y: number) {
   const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
-  if (r.upright) {
+  if (r.numericAdvance) {
+    let cursor = x
+    for (const ch of glyphs) {
+      paintText(c, ch, cursor, y, factor)
+      cursor += numericAdvance(r, ch)
+    }
+  } else if (r.upright) {
     c.save()
     c.translate(x + r.width / 2, y - r.size * 0.36)
     c.rotate(-Math.PI / 2)

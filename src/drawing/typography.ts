@@ -20,6 +20,8 @@ export type Run = {
   upright?: boolean
   eastScript?: string
   meiryoUI?: boolean
+  meiryoDigits?: boolean
+  numericAdvance?: boolean
   glyphLimit?: number
   shift: number
   underline: boolean
@@ -119,7 +121,13 @@ function family(
   const alias = substitute(theme.fonts, name)
   const prefix = alias ? quote(alias) + ', ' : ''
   const meiryoUI = ea && !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
-  return { face: prefix + fallbackFamily(name, ea, script, theme.fonts), script, meiryoUI }
+  const meiryoDigits = !ea && !alias && /^(Meiryo|メイリオ)(?:\s*UI)?$/i.test(name ?? '')
+  return {
+    face: prefix + fallbackFamily(name, ea, script, theme.fonts),
+    script,
+    meiryoUI,
+    meiryoDigits,
+  }
 }
 
 function fallbackFamily(
@@ -172,6 +180,13 @@ export function percentage(node: NodeRef, key: string, fallback: number) {
 export function spacing(n: NodeRef, base: number, def = 0) {
   const pct = get(n, 'spcPct')
   return pct ? base * percentage(pct, 'val', 1) : pt(num(get(n, 'spcPts'), 'val', def * 75))
+}
+
+// Meiryo and Meiryo UI share tabular advances. Use the same physical
+// positions for wrapping and painting, without scaling fallback outlines.
+export function numericAdvance(run: Run, ch: string) {
+  const em = ch === '.' ? 0.348 : ch === ':' ? 0.428 : ch === '/' ? 0.453 : 0.621
+  return run.size * em + run.tracking
 }
 
 export function apply(c: Context, r: Run) {
@@ -229,7 +244,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, size
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, script, meiryoUI } = family(
+    const { face, script, meiryoUI, meiryoDigits } = family(
       faces,
       theme,
       ea,
@@ -278,6 +293,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, size
           : undefined,
       eastScript: ea ? script : undefined,
       meiryoUI,
+      meiryoDigits: meiryoDigits && !shift && !link,
       upright: upright && (ea || vertical === 'wordArtVert'),
       shift,
       tracking: pt(number(rs, 'spc')),

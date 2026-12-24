@@ -82,7 +82,7 @@ function wrapParagraph(
     japaneseLineRules,
   )
   let equationAlign: string | undefined
-  for (const r of runs) {
+  for (const [index, r] of runs.entries()) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
       const style = runStyle(get(r, 'rPr'), false)
       const expression = get(r, 'oMathPara') ?? get(r, 'oMath') ?? r
@@ -117,7 +117,16 @@ function wrapParagraph(
     const content = /[\uf000-\uf0ff]/.test(raw)
       ? symbolText(raw, attr(child([rp, ...defs], 'sym'), 'typeface'))
       : raw
-    addText(content, latin, asian, r === lastRun)
+    // Only the final token needs a lookahead across formatting boundaries.
+    let nextChar: string | undefined
+    if (latin.meiryoDigits && /\d$/.test(content)) {
+      for (let j = index + 1; j < runs.length; j++) {
+        if (!['r', 'fld'].includes(runs[j].localName)) break
+        nextChar = runText(runs[j])[0]
+        if (nextChar) break
+      }
+    }
+    addText(content, latin, asian, r === lastRun, nextChar)
   }
   const row = finish()
   const endMark = get(para, 'endParaRPr')
