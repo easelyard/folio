@@ -74,6 +74,7 @@ export function table(
   fillMissing(cols, w)
   fillMissing(heights, h, true)
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+  const spans = rows.map(() => Array<() => void>())
   const drawRows = rows.map(() => Array<() => void>())
   for (const [i, tr] of rows.entries()) {
     let x = 0
@@ -110,7 +111,11 @@ export function table(
         const body = get(tc, 'txBody')
         const natural =
           text(page, c, theme, [body], [], tx, a, cellHeight(), false, props, true) ?? 0
-        heights[last - 1] += Math.max(0, natural - cellHeight())
+        if (last === i + 1) heights[i] = Math.max(heights[i], natural)
+        else
+          spans[last - 1].push(() => {
+            heights[last - 1] += Math.max(0, natural - cellHeight())
+          })
         drawRows[i].push(() => {
           const b = cellHeight()
           c.save()
@@ -171,6 +176,9 @@ export function table(
       }
       x += cols[j] ?? 0
     }
+    // Apply a merged cell's deficit only after all rows it spans have
+    // their own content minima, regardless of the order of columns.
+    for (const grow of spans[i]) grow()
   }
   for (const [i, draw] of drawRows.entries()) {
     for (const render of draw) render()

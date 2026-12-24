@@ -159,6 +159,7 @@ export class WordStyles {
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
   readonly mathProperties: NodeRef
+  readonly fonts?: ReadonlyMap<string, string>
 
   constructor(
     private pkg: Parts,
@@ -185,6 +186,7 @@ export class WordStyles {
     const settings = pkg.xml(pkg.link(main, 'settings'))
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
     this.mathProperties = get(settings, 'mathPr')
+    this.fonts = pkg.fonts
     this.compressPunctuation = [
       'compressPunctuation',
       'compressPunctuationAndJapaneseKana',

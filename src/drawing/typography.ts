@@ -3,11 +3,10 @@ import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
 import { type Formula } from './math.js'
-import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, paint, type Context, type Theme } from './style.js'
 export type Run = {
   box?: Formula
-  symbol?: boolean
   text: string
   caps?: string
   displayText?: string
@@ -15,6 +14,7 @@ export type Run = {
   size: number
   width: number
   ink: string
+  highlight?: string
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
@@ -33,9 +33,8 @@ export type Row = {
   height: number
   width: number
   left: number
-  bullet?: Run
+  bullet?: Run & { offset: number; rtl: boolean; symbolHeight?: number }
   inkCenter?: number
-  indent: number
   trailing?: string
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
@@ -129,6 +128,12 @@ function fallbackFamily(
   script: string,
   fonts?: ReadonlyMap<string, string>,
 ) {
+  // Keep the authored face and any caller or embedded alias ahead of
+  // local substitutes. A named heavy face preserves the run's own weight.
+  if (!ea && name && /^Lucida Sans Unicode$/i.test(name))
+    return quote(name) + ', "Lucida Grande", "Lucida Sans", "Adwaita Sans", "Noto Sans", sans-serif'
+  if (!ea && name && /^Arial Black$/i.test(name))
+    return quote(name) + ', "Noto Sans Black", "Noto Sans ExtraBold", Arial, sans-serif'
   const japanese = script === 'Jpan'
   if (ea && script === 'Hang')
     return (name ? quote(name) + ', ' : '') + '"Malgun Gothic", "Noto Sans CJK KR", sans-serif'
@@ -184,7 +189,7 @@ export interface TextFrame {
   c: Context
   theme: Theme
   bodies: NodeRef[]
-  slideNumber?: number
+  slide?: { number: number; standalone: boolean }
   styles: NodeRef[]
   ref: NodeRef
   w: number
@@ -196,8 +201,9 @@ export interface TextFrame {
   fit: NodeRef
   wrap: boolean
   width: number
+  rightInset: number
 }
-export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
+export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
   const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -213,9 +219,10 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
     fillNode(n),
   )
   const role = attr(ref, 'idx')
+  const inheritedSize = number(cell ? [...sizeDefs, ref] : sizeDefs, 'sz', title ? 3200 : 1800)
   return (rp: NodeRef, ea: boolean): Run => {
     const rs = cell ? [rp, ...defs, ref] : [rp, ...defs]
-    const raw = number(rs, 'sz', title ? 3200 : 1800)
+    const raw = num(rp, 'sz', inheritedSize)
     // Font sizes are hundredths of a point. Only autofit rounds to half points.
     const scaled = scale === 1 ? raw : Math.round((raw * scale) / 50) * 50
     const size = Math.min(2048, Math.max(1, pt(scaled)))
@@ -258,6 +265,10 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
       font,
       size,
       width: 0,
+      highlight:
+        cell || frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
+          ? color(child(rs, 'highlight'), theme, '') || undefined
+          : undefined,
       ink: useLink ? hyperlinkColor(theme) : foreground,
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
@@ -275,56 +286,115 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number) {
     }
   }
 }
-export function setBullet(
+// ST_TextAutonumberScheme circleNumDbPlain uses enclosed numerals.
+// Continue in decimal beyond the contiguous U+2460–U+2473 range.
+function listNumber(format: string, order: number) {
+  if (format === 'circleNumDbPlain' && Number.isInteger(order) && order >= 1 && order <= 20)
+    return String.fromCodePoint(0x2460 + order - 1)
+  if (format.startsWith('alpha'))
+    return String.fromCharCode((format.startsWith('alphaUc') ? 65 : 97) + ((order - 1) % 26))
+  return String(order)
+}
+
+// Resolve the marker together with the first line's available width.
+// A zero authored position is distinct from an absent list position.
+export function listLayout(
   frame: TextFrame,
-  lines: Row[],
-  bullet: NodeRef,
+  ps: NodeRef[],
+  level: number,
+  counters: Map<number, number>,
+) {
+  const bullet = ps
+    .flatMap((n) => children(n))
+    .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
+  for (const k of counters.keys()) if (k > level) counters.delete(k)
+  const marker = !!bullet && bullet.localName !== 'buNone'
+  if (!marker) counters.delete(level)
+  const rtl = yes(prop(ps, 'rtl'))
+  const indent = px(number(ps, 'indent'))
+  const inline =
+    frame.slide?.standalone &&
+    bullet?.localName === 'buChar' &&
+    bullet.parentElement === ps[0] &&
+    indent >= 0
+  const implicit = inline && ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
+  // PowerPoint advances unpositioned local bullets by half an inch per level.
+  const step = implicit ? px(457200) * Math.max(0, Math.min(8, level)) : 0
+  const margin = px(number(ps, 'marL')) + (rtl ? 0 : step)
+  const right = px(number(ps, 'marR')) + (rtl ? step : 0)
+  function attach(row: Row, base: Run, script?: string) {
+    if (!marker) return
+    const b = measureBullet(frame, bullet, ps, level, counters, base, script)
+    let offset = indent < 0 ? indent : -b.width - b.size * 0.25
+    if (rtl) {
+      const span = Math.max(b.width, -indent)
+      const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
+      row.width += span - overhang
+      offset = overhang - b.width
+    } else if (inline) {
+      row.left += indent + b.width
+      offset = -b.width
+    }
+    row.bullet = { ...b, offset, rtl }
+  }
+  return { marker, margin, right, firstLeft: margin + (marker ? 0 : indent), attach }
+}
+
+function bulletFamily(theme: Theme, face: string, script: string) {
+  const slot = /^\+(mj|mn)-(ea|lt)$/.exec(face)
+  if (!slot) return quote(substitute(theme.fonts, face) ?? face) + ', sans-serif'
+  const east = slot[2] === 'ea'
+  const name = themeFace(theme.root, slot[1] === 'mj', east, script)
+  const alias = substitute(theme.fonts, name)
+  return (alias ? quote(alias) + ', ' : '') + fallbackFamily(name, east, script, theme.fonts)
+}
+
+function measureBullet(
+  frame: TextFrame,
+  bullet: Element,
   ps: NodeRef[],
   level: number,
   counters: Map<number, number>,
   base: Run,
+  script = 'Hans',
 ) {
-  const marker = bullet && bullet.localName !== 'buNone'
   const { c, theme } = frame
-  if (marker && lines.some((line) => line.runs.some((run) => /\S/.test(run.text)))) {
-    const auto = bullet.localName === 'buAutoNum'
-    const order = (counters.get(level) ?? num(bullet, 'startAt', 1) - 1) + 1
-    if (auto) counters.set(level, order)
-    const format = attr(bullet, 'type') ?? 'arabicPeriod'
-    const digit = format.startsWith('alpha')
-      ? String.fromCharCode((format.startsWith('alphaUc') ? 65 : 97) + ((order - 1) % 26))
-      : String(order)
-    const label = auto
-      ? (format.endsWith('ParenBoth') ? '(' : '') +
-        digit +
-        (format.includes('Paren') ? ')' : format.endsWith('Plain') ? '' : '.')
-      : (attr(bullet, 'char') ?? '•')
-    const bulletFont = ps
-      .flatMap((n) => children(n))
-      .find((n) => ['buFont', 'buFontTx'].includes(n.localName))
-    const typeface = attr(bulletFont, 'typeface')
-    const glyph = auto ? label : bulletGlyph(label, typeface)
-    const size = pt(
-      num(child(ps, 'buSzPts'), 'val', 75 * base.size * percentage(child(ps, 'buSzPct'), 'val', 1)),
-    )
-    const b = {
-      ...base,
-      symbol: glyph !== label && /^[■●□○]$/.test(glyph),
-      brush: undefined,
-      size,
-      text: glyph,
-      displayText: undefined,
-      font:
-        glyph !== label || !typeface
-          ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
-          : size + 'px ' + quote(substitute(theme.fonts, typeface) ?? typeface) + ', sans-serif',
-      ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
-      underline: base.markerInk === undefined && base.underline,
-    }
-    const scale = apply(c, b)
-    // Wingdings' geometric bullets occupy about 9/16 em. Unicode
-    // fallback glyphs can occupy a whole CJK cell, so draw their ink box.
-    b.width = b.symbol ? (size * 9) / 16 : c.measureText(glyph).width / scale
-    lines[0].bullet = b
-  } else if (!marker) counters.delete(level)
+  const auto = bullet.localName === 'buAutoNum'
+  const order = (counters.get(level) ?? num(bullet, 'startAt', 1) - 1) + 1
+  if (auto) counters.set(level, order)
+  const format = attr(bullet, 'type') ?? 'arabicPeriod'
+  const label = auto
+    ? (format.endsWith('ParenBoth') ? '(' : '') +
+      listNumber(format, order) +
+      (format.includes('Paren') ? ')' : format.endsWith('Plain') ? '' : '.')
+    : (attr(bullet, 'char') ?? '•')
+  const bulletFont = ps
+    .flatMap((n) => children(n))
+    .find((n) => ['buFont', 'buFontTx'].includes(n.localName))
+  const typeface = attr(bulletFont, 'typeface')
+  const glyph = auto ? label : bulletGlyph(label, typeface)
+  const size = pt(
+    num(child(ps, 'buSzPts'), 'val', 75 * base.size * percentage(child(ps, 'buSzPct'), 'val', 1)),
+  )
+  const triangle = glyph === '▶' && /^[\uf000-\uf0ff]$/.test(label)
+  const square = glyph !== label && /^[■●□○]$/.test(glyph)
+  const b = {
+    ...base,
+    symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
+    brush: undefined,
+    size,
+    text: glyph,
+    displayText: undefined,
+    font:
+      glyph !== label || !typeface
+        ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
+        : size + 'px ' + bulletFamily(theme, typeface, script),
+    ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
+    underline: base.markerInk === undefined && base.underline,
+  }
+  const scale = apply(c, b)
+  // Reserve the Wingdings marker's ink box, independent of a fallback
+  // font's often full-em Unicode advance.
+  b.width = triangle ? size * 0.36 : (b.symbolHeight ?? c.measureText(glyph).width / scale)
+  return b
 }

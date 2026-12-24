@@ -3,8 +3,8 @@ import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { type Context, type Theme } from './style.js'
-import { type Run, prop, number, percentage, apply } from './typography.js'
-import { layoutText } from './lines.js'
+import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
+import { isSlideShape, layoutText } from './lines.js'
 function draw(c: Context, r: Run, x: number, y: number) {
   const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
@@ -34,7 +34,7 @@ export function text(
   cell?: Element,
   measureOnly = false,
   hidden?: (paragraph: number) => boolean,
-  slideNumber?: number,
+  slide?: TextFrame['slide'],
 ) {
   const body = bodies[0]
   if (!body) return 0
@@ -54,7 +54,8 @@ export function text(
     px(number(props, cell ? 'mar' + side : side.toLowerCase() + 'Ins', def))
   const left = inset('L', 91440),
     top = inset('T', 45720)
-  const width = w - left - inset('R', 91440),
+  const rightInset = inset('R', 91440)
+  const width = w - left - rightInset,
     height = h - top - inset('B', 45720)
   const fit = get(
     props.find((n) => children(n).some((v) => /autofit$/i.test(v.localName))),
@@ -67,7 +68,7 @@ export function text(
     c,
     theme,
     bodies,
-    slideNumber,
+    slide,
     styles,
     ref,
     w,
@@ -79,6 +80,7 @@ export function text(
     fit,
     wrap,
     width,
+    rightInset,
   }
   const layout = (adjustment: number) => layoutText(frame, adjustment)
   let result = layout(scale)
@@ -116,26 +118,16 @@ export function text(
       ? 0
       : result.y + top + inset('B', 45720)
   }
-  // An explicit PowerPoint fontScale records the saved layout, even
-  // when the text extends beyond the shape. Do not fit it a second time.
-  const authoredScale =
-    !cell && body.namespaceURI?.includes('/presentationml/') && fit?.hasAttribute('fontScale')
-  const anchor = prop(props, 'anchor')
-  const placement = (y: number) =>
-    anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
-  const fits = ({ y, bounds }: typeof result) => {
-    if (!bounds) return y <= height + 0.5
-    const offset = placement(y)
-    return bounds.start + offset >= -0.5 && bounds.end + offset <= height + 0.5
-  }
-  if (fit && !authoredScale && height > 0 && !fits(result) && scale > 0.5) {
+  // ECMA-376 §21.1.2.1.3: omitted fontScale means 100%. The resolved
+  // scale is final for PowerPoint shapes, even when the text overflows.
+  if (fit && !isSlideShape(frame) && height > 0 && result.y > height + 0.5 && scale > 0.5) {
     let low = 0.5,
       high = scale
     let best = layout(low)
-    for (let step = 0; step < 6 && fits(best); step++) {
+    for (let step = 0; step < 6 && best.y <= height + 0.5; step++) {
       const candidate = (low + high) / 2
       const attempt = layout(candidate)
-      if (fits(attempt)) {
+      if (attempt.y <= height + 0.5) {
         low = candidate
         best = attempt
       } else high = candidate
@@ -143,7 +135,8 @@ export function text(
     if (best.y < result.y) result = best
   }
   const { rows, y } = result
-  const offset = placement(y)
+  const anchor = prop(props, 'anchor')
+  const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
   const angle = yes(prop(props, 'upright')) ? 0 : (number(props, 'rot') * Math.PI) / 10800000
   if (angle) {
     c.translate(w / 2, h / 2)
@@ -156,11 +149,22 @@ export function text(
     const baseline = top + offset + row.top
     const selectionTop = (size: number) =>
       row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
+    // Paint the line backgrounds first so italic overhangs stay visible.
+    let cursor = x
+    for (const run of row.runs) {
+      if (run.highlight && !run.box && run.text !== '\t') {
+        const size = run.shift ? run.size * 0.65 : run.size
+        c.fillStyle = run.highlight
+        c.fillRect(cursor, selectionTop(size) - run.shift, run.width, size)
+      }
+      cursor += run.width
+    }
     if (row.bullet) {
       const bullet = row.bullet
-      const bx = x + (row.indent < 0 ? row.indent : -bullet.width - bullet.size * 0.25)
-      if (bullet.symbol) {
-        const d = bullet.width
+      const bx = x + (bullet.rtl ? row.width : 0) + bullet.offset
+      if (bullet.symbolHeight) {
+        const d = bullet.width,
+          h = bullet.symbolHeight
         const cy = baseline - (row.inkCenter ?? row.height * 0.36)
         c.save()
         c.fillStyle = c.strokeStyle = bullet.ink
@@ -169,13 +173,18 @@ export function text(
         c.beginPath()
         const open = bullet.text === '□' || bullet.text === '○'
         const inset = open ? c.lineWidth / 2 : 0
-        if (bullet.text === '●' || bullet.text === '○')
+        if (bullet.text === '▶') {
+          c.moveTo(bx, cy - h / 2)
+          c.lineTo(bx + d, cy)
+          c.lineTo(bx, cy + h / 2)
+          c.closePath()
+        } else if (bullet.text === '●' || bullet.text === '○')
           c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
         else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
         if (open) c.stroke()
         else c.fill()
         c.restore()
-        record(page, bullet.text, bx, cy - d / 2, d, d)
+        record(page, bullet.text, bx, cy - h / 2, d, h)
       } else {
         draw(c, bullet, bx, baseline)
         record(page, bullet.text, bx, selectionTop(bullet.size), bullet.width, bullet.size)

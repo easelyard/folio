@@ -33,3 +33,18 @@ export function calibriStack(fonts: ReadonlyMap<string, string> | undefined, nam
   const bundled = fonts && /^calibri$/i.test(name.trim()) && bundledFamilies.get(fonts)
   return 'Calibri, Carlito, ' + (bundled ? '"' + bundled + '", ' : '')
 }
+
+export const bundledMath = new WeakMap<ReadonlyMap<string, string>, string>()
+
+export function mathStack(fonts?: ReadonlyMap<string, string>, authored?: string) {
+  const names = new Set<string>()
+  for (const name of [authored?.trim(), 'Cambria Math', 'STIX Two Math']) {
+    if (!name) continue
+    const alias = substitute(fonts, name)
+    if (alias) names.add(alias)
+    if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(name)) names.add(name)
+  }
+  const bundled = fonts && bundledMath.get(fonts)
+  if (bundled) names.add(bundled)
+  return [...names].map((name) => '"' + name + '"').join(', ') + ', "DejaVu Serif", serif'
+}

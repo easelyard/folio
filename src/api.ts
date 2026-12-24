@@ -27,7 +27,7 @@ export interface OpenOptions extends PackageLimits {
   fontAliases?: Readonly<Record<string, string>>
   /** Preview permitted embedded Office fonts by default. Set false to disable. Call dispose after reading. */
   embeddedFonts?: boolean
-  /** Use bundled Latin faces after local Calibri and Carlito. Defaults to true. */
+  /** Fall back to bundled Carlito Latin and STIX Two Math. Defaults to true. */
   bundledFonts?: boolean
 }
 

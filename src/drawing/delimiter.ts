@@ -6,7 +6,7 @@ import { record } from '../render/pages.js'
 export function delimiter(symbol: string, body: Formula, em: number, ink: string): Formula {
   const { above, below } = body
   const height = above + below
-  const weight = Math.min(em * 0.075, height / 12)
+  const weight = Math.min(em * (symbol === '√' ? 0.068 : 0.055), height / 12)
   const width = em * (symbol === '√' ? 0.8 : '{}'.includes(symbol) ? 0.68 : 0.46)
   return {
     width,
@@ -15,7 +15,7 @@ export function delimiter(symbol: string, body: Formula, em: number, ink: string
     draw(page, x, baseline) {
       const c = page.canvas
       const top = baseline - above
-      const reverse = '}])'.includes(symbol)
+      const reverse = '}])⟩〉'.includes(symbol)
       const h = height - weight,
         w = width - weight
       const hook = Math.min(em * 0.55, h / 4)
@@ -36,6 +36,11 @@ export function delimiter(symbol: string, body: Formula, em: number, ink: string
         c.lineTo(w * 0.42, h)
         c.lineTo(w * 0.85, 0)
         c.lineTo(w, 0)
+      } else if (symbol === '|' || symbol === '‖') {
+        for (const offset of symbol === '|' ? [0.5] : [0.3, 0.7]) {
+          c.moveTo(w * offset, 0)
+          c.lineTo(w * offset, h)
+        }
       } else {
         c.moveTo(w, 0)
         if ('{}'.includes(symbol)) {
@@ -46,6 +51,9 @@ export function delimiter(symbol: string, body: Formula, em: number, ink: string
           c.quadraticCurveTo(stem, mid, stem, mid + hook)
           c.lineTo(stem, h - hook)
           c.quadraticCurveTo(stem, h, w, h)
+        } else if ('⟨⟩〈〉'.includes(symbol)) {
+          c.lineTo(0, mid)
+          c.lineTo(w, h)
         } else if ('[]'.includes(symbol)) {
           c.lineTo(0, 0)
           c.lineTo(0, h)

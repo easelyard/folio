@@ -269,24 +269,24 @@ export class Layout {
         }
         case 'math': {
           const r = run.node
-          const box = formula(
-            this.c,
-            r,
-            base.size,
-            base.ink,
-            1,
-            r.localName === 'oMathPara',
-            this.styles.mathProperties,
-          )
+          const box = formula(this.c, r, base.size, base.ink, {
+            mathProperties: this.styles.mathProperties,
+            fonts: this.styles.fonts,
+          })
           if (!box.width) continue
           const scale = Math.min(1, Math.max(1, end - left) / box.width)
           if (items.length && x + box.width * scale > end) finish()
-          const centered = r.localName === 'oMathPara' && !align
+          if (r.localName === 'oMathPara' && !align && !items.length) {
+            const jc =
+              value(get(r, 'oMathParaPr', 'jc')) ?? value(get(this.styles.mathProperties, 'defJc'))
+            const room = end - left - box.width * scale
+            if (jc !== 'left') x = left + (jc === 'right' ? room : room / 2)
+          }
           items.push({
             kind: 'formula',
             box,
             scale,
-            x: centered ? left + (end - left - box.width * scale) / 2 : x,
+            x,
             y: 0,
             width: box.width * scale,
             height: (box.above + box.below) * scale,

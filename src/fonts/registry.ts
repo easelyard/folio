@@ -1,6 +1,6 @@
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type Package } from '../container/package.js'
-import { bundledFamilies } from './family.js'
+import { bundledFamilies, bundledMath } from './family.js'
 import { previewFace } from './preview.js'
 
 const wordAttr = (node: Element, key: string) =>
@@ -19,11 +19,15 @@ function fontList(pkg: Package, main: string) {
 }
 
 declare const LATIN_FALLBACK: readonly string[]
+declare const MATH_FALLBACK: string
 
-async function bundled(aliases: Map<string, string>, fonts: FontFaceSet, loaded: FontFace[]) {
-  if (typeof LATIN_FALLBACK === 'undefined' || !LATIN_FALLBACK.length) return
-  const family = 'FolioCarlito' + ++serial
-  for (const [i, source] of LATIN_FALLBACK.entries()) {
+async function bundled(
+  aliases: Map<string, string>,
+  fonts: FontFaceSet,
+  loaded: FontFace[],
+  math: boolean,
+) {
+  async function add(family: string, source: string, i = 0) {
     try {
       const bytes = Uint8Array.from(atob(source), (ch) => ch.charCodeAt(0))
       const face = new FontFace(family, bytes, {
@@ -33,11 +37,21 @@ async function bundled(aliases: Map<string, string>, fonts: FontFaceSet, loaded:
       await face.load()
       fonts.add(face)
       loaded.push(face)
+      return true
     } catch {
       // A browser without WOFF2 support can still use system fonts.
+      return false
     }
   }
-  if (loaded.length) bundledFamilies.set(aliases, family)
+  if (typeof LATIN_FALLBACK !== 'undefined' && LATIN_FALLBACK.length) {
+    const family = 'FolioCarlito' + ++serial
+    for (const [i, source] of LATIN_FALLBACK.entries()) await add(family, source, i)
+    if (loaded.length) bundledFamilies.set(aliases, family)
+  }
+  if (math && typeof MATH_FALLBACK !== 'undefined') {
+    const family = 'FolioMath' + ++serial
+    if (await add(family, MATH_FALLBACK)) bundledMath.set(aliases, family)
+  }
 }
 
 function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, string>) {
@@ -45,6 +59,7 @@ function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, st
     for (const face of loaded) fonts.delete(face)
     loaded.length = 0
     bundledFamilies.delete(aliases)
+    bundledMath.delete(aliases)
   }
 }
 
@@ -61,7 +76,17 @@ export async function prepareFonts(
   if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return
   const fonts = document.fonts
   const loaded: FontFace[] = []
-  if (options.bundledFonts !== false) await bundled(aliases, fonts, loaded)
+  if (options.bundledFonts !== false) {
+    // Word layout and slide measurement are synchronous. Load before either
+    // starts without scanning all slides, headers and other text parts.
+    const root = pkg && main ? pkg.xml(main) : undefined
+    await bundled(
+      aliases,
+      fonts,
+      loaded,
+      root?.localName === 'document' || root?.localName === 'presentation',
+    )
+  }
   const dispose = cleanup(fonts, loaded, aliases)
   const bundledCount = loaded.length
   let source

@@ -210,7 +210,7 @@ async function render(
         const data = get(shape, 'graphic', 'graphicData')
         const ref = get(data, 'chart')
         const chart = ref && chartPart(pkg, ref)
-        if (chart) await drawChart(page, pkg, chart, theme, w, h, images, undefined, 20)
+        if (chart) await drawChart(page, pkg, chart, theme, w, h, images, undefined, 'presentation')
         const diagramRef = get(data, 'relIds')
         if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, w, h)
         const preview =
@@ -272,7 +272,15 @@ async function render(
           undefined,
           false,
           hidden && id ? hiddenParagraphs(hidden, id) : undefined,
-          slideNumber,
+          {
+            number: slideNumber,
+            standalone:
+              !inherited &&
+              !ph &&
+              shape.localName === 'sp' &&
+              !(pkg instanceof LegacyParts) &&
+              !shape.closest('*|grpSp'),
+          },
         )
       }
       c.restore()
