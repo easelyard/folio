@@ -420,6 +420,9 @@ function measureBullet(
   )
   const triangle = glyph === '▶' && /^[\uf000-\uf0ff]$/.test(label)
   const square = glyph !== label && /^[■●□○]$/.test(glyph)
+  // Bullet font and color may follow the first run. Its direct text
+  // decorations belong to that run, not to the paragraph marker.
+  const defaults = ps.map((n) => get(n, 'defRPr'))
   const b = {
     ...base,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
@@ -432,7 +435,9 @@ function measureBullet(
         ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
         : size + 'px ' + bulletFamily(theme, typeface, script),
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
-    underline: base.markerInk === undefined ? base.underline : undefined,
+    highlight: undefined,
+    underline: underlineStyle(frame, defaults, false),
+    strike: !['noStrike', undefined].includes(prop(defaults, 'strike')),
   }
   const scale = apply(c, b)
   // Reserve the Wingdings marker's ink box, independent of a fallback
