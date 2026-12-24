@@ -34,7 +34,7 @@ export function sheetLayout() {
 }
 
 const metrics = document.createElement('canvas').getContext('2d')
-function contentWidth(cell: Cell, text = cell.text) {
+export function contentWidth(cell: Cell, text = cell.text) {
   if (!metrics) throw Error('Canvas unavailable')
   const style = cell.style
   metrics.font = [

@@ -5,6 +5,7 @@ import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
 import { t } from '../app/labels.js'
 import { autoFit, sheetLayout, visibleValue, type Axis } from './layout.js'
+import { overflowColumns, textOverflow } from './overflow.js'
 import { separator } from './resize.js'
 
 export function sheetReader(
@@ -38,6 +39,7 @@ export function sheetReader(
   let sheet: Sheet,
     rows: Float64Array,
     cols: Float64Array,
+    extend: ReturnType<typeof overflowColumns>,
     scale = 1,
     active = 0,
     selected: { row: number; col: number } | undefined,
@@ -84,8 +86,10 @@ export function sheetReader(
       return el
     }
     const used = new Set<string>()
-    for (const r of y)
-      for (const c of x) {
+    const columnsForRow = extend(x, fx)
+    for (const r of y) {
+      let occupied = 0
+      for (const c of columnsForRow(r)) {
         let data = sheet.cell(r, c)
         const row = data?.ownerRow ?? r,
           col = data?.ownerCol ?? c
@@ -95,6 +99,14 @@ export function sheetReader(
         used.add(address)
         const w = cols[col + (data?.colSpan ?? 1)] - cols[col]
         const h = rows[row + (data?.rowSpan ?? 1)] - rows[row]
+        const spill = textOverflow(sheet, row, col, cols, fx, occupied, data)
+        if (spill) occupied = cols[col + 1] + spill.right
+        if (
+          col >= fx &&
+          (cols[col] - (spill?.left ?? 0) >= dx + width ||
+            cols[col] + w + (spill?.right ?? 0) <= dx + cols[fx])
+        )
+          continue
         const el = cell(
           'cell',
           gutter + cols[col] + (col < fx ? dx : 0),
@@ -108,7 +120,16 @@ export function sheetReader(
         if (alignment)
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
-        el.style.zIndex = String((col < fx ? 1 : 0) + (row < fy ? 2 : 0))
+        if (spill) {
+          const label = document.createElement('span')
+          label.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
+          label.style.justifyContent = spill.align
+          label.textContent = el.textContent
+          el.classList.add('spill')
+          el.replaceChildren(label)
+        }
+        // Each pane has one extra paint layer for labels over empty cells.
+        el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.dataset.row = String(row)
         el.dataset.col = String(col)
         el.setAttribute('role', 'gridcell')
@@ -123,6 +144,7 @@ export function sheetReader(
         if (found?.index === active && found.row === row && found.col === col)
           el.classList.add('hit')
       }
+    }
     const visible = new Set<Picture>()
     for (const pic of sheet.pictures) {
       const l = gutter + cols[pic.col] + pic.x,
@@ -189,6 +211,7 @@ export function sheetReader(
     const sizes = layout.sizes(sheet)
     rows = sizes.rows
     cols = sizes.cols
+    extend = overflowColumns(sheet, cols)
     grid.style.width = cols[cols.length - 1] + gutter + 'px'
     grid.style.height = rows[rows.length - 1] + top + 'px'
     pictureCache.clear()

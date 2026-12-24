@@ -71,7 +71,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="C1" t="inlineStr"><is><t>分類</t><rPh sb="0" eb="2"><t>ブンルイ</t></rPh></is></c>
       <c r="D1"><v>12345678</v></c>
       <c r="E1" s="1"><v>12500</v></c><c r="F1" s="1"><v>42</v></c>
-      <c r="G1" s="2"><v>-1</v></c></row></sheetData>
+      <c r="G1" s="2"><v>-1</v></c></row>
+      <row r="2"><c r="A2" t="str"><v>Station observations and notes</v></c>
+      <c r="C2" t="str"><v>Next</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
   })
   const result = await page.evaluate(
@@ -135,10 +137,18 @@ test('offline reader preserves document order, page breaks and stored cell value
       mimeType: 'application/octet-stream',
       buffer: Buffer.from(book),
     })
-    const value = page.locator('.cell[data-col="3"]')
+    const at = (row, col) => page.locator(`.cell[data-row="${row}"][data-col="${col}"]`)
+    const value = at(0, 3)
     await value.click()
     assert.match(await value.innerText(), /^#+$/)
     assert.equal(await page.locator('#cell-value').innerText(), '12345678')
+    // Text can cross a blank cell without taking over its hit area.
+    const label = await at(1, 0).locator('span').boundingBox()
+    const blank = await at(1, 1).boundingBox()
+    assert.ok(label.x + label.width > blank.x && label.x + label.width <= blank.x + blank.width)
+    await at(1, 1).click()
+    assert.equal(await page.locator('#address').innerText(), 'B2')
+    await value.click()
     await page.locator('.column[data-index="3"]').dblclick()
     assert.equal(await value.innerText(), '12345678')
     await page.click('#restore')
