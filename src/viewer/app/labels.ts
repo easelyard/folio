@@ -20,6 +20,15 @@ const messages = {
   dismiss: ['关闭查找', 'Close search', '検索を閉じる'],
   case: ['区分大小写', 'Match case', '大文字と小文字を区別'],
   whole: ['全字匹配', 'Whole words', '単語単位で検索'],
+  original: ['原页', 'Slides', '原版'],
+  storyboard: ['分镜', 'Steps', 'ステップ'],
+  partial: ['部分效果未展开', 'Some effects could not be shown', '一部の効果は未対応です'],
+  noSteps: ['没有可展开的分镜', 'No slide steps found', '展開できるステップがありません'],
+  stepNumber: [
+    '页码或分镜号，例如 1.2',
+    'Slide or step, e.g. 1.2',
+    'ページまたはステップ番号（例 1.2）',
+  ],
   compact: ['连续', 'Flow', '連続'],
   paper: ['分页', 'Paper', 'ページ'],
   stage: ['文档内容', 'Document', '文書'],
@@ -71,9 +80,33 @@ const messages = {
     'プレビューの上限を超えています。',
   ],
   encrypted: [
-    '文件已加密，无法预览。',
-    'Encrypted files cannot be previewed.',
-    '暗号化されたファイルは開けません。',
+    '暂不支持此文件的加密方式。',
+    'This encryption method is not supported.',
+    'この暗号化方式には対応していません。',
+  ],
+  'locked-title': ['打开加密文档', 'Open encrypted document', '暗号化された文書を開く'],
+  'password-label': ['文档密码', 'Document password', '文書のパスワード'],
+  'cancel-open': ['取消', 'Cancel', 'キャンセル'],
+  unlock: ['打开', 'Open', '開く'],
+  'locked-note': [
+    '密码仅用于在本机打开此文件，Folio 不会保存密码。',
+    'Folio uses the password on this device only and does not store it.',
+    'パスワードはこの端末でのみ使用され、Folio には保存されません。',
+  ],
+  incorrect: [
+    '密码不正确，请重新输入。',
+    'Incorrect password. Try again.',
+    'パスワードが正しくありません。もう一度入力してください。',
+  ],
+  'fill-warning': [
+    '部分图片或图案填充无法完整显示。',
+    'Some picture or pattern fills could not be displayed in full.',
+    '一部の画像やパターンの塗りつぶしを正しく表示できません。',
+  ],
+  integrity: [
+    '文档完整性校验失败，请检查文件是否损坏。',
+    'The document failed its integrity check. It may be damaged.',
+    '文書の整合性を確認できません。ファイルが破損している可能性があります。',
   ],
   failed: [
     '无法显示此文件。请确认文件内容完整且格式受支持。',
@@ -86,9 +119,9 @@ const messages = {
 
 type Label = keyof typeof messages
 let language = 0
-export function t(key: Label, index?: number) {
+export function t(key: Label, index?: string) {
   const value = messages[key][language]
-  return index == null ? value : value.replace('#', String(index + 1))
+  return index == null ? value : value.replace('#', index)
 }
 export function setLanguage(locale: string) {
   language = ['zh', 'en', 'ja'].indexOf(locale?.slice(0, 2))
@@ -97,11 +130,19 @@ export function setLanguage(locale: string) {
   document.body.dataset.drop = t('drop')
   for (const id of [
     'local',
+    'fill-warning',
     'welcome-title',
+    'locked-title',
+    'password-label',
+    'locked-note',
+    'cancel-open',
+    'unlock',
     'restore-label',
     'formats',
     'choose-label',
     'open-label',
+    'original',
+    'storyboard',
     'compact',
     'paper',
   ] as const)

@@ -34,7 +34,7 @@ button,
 #file,
 #actions,
 .local,
-#modes,
+.mode-switch,
 #search {
   display: flex;
   align-items: center;
@@ -225,6 +225,17 @@ p {
   height: 100%;
   display: block;
 }
+#fill-warning {
+  padding: 6px 12px;
+  background: #fff2cd;
+  color: #70440f;
+  font-size: 13px;
+  text-align: center;
+}
+:root.dark #fill-warning {
+  background: #473723;
+  color: #ffe6b6;
+}
 #reader {
   flex: 1;
   min-height: 0;
@@ -253,6 +264,17 @@ p {
   background: white;
   box-shadow: 0 1px 5px #1726491c;
   outline: 1px solid #d7dce7;
+}
+.frame-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 6px 0 9px;
+}
+.page + .frame-label {
+  margin-top: 14px;
 }
 .page + .page {
   margin-top: 18px;
@@ -314,6 +336,82 @@ p {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+#locked {
+  width: min(410px, calc(100% - 28px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(18px, 5vw, 28px);
+  background: white;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 66px #101c4329;
+}
+#locked::backdrop {
+  background: #0d21473d;
+}
+#locked > svg {
+  color: var(--accent);
+  width: 28px;
+  height: 28px;
+}
+#locked h2 {
+  margin: 12px 0 2px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+#locked-file {
+  color: var(--muted);
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#locked label {
+  display: block;
+  margin: 23px 0 6px;
+  font-weight: 600;
+}
+#password {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 16px;
+}
+#locked-note,
+#password-error {
+  margin: 9px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+#password-error {
+  color: #ad3127;
+}
+#password-error:empty {
+  display: none;
+}
+.lock-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+.lock-actions button {
+  padding: 9px 19px;
+}
+#unlock {
+  background: #2f4d9d;
+  color: white;
+}
+#unlock:hover {
+  background: #233f8a;
+}
+:root.dark #locked {
+  background: #192236;
+}
+:root.dark #password-error {
+  color: #ffaca7;
+}
 #message {
   position: fixed;
   z-index: 12;
@@ -366,6 +464,10 @@ nav {
   text-align: center;
   border-radius: 6px;
 }
+#page[type='text'] {
+  width: 7ch;
+  font-variant-numeric: tabular-nums;
+}
 #page::-webkit-inner-spin-button,
 #page::-webkit-outer-spin-button {
   appearance: none;
@@ -375,18 +477,18 @@ nav {
 .divider {
   color: var(--muted);
 }
-#modes {
+.mode-switch {
   padding: 3px;
   background: #edf0f8;
   border-radius: 9px;
   gap: 2px;
 }
-#modes button {
+.mode-switch button {
   color: var(--muted);
   padding: 4px 13px;
   font-size: 13px;
 }
-#modes button[aria-pressed='true'] {
+.mode-switch button[aria-pressed='true'] {
   background: white;
   box-shadow: 0 1px 3px #13275325;
   color: var(--accent);
@@ -429,7 +531,7 @@ nav {
 .cell {
   display: grid;
   align-content: center;
-  padding: 1px 5px;
+  padding: 1px 2px;
   cursor: cell;
 }
 .cell.selected {
@@ -526,7 +628,7 @@ nav {
   #fit {
     min-width: 42px;
   }
-  #modes button,
+  .mode-switch button,
   footer button {
     padding: 5px 7px;
   }
@@ -538,12 +640,24 @@ nav {
   }
 }
 @media (max-width: 370px) {
-  #modes button {
+  .mode-switch button {
     font-size: 12px;
     padding: 5px 3px;
   }
   footer button {
     padding: 4px;
+  }
+}
+@media (max-width: 460px) {
+  footer:has(#slides:not([hidden])) {
+    flex-wrap: wrap;
+  }
+  #slides:not([hidden]) {
+    order: -1;
+    flex-basis: 100%;
+  }
+  #slides button {
+    flex: 1;
   }
 }
 @media (max-height: 480px) {
@@ -567,7 +681,7 @@ nav {
     background: #192236;
   }
   #kind,
-  #modes,
+  .mode-switch,
   #page,
   #sidebar button[aria-current='page'] {
     background: #253452;
@@ -576,7 +690,7 @@ nav {
   button[aria-expanded='true'],
   #search button[aria-pressed='true'],
   #tabs button[aria-pressed='true'],
-  #modes button[aria-pressed='true'] {
+  .mode-switch button[aria-pressed='true'] {
     background: #354971;
     color: #d4e3ff;
   }

@@ -1,9 +1,9 @@
 import { reveal } from '../app/dom.js'
 import { t } from '../app/labels.js'
-import type { Pages } from '../../api.js'
+import { pageNumber, type PageDocument } from '../app/reader.js'
 
 // Keep the navigation strip dormant until requested. Only draw near the viewport.
-export function thumbnails(doc: Pages, sidebar: HTMLElement, go: (index: number) => void) {
+export function thumbnails(doc: PageDocument, sidebar: HTMLElement, go: (index: number) => void) {
   let current: Element | undefined
   const observer = new IntersectionObserver(
     (entries) => {
@@ -28,13 +28,14 @@ export function thumbnails(doc: Pages, sidebar: HTMLElement, go: (index: number)
   )
   for (let i = 0; i < doc.pageCount; i++) {
     const item = document.createElement('button')
-    item.setAttribute('aria-label', t('pageLabel', i))
+    const number = pageNumber(i, doc.frames)
+    item.setAttribute('aria-label', t('pageLabel', number))
     const box = document.createElement('div')
     box.className = 'thumb'
     box.dataset.index = String(i)
     const { width, height } = doc.pageSize(i)
     box.style.aspectRatio = width + ' / ' + height
-    item.append(box, String(i + 1))
+    item.append(box, number)
     item.onclick = () => go(i)
     sidebar.append(item)
     observer.observe(box)

@@ -2,6 +2,7 @@ import type { PageSize } from '../../api.js'
 import { t } from '../app/labels.js'
 import {
   maxResults,
+  pageNumber,
   type Reader,
   type Position,
   type TextHit,
@@ -13,6 +14,7 @@ interface PageSlot {
   index: number
   size: PageSize
   element: HTMLElement
+  label?: HTMLElement
   canvas?: HTMLCanvasElement
   top: number
   height: number
@@ -22,24 +24,39 @@ interface PageSlot {
 const px = (value: number) => value + 'px'
 
 // Clear only the pixels outside the reading window. Paper geometry stays put.
-export function pageReader(doc: PageDocument, stage: HTMLElement, onPage: Position): Reader {
-  let compact = doc.kind.startsWith('doc')
+export function pageReader(
+  doc: PageDocument,
+  stage: HTMLElement,
+  onPage: Position,
+  initial = 0,
+  manualZoom?: number,
+): Reader {
+  let compact = doc.kind?.startsWith('doc') ?? false
   const list = document.createElement('div')
   list.className = 'page-list'
   const pages: PageSlot[] = Array.from({ length: doc.pageCount }, (_, index) => {
     const size = doc.pageSize(index)
     const element = document.createElement('section')
     element.className = 'page'
-    element.setAttribute('aria-label', t('pageLabel', index))
+    const number = pageNumber(index, doc.frames)
+    const title = t('pageLabel', number)
+    element.setAttribute('aria-label', title)
+    let label: HTMLElement | undefined
+    if (doc.frames) {
+      label = document.createElement('div')
+      label.className = 'frame-label'
+      label.textContent = doc.frames[index].partial ? title + ' · ' + t('partial') : title
+      list.append(label)
+    }
     element.dataset.page = String(index)
     list.append(element)
-    return { size, element, top: 0, height: 0, offset: 0, index }
+    return { size, element, label, top: 0, height: 0, offset: 0, index }
   })
   stage.replaceChildren(list)
-  let zoom: number | undefined,
+  let zoom = manualZoom,
     scale = 1,
     active: TextHit | undefined,
-    current = 0,
+    current = initial,
     version = 0
   const cache = new Map<number, string>()
   const visible = new Set<PageSlot>()
@@ -85,7 +102,8 @@ export function pageReader(doc: PageDocument, stage: HTMLElement, onPage: Positi
       highlight(element, index, active)
     } catch {
       if (first && page.canvas === canvas) throw Error('Cannot display first page')
-      if (page.canvas === canvas) element.textContent = t('pageFailed', index)
+      if (page.canvas === canvas)
+        element.textContent = t('pageFailed', pageNumber(index, doc.frames))
     }
   }
   function scroll() {
@@ -120,8 +138,15 @@ export function pageReader(doc: PageDocument, stage: HTMLElement, onPage: Positi
       element.style.width = px(size.width * scale)
       element.style.height = px(page.height)
     }
-    for (const page of pages) page.offset = page.element.offsetTop
-    if (!initial && stage.scrollTop > 0)
+    for (const page of pages) page.offset = (page.label ?? page.element).offsetTop
+    if (doc.frames || doc.kind?.startsWith('ppt')) {
+      // Short slides should still be individually addressable on a tall, narrow screen.
+      list.style.paddingBottom = px(
+        Math.max(padding, stage.clientHeight - pages[pages.length - 1].height),
+      )
+    }
+    if (initial) stage.scrollTop = anchor.offset - padding
+    else if (stage.scrollTop > 0)
       stage.scrollTop = Math.max(0, anchor.offset + Math.max(0, (point - anchor.top) * scale) - y)
     for (const page of visible) draw(page)
     scroll()
@@ -135,16 +160,21 @@ export function pageReader(doc: PageDocument, stage: HTMLElement, onPage: Positi
   stage.onscroll = scroll
   layout()
   for (const page of pages) observer.observe(page.element)
-  let width = stage.clientWidth
+  let width = stage.clientWidth,
+    height = stage.clientHeight
   const resize = new ResizeObserver(() => {
-    if (width !== stage.clientWidth) {
+    if (width !== stage.clientWidth || height !== stage.clientHeight) {
+      height = stage.clientHeight
       width = stage.clientWidth
       layout()
     }
   })
   resize.observe(stage)
   return {
-    ready: draw(pages[0], true),
+    ready: draw(pages[initial], true),
+    get manualZoom() {
+      return zoom
+    },
     go,
     mode(value) {
       if (value === compact) return

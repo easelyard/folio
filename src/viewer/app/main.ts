@@ -1,4 +1,11 @@
-import { openDocument, type OfficeDocument, type OpenOptions } from '../../index.js'
+import { cancelPassword, requestPassword } from './password.js'
+import {
+  openDocument,
+  PasswordError,
+  type OfficeDocument,
+  type OpenOptions,
+  type Storyboard,
+} from '../../index.js'
 import type { Command, HandOff, Notice } from '../protocol.js'
 import type { Theme, ViewerFile } from '../types.js'
 import { pageReader } from '../pages/reader.js'
@@ -25,6 +32,8 @@ const preference = matchMedia('(prefers-color-scheme: dark)')
 
 let reader: Reader | undefined
 let doc: OfficeDocument | undefined
+let story: Storyboard | undefined
+let messageTimer: number | undefined
 let strip: ReturnType<typeof thumbnails> | undefined
 let port: MessagePort | undefined
 let theme: Theme = 'system'
@@ -48,13 +57,16 @@ function post(message: Notice) {
   port?.postMessage(message)
 }
 function status(text = '', error = false) {
+  clearTimeout(messageTimer)
   const message = element('message')
   message.hidden = !text
   message.textContent = text
   message.classList.toggle('error', error)
 }
 function notify() {
-  if (doc) post({ type: 'change', state: { kind: doc.kind, index: current, count, scale } })
+  if (!doc) return
+  const state = { kind: doc.kind, index: current, count, scale }
+  post({ type: 'change', state: story ? { ...state, frame: story.frames[current] } : state })
 }
 function position(index: number, ratio: number) {
   const changed = index !== current || ratio !== scale
@@ -70,7 +82,7 @@ function toggleStrip(enabled: boolean) {
   button('thumbnails').setAttribute('aria-expanded', String(enabled))
   sidebar.hidden = !enabled
   if (!enabled || !doc || 'sheets' in doc) return
-  strip = thumbnails(doc, sidebar, (i) => {
+  strip = thumbnails(story ?? doc, sidebar, (i) => {
     reader?.go(i)
     if (matchMedia('(max-width: 760px)').matches) toggleStrip(false)
     stage.focus({ preventScroll: true })
@@ -79,12 +91,13 @@ function toggleStrip(enabled: boolean) {
 }
 function close() {
   ++request
+  cancelPassword()
   toggleStrip(false)
   search.hide()
   reader?.destroy()
   reader = undefined
   doc?.dispose?.()
-  doc = undefined
+  doc = story = undefined
   stage.replaceChildren()
   element('file').hidden = element('reader').hidden = element('actions').hidden = true
   element('welcome').hidden = embedded
@@ -100,12 +113,71 @@ function mode(compact: boolean) {
   search.refresh()
 }
 
-async function open({ data, filename }: ViewerFile, options?: OpenOptions) {
+function slideView(expand: boolean) {
+  if (!doc || !('storyboard' in doc) || !reader || !!story === expand) return
+  const slide = story?.frames[current].slideIndex ?? current
+  const next = expand ? doc.storyboard() : undefined
+  if (expand && !next) {
+    status(t('noSteps'))
+    messageTimer = window.setTimeout(() => status(), 2400)
+    return
+  }
+  const start = next ? next.frames.findIndex((frame) => frame.slideIndex === slide) : slide
+  const zoom = reader.manualZoom
+  reader.destroy()
+  reader = undefined
+  story = next
+  count = (story ?? doc).pageCount
+  controls.reset(doc, story?.frames)
+  const active = pageReader(story ?? doc, stage, position, start, zoom)
+  reader = active
+  if (strip) toggleStrip(true)
+  search.refresh()
+  notify()
+  active.ready?.catch(() => {
+    if (reader === active) status(t('failed'), true)
+  })
+}
+
+async function readFile(
+  { data, filename }: ViewerFile,
+  options: OpenOptions | undefined,
+  id: number,
+) {
+  let password = options?.password
+  for (;;) {
+    status(t('loading'))
+    try {
+      return await openDocument(data, { ...options, password })
+    } catch (error) {
+      if (id !== request) return
+      if (
+        !(error instanceof PasswordError) ||
+        (error.code !== 'PASSWORD_REQUIRED' && error.code !== 'PASSWORD_INCORRECT')
+      )
+        throw error
+      status()
+      element('welcome').hidden = true
+      post({ type: 'prompt', waiting: true })
+      password = await requestPassword(filename, error.code === 'PASSWORD_INCORRECT')
+      if (id !== request) return
+      if (password === undefined) {
+        close()
+        post({ type: 'cancel' })
+        return
+      }
+      post({ type: 'prompt', waiting: false })
+    }
+  }
+}
+
+async function open(file: ViewerFile, options?: OpenOptions) {
   close()
   const id = request
-  status(t('loading'))
+  const { filename } = file
   try {
-    const next = await openDocument(data, options)
+    const next = await readFile(file, options, id)
+    if (!next) return
     if (id !== request) return next.dispose?.()
     doc = next
     const book = 'sheets' in next
@@ -116,7 +188,8 @@ async function open({ data, filename }: ViewerFile, options?: OpenOptions) {
     element('kind').textContent = next.kind.toUpperCase()
     element('welcome').hidden = true
     element('actions').hidden = element('reader').hidden = element('file').hidden = false
-    controls.reset(count, book, next.kind.startsWith('doc'))
+    element('fill-warning').hidden = next.kind !== 'ppt' || !next.incompleteFills
+    controls.reset(next)
     position(0, 1)
     mode(true)
     stage.scrollTo(0, 0)
@@ -136,9 +209,11 @@ async function open({ data, filename }: ViewerFile, options?: OpenOptions) {
     const reason = t(
       /too large|too many|oversized/i.test(message)
         ? 'limit'
-        : /encrypted/i.test(message)
-          ? 'encrypted'
-          : 'failed',
+        : e instanceof PasswordError && e.code === 'INTEGRITY_FAILED'
+          ? 'integrity'
+          : e instanceof PasswordError || /encrypted/i.test(message)
+            ? 'encrypted'
+            : 'failed',
     )
     status(reason, true)
     post({ type: 'error', reason })
@@ -158,6 +233,9 @@ function receive({ data }: MessageEvent<Command>) {
       break
     case 'mode':
       if (reader?.mode) mode(data.mode === 'continuous')
+      break
+    case 'slides':
+      slideView(data.mode === 'storyboard')
       break
     case 'find':
       if (reader) search.show(data.query)
@@ -181,6 +259,8 @@ if (embedded) {
   bindFilePicker((file) => open({ data: file, filename: file.name }))
 }
 
+button('original').onclick = () => slideView(false)
+button('storyboard').onclick = () => slideView(true)
 button('close').onclick = () => (embedded ? post({ type: 'close' }) : close())
 button('thumbnails').onclick = () => toggleStrip(Boolean(sidebar.hidden))
 document.onkeydown = (e) => {

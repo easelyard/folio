@@ -1,5 +1,5 @@
 import type { OpenOptions } from '../api.js'
-import type { Theme, ViewerFile, ViewerState, WordView } from './types.js'
+import type { SlideView, Theme, ViewerFile, ViewerState, WordView } from './types.js'
 
 // Only the initial hand-off uses Window.postMessage. All further messages use
 // the capability transferred to the single, freshly created sandbox.
@@ -16,10 +16,12 @@ export type Command =
   | { type: 'go'; index: number }
   | { type: 'zoom'; scale?: number }
   | { type: 'mode'; mode: WordView }
+  | { type: 'slides'; mode: SlideView }
   | { type: 'find'; query: string }
 
 export type Notice =
-  | { type: 'ready' | 'escape' | 'close' }
+  | { type: 'ready' | 'escape' | 'close' | 'cancel' }
+  | { type: 'prompt'; waiting: boolean }
   | { type: 'step'; offset: -1 | 1 }
   | { type: 'change'; state: ViewerState }
   | { type: 'error'; reason: string }

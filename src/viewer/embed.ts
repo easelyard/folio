@@ -3,7 +3,15 @@ import { maxQuery, minZoom, maxZoom } from './protocol.js'
 import type { OpenOptions } from '../api.js'
 import type { Viewer, ViewerOptions, ViewerFile } from './types.js'
 
-export type { Theme, Viewer, ViewerState, ViewerOptions, ViewerFile, WordView } from './types.js'
+export type {
+  SlideView,
+  Theme,
+  Viewer,
+  ViewerState,
+  ViewerOptions,
+  ViewerFile,
+  WordView,
+} from './types.js'
 export { supports } from './formats.js'
 
 declare const VIEWER_HTML: string
@@ -32,7 +40,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     const { port1, port2 } = new MessageChannel()
 
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => fail('Preview timed out'), 30000)
+      const deadline = () => setTimeout(() => fail('Preview timed out'), 30000)
+      let timer = deadline()
       function close() {
         clearTimeout(timer)
         frame.onload = port1.onmessage = null
@@ -50,6 +59,14 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
       port1.onmessage = ({ data }: MessageEvent<Notice>) => {
         if (active?.port !== port1) return
         switch (data.type) {
+          case 'prompt':
+            // Human input is outside the document loading timeout.
+            clearTimeout(timer)
+            if (!data.waiting) timer = deadline()
+            break
+          case 'cancel':
+            destroy()
+            break
           case 'ready':
             clearTimeout(timer)
             resolve()
@@ -113,6 +130,10 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     setWordView(mode) {
       if (mode !== 'continuous' && mode !== 'paper') throw Error('Invalid Word view')
       send({ type: 'mode', mode })
+    },
+    setSlideView(mode) {
+      if (mode !== 'original' && mode !== 'storyboard') throw Error('Invalid slide view')
+      send({ type: 'slides', mode })
     },
     find(query = '') {
       send({ type: 'find', query: String(query).slice(0, maxQuery) })

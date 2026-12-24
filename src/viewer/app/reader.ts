@@ -1,6 +1,14 @@
-import type { OfficeDocument, Picture } from '../../api.js'
+import type { OfficeDocument, Picture, Pages, SlideFrame } from '../../api.js'
 
-export type PageDocument = Exclude<OfficeDocument, { sheets: unknown }>
+export type PageDocument = Pages & { kind?: string; frames?: readonly SlideFrame[] }
+
+export function pageNumber(index: number, frames?: readonly SlideFrame[]) {
+  const frame = frames?.[index]
+  if (!frame) return String(index + 1)
+  const slide = String(frame.slideIndex + 1)
+  return frame.stepIndex == null ? slide : slide + '.' + (frame.stepIndex + 1)
+}
+
 export type Workbook = Exclude<OfficeDocument, { pageCount: number }>
 export type Position = (index: number, scale: number) => void
 
@@ -19,6 +27,7 @@ export type Hit = TextHit | CellHit
 
 export interface Reader {
   ready?: Promise<void>
+  readonly manualZoom?: number
   go(index: number): void
   zoom(scale?: number): void
   mode?(compact: boolean): void
