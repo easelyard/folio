@@ -5,14 +5,39 @@ import { clamp, fillNode, paint, type Theme, type Context } from './style.js'
 // and blur work independently of the backing-store size.
 export function project(c: Context, pr: NodeRef) {
   const camera = get(pr, 'scene3d', 'camera')
-  if (!camera || attr(camera, 'prst') === 'orthographicFront') return
+  if (!camera) return
   const preset = attr(camera, 'prst') ?? ''
   const rotation = get(camera, 'rot')
-  const yaw =
-    num(rotation, 'lon') / 60000 || (/Left/i.test(preset) ? -25 : /Right/i.test(preset) ? 25 : 0)
-  const pitch =
-    num(rotation, 'lat') / 60000 ||
-    (/Top|Above/i.test(preset) ? 25 : /Bottom|Below/i.test(preset) ? -25 : 0)
+  if (!rotation) {
+    if (preset === 'orthographicFront') return
+    // ECMA-376 §20.1.10.47. In canvas coordinates Up raises the
+    // positive x axis. Opposite faces differ in depth, not in-plane tilt.
+    const iso = /^isometric(Left|Right|Top|Bottom)(Up|Down)$/.exec(preset)
+    if (iso) {
+      const x = Math.SQRT1_2
+      const y = (iso[2] === 'Up' ? -1 : 1) / Math.sqrt(6)
+      // The side views keep the second axis vertical. The top and
+      // bottom views project both axes onto the two diamond edges.
+      if (iso[1] === 'Left' || iso[1] === 'Right') c.transform(x, y, 0, Math.sqrt(2 / 3), 0, 0)
+      else c.transform(x, y, -Math.sign(y) * x, Math.abs(y), 0, 0)
+      return
+    }
+  }
+  // Explicit sphere coordinates override preset angles, including zero.
+  const yaw = rotation
+    ? num(rotation, 'lon') / 60000
+    : /Left/i.test(preset)
+      ? -25
+      : /Right/i.test(preset)
+        ? 25
+        : 0
+  const pitch = rotation
+    ? num(rotation, 'lat') / 60000
+    : /Top|Above/i.test(preset)
+      ? 25
+      : /Bottom|Below/i.test(preset)
+        ? -25
+        : 0
   const a = (yaw * Math.PI) / 180,
     b = (pitch * Math.PI) / 180
   c.rotate((-num(rotation, 'rev') * Math.PI) / 10800000)
