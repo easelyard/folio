@@ -52,7 +52,27 @@ function underline(c: Context, r: Run, x: number, y: number) {
   c.restore()
 }
 
+// Canvas shadows are in backing pixels, independent of the glyph CTM.
+// Convert once before the font precision workaround rescales the canvas.
+function applyShadow(c: Context, shadow: NonNullable<Run['shadow']>, size: number) {
+  const { a, b, c: skew, d } = c.getTransform()
+  const sx = Math.hypot(a, b),
+    sy = Math.hypot(skew, d)
+  const { dx, dy, rotate } = shadow
+  // Approximate Office's text-only attenuation below a one-inch em.
+  // Canvas blur is approximately twice the Gaussian standard deviation.
+  const scale = Math.min(1, (size / 96) ** (2 / 3))
+  c.shadowColor = shadow.ink
+  c.shadowOffsetX = scale * (rotate ? a * dx + skew * dy : sx * dx)
+  c.shadowOffsetY = scale * (rotate ? b * dx + d * dy : sy * dy)
+  c.shadowBlur = Math.min(256, Math.max(0, shadow.blur * scale * 0.6 * Math.sqrt(sx * sy)))
+}
+
 function draw(c: Context, r: Run, x: number, y: number) {
+  if (r.shadow) {
+    c.save()
+    applyShadow(c, r.shadow, r.size)
+  }
   const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
@@ -75,6 +95,7 @@ function draw(c: Context, r: Run, x: number, y: number) {
     c.fillStyle = r.brush ?? r.ink
   }
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
+  if (r.shadow) c.restore()
 }
 
 export function text(
@@ -223,6 +244,7 @@ export function text(
           h = bullet.symbolHeight
         const cy = baseline - (row.inkCenter ?? row.height * 0.36)
         c.save()
+        if (bullet.shadow) applyShadow(c, bullet.shadow, bullet.size)
         c.fillStyle = c.strokeStyle = bullet.ink
         c.lineWidth = Math.max(0.6, d * 0.1)
         c.setLineDash([])

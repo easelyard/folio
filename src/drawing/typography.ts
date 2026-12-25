@@ -15,6 +15,7 @@ export type Run = {
   width: number
   ink: string
   highlight?: string
+  shadow?: { ink: string; dx: number; dy: number; blur: number; rotate: boolean }
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
@@ -245,6 +246,21 @@ function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['
 }
 
 export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
+// Effect lists inherit as a unit. An empty list clears the parent shadow.
+function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
+  const shadow = get(child(rs, 'effectLst'), 'outerShdw')
+  if (!shadow) return
+  const distance = px(num(shadow, 'dist'))
+  const direction = (num(shadow, 'dir') * Math.PI) / 10800000
+  return {
+    ink: color(shadow, theme),
+    dx: distance * Math.cos(direction),
+    dy: distance * Math.sin(direction),
+    blur: px(num(shadow, 'blurRad')),
+    rotate: yes(attr(shadow, 'rotWithShape') ?? '1'),
+  }
+}
+
   const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -311,6 +327,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, size
           ? color(child(rs, 'highlight'), theme, '') || undefined
           : undefined,
       ink: useLink ? hyperlinkColor(theme) : foreground,
+      shadow: textShadow(rs, theme),
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
       brush:
@@ -438,6 +455,7 @@ function measureBullet(
     highlight: undefined,
     underline: underlineStyle(frame, defaults, false),
     strike: !['noStrike', undefined].includes(prop(defaults, 'strike')),
+    shadow: textShadow(defaults, theme),
   }
   const scale = apply(c, b)
   // Reserve the Wingdings marker's ink box, independent of a fallback
