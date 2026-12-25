@@ -1,3 +1,4 @@
+import { outlineSegment } from '../drawing/compound.js'
 import { type PaintContext } from '../render/pages.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import {
@@ -151,7 +152,7 @@ export function table(
               c.lineWidth = side === 'B' && i === 0 && enabled('firstRow') ? 3 : 1
               c.setLineDash([])
             }
-            if (
+            const outline =
               fallback ||
               stroke(
                 c,
@@ -161,12 +162,8 @@ export function table(
                 direct ?? get(edge, 'ln'),
                 get(edge, 'lnRef'),
               )
-            ) {
-              c.beginPath()
-              c.moveTo(x1, y1)
-              c.lineTo(x2, y2)
-              c.stroke()
-            }
+            if (outline)
+              outlineSegment(c, outline, x1, y1, x2, y2, side === 'T' || side === 'R' ? 1 : -1)
           }
           text(page, c, theme, [body], [], tx, a, b, false, props)
           c.restore()

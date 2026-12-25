@@ -1,6 +1,13 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
 
-export type ShapePath = { path: Path2D; fill: boolean; stroke: boolean; mode?: string }
+export type ShapePath = {
+  path: Path2D
+  fill: boolean
+  stroke: boolean
+  mode?: string
+  bounds?: PathBounds
+  segment?: [number, number, number, number]
+}
 export type TextRect = [number, number, number, number]
 export interface Geometry {
   paths: ShapePath[]
@@ -110,6 +117,24 @@ function textBounds(
   return [0, 0, width, height]
 }
 
+// Adjustments can extend a path beyond its shape frame. Bézier curves
+// lie in the hull of their controls, and each arc in its full ellipse.
+class PathBounds {
+  left = Infinity
+  top = Infinity
+  right = -Infinity
+  bottom = -Infinity
+
+  constructor(readonly closed: boolean) {}
+
+  include(x: number, y: number) {
+    this.left = Math.min(this.left, x)
+    this.top = Math.min(this.top, y)
+    this.right = Math.max(this.right, x)
+    this.bottom = Math.max(this.bottom, y)
+  }
+}
+
 // DrawingML defines arc angles by rays in the path's coordinate system.
 // Canvas ellipse() expects the angle of the corresponding unit-circle point.
 // Scale afterwards: a fixed-space path (e.g. a cloud) can be stretched.
@@ -121,6 +146,7 @@ function arc(
   sy: number,
   x: number,
   y: number,
+  bounds?: PathBounds,
 ) {
   const rx = Math.abs(value(attr(cmd, 'wR'))),
     ry = Math.abs(value(attr(cmd, 'hR')))
@@ -134,6 +160,8 @@ function arc(
     b = ry * sy
   const cx = x - a * Math.cos(from),
     cy = y - b * Math.sin(from)
+  bounds?.include(cx - a, cy - b)
+  bounds?.include(cx + a, cy + b)
   const end: [number, number] = [cx + a * Math.cos(to), cy + b * Math.sin(to)]
   if (a && b) path.ellipse(cx, cy, a, b, 0, from, to, sweep < 0)
   else path.lineTo(...end)
@@ -145,9 +173,10 @@ export function evaluate(
   width: number,
   height: number,
   overrides?: NodeRef,
+  compound = false,
 ): Geometry {
   const value = guides(geom, width, height, overrides)
-  const paths = children(get(geom, 'pathLst'), 'path').map((n) => {
+  const paths = children(get(geom, 'pathLst'), 'path').map((n): ShapePath => {
     const path = new Path2D()
     const sx = width / (num(n, 'w') || width * 9525 || 1)
     const sy = height / (num(n, 'h') || height * 9525 || 1)
@@ -155,11 +184,14 @@ export function evaluate(
       y = 0,
       startX = 0,
       startY = 0
-    for (const cmd of children(n)) {
+    const commands = children(n)
+    const bounds = compound ? new PathBounds(commands.at(-1)?.localName === 'close') : undefined
+    for (const cmd of commands) {
       const points = children(cmd, 'pt').map((pt) => [
         value(attr(pt, 'x')) * sx,
         value(attr(pt, 'y')) * sy,
       ])
+      if (bounds) for (const [x, y] of points) bounds.include(x, y)
       const [[a, b] = [], [d, e] = [], [f, g] = []] = points
       switch (cmd.localName) {
         case 'moveTo':
@@ -182,7 +214,7 @@ export function evaluate(
           y = startY
           break
         case 'arcTo':
-          ;[x, y] = arc(path, cmd, value, sx, sy, x, y)
+          ;[x, y] = arc(path, cmd, value, sx, sy, x, y, bounds)
           break
       }
       if (points.length) [x, y] = points.at(-1)!
@@ -191,6 +223,14 @@ export function evaluate(
     return {
       path,
       mode,
+      bounds,
+      segment:
+        compound &&
+        commands.length === 2 &&
+        commands[0].localName === 'moveTo' &&
+        commands[1].localName === 'lnTo'
+          ? [startX, startY, x, y]
+          : undefined,
       fill: mode !== 'none',
       stroke: !['0', 'false'].includes(attr(n, 'stroke') ?? ''),
     }

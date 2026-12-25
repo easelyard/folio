@@ -1,3 +1,4 @@
+import { outlinePath } from './compound.js'
 import { hierarchy } from './hierarchy.js'
 import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
 import { geometry, fillPath } from './presets.js'
@@ -64,7 +65,13 @@ export async function diagram(
       const fill = get(n, 'blipFill') ?? fillNode(pr) ?? matrix(theme, ref)
       const brush = paint(c, theme, fill, width, height, color(ref, theme))
       const outline = stroke(c, theme, width, height, get(pr, 'ln'), get(n, 'style', 'lnRef'))
-      const { paths, rect } = geometry(pr, width, height, n.localName === 'cxnSp')
+      const { paths, rect } = geometry(
+        pr,
+        width,
+        height,
+        n.localName === 'cxnSp',
+        typeof outline === 'string',
+      )
       for (const shape of paths) {
         if (brush) fillPath(c, shape, brush)
         if (shape.fill && fill?.localName === 'blipFill') {
@@ -73,7 +80,7 @@ export async function diagram(
           await images.draw(c, fill, width, height, theme)
           c.restore()
         }
-        if (outline && shape.stroke) c.stroke(shape.path)
+        if (outline && shape.stroke) outlinePath(c, shape, outline, pr)
       }
       c.restore()
       const body = get(n, 'txBody') ?? get(n, 't')

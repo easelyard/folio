@@ -168,8 +168,30 @@ export function stroke(
   )
   c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
   const join = chain.find((n) => get(n, 'bevel') || get(n, 'round') || get(n, 'miter'))
-  c.lineJoin = get(join, 'bevel') ? 'bevel' : get(join, 'round') ? 'round' : 'miter'
   const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
   c.setLineDash(dashPattern(dash, width))
-  return true
+  const compound = attr(
+    chain.find((n) => attr(n, 'cmpd') != null),
+    'cmpd',
+  )
+  const bands =
+    compound === 'dbl' || compound === 'tri' || compound === 'thickThin' || compound === 'thinThick'
+  // MS-OI29500 §§2.1.1284, 2.1.1302. Keep the existing single-line
+  // path. Compound joins default to round, with an 800% miter limit.
+  c.lineJoin = get(join, 'bevel')
+    ? 'bevel'
+    : get(join, 'round') || (bands && !join)
+      ? 'round'
+      : 'miter'
+  if (bands && c.lineJoin === 'miter') {
+    let limit: string | undefined
+    for (const layer of chain) {
+      if (get(layer, 'round') || get(layer, 'bevel')) break
+      limit = attr(get(layer, 'miter'), 'lim')
+      if (limit !== undefined) break
+    }
+    const ratio = limit?.endsWith('%') ? Number(limit.slice(0, -1)) / 100 : Number(limit) / 100000
+    c.miterLimit = Number.isFinite(ratio) && ratio >= 0 ? Math.max(1, ratio) : 8
+  }
+  return bands ? compound : true
 }

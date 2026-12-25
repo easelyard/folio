@@ -1,3 +1,4 @@
+import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
 import { fillOverlay, relief, reflect } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
@@ -99,7 +100,7 @@ export async function paintShape(
     c.shadowOffsetX = dist * Math.cos(angle)
     c.shadowOffsetY = dist * Math.sin(angle)
   }
-  const { paths, rect } = geometry(pr, w, h, connector)
+  const { paths, rect } = geometry(pr, w, h, connector, typeof outline === 'string')
   const reflection = get(effectList, 'reflection')
   if (reflection)
     await reflect(c, reflection, w, h, async (ctx) => {
@@ -125,7 +126,7 @@ export async function paintShape(
     }
     if (part.fill && brush) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
-    if (part.stroke && outline) c.stroke(part.path)
+    if (part.stroke && outline) outlinePath(c, part, outline, pr)
   }
   if (outline && paths.some((p) => p.stroke)) {
     const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w)
