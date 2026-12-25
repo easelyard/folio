@@ -133,6 +133,15 @@ export function alignmentStyles() {
 export const maxRows = 1048576,
   maxCols = 16384
 export const key = (row: number, col: number) => row * maxCols + col
+export function position(address: string) {
+  const match = /^\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(address)
+  if (!match) return
+  let column = 0
+  for (const c of match[1].toUpperCase()) column = column * 26 + c.charCodeAt(0) - 64
+  const row = Number(match[2])
+  if (row && row <= maxRows && column <= maxCols) return { row: row - 1, col: column - 1 }
+}
+
 export const indexed = (
   '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF ' +
   '000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF ' +

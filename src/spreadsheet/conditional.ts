@@ -1,8 +1,10 @@
-import { key, maxCols, maxRows, validIndex } from './grid.js'
+import { formatCellNumber } from '../render/numbers.js'
+import type { styles } from './styles.js'
+import { key, maxCols, maxRows, position, validIndex } from './grid.js'
 import { barRule, iconRule } from './visualRules.js'
 import { decorate, type Visual } from './visuals.js'
 import { colorScale } from './gradient.js'
-import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, yes } from '../container/package.js'
 import type { Cell } from '../api.js'
 
 export interface Value {
@@ -14,7 +16,6 @@ export interface Value {
 
 type Scalar = Value['raw']
 type Address = { row: number; col: number }
-type Position = (address: string) => Address | undefined
 type Test = (value: Value) => boolean
 
 function matches(op: string | undefined, raw: Scalar, a?: Scalar, b?: Scalar) {
@@ -53,7 +54,6 @@ function numericValues(selection: Value[]) {
 function comparison(
   rule: Element,
   origin: Address,
-  position: Position,
   read: (index: number) => Scalar | undefined,
 ): Test | undefined {
   const op = attr(rule, 'operator')
@@ -199,18 +199,23 @@ export function sheetRules(root: Element) {
 }
 
 type Style = Partial<CSSStyleDeclaration>
-type Patch = { style?: Style; iconSet?: Visual; dataBar?: Visual }
+type Patch = {
+  style?: Style
+  iconSet?: Visual
+  dataBar?: Visual
+  format?: { id: number; code?: string }
+}
 
 export function conditional(
   rules: Rule[],
   values: Value[],
-  position: Position,
-  dxfs: Element[],
-  color: (n: NodeRef) => string | undefined,
+  { dxfs, color, codes }: ReturnType<typeof styles>,
   rtl: boolean,
+  date1904: boolean,
+  rawNumbers: WeakMap<Cell, number>,
 ) {
-  const patches = new Map<Cell, Patch>()
-  const stopped = new Set<Cell>()
+  const patches = new Map<Value, Patch>()
+  const stopped = new Set<Value>()
   let budget = 10_000_000,
     characters = 64_000_000
   if (!values.length) return
@@ -261,12 +266,12 @@ export function conditional(
     )
     if (!selection.length) continue
     const stop = yes(attr(rule, 'stopIfTrue'))
-    const update = (cell: Cell, style?: Style) => {
-      if (stopped.has(cell)) return
-      const patch = patches.get(cell) ?? {}
+    const update = (value: Value, style?: Style) => {
+      if (stopped.has(value)) return
+      const patch = patches.get(value) ?? {}
       if (style) patch.style = { ...style, ...patch.style }
-      patches.set(cell, patch)
-      if (stop) stopped.add(cell)
+      patches.set(value, patch)
+      if (stop) stopped.add(value)
       return patch
     }
     if (type === 'dataBar' || type === 'iconSet') {
@@ -276,10 +281,10 @@ export function conditional(
           ? barRule(get(rule, type), extension, data, color, rtl)
           : iconRule(get(rule, type), data)
       if (!visual) continue
-      for (const { cell, raw } of selection) {
-        if (typeof raw !== 'number') continue
-        const patch = update(cell)
-        if (patch) patch[type] ??= visual(raw)
+      for (const value of selection) {
+        if (typeof value.raw !== 'number') continue
+        const patch = update(value)
+        if (patch) patch[type] ??= visual(value.raw)
       }
     } else if (type !== 'colorScale') {
       characters -= (attr(rule, 'text')?.length ?? 0) * selection.length
@@ -288,7 +293,7 @@ export function conditional(
       const origin = ranges[0][0]
       const test =
         type === 'cellIs'
-          ? origin && comparison(rule, origin, position, read)
+          ? origin && comparison(rule, origin, read)
           : predicate(rule, type, selection)
       if (!test) continue
       const dxf = dxfs[num(rule, 'dxfId', -1)]
@@ -302,8 +307,18 @@ export function conditional(
         italic = get(dxf, 'font', 'i')
       if (bold) style.fontWeight = yes(attr(bold, 'val') ?? '1') ? 'bold' : 'normal'
       if (italic) style.fontStyle = yes(attr(italic, 'val') ?? '1') ? 'italic' : 'normal'
-      for (const value of selection)
-        if (!stopped.has(value.cell) && test(value)) update(value.cell, style)
+      const fmt = get(dxf, 'numFmt')
+      const id = num(fmt, 'numFmtId', -1)
+      const code = attr(fmt, 'formatCode') ?? codes.get(id)
+      const format =
+        fmt && (code ? code.length <= 512 : Number.isInteger(id) && id >= 0 && id < 164)
+          ? { id, code }
+          : undefined
+      for (const value of selection) {
+        if (stopped.has(value) || !test(value)) continue
+        const patch = update(value, style)
+        if (patch) patch.format ??= format
+      }
     } else {
       const scale = get(rule, 'colorScale')
       const colors = children(scale, 'color').map(color)
@@ -313,14 +328,21 @@ export function conditional(
       }))
       const gradient = colorScale(numericValues(selection), controls, colors)
       if (!gradient) continue
-      for (const { cell, raw } of selection) {
-        if (typeof raw !== 'number') continue
-        const backgroundColor = gradient(raw)
-        if (backgroundColor) update(cell, { backgroundColor })
+      for (const value of selection) {
+        if (typeof value.raw !== 'number') continue
+        const backgroundColor = gradient(value.raw)
+        if (backgroundColor) update(value, { backgroundColor })
       }
     }
   }
-  for (const [cell, { style, iconSet, dataBar }] of patches) {
+  // Resolve display formats once, after all predicates have read the
+  // cached values. Uncached chart ranges must still see the original number.
+  for (const [{ cell, raw }, { style, iconSet, dataBar, format }] of patches) {
+    if (format && typeof raw === 'number') {
+      rawNumbers.set(cell, raw)
+      delete cell.general
+      Object.assign(cell, formatCellNumber(String(raw), format.id, format.code, date1904))
+    }
     cell.style = { ...cell.style, ...style }
     if (iconSet || dataBar) decorate(cell.style, iconSet, dataBar, rtl)
   }

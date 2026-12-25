@@ -208,7 +208,18 @@ export function formatCellNumber(
   })
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
   const japanese = /\[\$[^\]]*-(?:0*411|ja-JP)\]/i.test(part)
-  if (/general/i.test(mask)) return general(true)
+  const placeholder = /general/i.exec(mask)
+  if (placeholder) {
+    // Only bare General can be shortened by the grid. Keep literals
+    // outside its placeholder, including spaces inside quotes.
+    const prefix = pattern.slice(0, placeholder.index).replaceAll('"', '')
+    const suffix = pattern.slice(placeholder.index + placeholder[0].length).replaceAll('"', '')
+    if (!prefix && !suffix) return general(true)
+    return {
+      text: sign + prefix + Math.abs(Number(value.toPrecision(15))) + suffix,
+      numberKind: 'number',
+    }
+  }
   if (/[ymdhs]|g+e+|aaa/i.test(mask)) {
     // Durations have no calendar epoch. Format the magnitude before applying the sign.
     if (/\[[hms]+\]/i.test(mask)) {

@@ -1,6 +1,8 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { themeFace } from '../fonts/family.js'
 import { cellFamily, digitWidth, indexed, wrapMargins } from './grid.js'
+import { tint } from './tint.js'
+
 export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<string, string>) {
   const scheme = get(theme, 'themeElements', 'clrScheme')
   const colors = [
@@ -26,16 +28,7 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     const rgb =
       attr(n, 'rgb') ?? colors[num(n, 'theme', -1)] ?? attr(palette[index], 'rgb') ?? indexed[index]
     if (!rgb || !/^(?:[\da-f]{2})?[\da-f]{6}$/i.test(rgb)) return
-    const tint = Math.max(-1, Math.min(1, num(n, 'tint')))
-    return (
-      '#' +
-      rgb.slice(-6).replace(/../g, (pair) => {
-        const v = parseInt(pair, 16)
-        return Math.round(tint < 0 ? v * (1 + tint) : v + (255 - v) * tint)
-          .toString(16)
-          .padStart(2, '0')
-      })
-    )
+    return tint('#' + rgb.slice(-6).toLowerCase(), Math.max(-1, Math.min(1, num(n, 'tint'))))
   }
   const fonts = children(get(root, 'fonts'))
   const fills = children(get(root, 'fills'))
@@ -49,6 +42,18 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
   )
   const normalXF = bases[num(normal, 'xfId')] ?? get(root, 'cellXfs', 'xf')
   const normalFont = fonts[num(normalXF, 'fontId')] ?? fonts[0]
+  // A bold/italic XF often repeats Normal's color. Compare the declaration
+  // rather than the resolved RGB: direct black can override theme black.
+  const normalInk = get(normalFont, 'color')
+  function sameInk(n: NodeRef) {
+    if (num(n, 'tint') !== num(normalInk, 'tint')) return false
+    const rgb = attr(n, 'rgb')
+    if (rgb) return rgb.slice(-6).toLowerCase() === attr(normalInk, 'rgb')?.slice(-6).toLowerCase()
+    return (
+      num(n, 'theme', -1) === num(normalInk, 'theme', -1) &&
+      num(n, 'indexed', -1) === num(normalInk, 'indexed', -1)
+    )
+  }
   const role = attr(get(normalFont, 'scheme'), 'val')
   const themeName =
     role === 'major' || role === 'minor'
@@ -71,7 +76,7 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     const border = borders[index('borderId')]
     const align = get(xf, 'alignment') ?? get(base, 'alignment')
     const style: Partial<CSSStyleDeclaration> = {}
-    if (on(font, 'b')) style.fontWeight = 'bold'
+    if (get(font, 'b')) style.fontWeight = on(font, 'b') ? 'bold' : 'normal'
     if (on(font, 'i')) style.fontStyle = 'italic'
     if (on(font, 'u') || on(font, 'strike'))
       style.textDecoration =
@@ -81,7 +86,9 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     if (family) style.fontFamily = family
     if (get(font, 'sz'))
       style.fontSize = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val'))) + 'pt'
-    const ink = color(get(font, 'color'))
+    const colorNode = get(font, 'color')
+    const ink = color(colorNode)
+    const customInk = !!ink && !sameInk(colorNode)
     if (ink) style.color = ink
     const bg = color(get(fill, 'fgColor')) ?? color(get(fill, 'bgColor'))
     if (bg && attr(fill, 'patternType') !== 'none') style.backgroundColor = bg
@@ -116,7 +123,7 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
       style.whiteSpace === 'pre-wrap' &&
       !num(align, 'textRotation') &&
       !yes(attr(align, 'shrinkToFit'))
-    return { autoWrap, style, id, customFont: index('fontId') !== 0, format: codes.get(id) }
+    return { autoWrap, style, id, customInk, format: codes.get(id) }
   })
-  return { formats, mdw, color, dxfs: children(get(root, 'dxfs'), 'dxf') }
+  return { formats, mdw, color, codes, dxfs: children(get(root, 'dxfs'), 'dxf') }
 }
