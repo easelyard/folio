@@ -144,7 +144,7 @@ function resolve(
   allowScheme: boolean,
 ): ReturnType<typeof transform> | undefined {
   const v = attr(n, 'val') ?? ''
-  let hex = attr(n, 'lastClr') ?? v
+  let hex = v
   switch (n.localName) {
     case 'schemeClr': {
       if (!allowScheme) return
@@ -171,10 +171,11 @@ function resolve(
         clamp(fraction(n, 'lum')),
       ])
     case 'sysClr':
-      if (!attr(n, 'lastClr')) {
-        if (v === 'windowText' || v === 'btnText') hex = '000000'
-        if (v === 'window' || v === 'btnHighlight') hex = 'ffffff'
-      }
+      // Use the light print palette for known system roles. lastClr
+      // records the producer's last observation of a platform color.
+      if (v === 'windowText' || v === 'btnText') hex = '000000'
+      else if (v === 'window' || v === 'btnHighlight') hex = 'ffffff'
+      else hex = attr(n, 'lastClr') ?? ''
       break
   }
   hex = hex.replace(/^#/, '')
