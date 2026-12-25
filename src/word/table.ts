@@ -293,10 +293,23 @@ export function tableRows(
       topPadding = Math.max(topPadding, top)
       bottomPadding = Math.max(bottomPadding, bottom)
       const lines: Line[] = [{ items: [], height: top }]
-      for (const block of blocks(node)) {
+      const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
+      const cellBlocks = hideMark ? Array.from(blocks(node)) : undefined
+      for (const block of cellBlocks ?? blocks(node)) {
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, linePitch, style.context)
           if (para.floats.length) para.lines[0].items.push(...para.floats)
+          // ECMA-376 §17.4.21. Only the final empty cell mark can disappear.
+          // A manual line break may itself have produced an empty line.
+          if (
+            block === cellBlocks?.at(-1) &&
+            para.lines.length === 1 &&
+            !para.lines[0].items.length &&
+            !para.breakBefore &&
+            !block.getElementsByTagNameNS('*', 'br').length &&
+            !block.getElementsByTagNameNS('*', 'cr').length
+          )
+            continue
           if (!sharedFlow) {
             if (para.before) lines.push({ items: [], height: para.before })
             lines.push(...para.lines)
@@ -444,7 +457,10 @@ export function* splitRow(
     yield renderRow(row.cells, row.height)
     return
   }
-  const flow = row.cells.map((cell) => cellFlow(cell, legacy))
+  const flow = row.cells.map((cell) => ({
+    ...cellFlow(cell, legacy),
+    remaining: lineHeight(cell.lines),
+  }))
   let minimum = row.minimum ?? 0
   do {
     // If even a fresh page cannot take one line, advance by the shortest
@@ -455,12 +471,22 @@ export function* splitRow(
     const cells = flow.map((part) => {
       const { cell, next, end, top, bottom } = part
       let used = top + bottom
+      let hint: { index: number; height: number } | undefined
       while (part.next < end) {
         const line = cell.lines[part.next]
         if (used + line.height > limit && (!legacy || part.next > next)) break
+        if (!legacy && line.breakHint && line.items.length && used > top + bottom)
+          hint = { index: part.next, height: used }
         used += line.height
         part.next++
       }
+      // A saved boundary belongs to this cell only. Back up on real
+      // overflow if the remainder still fits in one fragment of this size.
+      if (hint && part.next < end && part.remaining - hint.height + top + bottom <= limit) {
+        part.next = hint.index
+        used = hint.height
+      }
+      part.remaining -= used - top - bottom
       const lines = cell.lines.slice(next, part.next)
       if (lines.length) {
         height = Math.max(height, used)
