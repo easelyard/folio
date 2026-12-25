@@ -1,5 +1,6 @@
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
-import { number, sequence, value } from './styles.js'
+import { number, setting, value } from './styles.js'
+import { sequence } from './sequence.js'
 import type { Note, Line, Paragraph } from './model.js'
 
 // IDs link references to parts; displayed numbering follows reference order.
@@ -13,9 +14,9 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
       if ((value(def, 'type') ?? 'normal') === 'normal')
         definitions.set(value(def, 'id') ?? '', def)
     }
-    const options = get(body, 'sectPr', kind + 'Pr') ?? get(settings, kind + 'Pr')
-    const format = value(get(options, 'numFmt')) ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
-    let next = number(value(get(options, 'numStart')), 1)
+    const options = [get(body, 'sectPr', kind + 'Pr'), get(settings, kind + 'Pr')]
+    const format = setting(options, 'numFmt') ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
+    let next = number(setting(options, 'numStart'), 1)
     const seen = new Map<string, Note>()
     for (const ref of body.getElementsByTagNameNS('*', kind + 'Reference')) {
       const id = value(ref, 'id')

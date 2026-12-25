@@ -2,6 +2,18 @@ import { borderTypes } from '../borderStyles.js'
 import { Binary } from '../../container/binary.js'
 import { LegacyParts, rgb } from '../../container/legacy.js'
 
+// MS-OSHARED §2.2.1.3. Numbered list levels and footnotes use MSONFC.
+export const numberFormats = new Map([
+  [0x00, 'decimal'],
+  [0x01, 'upperRoman'],
+  [0x02, 'lowerRoman'],
+  [0x03, 'upperLetter'],
+  [0x04, 'lowerLetter'],
+  [0x0e, 'decimalFullWidth'],
+  [0x12, 'decimalEnclosedCircle'],
+  [0x14, 'aiueoFullWidth'],
+])
+
 export type Properties = Map<number, Binary> & {
   // These operands may repeat for disjoint sides or ranges of one row.
   cellOps?: { op: number; data: Binary }[]
@@ -428,8 +440,7 @@ export class DocProperties {
         const lvl = this.parts.add(list, 'lvl', { ilvl: j })
         this.parts.add(lvl, 'start', { val: start })
         const kind =
-          ['decimal', 'upperRoman', 'lowerRoman', 'upperLetter', 'lowerLetter'][fmt] ??
-          (fmt === 23 ? 'bullet' : fmt === 255 ? 'none' : 'decimal')
+          numberFormats.get(fmt) ?? (fmt === 23 ? 'bullet' : fmt === 255 ? 'none' : 'decimal')
         this.parts.add(lvl, 'numFmt', { val: kind })
         if (flags & 8 && restart <= j) this.parts.add(lvl, 'lvlRestart', { val: restart })
         this.parts.add(lvl, 'suff', { val: ['tab', 'space', 'nothing'][suffix] })

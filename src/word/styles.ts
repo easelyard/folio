@@ -1,4 +1,5 @@
 import type { Edge } from './model.js'
+import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
@@ -161,48 +162,6 @@ function family(
     (serif ? '"Times New Roman", "Liberation Serif", ' : calibriStack(fonts, face) + 'Arial, ') +
     fallback
   )
-}
-
-export function sequence(n: number, type: string) {
-  if (type.endsWith('Letter')) {
-    let result = ''
-    for (let i = Math.min(n, 1e8); i > 0; i = Math.floor((i - 1) / 26))
-      result = String.fromCharCode(65 + ((i - 1) % 26)) + result
-    return type === 'upperLetter' ? result : result.toLowerCase()
-  }
-  if (type.endsWith('Roman') && n > 0 && n < 4000) {
-    let roman = ''
-    for (const [amount, glyph] of [
-      [1000, 'M'],
-      [900, 'CM'],
-      [500, 'D'],
-      [400, 'CD'],
-      [100, 'C'],
-      [90, 'XC'],
-      [50, 'L'],
-      [40, 'XL'],
-      [10, 'X'],
-      [9, 'IX'],
-      [5, 'V'],
-      [4, 'IV'],
-      [1, 'I'],
-    ] as const) {
-      while (n >= amount) {
-        roman += glyph
-        n -= amount
-      }
-    }
-    return type === 'upperRoman' ? roman : roman.toLowerCase()
-  }
-  if (/chinese|ideograph/i.test(type) && n > 0 && n < 100) {
-    const digits = '零一二三四五六七八九'
-    return (
-      (n >= 20 ? digits[Math.floor(n / 10)] : '') +
-      (n >= 10 ? '十' : '') +
-      (n % 10 ? digits[n % 10] : '')
-    )
-  }
-  return type === 'decimalZero' ? String(n).padStart(2, '0') : String(n)
 }
 
 export class WordStyles {

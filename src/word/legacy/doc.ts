@@ -2,7 +2,14 @@ import { wordStreams } from '../../container/encryption/legacy.js'
 import { floatingPictures } from './pictures.js'
 import { Binary, encrypted, type Streams } from '../../container/binary.js'
 import { blip, LegacyParts } from '../../container/legacy.js'
-import { boxBorders, DocProperties, formatting, modifiers, type Properties } from './properties.js'
+import {
+  boxBorders,
+  DocProperties,
+  formatting,
+  modifiers,
+  numberFormats,
+  type Properties,
+} from './properties.js'
 import { tableRow } from './table.js'
 import { wordDocument } from '../document.js'
 
@@ -121,6 +128,9 @@ export function binaryWord(
   // FibRgLw97 and FibRgFcLcb97 follow two counted arrays in the FIB.
   const lw = 34 + 2 * doc.u16(32)
   const pairs = lw + 2 + 4 * doc.u16(lw)
+  // MS-DOC §2.5.1. nFibNew supersedes the version in FibBase.
+  const cswNew = pairs + 2 + 8 * doc.u16(pairs)
+  const version = cswNew + 4 <= doc.length && doc.u16(cswNew) ? doc.u16(cswNew + 2) : doc.u16(2)
   const range = (index: number, tail = false) => {
     if (index >= doc.u16(pairs)) return table.slice(0, 0)
     const i = pairs + 2 + index * 8
@@ -360,7 +370,22 @@ export function binaryWord(
   }
 
   function section(node: Element, end: number) {
-    sectionProperties(parts, node, sections.get(end) ?? empty)
+    const props = sections.get(end) ?? empty
+    sectionProperties(parts, node, props)
+    // MS-DOC §§2.7.4, 2.6.4. Word 97/2000 keep the footnote format
+    // in Dop97. Later versions use sprmSNfcFtnRef in each section.
+    if (footLength) {
+      const old = version <= 0x00d9
+      const nfc = old ? (dop.length >= 500 ? dop.u16(492) : undefined) : props.get(0x5040)?.u16(0)
+      const format = nfc !== undefined && numberFormats.get(nfc)
+      if (format) {
+        const options = add(node, 'footnotePr')
+        add(options, 'numFmt', { val: format })
+        const start = old ? dop.u16(2) >>> 2 : props.get(0x503f)?.u16(0)
+        if (start && start <= 16383 && (old || !props.get(0x303c)?.u8(0)))
+          add(options, 'numStart', { val: start })
+      }
+    }
     for (let i = 0; i < 6; i++) {
       const j = (6 + sectionIndex * 6 + i) * 4
       if (!headerLength || j + 8 > headerCP.length) continue
