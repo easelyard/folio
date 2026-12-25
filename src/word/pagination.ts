@@ -164,6 +164,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   for (const [sectionIndex, section] of parts.entries()) {
     const sheet = paper(section)
     const { width, height, content, left, pitch } = sheet
+    // A grid centered on the text column can use the nearer margin on both sides.
+    const centeredWidth = content + 2 * Math.min(left, sheet.right)
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
     const start = value(get(section.props, 'pgNumType'), 'start')
@@ -606,7 +608,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         if (mark && y > page.start && Math.max(after, p.before) + required(p) > available()) break
         pending = p
       } else {
-        const rows = tableRows(block, content, layout, tablePitch)
+        const rows = tableRows(block, content, layout, tablePitch, 0, centeredWidth)
         if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
         table(rows)
       }

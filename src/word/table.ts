@@ -187,6 +187,7 @@ export function tableRows(
   layout: Layout,
   linePitch = 0,
   depth = 0,
+  centeredWidth = width,
 ): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
@@ -208,11 +209,25 @@ export function tableRows(
     const ind =
       leading && (value(indent, 'type') ?? 'dxa') === 'dxa' ? twips(value(indent, 'w')) : 0
     const total = grid.reduce((a, b) => a + b, 0)
-    const requested = measure(get(props, 'tblW'), width)
-    // TDefTable's cell centers already specify physical widths. They can
-    // extend past either text margin, unlike a preferred DOCX width.
-    const size =
+    const tblW = get(props, 'tblW')
+    const requested = measure(tblW, width)
+    // TDefTable's cell centers already specify physical widths.
+    let size =
       fixed && total > 0 ? total : Math.max(1, Math.min(width - ind, requested || total || width))
+    // AutoFit starts with the preferred widths (ECMA-376 §17.18.87).
+    // Word keeps a matching absolute grid when it fits on the paper.
+    if (
+      requested > width &&
+      Math.round(requested * 15) <= Math.round(centeredWidth * 15) &&
+      !layout.styles.legacy &&
+      !rtl &&
+      align === 'center' &&
+      !get(props, 'tblpPr') &&
+      (value(property(base, 'tblLayout'), 'type') ?? 'autofit') === 'autofit' &&
+      value(tblW, 'type') === 'dxa' &&
+      Math.round(total * 15) === Math.round(requested * 15)
+    )
+      size = requested
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, total, size, origin }
   }
