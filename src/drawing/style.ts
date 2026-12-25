@@ -135,6 +135,65 @@ export function dashPattern(dash: string, width: number) {
   return Array.isArray(pattern) ? pattern.map((x) => x * width) : []
 }
 
+// MS-OI29500 §2.1.1305. Only these presets override round joins.
+const miterPresets = new Set([
+  'cube',
+  'moon',
+  'chevron',
+  'ellipseRibbon',
+  'ellipseRibbon2',
+  'plus',
+  'rightArrow',
+  'stripedRightArrow',
+  'notchedRightArrow',
+  'leftArrowCallout',
+  'leftRightArrowCallout',
+  'upDownArrowCallout',
+  'quadArrowCallout',
+  'star4',
+  'star5',
+  'star8',
+  'star10',
+  'star12',
+  'star16',
+  'star24',
+  'star32',
+  'upArrow',
+  'downArrow',
+  'upDownArrow',
+  'leftUpArrow',
+  'bentUpArrow',
+  'mathPlus',
+  'mathMinus',
+  'mathMultiply',
+  'mathEqual',
+  'mathNotEqual',
+])
+
+// MS-OI29500 §§2.1.1284, 2.1.1302. Join choices override one
+// another; a missing limit can inherit only from another miter.
+export function lineJoin(c: Context, chain: NodeRef[], geometry?: NodeRef) {
+  let join: CanvasLineJoin = 'round'
+  let limit: string | undefined
+  for (const layer of chain) {
+    if (get(layer, 'bevel') || get(layer, 'round')) {
+      if (join !== 'miter' && get(layer, 'bevel')) join = 'bevel'
+      break
+    }
+    const miter = get(layer, 'miter')
+    if (!miter) continue
+    join = 'miter'
+    limit = attr(miter, 'lim')
+    if (limit !== undefined) break
+  }
+  const preset = !get(geometry, 'custGeom') && attr(get(geometry, 'prstGeom'), 'prst')
+  c.lineJoin = join === 'round' && preset && miterPresets.has(preset) ? 'miter' : join
+  if (c.lineJoin === 'miter') {
+    const ratio = limit?.endsWith('%') ? Number(limit.slice(0, -1)) / 100 : Number(limit) / 100000
+    c.miterLimit = Number.isFinite(ratio) && ratio >= 0 ? Math.max(1, ratio) : 8
+  }
+}
+
 export function stroke(
   c: Context,
   theme: Theme,
@@ -142,13 +201,19 @@ export function stroke(
   h: number,
   line: NodeRef,
   ref?: NodeRef,
-  options?: { inherited?: NodeRef[]; connector?: boolean; scale?: number },
+  options?: { inherited?: NodeRef[]; connector?: boolean; scale?: number; geometry?: NodeRef },
 ) {
   const def = matrix(theme, ref, true)
   const chain = [line, ...(options?.inherited ?? []), def]
   const fill = chain.map(fillNode).find(Boolean)
   // Width and dash settings alone do not enable a shape outline.
-  if (!fill && !options?.connector && !def && !(num(ref, 'idx') > 0) && (options || !line))
+  if (
+    !fill &&
+    !options?.connector &&
+    !def &&
+    !(num(ref, 'idx') > 0) &&
+    (options?.inherited || !line)
+  )
     return false
   const width =
     px(
@@ -167,31 +232,17 @@ export function stroke(
     'cap',
   )
   c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
-  const join = chain.find((n) => get(n, 'bevel') || get(n, 'round') || get(n, 'miter'))
+  lineJoin(c, chain, options?.geometry ?? line?.parentElement)
   const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
   c.setLineDash(dashPattern(dash, width))
   const compound = attr(
     chain.find((n) => attr(n, 'cmpd') != null),
     'cmpd',
   )
-  const bands =
-    compound === 'dbl' || compound === 'tri' || compound === 'thickThin' || compound === 'thinThick'
-  // MS-OI29500 §§2.1.1284, 2.1.1302. Keep the existing single-line
-  // path. Compound joins default to round, with an 800% miter limit.
-  c.lineJoin = get(join, 'bevel')
-    ? 'bevel'
-    : get(join, 'round') || (bands && !join)
-      ? 'round'
-      : 'miter'
-  if (bands && c.lineJoin === 'miter') {
-    let limit: string | undefined
-    for (const layer of chain) {
-      if (get(layer, 'round') || get(layer, 'bevel')) break
-      limit = attr(get(layer, 'miter'), 'lim')
-      if (limit !== undefined) break
-    }
-    const ratio = limit?.endsWith('%') ? Number(limit.slice(0, -1)) / 100 : Number(limit) / 100000
-    c.miterLimit = Number.isFinite(ratio) && ratio >= 0 ? Math.max(1, ratio) : 8
-  }
-  return bands ? compound : true
+  return compound === 'dbl' ||
+    compound === 'tri' ||
+    compound === 'thickThin' ||
+    compound === 'thinThick'
+    ? compound
+    : true
 }

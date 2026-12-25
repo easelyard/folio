@@ -64,7 +64,9 @@ export async function diagram(
       const ref = get(n, 'style', 'fillRef')
       const fill = get(n, 'blipFill') ?? fillNode(pr) ?? matrix(theme, ref)
       const brush = paint(c, theme, fill, width, height, color(ref, theme))
-      const outline = stroke(c, theme, width, height, get(pr, 'ln'), get(n, 'style', 'lnRef'))
+      const outline = stroke(c, theme, width, height, get(pr, 'ln'), get(n, 'style', 'lnRef'), {
+        geometry: pr,
+      })
       const { paths, rect } = geometry(
         pr,
         width,
@@ -80,7 +82,7 @@ export async function diagram(
           await images.draw(c, fill, width, height, theme)
           c.restore()
         }
-        if (outline && shape.stroke) outlinePath(c, shape, outline, pr)
+        if (outline && shape.stroke) outlinePath(c, shape, outline)
       }
       c.restore()
       const body = get(n, 'txBody') ?? get(n, 't')

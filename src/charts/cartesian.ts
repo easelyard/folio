@@ -1,5 +1,5 @@
 import { get, num, px } from '../container/package.js'
-import { fillNode, paint } from '../drawing/style.js'
+import { fillNode, lineJoin, paint } from '../drawing/style.js'
 import { chartColor, flag, val, type Group, type Point } from './model.js'
 import { tau, clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
@@ -155,7 +155,7 @@ function plotPoints(
           c.fillStyle = s.color
           c.fill()
         } else {
-          c.lineJoin = 'round'
+          lineJoin(c, [get(s.node, 'spPr', 'ln')])
           c.strokeStyle = s.line
           c.lineWidth = Math.max(0.5, px(num(get(s.node, 'spPr', 'ln'), 'w', 24000)))
           c.stroke()

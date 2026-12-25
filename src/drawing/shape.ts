@@ -56,6 +56,7 @@ export async function paintShape(
     shape.localName === 'cxnSp' ||
     /^(line|lineInv|(?:straight|bent|curved)Connector[1-5])$/.test(kind)
   const outline = stroke(c, theme, w, h, line, lineRef, {
+    geometry: pr,
     inherited: lines.slice(1),
     connector,
     scale: groupScale,
@@ -126,7 +127,7 @@ export async function paintShape(
     }
     if (part.fill && brush) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
-    if (part.stroke && outline) outlinePath(c, part, outline, pr)
+    if (part.stroke && outline) outlinePath(c, part, outline)
   }
   if (outline && paths.some((p) => p.stroke)) {
     const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w)

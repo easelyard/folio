@@ -1,43 +1,7 @@
-import { attr, get, type NodeRef } from '../container/package.js'
 import type { ShapePath } from './geometry.js'
 import type { Context, stroke } from './style.js'
 
 type Outline = Exclude<ReturnType<typeof stroke>, false>
-
-// MS-OI29500 §2.1.1305. Only these presets override round joins.
-const miterPresets = new Set([
-  'cube',
-  'moon',
-  'chevron',
-  'ellipseRibbon',
-  'ellipseRibbon2',
-  'plus',
-  'rightArrow',
-  'stripedRightArrow',
-  'notchedRightArrow',
-  'leftArrowCallout',
-  'leftRightArrowCallout',
-  'upDownArrowCallout',
-  'quadArrowCallout',
-  'star4',
-  'star5',
-  'star8',
-  'star10',
-  'star12',
-  'star16',
-  'star24',
-  'star32',
-  'upArrow',
-  'downArrow',
-  'upDownArrow',
-  'leftUpArrow',
-  'bentUpArrow',
-  'mathPlus',
-  'mathMinus',
-  'mathMultiply',
-  'mathEqual',
-  'mathNotEqual',
-])
 
 // MS-ODRAW §2.4.14. The first band lies on the right-hand normal.
 // For a table edge, orient it toward the outside of the cell.
@@ -84,7 +48,7 @@ const surfaces = new WeakMap<Context, HTMLCanvasElement>()
 
 // Isolate the gap: destination-out must never erase a shape or the page.
 // A local mask preserves the original canvas transform, clip and shadow.
-export function outlinePath(c: Context, part: ShapePath, kind: Outline, pr: NodeRef) {
+export function outlinePath(c: Context, part: ShapePath, kind: Outline) {
   const { path, segment, bounds } = part
   if (kind === true) return c.stroke(path)
   if (segment) return outlineSegment(c, kind, ...segment)
@@ -98,10 +62,7 @@ export function outlinePath(c: Context, part: ShapePath, kind: Outline, pr: Node
     return c.stroke(path)
   const m = c.getTransform()
   const width = c.lineWidth
-  const preset = !get(pr, 'custGeom') && attr(get(pr, 'prstGeom'), 'prst')
-  const forceMiter = c.lineJoin === 'round' && preset && miterPresets.has(preset)
-  const join = forceMiter ? 'miter' : c.lineJoin
-  const limit = forceMiter ? 8 : c.miterLimit
+  const { lineJoin: join, miterLimit: limit } = c
   const reach = Math.max(join === 'miter' ? limit : 1, c.lineCap === 'square' ? Math.SQRT2 : 1)
   const pad = (width * reach) / 2 + 1
   const x = bounds.left - pad,

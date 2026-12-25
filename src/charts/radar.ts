@@ -1,4 +1,4 @@
-import { color, fillNode, stroke } from '../drawing/style.js'
+import { color, fillNode, lineJoin, stroke } from '../drawing/style.js'
 import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { flag, formatted, scale, val, type Group, type Series } from './model.js'
 import { tau, clamp, type ChartContext } from './tools.js'
@@ -11,6 +11,7 @@ function radarStroke(ctx: ChartContext, node: NodeRef, ink: string, width = 1270
   const { c, theme, w, h } = ctx
   const ln = get(node, 'spPr', 'ln')
   c.save()
+  if (!ln) lineJoin(c, [])
   if (!ln || stroke(c, theme, w, h, ln)) {
     if (!fillNode(ln)) c.strokeStyle = ink
     if (attr(ln, 'w') == null) {
