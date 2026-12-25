@@ -81,7 +81,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="B2" s="1"/><c r="C2" t="str"><v>Next</v></c></row>
       <row r="3"><c r="A3" t="str"><v>Station observations and notes</v></c>
       <c r="B3" t="str"><f>""</f><v/></c></row></sheetData>
-      <mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>`),
+      <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
+      <hyperlinks><hyperlink ref="C2" location="'Bay'!$D$1"/>
+        <hyperlink ref="D1" location="[other.xlsx]Bay!A1"/></hyperlinks></worksheet>`),
   })
   const result = await page.evaluate(
     async ({ module, bytes, word, book, legacy }) => {
@@ -154,7 +156,11 @@ test('offline reader preserves document order, page breaks and stored cell value
     })
     const at = (row, col) => page.locator(`.cell[data-row="${row}"][data-col="${col}"]`)
     const value = at(0, 3)
-    await value.click()
+    await at(1, 2).click()
+    assert.equal(await page.locator('#cell-value').innerText(), 'Next')
+    await page.locator('#jump').click()
+    assert.equal(await page.locator('#address').innerText(), 'D1')
+    assert.ok(await page.locator('#jump').isHidden())
     assert.match(await value.innerText(), /^#+$/)
     assert.equal(await page.locator('#cell-value').innerText(), '12345678')
     // Text can cross a blank cell without taking over its hit area.
