@@ -37,11 +37,16 @@ export class Layout {
     const prefix = this.notes.get(p)
     if (prefix) add(prefix.label + ' ', base)
 
-    let trailingPageBreak = false
+    // Fixed Japanese note text uses the visible runs' cell extents. A
+    // larger paragraph mark still supplies the height of an empty line.
+    const noteCells =
+      !this.styles.legacy && !metrics.grid && metrics.rule === 'auto' && p.closest('*|footnote')
+    let trailingBreak: 'page' | 'line' | undefined
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
     const fitted = fitRuns(inline, measure)
     for (const run of legacyWords ? legacyTokens(fitted) : fitted) {
-      if (run.kind !== 'hint') trailingPageBreak = run.kind === 'break' && run.page && !run.column
+      if (run.kind === 'content' && !run.text) continue
+      if (run.kind !== 'hint') trailingBreak = undefined
       switch (run.kind) {
         case 'word': {
           let width = 0
@@ -94,14 +99,17 @@ export class Layout {
           cursor.x += box.width * scale
           break
         }
-        case 'content':
-          if (run.latin.vertical && run.text) {
-            add(run.text, east.test(run.text) ? run.asian : run.latin)
+        case 'content': {
+          const asian =
+            noteCells && run.asian.fixedJapanese ? { ...run.asian, eastAsianCell: true } : run.asian
+          if (run.latin.vertical) {
+            add(run.text, east.test(run.text) ? asian : run.latin)
             break
           }
           for (const token of run.text.matchAll(tokens))
-            add(token[0], east.test(token[0]) ? run.asian : run.latin)
+            add(token[0], east.test(token[0]) ? asian : run.latin)
           break
+        }
         case 'text':
           add(run.text, run.font, run.field, run.split, run.note)
           break
@@ -112,6 +120,7 @@ export class Layout {
           tab(run.font, false, run.pageRef)
           break
         case 'break':
+          if (!run.column) trailingBreak = run.page ? 'page' : 'line'
           if (run.page) {
             if (cursor.items.length) finish(true)
             lines.push({ items: [], height: 0, pageBreak: true })
@@ -144,12 +153,12 @@ export class Layout {
         }
       }
     }
-    // With splitPgBreakAndParaMark the final mark occupies a normal
-    // line on the new page, including the paragraph's usual spacing.
+    // A trailing text break leaves the paragraph mark on its own line.
     if (
       cursor.items.length ||
       !lines.length ||
-      (this.splitMark && trailingPageBreak && !get(p, 'pPr', 'sectPr'))
+      trailingBreak === 'line' ||
+      (this.splitMark && trailingBreak === 'page' && !get(p, 'pPr', 'sectPr'))
     )
       finish(true)
     paragraphBox(this.styles, props, lines, width, left, right)

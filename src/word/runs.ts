@@ -293,7 +293,7 @@ export function* paragraphRuns(
           yield {
             kind: 'break',
             page: value(n, 'type') === 'page',
-            column: value(n, 'legacyColumn') === '1',
+            column: value(n, 'type') === 'column' || value(n, 'legacyColumn') === '1',
           }
           break
         case 'object':

@@ -1,5 +1,7 @@
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
-import { number, setting, value } from './styles.js'
+import { number, setting, value, type WordStyles } from './styles.js'
+import { finishLine } from './lines.js'
+import { paragraphStyle } from './paragraphStyle.js'
 import { sequence } from './sequence.js'
 import type { Note, Line, Paragraph } from './model.js'
 
@@ -7,12 +9,22 @@ import type { Note, Line, Paragraph } from './model.js'
 // Separator and continuation definitions are not ordinary document notes.
 export function readNotes(pkg: Parts, main: string, body: Element, settings: NodeRef) {
   const markers = new WeakMap<Element, Note>()
+  // ECMA-376 §17.11.9. Special notes are referenced by ID, not position.
+  const ids = new Set(children(get(settings, 'footnotePr'), 'footnote').map((n) => value(n, 'id')))
+  const separators: { separator?: Element; continuationSeparator?: Element } = {}
   for (const kind of ['footnote', 'endnote']) {
     const part = pkg.xml(pkg.link(main, kind + 's'))
     const definitions = new Map<string, Element>()
     for (const def of children(part, kind)) {
-      if ((value(def, 'type') ?? 'normal') === 'normal')
-        definitions.set(value(def, 'id') ?? '', def)
+      const type = value(def, 'type') ?? 'normal'
+      const id = value(def, 'id') ?? ''
+      if (type === 'normal') definitions.set(id, def)
+      else if (
+        kind === 'footnote' &&
+        ids.has(id) &&
+        (type === 'separator' || type === 'continuationSeparator')
+      )
+        separators[type] = def.getElementsByTagNameNS('*', type)[0]
     }
     const options = [get(body, 'sectPr', kind + 'Pr'), get(settings, kind + 'Pr')]
     const format = setting(options, 'numFmt') ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
@@ -37,7 +49,39 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
       markers.set(ref, note)
     }
   }
-  return markers
+  return { markers, separators }
+}
+
+// The separator is a rule in a styled paragraph, with its own grid
+// setting and before/after space. It contributes no searchable text.
+export function footnoteRule(
+  mark: NodeRef,
+  styles: WordStyles,
+  width: number,
+  pitch: number,
+): Line | undefined {
+  const p = mark?.closest('*|p')
+  if (!p || !mark) return
+  const { metrics, pagination, left, first, runs } = paragraphStyle(styles, p, width, pitch, [])
+  const rp = get(mark.parentElement, 'rPr')
+  if (rp) metrics.base = styles.font(styles.run(rp, runs), false)
+  const line = finishLine([], 0, true, false, metrics)
+  const height = pagination.before + line.height + pagination.after
+  const room = Math.max(0, metrics.end - left - first)
+  const length = mark.localName === 'continuationSeparator' ? room : Math.min(160, room / 3)
+  const x =
+    left +
+    first +
+    (metrics.align === 'center'
+      ? (room - length) / 2
+      : metrics.align === 'right' || metrics.align === 'end'
+        ? room - length
+        : 0)
+  const y = pagination.before + (line.height - 1) / 2
+  return {
+    height,
+    items: [{ kind: 'rect', x, y, width: length, height: 1, fill: metrics.base.ink }],
+  }
 }
 
 // A note may continue at any legal paragraph line boundary. Bundle the

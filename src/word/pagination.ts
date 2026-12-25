@@ -1,7 +1,7 @@
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
-import { readNotes, noteFragments } from './notes.js'
+import { readNotes, noteFragments, footnoteRule } from './notes.js'
 import { children, get, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
@@ -144,7 +144,7 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
 
 export function paginate(pkg: Parts, path: string, body: Element) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
-  const markers = readNotes(pkg, path, body, settings)
+  const { markers, separators } = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
@@ -245,14 +245,22 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     // Keep the entire advance above a footnote area.
     const tailSpace = (line?: Line) => (page.noteHeight ? 0 : (line?.gridTail ?? 0))
 
-    const separator: Line = {
+    const defaultRule: Line = {
       height: 12,
       items: [
         { kind: 'rect', x: 0, y: 5, width: Math.min(160, content / 3), height: 1, fill: '#333' },
       ],
     }
 
-    const continuation: Line = { ...separator, items: [{ ...separator.items[0], width: content }] }
+    function rule(mark: NodeRef, fallback: Line) {
+      const line = footnoteRule(mark, noteLayout.styles, content, pitch)
+      return line && line.height > 0 && line.height < full() ? line : fallback
+    }
+    const separator = rule(separators.separator, defaultRule)
+    const continuation = rule(separators.continuationSeparator, {
+      ...defaultRule,
+      items: [{ ...defaultRule.items[0], width: content }],
+    })
     interface Notes {
       lines: Line[]
       height: number
@@ -277,7 +285,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
           item.note.body,
           content,
           noteLayout,
-          Math.max(1, full() - separator.height),
+          Math.max(1, full() - Math.max(separator.height, continuation.height)),
         )
         // Earlier notes must precede the last reference's first legal
         // fragment. Only the remainder of that final note may flow.
@@ -374,13 +382,14 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     function reserve(lines: Line[]) {
       for (const line of lines) {
         if (line.height <= 0) continue
-        const room = available() - (page.notes.length ? 0 : separator.height)
+        const first = y === page.start ? continuation : separator
+        const room = available() - (page.notes.length ? 0 : first.height)
         if (line.height > room + 0.01 && (page.notes.length || y > page.start)) page = newPage()
         if (!page.notes.length) {
           page.notes.push(y === page.start ? continuation : separator)
-          page.noteHeight = separator.height
+          page.noteHeight = page.notes[0].height
         }
-        const limit = Math.max(1, full() - separator.height)
+        const limit = Math.max(1, full() - page.notes[0].height)
         if (line.height > limit) {
           for (const item of line.items) {
             if (item.kind === 'image' && item.height > limit) {
@@ -648,8 +657,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       for (const note of endnotes) {
         const lines = decorate(note, content, noteLayout, full())
         if (first) {
-          if (available() < separator.height + (lines[0]?.height ?? 0)) page = newPage()
-          print(separator)
+          if (available() < defaultRule.height + (lines[0]?.height ?? 0)) page = newPage()
+          print(defaultRule)
           first = false
         }
         for (const line of lines) print(line)
