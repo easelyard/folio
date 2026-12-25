@@ -100,8 +100,9 @@ function sectionProperties(parts: LegacyParts, section: Element, props: Properti
   if (props.get(0x3009)?.u8(0) === 0) parts.add(section, 'type', { val: 'continuous' })
   if (props.get(0x300a)?.u8(0)) parts.add(section, 'titlePg')
   const pitch = props.get(0x9031)?.i16(0)
-  if (pitch && pitch > 0 && paper(0x5032))
-    parts.add(section, 'docGrid', { linePitch: pitch, type: 'lines' })
+  const type = ['', 'linesAndChars', 'lines', 'snapToChars'][paper(0x5032) ?? 0]
+  if (type && pitch && pitch > 0 && pitch <= 31680)
+    parts.add(section, 'docGrid', { linePitch: pitch, type })
 }
 
 export function binaryWord(
@@ -146,8 +147,21 @@ export function binaryWord(
     const settings = parts.create('settings', 'settings')
     parts.relate('word', 'settings', 'settings')
     add(settings, 'defaultTabStop', { val: dop.i16(10) })
+    // MS-DOC §2.7.16. DopTypography follows Dop95 and the two-byte adt.
+    // iJustification occupies bits 1–2, independent of fKerningPunct.
+    if (dop.length >= 500) {
+      const spacing = (dop.u8(90) >> 1) & 3
+      if (spacing === 1 || spacing === 2)
+        add(settings, 'characterSpacingControl', {
+          val: spacing === 1 ? 'compressPunctuation' : 'compressPunctuationAndJapaneseKana',
+        })
+    }
     const compat = add(settings, 'compat')
     if (dop.u16(8) & 1) add(compat, 'noTabHangInd')
+    // Copts D has inverse polarity. A missing Dop2000 has no such flag.
+    if (dop.length >= 544 && !(compatFlags & (1 << 3))) add(compat, 'adjustLineHeightInTable')
+    if (compatFlags & (1 << 14)) add(compat, 'doNotWrapTextWithPunct')
+    if (compatFlags & (1 << 15)) add(compat, 'doNotUseEastAsianBreakRules')
     // MS-DOC §2.7.13 T (bit 19) MAY be ignored. Do not synthesize
     // a DOCX numbering override from this optional binary flag.
     if (compatFlags & (1 << 27)) add(compat, 'splitPgBreakAndParaMark')

@@ -341,7 +341,7 @@ export function tableRows(
     }
     if (i) joinRows(result[i - 1].cells, cells)
   }
-  if (!layout.styles.legacy) for (const row of result) reserveBorders(row)
+  if (!layout.styles.legacy || linePitch > 0) for (const row of result) reserveBorders(row)
   const measured = merges.map(measureMerge)
   for (const group of measured) mergeColumn(group)
   return result

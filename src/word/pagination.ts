@@ -148,8 +148,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
-  const gridInTables =
-    !layout.styles.legacy && enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
+  const gridInTables = enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
   const noteLayout = new Layout(new WordStyles(pkg, path), markers)
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []

@@ -87,7 +87,6 @@ export function paragraphStyle(
   const defaultOn = (key: string) => !property(props, key) || enabled(property(props, key))
   const bidi = enabled(property(props, 'bidi'))
   const kinsoku = defaultOn('kinsoku')
-  const overflow = enabled(property(props, 'overflowPunct'))
   const letters = defaultOn('autoSpaceDE'),
     digits = defaultOn('autoSpaceDN')
   const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
@@ -100,7 +99,12 @@ export function paragraphStyle(
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
   const gridEnabled = grid && defaultOn('snapToGrid')
-  const compress = styles.compressPunctuation && (align === 'both' || align === 'distribute')
+  const compress =
+    styles.compressPunctuation &&
+    !(gridEnabled && styles.noGridCompression) &&
+    (align === 'both' || align === 'distribute')
+  const allowHang = !(gridEnabled && styles.noGridHanging)
+  const overflow = allowHang && enabled(property(props, 'overflowPunct'))
   const legacyWords =
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)
   const wrapWords =
@@ -110,7 +114,7 @@ export function paragraphStyle(
     !marker &&
     (!p.parentElement || p.parentElement.localName === 'body') &&
     !bidi
-  const hangClosing = compress && defaultOn('overflowPunct')
+  const hangClosing = compress && allowHang && defaultOn('overflowPunct')
 
   const end = width - right
   const metrics = { base, rule, grid: gridEnabled ? grid : 0, spacing, end, align, hangClosing }
@@ -151,6 +155,7 @@ export function paragraphStyle(
     gridFit: gridEnabled && !styles.legacy && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {
       compress,
+      legacy: styles.legacy,
       kinsoku,
       overflow,
       wrapWords,

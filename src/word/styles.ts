@@ -204,6 +204,8 @@ export class WordStyles {
   private theme: NodeRef
   private eastLanguage?: string
   readonly compressPunctuation: boolean
+  readonly noGridCompression: boolean
+  readonly noGridHanging: boolean
   readonly balanceWidths: boolean
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
@@ -250,6 +252,9 @@ export class WordStyles {
       'compressPunctuation',
       'compressPunctuationAndJapaneseKana',
     ].includes(value(get(settings, 'characterSpacingControl')) ?? '')
+    this.noGridCompression =
+      this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
+    this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
     this.balanceWidths = enabled(get(settings, 'compat', 'balanceSingleByteDoubleByteWidth'))
     this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
     const mode = children(get(settings, 'compat'), 'compatSetting').find(
@@ -406,6 +411,13 @@ export class WordStyles {
       setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang'),
     )
     const japanese = script === 'Jpan'
+    // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
+    // inherited CHPX without changing the font selected for the run.
+    const japaneseText = this.legacy
+      ? east &&
+        this.compressPunctuation &&
+        Number(props.find((p) => p?.hasAttribute('lid1'))?.getAttribute('lid1')) === 0x0411
+      : east && japanese
     let name: string | undefined
     for (const p of props) {
       const fonts = get(p, 'rFonts')
@@ -488,7 +500,7 @@ export class WordStyles {
           : undefined,
       underlineColor: this.paint(underline, 'color'),
       fixedJapanese,
-      japanese: east && japanese && !this.legacy,
+      japanese: japaneseText,
       pgothic,
       // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
       // East Asian leading. Explicit grids and fixed lines override this.

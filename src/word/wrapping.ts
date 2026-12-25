@@ -205,6 +205,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       middleDot.test(text)
     const shrink =
       compress &&
+      (!style.wrapping.legacy || font.japanese) &&
       !(font.pgothic && font !== original) &&
       length > 0 &&
       !font.shift &&
