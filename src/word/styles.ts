@@ -453,7 +453,7 @@ export class WordStyles {
     const normalized = name.normalize('NFKC')
     const fixedJapanese = /^MS ?(?:Gothic|Mincho|ゴシック|明朝)$/i.test(normalized)
     const japaneseFace = east && japanese && !this.legacy && !alias
-    const pgothic = japaneseFace && /^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)
+    const pgothic = !alias && /^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)
     let alternates = ''
     if (pgothic) alternates = /ゴシック/.test(normalized) ? '"MS PGothic", ' : '"ＭＳ Ｐゴシック", '
     if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(normalized))

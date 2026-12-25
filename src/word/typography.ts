@@ -7,7 +7,8 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
 export function fontContext(c: CanvasRenderingContext2D, font: Font) {
-  return setTextFont(c, font.face, font.spacing)
+  // MS PGothic bitmap strikes can round advances even on fractional backends.
+  return setTextFont(c, font.face, font.spacing, font.pgothic)
 }
 
 // One canvas, font cache and work budget per document layout.
