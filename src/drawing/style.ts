@@ -1,5 +1,6 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
 import { clamp, color, gradientStops, type Theme } from './colors.js'
+import { pattern } from './patterns.js'
 import { mirrored } from './tiles.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
 
@@ -11,41 +12,6 @@ export function matrix(theme: Theme, ref: NodeRef, line = false) {
   const idx = num(ref, 'idx')
   const list = line ? 'lnStyleLst' : idx > 1000 ? 'bgFillStyleLst' : 'fillStyleLst'
   return children(get(theme.root, 'fmtScheme', list))[idx - (idx > 1000 ? 1001 : 1)]
-}
-
-function pattern(c: Context, theme: Theme, n: Element) {
-  const tile = document.createElement('canvas')
-  const kind = attr(n, 'prst') ?? 'pct50'
-  const length = /^(sm|nar|lt)/.test(kind) ? 4 : kind.startsWith('lg') ? 12 : 8
-  tile.width = tile.height = length
-  const ctx = tile.getContext('2d')!
-  ctx.fillStyle = color(get(n, 'bgClr'), theme, '#ffffff')
-  ctx.fillRect(0, 0, length, length)
-  ctx.fillStyle = color(get(n, 'fgClr'), theme)
-  const percent = Number(kind.match(/^pct(\d+)$/)?.[1])
-  const weight = /^dk|^wd/.test(kind) ? 2 : 1
-  for (let y = 0; y < length; y++)
-    for (let x = 0; x < length; x++) {
-      const up = (x + y) % length < weight
-      const down = (x - y + length) % length < weight
-      const hit = percent
-        ? ((x * 17 + y * 31 + x * y * 2) % 64) / 64 < percent / 100
-        : /Check/.test(kind)
-          ? x < length / 2 !== y < length / 2
-          : /Grid|cross/i.test(kind) && !kind.startsWith('diag')
-            ? x === 0 || y === 0
-            : /Horz/i.test(kind)
-              ? y < weight
-              : /Vert/i.test(kind)
-                ? x < weight
-                : /Up/.test(kind)
-                  ? up
-                  : /Dn/.test(kind)
-                    ? down
-                    : up || down
-      if (hit) ctx.fillRect(x, y, 1, 1)
-    }
-  return c.createPattern(tile, 'repeat') ?? ctx.fillStyle
 }
 
 // A rectangular shade reaches its final stop along each far edge.
@@ -164,7 +130,13 @@ export function paint(
   base?: string,
 ) {
   if (!fill || fill.localName === 'noFill' || fill.localName === 'blipFill') return
-  if (fill.localName === 'pattFill') return pattern(c, theme, fill)
+  if (fill.localName === 'pattFill')
+    return pattern(
+      c,
+      attr(fill, 'prst') ?? '',
+      color(get(fill, 'fgClr'), theme),
+      color(get(fill, 'bgClr'), theme, '#ffffff'),
+    )
   if (fill.localName === 'gradFill') {
     const path = get(fill, 'path')
     const rect = get(path, 'fillToRect')
