@@ -6,7 +6,7 @@ import { children, get, rel, type NodeRef, type Parts } from '../container/packa
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
-import { tableRows, splitRow, type TableRow } from './table.js'
+import { rowStart, tableRows, splitRow, type TableRow } from './table.js'
 
 interface Section {
   props: NodeRef
@@ -117,7 +117,7 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
     if (block.localName === 'tbl') {
       keepNext = false
       for (const row of tableRows(block, width, layout)) {
-        for (const fragment of splitRow(row, capacity)) lines.push(fragment)
+        for (const fragment of splitRow(row, capacity, layout.styles.legacy)) lines.push(fragment)
       }
     } else if (block.localName === 'p') {
       const p = layout.paragraph(block, width)
@@ -486,24 +486,39 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       after = 0
       const headers: Line[] = []
       let headerHeight = 0
-      function next() {
+      const legacy = layout.styles.legacy
+      const repeatHeight = () => (headerHeight < full() * 0.5 ? headerHeight : 0)
+      function next(need = 0) {
         page = newPage()
-        if (headerHeight < full() * 0.5)
+        if (repeatHeight() && (legacy || need + headerHeight <= full() + 0.01))
           for (const header of headers) {
             remaining -= header.items.length
             if (remaining < 0) throw Error('Document layout too large')
             print(header)
           }
       }
+      // Keep the leading header block with the first legal body fragment.
+      if (!legacy && rows[0]?.header && y > page.start) {
+        let need = 0
+        for (const row of rows) {
+          need += row.header ? row.height : rowStart(row)
+          if (!row.header) break
+        }
+        if (need > available() + 0.01) page = newPage()
+      }
       let leading = true
       for (const row of rows) {
         leading &&= row.header
-        const pageBreak =
-          y > page.start &&
-          row.height > available() &&
-          (row.together || row.height <= full() || available() < 40)
+        const room = available()
+        const pageBreak = legacy
+          ? y > page.start &&
+            row.height > room &&
+            (row.together || row.height <= full() || room < 40)
+          : y > page.start + repeatHeight() + 0.01 &&
+            row.height > room + 0.01 &&
+            (leading || rowStart(row) > room + 0.01)
         if (pageBreak) next()
-        const fragments = splitRow(row, available())
+        const fragments = splitRow(row, available(), legacy)
         let fragment = fragments.next()
         while (!fragment.done) {
           const line = fragment.value
@@ -525,8 +540,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
             headers.push(line)
             headerHeight += line.height
           }
-          fragment = fragments.next(headerHeight < full() * 0.5 ? full() - headerHeight : full())
-          if (!fragment.done) next()
+          fragment = fragments.next(full() - repeatHeight())
+          if (!fragment.done) next(fragment.value.height)
         }
       }
     }

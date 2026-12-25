@@ -24,6 +24,7 @@ export interface TableRow {
   header: boolean
   together: boolean
   exact?: boolean
+  minimum?: number
 }
 
 function measure(node: NodeRef, width: number) {
@@ -81,6 +82,7 @@ function reserveBorders(row: TableRow) {
     for (const segment of cell.seams ?? []) consider(segment.borders)
   }
   row.height += top + bottom
+  if (row.minimum) row.minimum += top + bottom
   for (const cell of row.cells) {
     if (!cell.omitTop) cell.lines[0].height += top
     if (!cell.omitBottom) cell.lines.at(-1)!.height += bottom
@@ -228,6 +230,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     const rule = value(height, 'hRule') ?? 'atLeast'
     const specified = rule === 'auto' ? 0 : twips(value(height))
     const minimum = layout.styles.legacy ? specified : Math.max(0, Math.min(31680 / 15, specified))
+    const cantSplit = get(tr, 'cantSplit')
     let topPadding = 0,
       bottomPadding = 0
     const current: TableRow = {
@@ -235,7 +238,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       cells,
       height: minimum,
       header: enabled(get(tr, 'tblHeader')),
-      together: enabled(get(tr, 'cantSplit')),
+      together: enabled(cantSplit),
     }
     const next = new Map<string, MergePart[]>()
     const count = grid.length || nodes.reduce((n, tc) => n + span(tc), 0)
@@ -246,6 +249,10 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       const cp = get(node, 'tcPr')
       const columns = span(node)
       const style = cellStyle(cp, i, column, column + columns, count, rtl)
+      if (!cantSplit && !cells.length && !layout.styles.legacy) {
+        const defaults = style.context.map((n) => get(n, 'trPr'))
+        current.together = enabled(property(defaults, 'cantSplit'))
+      }
       const { inset, left, right, top, bottom } = style.margins
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
@@ -266,10 +273,20 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       for (const block of blocks(node)) {
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, 0, style.context)
-          if (para.before) lines.push({ items: [], height: para.before })
           if (para.floats.length) para.lines[0].items.push(...para.floats)
+          // Keep DOCX paragraph spacing attached to the line it belongs to.
+          if (layout.styles.legacy) {
+            if (para.before) lines.push({ items: [], height: para.before })
+            lines.push(...para.lines)
+            if (para.after) lines.push({ items: [], height: para.after })
+            continue
+          }
+          if (para.before) {
+            para.lines[0].height += para.before
+            for (const item of para.lines[0].items) item.y += para.before
+          }
+          if (para.after) para.lines.at(-1)!.height += para.after
           lines.push(...para.lines)
-          if (para.after) lines.push({ items: [], height: para.after })
         } else if (block.localName === 'tbl') {
           for (const nested of tableRows(block, content, layout, depth + 1))
             lines.push(...splitRow(nested, Infinity))
@@ -302,9 +319,8 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
     // The content minimum excludes padding. Word adds only the largest
     // bottom padding to an exact row (MS-OI29500 §2.1.180).
     if (!layout.styles.legacy && minimum) {
-      current.height = current.exact
-        ? minimum + bottomPadding
-        : Math.max(current.height, minimum + topPadding + bottomPadding)
+      current.minimum = minimum + bottomPadding + (current.exact ? 0 : topPadding)
+      current.height = Math.max(current.height, current.minimum)
     }
     if (rtl) cells.reverse()
     active = next
@@ -325,51 +341,105 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
   return result
 }
 
-// Each cell breaks independently at a complete line. All fragments of a row
-// share one bottom edge, even when one cell spans several paper pages.
+// Margins and horizontal rules frame every fragment. Vertically merged
+// cells have already been distributed across physical rows by mergeColumn.
+function cellFlow(cell: CellLayout, legacy = false) {
+  const { lines } = cell
+  const inset = !legacy && !cell.omitTop && !cell.omitBottom && lines.length >= 2
+  return {
+    cell,
+    next: inset ? 1 : 0,
+    end: inset ? lines.length - 1 : lines.length,
+    top: inset ? lines[0].height : 0,
+    bottom: inset ? lines.at(-1)!.height : 0,
+  }
+}
+
+function firstLine({ cell, next, end, top, bottom }: ReturnType<typeof cellFlow>, content = false) {
+  let height = top + bottom
+  for (let i = next; i < end; i++) {
+    const line = cell.lines[i]
+    height += line.height
+    if (!content || line.items.length) return height
+  }
+  return Infinity
+}
+
+// ECMA-376 §17.4.6. A splittable row can start as soon as one cell
+// fits a complete line, subject to the authored row height constraint.
+export function rowStart(row: TableRow) {
+  if (row.together || row.exact) return row.height
+  let first = row.height
+  // A blank neighbor or a vertical merge's spacer cannot justify a break.
+  for (const cell of row.cells) first = Math.min(first, firstLine(cellFlow(cell), true))
+  return Math.max(row.minimum ?? 0, first)
+}
+
+function renderRow(cells: CellLayout[], height: number): Line {
+  const items: Item[] = []
+  const backgrounds: Item[] = []
+  const seams: Item[] = []
+  for (const cell of cells) {
+    const unused = height - lineHeight(cell.lines)
+    let y = cell.align === 'center' ? unused / 2 : cell.align === 'bottom' ? unused : 0
+    for (const line of cell.lines) {
+      for (const item of line.items) items.push({ ...item, x: cell.x + item.x, y: y + item.y })
+      y += line.height
+    }
+    for (const segment of cell.seams ?? []) seams.push({ kind: 'rect', ...segment, y: 0, height })
+    backgrounds.push({
+      kind: 'rect',
+      x: cell.x,
+      y: 0,
+      width: cell.width,
+      height,
+      fill: cell.fill,
+      borders: cell.borders,
+      omitTop: cell.omitTop,
+      omitBottom: cell.omitBottom,
+    })
+  }
+  return { items: [...backgrounds, ...seams, ...items], height }
+}
+
+// Find the common bottom edge before positioning centered and bottom-aligned
+// cells. Each column resumes at its own first unconsumed line.
 export function* splitRow(
   row: TableRow,
   capacity: number,
+  legacy = false,
 ): Generator<Line, void, number | undefined> {
-  const indices = row.cells.map(() => 0)
-  let first = true
+  const tolerance = legacy ? 0 : 0.01
+  if (row.height <= capacity + tolerance) {
+    yield renderRow(row.cells, row.height)
+    return
+  }
+  const flow = row.cells.map((cell) => cellFlow(cell, legacy))
+  let minimum = row.minimum ?? 0
   do {
-    const items: Item[] = []
-    const backgrounds: Item[] = []
-    const seams: Item[] = []
-    const complete = row.height <= capacity && first
-    let height = complete ? row.height : 0
-    for (const [i, cell] of row.cells.entries()) {
-      const unused = complete
-        ? row.height - cell.lines.reduce((sum, line) => sum + line.height, 0)
-        : 0
-      let y = cell.align === 'center' ? unused / 2 : cell.align === 'bottom' ? unused : 0
-      const start = indices[i]
-      while (indices[i] < cell.lines.length) {
-        const line = cell.lines[indices[i]]
-        if (!complete && y + line.height > capacity && indices[i] !== start) break
-        for (const item of line.items) items.push({ ...item, x: cell.x + item.x, y: y + item.y })
-        indices[i]++
-        y += line.height
+    // If even a fresh page cannot take one line, advance by the shortest
+    // indivisible line. Never consume an inset on its own.
+    const first = legacy ? 0 : flow.reduce((n, cell) => Math.min(n, firstLine(cell)), Infinity)
+    const limit = Math.max(capacity, first) + tolerance
+    let height = Math.min(capacity, minimum)
+    const cells = flow.map((part) => {
+      const { cell, next, end, top, bottom } = part
+      let used = top + bottom
+      while (part.next < end) {
+        const line = cell.lines[part.next]
+        if (used + line.height > limit && (!legacy || part.next > next)) break
+        used += line.height
+        part.next++
       }
-      if (!row.exact || !complete) height = Math.max(height, y)
-      for (const segment of cell.seams ?? [])
-        seams.push({ kind: 'rect', ...segment, y: 0, height: 0 })
-      backgrounds.push({
-        kind: 'rect',
-        x: cell.x,
-        y: 0,
-        width: cell.width,
-        height: 0,
-        fill: cell.fill,
-        borders: cell.borders,
-        omitTop: cell.omitTop,
-        omitBottom: cell.omitBottom,
-      })
-    }
-    for (const background of backgrounds) background.height = height
-    for (const seam of seams) seam.height = height
-    first = false
-    capacity = (yield { items: [...backgrounds, ...seams, ...items], height }) ?? capacity
-  } while (row.cells.some((cell, i) => indices[i] < cell.lines.length))
+      const lines = cell.lines.slice(next, part.next)
+      if (lines.length) {
+        height = Math.max(height, used)
+        if (top) lines.unshift({ items: [], height: top })
+        if (bottom) lines.push({ items: [], height: bottom })
+      }
+      return { ...cell, lines, align: !legacy && part.next === end ? cell.align : 'top' }
+    })
+    minimum = 0
+    capacity = (yield renderRow(cells, height)) ?? capacity
+  } while (flow.some((part) => part.next < part.end))
 }
