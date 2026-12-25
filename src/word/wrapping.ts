@@ -38,6 +38,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0 }
   let savedAt = -1
+  let numberStart = -1
   let breakHint = false
   let capacity = 0,
     middleSpace = 0
@@ -76,6 +77,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     cursor.top += line.height
     breakHint = false
     savedAt = -1
+    numberStart = -1
     capacity = 0
     middleSpace = 0
     cursor.items = []
@@ -211,13 +213,35 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? Math.min(length / 2, (font.size * font.widthScale) / 2)
         : 0
     const japaneseClosing = font.japanese && japaneseHang.test(text)
+    // A number following a Japanese middle dot uses the Latin font slot.
+    // Keep its starting position across runs with the same advance metrics.
+    if (
+      middleSpace &&
+      split &&
+      !tabField &&
+      !field &&
+      !note &&
+      !vertical &&
+      !pad &&
+      !font.shift &&
+      !font.spacing &&
+      prev?.kind === 'text' &&
+      !prev.fitted &&
+      /^\d+$/.test(text)
+    ) {
+      if (prev.shrink && middleDot.test(prev.text))
+        numberStart = cursor.x < end + capacity ? cursor.items.length : -1
+      else if (prev.font.face !== font.face || prev.font.widthScale !== font.widthScale)
+        numberStart = -1
+    } else numberStart = -1
     const available = () => {
       // Complete a character straddling the margin. A long run of dots
       // must not keep pulling ordinary characters from beyond that edge.
       const room = end + capacity
       const hang =
         hangClosing && cursor.items.length && (!font.japanese || japaneseClosing) ? shrink : 0
-      const adjust = font.japanese && (cursor.x + gap < room || hang) ? middleSpace : 0
+      const adjust =
+        numberStart >= 0 || (font.japanese && (cursor.x + gap < room || hang)) ? middleSpace : 0
       return room + adjust + shrink + hang + 0.01
     }
     const hanging =
@@ -259,10 +283,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         for (const ch of text) add(ch, original, undefined, false)
         return
       }
-      const boundary =
+      let boundary =
         ordinary && /^\p{Script=Latin}/u.test(text)
           ? wordStart(cursor.items, end - left - length)
           : savedAt
+      // If the whole number needs a fresh line, move its earlier runs too.
+      if (
+        numberStart > 0 &&
+        numberStart < cursor.items.length &&
+        cursor.x + length - cursor.items[numberStart].x <= end - left + 0.01
+      )
+        boundary = numberStart
       if (boundary > 0 && boundary <= cursor.items.length && !tabField) carryFrom(boundary)
       if (cursor.items.length && cursor.x + length + (joined ? 0 : 2 * pad) > available()) {
         const last = cursor.items.at(-1)!
