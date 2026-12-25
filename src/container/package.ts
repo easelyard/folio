@@ -154,9 +154,15 @@ export class Package {
         if (attr(n, 'TargetMode') === 'External') continue
         const target = attr(n, 'Target')
         if (!target) continue
-        const path = resolve(base, target)
         const id = attr(n, 'Id'),
           kind = attr(n, 'Type')?.split('/').pop()
+        // Local hyperlink fragments refer to locations, not package parts.
+        if (kind === 'hyperlink') {
+          if (id && target.startsWith('#') && (attr(n, 'TargetMode') ?? 'Internal') === 'Internal')
+            links.set('type/hyperlink/id/' + id, target)
+          continue
+        }
+        const path = resolve(base, target)
         if (id) {
           links.set('id/' + id, path)
           if (kind) links.set('type/' + kind + '/id/' + id, path)

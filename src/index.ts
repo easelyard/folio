@@ -23,6 +23,7 @@ export type {
   Presentation,
   Cell,
   Sheet,
+  SheetTarget,
   Picture,
 } from './api.js'
 

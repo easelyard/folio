@@ -87,7 +87,14 @@ export interface Presentation extends SlideReader {
   renderSlide(index: number, target: HTMLCanvasElement): Promise<void>
 }
 
+export interface SheetTarget {
+  sheet: number
+  row: number
+  col: number
+}
+
 export interface Cell {
+  target?: SheetTarget
   /** Only formatting is present. A formula returning an empty string is not blank. */
   blank?: true
   /** Full display value, or the source serial for invalid dates. */
@@ -104,6 +111,7 @@ export interface Cell {
 }
 
 export interface Picture {
+  target?: SheetTarget
   /** Positioned chart or diagram labels from the last render, relative to this picture. */
   textItems?: TextItem[]
   row: number

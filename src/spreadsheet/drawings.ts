@@ -18,6 +18,7 @@ import {
   type Package,
 } from '../container/package.js'
 import { maxRows, maxCols, validIndex } from './grid.js'
+import type { SheetLinks } from './links.js'
 import type { RangeLookup } from '../charts/model.js'
 export function drawings(
   pkg: Package,
@@ -25,15 +26,15 @@ export function drawings(
   images: Images,
   themePart: NodeRef,
   lookup: RangeLookup,
-  grid: Pick<Sheet, 'rowHeight' | 'columnWidth' | 'rows' | 'columns'>,
+  grid: Pick<Sheet, 'name' | 'rowHeight' | 'columnWidth' | 'rows' | 'columns'>,
+  links: SheetLinks,
   budget: number,
 ) {
   let { rows, columns } = grid
   const { rowHeight, columnWidth } = grid
   const pictures: Picture[] = []
-  const drawing = pkg.xml(
-    pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing'))),
-  )
+  const path = pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing')))
+  const drawing = pkg.xml(path)
   for (const anchor of children(drawing)) {
     const shape = children(anchor).find((n) => ['sp', 'cxnSp', 'grpSp'].includes(n.localName))
     const fill = get(anchor, 'pic', 'blipFill')
@@ -111,7 +112,7 @@ export function drawings(
       }
     }
     const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
-    pictures.push({
+    const picture: Picture = {
       ...(textItems ? { textItems } : {}),
       row,
       col,
@@ -142,7 +143,16 @@ export function drawings(
             map: undefined,
           })
       },
-    })
+    }
+    const object = shape ?? get(anchor, 'pic') ?? get(anchor, 'graphicFrame')
+    const props = get(object?.firstElementChild, 'cNvPr')
+    const click = get(props, 'hlinkClick')
+    const id = rel(click)
+    if (id && !yes(attr(props, 'hidden')) && !attr(click, 'action')) {
+      const target = pkg.link(path, 'hyperlink', id)
+      if (target.startsWith('#')) links.add(picture, grid.name, target)
+    }
+    pictures.push(picture)
   }
 
   return { pictures, rows, columns, budget }

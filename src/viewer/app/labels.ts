@@ -34,6 +34,7 @@ const messages = {
   stage: ['文档内容', 'Document', '文書'],
   tabs: ['工作表', 'Sheets', 'シート'],
   'cell-value': ['完整单元格值', 'Full cell value', 'セルの表示値'],
+  jump: ['跳转至 #', 'Go to #', '# に移動'],
   selectValue: [
     '选择单元格查看完整值',
     'Select a cell to read its full value',
@@ -121,7 +122,7 @@ type Label = keyof typeof messages
 let language = 0
 export function t(key: Label, index?: string) {
   const value = messages[key][language]
-  return index == null ? value : value.replace('#', index)
+  return index == null ? value : value.replace('#', () => index)
 }
 export function setLanguage(locale: string) {
   language = ['zh', 'en', 'ja'].indexOf(locale?.slice(0, 2))

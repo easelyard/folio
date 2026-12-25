@@ -1,5 +1,5 @@
 import { element, button, reveal } from '../app/dom.js'
-import type { Sheet, Picture } from '../../api.js'
+import type { Sheet, Picture, SheetTarget } from '../../api.js'
 import type { Workbook, CellHit, Reader, Position } from '../app/reader.js'
 import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
@@ -17,16 +17,28 @@ export function sheetReader(
   const layout = sheetLayout()
   const bar = element('cell-bar'),
     readout = element('cell-value'),
+    jump = button('jump'),
     restore = button('restore')
   bar.hidden = false
   restore.disabled = true
   readout.dataset.hint = t('selectValue')
+  const targetLabel = ({ sheet, row, col }: SheetTarget) =>
+    t('jump', doc.sheets[sheet].name + '!' + columnName(col) + (row + 1))
+  function follow({ sheet, row, col }: SheetTarget) {
+    if (active !== sheet) open(sheet)
+    select(row, col)
+    stage.focus({ preventScroll: true })
+  }
   function showValue() {
     const data = selected && sheet.cell(selected.row, selected.col)
     element('address').textContent = selected ? columnName(selected.col) + (selected.row + 1) : ''
     readout.textContent = data?.text ?? ''
     readout.classList.toggle('empty', !selected)
     readout.scrollTop = 0
+    const target = data?.target
+    jump.hidden = !target
+    jump.textContent = jump.title = target ? targetLabel(target) : ''
+    jump.onclick = target ? () => follow(target) : null
     const note = element('date-note')
     note.hidden = data?.numberKind !== 'invalid-date'
     note.textContent = note.hidden ? '' : t('invalidDate')
@@ -145,6 +157,7 @@ export function sheetReader(
           el.classList.add('hit')
       }
     }
+    const focused = document.activeElement
     const visible = new Set<Picture>()
     for (const pic of sheet.pictures) {
       const l = gutter + cols[pic.col] + pic.x,
@@ -163,6 +176,13 @@ export function sheetReader(
           height: pic.height + 'px',
           zIndex: 1,
         })
+        const target = pic.target
+        if (target) {
+          canvas.setAttribute('role', 'link')
+          canvas.setAttribute('aria-label', targetLabel(target))
+          canvas.tabIndex = 0
+          canvas.onclick = () => follow(target)
+        }
         pic.render(canvas).catch(() => canvas.remove())
       }
       canvas.classList.toggle('hit', found?.picture === pic)
@@ -189,6 +209,8 @@ export function sheetReader(
       ).append(separator('column', c, cols[c + 1] - cols[c], scale, resizeAxis))
     cell('axis corner', dx, dy, gutter, top, '')
     grid.replaceChildren(nodes)
+    if (focused instanceof HTMLCanvasElement && grid.contains(focused))
+      focused.focus({ preventScroll: true })
   }
   const pictureCache = new Map<Picture, HTMLCanvasElement>()
   function open(index: number) {
@@ -272,6 +294,13 @@ export function sheetReader(
     e.preventDefault()
   }
   stage.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.isComposing && !e.repeat) {
+      if (e.target instanceof HTMLCanvasElement) e.target.click()
+      else if (e.target === stage && !jump.hidden) jump.click()
+      else return
+      e.preventDefault()
+      return
+    }
     if (!/^Arrow(Up|Down|Left|Right)$/.test(e.key)) return
     e.preventDefault()
     if (!selected) return select(0, 0)

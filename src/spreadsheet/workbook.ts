@@ -1,3 +1,4 @@
+import { SheetLinks } from './links.js'
 import { WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, sheetRules, type Value } from './conditional.js'
@@ -58,6 +59,7 @@ export function workbook(pkg: Package, path: string) {
   const bookStyles = styles(part('styles'), part('theme'), pkg.fonts)
   const { formats, mdw } = bookStyles
   const sheets: Sheet[] = []
+  const links = new SheetLinks()
   const wrapped = new WrappedRows(maxCols)
   const rawNumbers = new WeakMap<Cell, number>()
   // For charts with no serialized cache, accept only local, one-dimensional
@@ -249,13 +251,20 @@ export function workbook(pkg: Package, path: string) {
     }
     wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
     const name = attr(tab, 'name') ?? 'Sheet ' + (sheets.length + 1)
+    for (const link of children(get(root, 'hyperlinks'), 'hyperlink')) {
+      if (rel(link) !== undefined) continue
+      const ref = position(attr(link, 'ref') ?? '')
+      const cell = ref && cells.get(key(ref.row, ref.col))
+      if (cell && !cell.covered) links.add(cell, name, attr(link, 'location'))
+    }
     const media = drawings(
       pkg,
       root,
       images,
       part('theme'),
       (formula) => lookup(formula, name),
-      { rows, columns, rowHeight, columnWidth },
+      { name, rows, columns, rowHeight, columnWidth },
+      links,
       budget,
     )
     rows = media.rows
@@ -304,5 +313,6 @@ export function workbook(pkg: Package, path: string) {
       },
     })
   }
+  links.resolve(sheets)
   return { sheets, activeSheet }
 }

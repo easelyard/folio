@@ -581,6 +581,14 @@ nav {
   box-shadow: none;
   background: transparent;
 }
+.grid canvas[role='link'] {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.grid canvas[role='link']:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
 @media (max-width: 760px) {
   :root {
     --head: 52px;
@@ -771,6 +779,14 @@ nav {
   font-size: 12px;
   max-width: 38%;
 }
+#jump {
+  display: block;
+  max-width: 32%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--accent);
+}
+#jump,
 #restore {
   padding: 6px 9px;
   font-size: 13px;
