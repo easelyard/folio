@@ -85,15 +85,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   }
 
   function nextTab(x: number, numbering = false, pageRef = false) {
-    // The numbering suffix may end exactly on a stop. Compare in Word's
-    // integer twips; an ordinary typed tab must still advance past it.
+    // A numbering suffix or cached TOC reference can start exactly on
+    // a stop. Compare in twips. A typed tab must still advance past it.
     const at = Math.round(x * 15)
-    const ahead = (pos: number) => (numbering ? Math.round(pos * 15) >= at : pos > x + 0.1)
+    const ahead = (pos: number) =>
+      numbering || pageRef ? Math.round(pos * 15) >= at : pos > x + 0.1
     if (pageRef) {
-      // The final TOC tab aligns the cached page reference, skipping
-      // earlier stops used for numbering and heading text.
-      for (let i = tabs.length - 1; i >= 0; i--) {
-        const stop = tabs[i]
+      // Use the first remaining right stop, skipping heading tabs.
+      for (const stop of tabs) {
         const next = twips(value(stop, 'pos'))
         if (ahead(next) && ['right', 'end'].includes(value(stop) ?? '')) return { stop, next }
       }

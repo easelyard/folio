@@ -73,15 +73,16 @@ function tocTargets(p: Element) {
 
   const fields: string[] = []
   const pending: Element[] = []
-  let depth = 0,
-    simple: Element | undefined
+  let depth = 0
   function mark(n: Element) {
     if (depth) pending.push(n)
     else targets.add(n)
   }
   for (const block of blocks(story)) {
     if (block.localName !== 'p') continue
-    let tab: Element | undefined, pageRef: Element | undefined
+    // Outside an open field only a field start can introduce a TOC.
+    if (!fields.length && !descendant(block, 'fldChar') && !descendant(block, 'fldSimple')) continue
+    let simple: Element | undefined, tab: Element | undefined, pageRef: Element | undefined
     for (const n of block.querySelectorAll(
       '*|fldChar,*|instrText,*|fldSimple,*|hyperlink,*|r > *|tab,*|r > *|t,*|br,*|cr,*|drawing',
     )) {
