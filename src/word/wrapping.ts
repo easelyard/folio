@@ -254,7 +254,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const hang =
         hangClosing && cursor.items.length && (!font.japanese || japaneseClosing) ? shrink : 0
       const adjust =
-        numberStart >= 0 || (font.japanese && (cursor.x + gap < room || hang)) ? middleSpace : 0
+        numberStart >= 0 || (font.japanese && (cursor.x + gap < end || hang)) ? middleSpace : 0
       return room + adjust + shrink + hang + 0.01
     }
     const hanging =
