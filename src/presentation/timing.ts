@@ -46,6 +46,31 @@ function visibility(node: Element) {
   }
 }
 
+// Start conditions are alternatives. PowerPoint can pair its indefinite click
+// wait with the start of the enclosing main sequence for the opening group.
+function openingGroup(main: Element) {
+  const id = attr(main, 'id') ?? ''
+  if (!/^\d{1,10}$/.test(id) || Number(id) > 0xffffffff) return
+  const [first] = children(get(main, 'childTnLst'))
+  if (first?.localName !== 'par') return
+  const group = get(first, 'cTn')
+  if (attr(group, 'nodeType') !== 'clickPar') return
+  const lists = children(group, 'stCondLst')
+  if (lists.length !== 1) return
+  const start = children(lists[0])
+  if (start.length !== 2 || start.some((n) => n.localName !== 'cond')) return
+  const wait = start.find((n) => attr(n, 'evt') === undefined)
+  const begin = start.find((n) => attr(n, 'evt') === 'onBegin')
+  if (
+    attr(wait, 'delay') === 'indefinite' &&
+    children(wait).length === 0 &&
+    attr(begin, 'delay') === '0' &&
+    children(begin).length === 1 &&
+    attr(get(begin, 'tn'), 'val') === id
+  )
+    return group
+}
+
 // ECMA-376 §19.5. Reduce the main sequence to visibility at click
 // boundaries. Timed interpolation and interactive sequences are not played.
 export function readTiming(timing: Element): Timeline {
@@ -53,7 +78,7 @@ export function readTiming(timing: Element): Timeline {
   let step = 0,
     partial = false,
     remaining = 16000
-  function visit(node: Element, depth: number, preset?: string) {
+  function visit(node: Element, depth: number, preset?: string, opening?: Element) {
     if (depth > 48 || --remaining < 0 || actions.length >= 1024)
       throw Error('Excessive slide timing')
     const kind = node.localName
@@ -62,16 +87,16 @@ export function readTiming(timing: Element): Timeline {
     if (common) {
       const type = attr(common, 'nodeType') ?? ''
       const start = children(get(common, 'stCondLst'), 'cond')
-      if (
-        type === 'interactiveSeq' ||
-        start.some(
-          (n) =>
-            get(n, 'tgtEl', 'spTgt') ||
-            ['onMouseOver', 'onMouseOut', 'onDblClick', 'onStopAudio', 'onBegin', 'onEnd'].includes(
-              attr(n, 'evt') ?? '',
-            ),
-        )
-      ) {
+      if (type === 'mainSeq') opening = openingGroup(common)
+      const onOpen = step === 0 && common === opening
+      const triggered = start.some(
+        (n) =>
+          get(n, 'tgtEl', 'spTgt') ||
+          ['onMouseOver', 'onMouseOut', 'onDblClick', 'onStopAudio', 'onBegin', 'onEnd'].includes(
+            attr(n, 'evt') ?? '',
+          ),
+      )
+      if (type === 'interactiveSeq' || (triggered && !onOpen)) {
         partial = true
         return
       }
@@ -85,14 +110,13 @@ export function readTiming(timing: Element): Timeline {
         partial = true
         return
       }
-      if (
+      const click =
         clickTypes.has(type) ||
         (!['withEffect', 'afterEffect', 'withGroup', 'afterGroup', 'tmRoot', 'mainSeq'].includes(
           type,
         ) &&
           start.some((n) => attr(n, 'evt') === 'onClick' || attr(n, 'delay') === 'indefinite'))
-      )
-        step++
+      if (click && !onOpen) step++
       preset = attr(common, 'presetClass') ?? preset
       if (preset && !['entr', 'exit'].includes(preset)) {
         partial = true
@@ -135,7 +159,7 @@ export function readTiming(timing: Element): Timeline {
       return
     }
     const before = actions.length
-    for (const child of children(node)) visit(child, depth + 1, preset)
+    for (const child of children(node)) visit(child, depth + 1, preset, opening)
     if (
       kind === 'cTn' &&
       (attr(node, 'presetClass') || clickTypes.has(attr(node, 'nodeType') ?? '')) &&
