@@ -109,7 +109,7 @@ export class Layout {
           hint()
           break
         case 'tab':
-          tab(run.font)
+          tab(run.font, false, run.pageRef)
           break
         case 'break':
           if (run.page) {

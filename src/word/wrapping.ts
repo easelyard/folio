@@ -84,11 +84,21 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     cursor.x = left
   }
 
-  function nextTab(x: number, numbering = false) {
+  function nextTab(x: number, numbering = false, pageRef = false) {
     // The numbering suffix may end exactly on a stop. Compare in Word's
     // integer twips; an ordinary typed tab must still advance past it.
     const at = Math.round(x * 15)
     const ahead = (pos: number) => (numbering ? Math.round(pos * 15) >= at : pos > x + 0.1)
+    if (pageRef) {
+      // The final TOC tab aligns the cached page reference, skipping
+      // earlier stops used for numbering and heading text.
+      for (let i = tabs.length - 1; i >= 0; i--) {
+        const stop = tabs[i]
+        const next = twips(value(stop, 'pos'))
+        if (ahead(next) && ['right', 'end'].includes(value(stop) ?? '')) return { stop, next }
+      }
+      return { next: end }
+    }
     const stop = tabs.find((t) => ahead(twips(value(t, 'pos'))))
     const target = stop ? twips(value(stop, 'pos')) : undefined
     // A hanging indent acts like a custom stop unless disabled by
@@ -108,10 +118,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     return { stop, next: target ?? (multiple * interval) / 15 }
   }
 
-  function tab(font: Font, numbering = false) {
+  function tab(font: Font, numbering = false, pageRef = false) {
     alignTab()
-    const { stop, next } = nextTab(cursor.x, numbering)
-    const alignment = value(stop) ?? 'left'
+    const { stop, next } = nextTab(cursor.x, numbering, pageRef)
+    const alignment = value(stop) ?? (pageRef ? 'right' : 'left')
     const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
     if (!numbering) {
       if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
@@ -120,7 +130,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.items.push({
         kind: 'text',
         text: '\t',
-        leader: value(stop, 'leader'),
+        leader: value(stop, 'leader') ?? (pageRef && !stop ? 'dot' : undefined),
         font,
         x: cursor.x,
         y: 0,

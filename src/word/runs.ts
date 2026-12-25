@@ -1,7 +1,7 @@
 import { explicitSymbol } from '../fonts/symbols.js'
 import type { Note } from './model.js'
 import { supportedMath } from '../drawing/math.js'
-import { children, get, type NodeRef } from '../container/package.js'
+import { children, get, rel, type NodeRef } from '../container/package.js'
 import { edge } from './borders.js'
 import { enabled, property, value, setting, type WordStyles, type Font } from './styles.js'
 
@@ -18,7 +18,7 @@ export type Inline =
   | { kind: 'math'; node: Element }
   | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
   | { kind: 'content'; text: string; latin: Font; asian: Font; fit?: NodeRef }
-  | { kind: 'tab'; font: Font }
+  | { kind: 'tab'; font: Font; pageRef?: boolean }
   | { kind: 'break'; page: boolean; column: boolean }
   | { kind: 'hint' }
   | { kind: 'drawing'; node: Element; font: Font }
@@ -59,6 +59,71 @@ export function descendant(n: Element, tag: string) {
   return n.getElementsByTagNameNS('*', tag)[0]
 }
 
+// A TOC result can span paragraphs, which pagination can measure out of
+// order. Index its local links and page separators once per story.
+const tocCache = new WeakMap<Element, WeakSet<Element>>()
+const storySelector = '*|body,*|tc,*|hdr,*|ftr,*|footnote,*|endnote,*|txbxContent'
+function tocTargets(p: Element) {
+  const story = p.closest(storySelector) ?? p
+  const cached = tocCache.get(story)
+  if (cached) return cached
+  const targets = new WeakSet<Element>()
+  tocCache.set(story, targets)
+  if (!descendant(story, 'instrText') && !descendant(story, 'fldSimple')) return targets
+
+  const fields: string[] = []
+  const pending: Element[] = []
+  let depth = 0,
+    simple: Element | undefined
+  function mark(n: Element) {
+    if (depth) pending.push(n)
+    else targets.add(n)
+  }
+  for (const block of blocks(story)) {
+    if (block.localName !== 'p') continue
+    let tab: Element | undefined, pageRef: Element | undefined
+    for (const n of block.querySelectorAll(
+      '*|fldChar,*|instrText,*|fldSimple,*|hyperlink,*|r > *|tab,*|r > *|t,*|br,*|cr,*|drawing',
+    )) {
+      if (n.closest('*|del,*|moveFrom') || n.closest('*|p') !== block) continue
+      if (simple && !simple.contains(n)) simple = undefined
+      const tag = n.localName
+      if (tag === 'instrText') {
+        const i = fields.length - 1
+        if (i >= 0 && fields[i].length < 64) fields[i] += (n.textContent ?? '').slice(0, 64)
+      } else if (tag === 'fldChar' || tag === 'fldSimple') {
+        const kind = value(n, 'fldCharType')
+        if (kind === 'begin') fields.push('')
+        else if (kind === 'end') {
+          if (depth && fields.length === depth) {
+            for (const target of pending) targets.add(target)
+            pending.length = depth = 0
+          }
+          fields.pop()
+          tab = pageRef = undefined
+        } else if (kind === 'separate' || tag === 'fldSimple') {
+          const code = (tag === 'fldSimple' ? value(n, 'instr') : fields.at(-1)) ?? ''
+          if (!depth && /^\s*TOC\b/i.test(code)) {
+            if (tag === 'fldSimple') simple = n
+            else depth = fields.length
+          }
+          if (tab && /^\s*PAGEREF\b/i.test(code)) pageRef = tag === 'fldSimple' ? n : block
+          else tab = pageRef = undefined
+        }
+      } else if (depth || simple) {
+        if (tag === 'hyperlink') {
+          if (value(n, 'anchor') && !rel(n)) mark(n)
+        } else if (tag !== 't' || n.textContent?.trim()) {
+          if (tag === 't' && tab && pageRef?.contains(n)) mark(tab)
+          tab = tag === 'tab' ? n : undefined
+          pageRef = undefined
+        }
+      }
+    }
+  }
+  return targets
+}
+
 export function wordShape(drawing: Element) {
   const anchor = get(drawing, 'anchor')
   const shape = get(anchor ?? get(drawing, 'inline'), 'graphic', 'graphicData', 'wsp')
@@ -83,6 +148,10 @@ export function* paragraphRuns(
   notes: WeakMap<Element, Note>,
   rtl = false,
 ): Generator<Inline> {
+  const toc =
+    !styles.legacy && (descendant(p, 'hyperlink') || descendant(p, 'tab'))
+      ? tocTargets(p)
+      : undefined
   let instruction = '',
     reading = false,
     field: string | undefined
@@ -106,11 +175,19 @@ export function* paragraphRuns(
         }
       continue
     }
-    const rp = styles.run(get(r, 'rPr'), runs)
+    const direct = get(r, 'rPr')
+    const rp = styles.run(direct, runs)
     if (enabled(property(rp, 'vanish'))) continue
-    const link = r.parentElement?.localName === 'hyperlink'
+    const tocLink = toc?.has(r.closest('*|hyperlink') ?? r)
+    const link = !tocLink && r.parentElement?.localName === 'hyperlink'
     const latin = styles.font(rp, false, link)
     const asian = styles.font(rp, true, link)
+    if (tocLink) {
+      // Print the paragraph's ink and direct overrides, retaining the
+      // character style's other attributes and the cached result text.
+      const { ink, underline, underlineColor } = styles.font([direct, ...runs], false)
+      for (const font of [latin, asian]) Object.assign(font, { ink, underline, underlineColor })
+    }
     const border = edge(styles, rp, 'bdr')
     if (border?.width) latin.border = asian.border = border
     // Word ignores vertCompress, and fitText or combine takes precedence
@@ -195,7 +272,7 @@ export function* paragraphRuns(
           break
         }
         case 'tab':
-          yield { kind: 'tab', font: latin }
+          yield { kind: 'tab', font: latin, pageRef: toc?.has(n) }
           break
         case 'noBreakHyphen':
           yield { kind: 'text', text: '‑', font: latin }
