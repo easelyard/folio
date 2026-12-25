@@ -241,9 +241,6 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     let page = continuous ? last : newPage()
     const available = () => page.end - page.noteHeight - y
     const full = () => page.end - page.start
-    // Only the terminal line of a candidate block can shed leading.
-    // Keep the entire advance above a footnote area.
-    const tailSpace = (line?: Line) => (page.noteHeight ? 0 : (line?.gridTail ?? 0))
 
     const defaultRule: Line = {
       height: 12,
@@ -254,13 +251,24 @@ export function paginate(pkg: Parts, path: string, body: Element) {
 
     function rule(mark: NodeRef, fallback: Line) {
       const line = footnoteRule(mark, noteLayout.styles, content, pitch)
-      return line && line.height > 0 && line.height < full() ? line : fallback
+      return line && line.height > 0 && line.height < full() ? line : { ...fallback, clearance: 0 }
     }
     const separator = rule(separators.separator, defaultRule)
     const continuation = rule(separators.continuationSeparator, {
       ...defaultRule,
       items: [{ ...defaultRule.items[0], width: content }],
     })
+    // Only unused leading below visible grid text can enter the blank
+    // area above an authored rule. Keep the full advance when placing it.
+    function tailSpace(line?: Line, pendingNotes = false) {
+      if (!line?.gridTail) return 0
+      if (!page.noteHeight && !pendingNotes) return line.gridTail
+      if (!line.items.length || !(line.gridTail > 0 && line.gridTail < line.height)) return 0
+      const first = page.notes[0] ?? separator
+      if (first === separator) return Math.min(line.gridTail, separator.clearance)
+      if (first === continuation) return Math.min(line.gridTail, continuation.clearance)
+      return 0
+    }
     interface Notes {
       lines: Line[]
       height: number
@@ -319,7 +327,12 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       // Preserve the existing guard for hints inside a paragraph.
       const advanced = lastBoundary !== page && (first > 0 || page !== explicitPage)
       lastBoundary = page
-      const canBreak = !initial && !advanced && page.items.length > 0 && y > page.start
+      const canBreak =
+        !initial &&
+        y > page.start &&
+        page.items.length > 0 &&
+        (!advanced ||
+          (first === 0 && page.items.some((item) => item.kind !== 'text' || item.text.trim())))
       if (!initial && !canBreak && y > page.start) return
       let bodyHeight = 0,
         noteHeight = 0,
@@ -350,14 +363,25 @@ export function paginate(pkg: Parts, path: string, body: Element) {
             noteHeight += notes.height
             tail = notes
           }
-          const need = noteHeight
-            ? bodyHeight + minimum + separator.height
-            : bodyHeight - tailSpace(line)
-          if (need > full() + 0.01) return
+          const need = bodyHeight - tailSpace(line, noteHeight > 0)
+          if (need + (noteHeight ? minimum + separator.height : 0) > full() + 0.01) return
         }
         after = p.after
       }
-      if (!noteHeight) bodyHeight -= tailSpace(last)
+      // After automatic overflow a lone saved break may already have
+      // been consumed. Require a complete span to the next saved break.
+      if (advanced && canBreak) {
+        if (!endsAtHint || !last) return
+        // A break just past automatic overflow can be stale. If only the
+        // final line spills, avoid moving more text than the page retains.
+        if (
+          !noteHeight &&
+          bodyHeight > y - page.start &&
+          bodyHeight - last.height + gap <= available() + 0.01
+        )
+          return
+      }
+      bodyHeight -= tailSpace(last, noteHeight > 0)
       // A stale hint followed by an oversized final segment must not
       // introduce a new page solely to accommodate a long note.
       if (!endsAtHint && bodyHeight + noteHeight + separator.height > full() + 0.01 && noteHeight)

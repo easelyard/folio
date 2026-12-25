@@ -59,10 +59,16 @@ export function footnoteRule(
   styles: WordStyles,
   width: number,
   pitch: number,
-): Line | undefined {
+): (Line & { clearance: number }) | undefined {
   const p = mark?.closest('*|p')
   if (!p || !mark) return
-  const { metrics, pagination, left, first, runs } = paragraphStyle(styles, p, width, pitch, [])
+  const { metrics, pagination, left, first, runs, gridFit } = paragraphStyle(
+    styles,
+    p,
+    width,
+    pitch,
+    [],
+  )
   const rp = get(mark.parentElement, 'rPr')
   if (rp) metrics.base = styles.font(styles.run(rp, runs), false)
   const line = finishLine([], 0, true, false, metrics)
@@ -80,6 +86,7 @@ export function footnoteRule(
   const y = pagination.before + (line.height - 1) / 2
   return {
     height,
+    clearance: gridFit && length > 0 && y > 0 && y + 1 <= height ? y : 0,
     items: [{ kind: 'rect', x, y, width: length, height: 1, fill: metrics.base.ink }],
   }
 }
