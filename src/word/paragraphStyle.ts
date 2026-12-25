@@ -44,19 +44,24 @@ function paragraphIndents(props: NodeRef[], em: number, legacyIndents?: NodeRef[
   // Some Word exports cache the first visual start in character units
   // and the continuation start in twips. Use the cached coordinates only
   // when both offsets corroborate that distinct origin at stored precision.
-  if (direct && value(direct, 'hangingChars') !== undefined) {
+  if (direct && value(direct, 'hanging') !== undefined) {
     const key = value(direct, 'startChars') !== undefined ? 'start' : 'left'
     const chars = number(value(direct, key + 'Chars'))
-    const hangingChars = number(value(direct, 'hangingChars'))
+    const hangingChars = value(direct, 'hangingChars')
     const start = number(value(direct, key), NaN)
     const hanging = number(value(direct, 'hanging'), NaN)
     const units = (tw: number) => Math.round((tw * 100) / (15 * em))
     if (
       chars &&
-      hangingChars > 0 &&
-      units(hanging) === hangingChars &&
+      hanging > 0 &&
       units(start - hanging) === chars &&
-      units(start) !== chars
+      units(start) !== chars &&
+      (hangingChars === undefined
+        ? !layers.some(
+            (p) =>
+              value(p, 'hangingChars') !== undefined || value(p, 'firstLineChars') !== undefined,
+          )
+        : number(hangingChars) > 0 && units(hanging) === number(hangingChars))
     )
       return { left: start / 15, right, first: -hanging / 15 }
   }
@@ -152,7 +157,7 @@ export function paragraphStyle(
     legacyWords,
     defaultTabTwips: styles.defaultTabTwips,
     bidi,
-    gridFit: gridEnabled && !styles.legacy && rule === 'auto' && number(spacing, 240) === 240,
+    gridFit: gridEnabled && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {
       compress,
       legacy: styles.legacy,
