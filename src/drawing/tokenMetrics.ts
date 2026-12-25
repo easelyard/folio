@@ -1,0 +1,178 @@
+import { apply, numericAdvance, type Row, type Run, type TextFrame } from './typography.js'
+
+// A full-width substitute loses Meiryo UI's proportional kana. Measure
+// the actual CSS stack without tracking before using script averages.
+export function fullWidthKana(c: TextFrame['c'], font: string) {
+  c.save()
+  c.font = font.replace(/[\d.]+px/, '256px')
+  c.letterSpacing = '0px'
+  const full = Array.from('かなカナ').every(
+    (ch) => Math.abs(c.measureText(ch).width - 256) < 1 / 64,
+  )
+  c.restore()
+  return full
+}
+
+// Changing the generic tail must change the primary-only measurement.
+// Only Noto Sans CJK JP has a measured Roman deficit. Verify the resolved
+// stack matches that actual face independently of the generic tail.
+export function narrowFallback(c: TextFrame['c'], font: string, digits: boolean) {
+  const probe = font.replace(/[\d.]+px/, '256px')
+  const primary = probe.split(',', 1)[0]
+  const sample = digits ? '0123456789' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+  c.save()
+  c.letterSpacing = '0px'
+  function measure(face: string) {
+    c.font = face
+    return c.measureText(sample).width
+  }
+  const width = measure(probe)
+  const missing = measure(primary + ', monospace') !== measure(primary + ', sans-serif')
+  const noto = primary.replace(/"[^"]+"$/, '"Noto Sans CJK JP"')
+  const narrow =
+    missing &&
+    (digits
+      ? width < 10 * 256 * 0.621
+      : width === measure(noto + ', monospace') && width === measure(noto + ', sans-serif'))
+  c.restore()
+  return narrow
+}
+
+function kanaAdvance(ch: string) {
+  if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return 0.782
+  if (ch === 'ー') return 0.813
+  if (/[ァ-ヺヽ-ヿ]/u.test(ch)) return 0.743
+  if (ch === '、' || ch === '。') return 0.672
+  if (ch === '「' || ch === '」' || ch === '・') return 0.5
+  return 1
+}
+
+// Use the conservative end of the measured Roman deficit. Added
+// tracking is optional: never spend space needed by the fitted text.
+const romanText = (text: string) => /^[!-~]+$/.test(text) && /[a-z]/.test(text)
+function romanDeficit(text: string, width: number, tracking: number) {
+  if (!romanText(text)) return 0
+  return Math.max(0, width - tracking * text.length) * 0.04
+}
+
+export function recoverTracking(c: TextFrame['c'], row: Row, available: number) {
+  let spare = available - row.left - row.width
+  if (spare <= 0) return
+  let wanted = 0
+  for (const run of row.runs) {
+    if (run.text === '\t') return // Preserve tab stops and aligned fields.
+    if (run.meiryoLatin)
+      wanted += romanDeficit(run.displayText ?? run.text, run.width, run.tracking)
+  }
+  if (!wanted) return
+  const share = Math.min(1, spare / wanted)
+  for (const run of row.runs) {
+    if (!run.meiryoLatin) continue
+    const text = run.displayText ?? run.text
+    const extra = romanDeficit(text, run.width, run.tracking) * share
+    if (!extra) continue
+    const tracking = run.tracking + extra / text.length
+    const scale = apply(c, { ...run, tracking })
+    const width = c.measureText(text).width / scale
+    const delta = width - run.width
+    if (delta > 0 && delta <= spare + 1e-9) {
+      run.tracking = tracking
+      run.width = width
+      row.width += delta
+      spare -= delta
+    }
+  }
+}
+
+// Canvas can truncate a fractional em to 1/64 px before measuring.
+// For untracked slide Latin, normalize both isolated and shaped widths
+// from the same large em before rounding. Keep painting at the run size.
+function measurementRatio(c: TextFrame['c'], style: Run, widths?: Map<string, number>) {
+  if (!widths || Number.isInteger(style.size * 64)) return 1 / apply(c, style)
+  c.font = style.font.replace(/[\d.]+px/, '2048px')
+  c.letterSpacing = '0px'
+  return style.size / 2048
+}
+
+// PowerPoint advances simple Latin glyphs in eighths of a point (six
+// steps per CSS pixel). Round isolated advances, then restore the shaping
+// difference of the intact token. Never split ligatures for painting.
+function advance(c: TextFrame['c'], text: string, ratio: number, widths?: Map<string, number>) {
+  if (!widths) return c.measureText(text).width * ratio
+  const toEighths = ratio * 6
+  let units = 0,
+    natural = 0
+  for (const ch of text) {
+    let width = widths.get(ch)
+    if (width === undefined) {
+      width = c.measureText(ch).width
+      if (widths.size < 256) widths.set(ch, width)
+    }
+    units += Math.round(width * toEighths)
+    natural += width
+  }
+  const shaping = text.length === 1 ? 0 : c.measureText(text).width - natural
+  return units / 6 + shaping * ratio
+}
+
+// Measure the same parts we paint, including punctuation boundaries.
+export function tokenWidth(
+  c: TextFrame['c'],
+  token: string,
+  parts: string[],
+  style: Run,
+  canRecover: boolean,
+  widths?: Map<string, number>,
+) {
+  const recover = canRecover && romanText(token)
+  if (!recover && !address(token)) return
+  const ratio = measurementRatio(c, style, widths)
+  let width = 0
+  for (const part of parts) {
+    const glyphs = style.caps === 'all' ? part.toUpperCase() : part
+    const length = advance(c, glyphs, ratio, widths)
+    width += length
+    if (recover) width += romanDeficit(glyphs, length, style.tracking)
+  }
+  return width
+}
+
+function address(token: string) {
+  if (!/^https?:\/\//i.test(token)) return false
+  try {
+    new URL(token)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function measureToken(
+  c: TextFrame['c'],
+  token: string,
+  style: Run,
+  asian: boolean,
+  approximate: boolean,
+  widths?: Map<string, number>,
+): Run {
+  if (style.numericAdvance) {
+    let width = 0
+    for (const ch of token) width += numericAdvance(style, ch)
+    return { ...style, text: token, width }
+  }
+  // DrawingML capitalization changes glyphs and advances only. Keep
+  // original text for search, including one-to-many case mappings.
+  const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
+  const factor = measurementRatio(c, style, widths)
+  const measured = style.upright
+    ? style.size + style.tracking
+    : advance(c, displayText ?? token, factor, widths)
+  // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
+  // before accumulating widths, without widening proportional glyphs.
+  const em = style.size + style.tracking
+  const full = asian && Math.abs(measured - em) < 1 / 64
+  const ratio = approximate && full ? kanaAdvance(token) : 1
+  const glyphLimit = ratio < 1 ? Math.max(0, style.size * ratio + style.tracking) : undefined
+  const len = glyphLimit ?? (full ? em : measured)
+  return { ...style, text: token, displayText, width: len, glyphLimit }
+}
