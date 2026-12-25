@@ -239,6 +239,13 @@ export interface TextFrame {
   width: number
   rightInset: number
 }
+
+export function isDiagramText(frame: TextFrame) {
+  return (
+    frame.bodies[0]?.namespaceURI === 'http://schemas.microsoft.com/office/drawing/2008/diagram'
+  )
+}
+
 // ST_TextUnderlineType (§20.1.10.82) uses different names from prstDash.
 const underlineDashes = new Map([
   ['dash', 'dash'],
@@ -466,11 +473,15 @@ function measureBullet(
   const order = (counters.get(level) ?? num(bullet, 'startAt', 1) - 1) + 1
   if (auto) counters.set(level, order)
   const format = attr(bullet, 'type') ?? 'arabicPeriod'
-  const label = auto
+  let label = auto
     ? (format.endsWith('ParenBoth') ? '(' : '') +
       listNumber(format, order) +
       (format.includes('Paren') ? ')' : format.endsWith('Plain') ? '' : '.')
     : (attr(bullet, 'char') ?? '•')
+  // A cached diagram may repeat the same buChar for a single marker.
+  // Resolve it before symbol-font mapping, leaving paragraph text intact.
+  if (bullet.localName === 'buChar' && isDiagramText(frame))
+    label = label.replace(/^(.)\1+$/u, '$1')
   const bulletFont = ps
     .flatMap((n) => children(n))
     .find((n) => ['buFont', 'buFontTx'].includes(n.localName))

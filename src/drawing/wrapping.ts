@@ -14,6 +14,7 @@ import {
 import {
   child,
   east,
+  isDiagramText,
   number,
   prop,
   type Row,
@@ -191,6 +192,12 @@ export function lineBuilder(
     : undefined
   const eastBreaks = yes(prop(ps, 'eaLnBrk') ?? '1')
   const room = width - right - margin
+  // Compare horizontal diagram text in PowerPoint master units (1/576 inch,
+  // MS-PPT §1.1). Keep shaped advances and the text rectangle for alignment.
+  const diagram = (!vertical || vertical === 'horz') && isDiagramText(frame)
+  const wrapUnits = (length: number) => (diagram ? Math.round(length * 6) : length)
+  const edge = wrapUnits(width - right)
+  const lineLimit = wrapUnits(room)
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
   const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
@@ -300,8 +307,8 @@ export function lineBuilder(
       const previous = measured.kernFace ? row.runs.at(-1) : undefined
       const delta = previous ? kanaKerning(frame, previous, measured) : 0
       const next = row.left + row.width + len + delta
-      if (wrap && next > width - right + 1e-9 && !/^\s+$/.test(token)) {
-        if (split && token.length > 1 && (splitLatin || len > room)) {
+      if (wrap && wrapUnits(next) > edge + 1e-9 && !/^\s+$/.test(token)) {
+        if (split && token.length > 1 && (splitLatin || wrapUnits(len) > lineLimit)) {
           if (path) splitPath(token)
           else if (slideHorizontal && kinsoku) {
             for (const { segment } of graphemes.segment(token)) add(segment, style, false)
