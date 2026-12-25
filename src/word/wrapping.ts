@@ -69,9 +69,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
 
   let markerFont: Font | undefined
   const finish = (last = false) => {
+    const anchored = !!tabField
     alignTab()
 
-    const line = finishLine(cursor.items, cursor.x, last, breakHint, metrics, markerFont)
+    const line = finishLine(cursor.items, cursor.x, last, breakHint, metrics, markerFont, anchored)
     markerFont = undefined
     lines.push(line)
     cursor.top += line.height

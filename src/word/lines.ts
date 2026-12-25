@@ -107,6 +107,7 @@ export function finishLine(
   breakHint: boolean,
   metrics: LineMetrics,
   marker?: Font,
+  alignedTab = false,
 ): Line {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
@@ -132,15 +133,14 @@ export function finishLine(
     )
   let dominant: Font | undefined
   let hasEastAsianCell = false
-  let afterTab = 0,
-    punctuation = false
+  // Only the field after the last typed tab can absorb spacing adjustments.
+  let start = 0
   let ascent = 0,
     descent = 0
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     if (item.kind === 'text') {
-      if (item.text === '\t') afterTab = i + 1
-      else if (item.shrink && item.text !== ' ') punctuation = true
+      if (item.text === '\t') start = i + 1
       size = Math.max(size, item.font.size + Math.abs(item.font.shift))
       if (item.text.trim()) {
         const font = item.font
@@ -244,8 +244,6 @@ export function finishLine(
     used -= item.width
     visible--
   }
-  // Keep tab anchors fixed during CJK compression and justification.
-  const start = punctuation ? afterTab : 0
   // Resolve only the excess actually needed. A closing mark at the
   // justified edge sheds its trailing side bearing before distribution.
   if (used > end && visible > start) {
@@ -285,7 +283,9 @@ export function finishLine(
   }
   const extra = Math.max(0, end - used)
   let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
+  // Stretching a field after it was aligned would move its tab anchor.
   const justify =
+    !alignedTab &&
     (align === 'distribute' || (!last && align === 'both')) &&
     !items.some((item) => item.kind === 'text' && item.fitted)
   let gaps = 0
