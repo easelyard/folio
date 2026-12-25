@@ -201,7 +201,13 @@ export function stroke(
   h: number,
   line: NodeRef,
   ref?: NodeRef,
-  options?: { inherited?: NodeRef[]; connector?: boolean; scale?: number; geometry?: NodeRef },
+  options?: {
+    inherited?: NodeRef[]
+    connector?: boolean
+    scale?: number
+    geometry?: NodeRef
+    placeholder?: string
+  },
 ) {
   const def = matrix(theme, ref, true)
   const chain = [line, ...(options?.inherited ?? []), def]
@@ -225,7 +231,7 @@ export function stroke(
     ) / (options?.scale ?? 1)
   if (fill?.localName === 'noFill' || width <= 0) return false
   c.lineWidth = width
-  const base = color(ref, theme)
+  const base = options?.placeholder ?? color(ref, theme)
   c.strokeStyle = paint(c, theme, fill, w, h, base) ?? base
   const cap = attr(
     chain.find((n) => attr(n, 'cap') != null),

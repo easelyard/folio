@@ -1,6 +1,7 @@
 import { attr, children, get, num, rel, type NodeRef, type Parts } from '../container/package.js'
 import type { PaintContext } from '../render/pages.js'
-import { accent, color, type Theme } from './style.js'
+import type { Theme } from './style.js'
+import { hierarchyStyle } from './hierarchyStyle.js'
 import { text } from './text.js'
 
 interface Branch {
@@ -8,6 +9,8 @@ interface Branch {
   children: Branch[]
   mode?: string
   style?: string
+  transition?: string
+  line?: Element
   x: number
   y: number
   left: number
@@ -22,9 +25,15 @@ function tree(data: Element) {
   if (points.length > 4096 || links.length > 8192) return
   const nodes = new Map<string, Branch>()
   const parents = new Set<string>()
+  const transitions = new Map<string, Branch>()
+  const byConnection = new Map<string, string>()
   for (const point of points) {
     const id = attr(point, 'modelId')
     const type = attr(point, 'type') ?? 'node'
+    if (type === 'parTrans' && id) {
+      const connection = attr(point, 'cxnId')
+      if (connection) byConnection.set(connection, id)
+    }
     if (!id || !['node', 'asst'].includes(type)) continue
     if (nodes.has(id) || nodes.size >= 256) return
     nodes.set(id, { point, children: [], x: 0, y: 0, left: 1, right: 1, height: 1 })
@@ -44,12 +53,19 @@ function tree(data: Element) {
     if (parents.has(to)) return
     parents.add(to)
     parent.children.push(child)
+    const transition = attr(link, 'parTransId') ?? byConnection.get(attr(link, 'modelId') ?? '')
+    if (transition) transitions.set(transition, child)
   }
   for (const point of points) {
     const properties = get(point, 'prSet')
     const id = attr(point, 'modelId') ?? ''
-    const branch =
-      nodes.get(id) ?? nodes.get(attr(properties, 'presAssocID') ?? associated.get(id) ?? '')
+    const source = attr(properties, 'presAssocID') ?? associated.get(id) ?? ''
+    const edge = transitions.get(id) ?? transitions.get(source)
+    if (edge) {
+      edge.transition ??= attr(properties, 'presStyleLbl')
+      edge.line ??= get(point, 'spPr', 'ln')
+    }
+    const branch = nodes.get(id) ?? nodes.get(source)
     if (!branch) continue
     branch.mode ??= attr(get(properties, 'presLayoutVars', 'hierBranch'), 'val')
     branch.style ??= attr(properties, 'presStyleLbl')
@@ -195,10 +211,6 @@ function measure(node: Branch, org?: Org, root = false) {
   }
 }
 
-function styleLabels(root: NodeRef) {
-  return new Map(children(root, 'styleLbl').map((n) => [attr(n, 'name'), n]))
-}
-
 export function hierarchy(
   page: PaintContext,
   pkg: Parts,
@@ -218,32 +230,32 @@ export function hierarchy(
   if (!root) return false
   const org = kind === 'orgchart' ? orgGeometry(layout) : undefined
   measure(root, org, true)
-  const colors = styleLabels(part('cs')),
-    styles = styleLabels(part('qs'))
   const pad = org ? 0 : 0.25
   const unit = Math.min(w / (root.left + root.right + pad), h / (root.height + pad))
   const { height: boxHeight, gap } = org ?? hierarchyDefaults
   const height = boxHeight * unit
   const ctx = page.canvas
+  const paint = hierarchyStyle(ctx, theme, part('cs'), part('qs'), !!org, unit, height)
   const boxes: { node: Branch; x: number; y: number }[] = []
-  function connect(node: Branch, x: number, y: number) {
+  function connect(node: Branch, x: number, y: number, depth = 1) {
     boxes.push({ node, x, y })
     for (const child of node.children) {
       const cx = x + child.x * unit,
         cy = y + child.y * unit
-      ctx.moveTo(x, y + height / 2)
+      const path = paint.connector(child.transition, child.line, depth)
+      path.moveTo(x, y + height / 2)
       if (child.spine !== undefined) {
         const spine = x + child.spine * unit
-        if (child.spine) ctx.lineTo(spine, y + height / 2)
-        ctx.lineTo(spine, cy)
-        ctx.lineTo(cx - Math.sign(child.x) * unit, cy)
+        if (child.spine) path.lineTo(spine, y + height / 2)
+        path.lineTo(spine, cy)
+        path.lineTo(cx - Math.sign(child.x) * unit, cy)
       } else {
         const bus = cy - ((boxHeight + gap) * unit) / 2
-        ctx.lineTo(x, bus)
-        ctx.lineTo(cx, bus)
-        ctx.lineTo(cx, cy - height / 2)
+        path.lineTo(x, bus)
+        path.lineTo(cx, bus)
+        path.lineTo(cx, cy - height / 2)
       }
-      connect(child, cx, cy)
+      connect(child, cx, cy, depth + 1)
     }
   }
   ctx.beginPath()
@@ -252,18 +264,10 @@ export function hierarchy(
     (w + (root.left - root.right) * unit) / 2,
     (h - (root.height - boxHeight) * unit) / 2,
   )
-  ctx.lineWidth = Math.max(0.5, Math.min(2, unit / 28))
-  ctx.strokeStyle = color(get(colors.get('conn0'), 'linClrLst'), theme, accent(theme, 0))
-  ctx.stroke()
+  paint.connections(w, h)
   for (const { node, x, y } of boxes) {
     const key = node.style || (assistant(node) ? 'asst0' : 'node0')
-    const palette = colors.get(key) ?? colors.get('node0')
-    const style = get(styles.get(key) ?? styles.get('node0'), 'style')
-    const direct = get(node.point, 'spPr')
-    const quickFill = color(get(style, 'fillRef'), theme, accent(theme, 0))
-    const baseFill = color(get(palette, 'fillClrLst'), theme, quickFill)
-    ctx.fillStyle = color(get(direct, 'solidFill'), theme, baseFill)
-    ctx.fillRect(x - unit, y - height / 2, unit * 2, height)
+    const ink = paint.box(key, get(node.point, 'spPr'), x - unit, y - height / 2)
     const source = get(node.point, 't')
     if (!source) continue
     // Lay out a private copy with diagram-relative defaults. The producer's
@@ -281,11 +285,6 @@ export function hierarchy(
     para.setAttribute('algn', 'ctr')
     const run = para.appendChild(doc.createElement('defRPr'))
     run.setAttribute('sz', String(Math.max(1, Math.round(Math.min(24, unit * 0.29) * 75))))
-    const ink = color(
-      get(palette, 'txFillClrLst'),
-      theme,
-      color(get(style, 'fontRef'), theme, '#ffffff'),
-    )
     run
       .appendChild(doc.createElement('solidFill'))
       .appendChild(doc.createElement('srgbClr'))
