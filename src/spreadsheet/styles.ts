@@ -121,11 +121,8 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     }
     wrapMargins(style)
     const id = index('numFmtId')
-    const autoWrap =
-      style.whiteSpace === 'pre-wrap' &&
-      !num(align, 'textRotation') &&
-      !yes(attr(align, 'shrinkToFit'))
-    return { autoWrap, style, id, customInk, format: codes.get(id) }
+    const measurable = !num(align, 'textRotation') && !yes(attr(align, 'shrinkToFit'))
+    return { measurable, style, id, customInk, format: codes.get(id) }
   })
   return { formats, mdw, color, codes, dxfs: children(get(root, 'dxfs'), 'dxf') }
 }

@@ -49,8 +49,13 @@ export function workbook(pkg: Package, path: string) {
   const book = pkg.xml(path)
   const part = (type: string) => pkg.xml(pkg.link(path, type))
   const date1904 = yes(attr(get(book, 'workbookPr'), 'date1904'))
+  // Flattened rich text does not retain individual run sizes.
+  const rich = new Set<number>()
   const strings = children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si').map(
-    richString,
+    (item, i) => {
+      if (get(item, 'r')) rich.add(i)
+      return richString(item)
+    },
   )
   const aligned = alignmentStyles()
   const activeTab = num(get(book, 'bookViews', 'workbookView'), 'activeTab', 0)
@@ -102,6 +107,9 @@ export function workbook(pkg: Package, path: string) {
     const widths = new Map<number, number>(),
       heights = new Map<number, number>()
     const fixed = new Set<number>()
+    const reflow = new Map<number, number>()
+    // Drawing extents can depend on cached row heights.
+    const hasDrawings = get(root, 'drawing') || get(root, 'legacyDrawing')
     const columnStyle = new Map<number, number>()
     const cells = new Map<number, Cell>()
     const values: Value[] = []
@@ -149,6 +157,9 @@ export function workbook(pkg: Package, path: string) {
       if ((budget -= tables.length) < 0) throw Error('Workbook too large')
       const active = tables.filter(({ a, b }) => row >= a.row && row <= b.row)
       const rowStyle = attr(line, 's')
+      let canShrink =
+        !hasDrawings && !fixed.has(row) && rowHeight(row) > defaultHeight && line.hasAttribute('ht')
+      let hasWrap = false
       let col = -1
       for (const node of children(line, 'c')) {
         if (--budget < 0) throw Error('Workbook too large')
@@ -199,16 +210,18 @@ export function workbook(pkg: Package, path: string) {
         const index = key(row, col)
         cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
-        if (
-          !numeric &&
-          !uncached &&
-          xf?.autoWrap &&
-          text &&
-          !fixed.has(row) &&
-          rowHeight(row) &&
-          columnWidth(col)
-        )
-          wrapped.consider(index)
+        if ((text || numeric) && !fixed.has(row) && rowHeight(row) && columnWidth(col)) {
+          if (
+            canShrink &&
+            (type === 's' ? rich.has(Number(value)) : type === 'inlineStr' && get(node, 'is', 'r'))
+          )
+            canShrink = false
+          if (uncached || !xf?.measurable) canShrink = false
+          else if (!numeric && xf.style.whiteSpace === 'pre-wrap') {
+            hasWrap = true
+            if (!wrapped.consider(index)) canShrink = false
+          }
+        }
         // Preserve formatted numeric inputs for charts on other worksheets.
         if (numeric && (text === '' || +text !== +value)) rawNumbers.set(cell, +value)
         // Compare stored values, including numbers hidden by their format.
@@ -227,6 +240,7 @@ export function workbook(pkg: Package, path: string) {
         rows = Math.max(rows, row + 1)
         columns = Math.max(columns, col + 1)
       }
+      if (canShrink && hasWrap) reflow.set(row, defaultHeight)
     }
     const views = children(get(root, 'sheetViews'), 'sheetView')
     const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
@@ -237,6 +251,7 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
+        reflow.delete(y)
         if (a.row !== b.row) fixed.add(y)
         for (let x = a.col; x <= b.col; x++) {
           if (--budget < 0) throw Error('Workbook too large')
@@ -249,7 +264,7 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
-    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
+    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth, reflow)
     const name = attr(tab, 'name') ?? 'Sheet ' + (sheets.length + 1)
     for (const link of children(get(root, 'hyperlinks'), 'hyperlink')) {
       if (rel(link) !== undefined) continue
