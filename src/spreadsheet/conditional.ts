@@ -1,3 +1,4 @@
+import { key, maxCols, maxRows, validIndex } from './grid.js'
 import { colorScale } from './gradient.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import type { Cell } from '../api.js'
@@ -10,8 +11,12 @@ export interface Value {
 }
 
 type Scalar = Value['raw']
-function matches(op: string | undefined, raw: Scalar, [a, b]: Scalar[]) {
-  if (a == null || Number.isNaN(a)) return false
+type Address = { row: number; col: number }
+type Position = (address: string) => Address | undefined
+type Test = (value: Value) => boolean
+
+function matches(op: string | undefined, raw: Scalar, a?: Scalar, b?: Scalar) {
+  if (a === undefined) return false
   switch (op) {
     case 'equal':
       return raw === a
@@ -26,9 +31,9 @@ function matches(op: string | undefined, raw: Scalar, [a, b]: Scalar[]) {
     case 'greaterThanOrEqual':
       return raw >= a
     case 'between':
-      return raw >= a && raw <= b
+      return b !== undefined && raw >= a && raw <= b
     case 'notBetween':
-      return raw < a || raw > b
+      return b !== undefined && (raw < a || raw > b)
     default:
       return false
   }
@@ -41,27 +46,74 @@ function numericValues(selection: Value[]) {
     .sort((a, b) => a - b)
 }
 
-// Only literal comparison operands and rule attributes are data. Never
-// interpret the companion formula Excel writes for text conditions.
-function predicate(
+// Accept one literal or one local A1 address per operand. The first
+// sqref origin stays fixed across disjoint areas and missing cells.
+function comparison(
   rule: Element,
-  type: string,
-  selection: Value[],
-): ((raw: Scalar) => boolean) | undefined {
-  if (type === 'cellIs') {
-    const op = attr(rule, 'operator')
-    const inputs = children(rule, 'formula')
-      .slice(0, 2)
-      .map((n) => {
-        const s = n.textContent?.trim() ?? ''
-        if (s.length > 32769) return NaN
-        if (/^"(?:[^"]|"")*"$/.test(s)) return s.slice(1, -1).replaceAll('""', '"')
-        return s ? Number(s) : NaN
-      })
-    if ((op === 'between' || op === 'notBetween') && (inputs.length < 2 || Number.isNaN(inputs[1])))
-      return
-    return (raw) => matches(op, raw, inputs)
+  origin: Address,
+  position: Position,
+  read: (index: number) => Scalar | undefined,
+): Test | undefined {
+  const op = attr(rule, 'operator')
+  const pair = op === 'between' || op === 'notBetween'
+  const inputs = children(rule, 'formula')
+  if (inputs.length !== (pair ? 2 : 1)) return
+  const [first, second] = inputs.map((n) => {
+    const s = n.textContent?.trim() ?? ''
+    if (!s || s.length > 32769) return
+    if (/^"(?:[^"]|"")*"$/.test(s)) {
+      const text = s.slice(1, -1).replaceAll('""', '"')
+      return () => text
+    }
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
+      const number = Number(s)
+      return Number.isFinite(number) ? () => number : undefined
+    }
+    const ref = position(s)
+    if (!ref) return
+    const fixedRow = /\$\d/.test(s),
+      fixedCol = s.startsWith('$')
+    return ({ row, col }: Value) => {
+      const r = ref.row + (fixedRow ? 0 : row - origin.row)
+      const c = ref.col + (fixedCol ? 0 : col - origin.col)
+      if (validIndex(r, maxRows) && validIndex(c, maxCols)) return read(key(r, c))
+    }
+  })
+  if (!first || (pair && !second)) return
+  return (v) => matches(op, v.raw, first(v), second?.(v))
+}
+
+// Aggregate the whole numeric selection, including cells stopped by
+// higher-priority rules. Only painting is suppressed for those cells.
+function average(rule: Element, selection: Value[]): Test | undefined {
+  const above = yes(attr(rule, 'aboveAverage') ?? '1')
+  const equal = yes(attr(rule, 'equalAverage'))
+  const deviations = Number(attr(rule, 'stdDev') ?? 0)
+  if (!Number.isInteger(deviations) || deviations < 0 || (equal && deviations !== 0)) return
+  let sum = 0,
+    count = 0
+  for (const { raw } of selection) {
+    if (typeof raw !== 'number') continue
+    sum += raw
+    count++
   }
+  if (!count) return
+  let cutoff = sum / count
+  if (deviations) {
+    // The range is the entire population. Center before squaring to
+    // preserve small differences between numbers with a large offset.
+    let squares = 0
+    for (const { raw } of selection) if (typeof raw === 'number') squares += (raw - cutoff) ** 2
+    cutoff += (above ? 1 : -1) * deviations * Math.sqrt(squares / count)
+  }
+  if (!Number.isFinite(cutoff)) return
+  return ({ raw }) =>
+    typeof raw === 'number' && (raw === cutoff ? equal : above ? raw > cutoff : raw < cutoff)
+}
+
+// Text rules use only their attributes, never companion formulas.
+function predicate(rule: Element, type: string, selection: Value[]): Test | undefined {
+  if (type === 'aboveAverage') return average(rule, selection)
   if (type === 'top10') {
     const rank = num(rule, 'rank')
     if (!Number.isInteger(rank) || rank < 1) return
@@ -73,7 +125,7 @@ function predicate(
     )
     const bottom = yes(attr(rule, 'bottom'))
     const cutoff = sorted[bottom ? count - 1 : sorted.length - count]
-    return (raw) => typeof raw === 'number' && (bottom ? raw <= cutoff : raw >= cutoff)
+    return ({ raw }) => typeof raw === 'number' && (bottom ? raw <= cutoff : raw >= cutoff)
   }
   if (type === 'duplicateValues' || type === 'uniqueValues') {
     const key = (raw: Scalar) => (typeof raw === 'string' ? raw.toUpperCase() : raw)
@@ -82,11 +134,11 @@ function predicate(
       const k = key(raw)
       counts.set(k, (counts.get(k) ?? 0) + 1)
     }
-    return (raw) => (counts.get(key(raw)) === 1) === (type === 'uniqueValues')
+    return ({ raw }) => (counts.get(key(raw)) === 1) === (type === 'uniqueValues')
   }
   const needle = attr(rule, 'text')?.toUpperCase()
   if (!needle) return
-  return (raw) => {
+  return ({ raw }) => {
     if (typeof raw !== 'string') return false
     const value = raw.toUpperCase()
     switch (type) {
@@ -103,12 +155,10 @@ function predicate(
   }
 }
 
-type Address = { row: number; col: number }
-
 export function conditional(
   root: Element,
   values: Value[],
-  position: (address: string) => Address | undefined,
+  position: Position,
   dxfs: Element[],
   color: (n: NodeRef) => string | undefined,
 ) {
@@ -121,12 +171,24 @@ export function conditional(
   let budget = 10_000_000,
     characters = 64_000_000
   if (!values.length) return
+  // Only sheets using local reference operands need an address index.
+  let index: Map<number, Scalar> | undefined
+  function read(address: number) {
+    if (!index) {
+      index = new Map()
+      for (const { row, col, raw } of values) index.set(key(row, col), raw)
+    }
+    const raw = index.get(address)
+    if (typeof raw === 'string' && (characters -= raw.length) < 0) return
+    return raw
+  }
   for (const { group, rule } of rules) {
     const type = attr(rule, 'type')
     if (
       !type ||
       ![
         'cellIs',
+        'aboveAverage',
         'colorScale',
         'top10',
         'duplicateValues',
@@ -141,7 +203,10 @@ export function conditional(
       continue
     const refs = attr(group, 'sqref') ?? ''
     if (refs.length > 1_000_000 || (characters -= refs.length) < 0) break
-    const ranges = refs.split(/\s+/).map((s) => s.split(':', 2).map(position))
+    const ranges = refs
+      .trim()
+      .split(/\s+/)
+      .map((s) => s.split(':', 2).map(position))
     // Work over stored cells only. A rule may address an entire million-row column.
     budget -= ranges.length * values.length
     if (budget < 0) break
@@ -160,7 +225,11 @@ export function conditional(
       characters -= (attr(rule, 'text')?.length ?? 0) * selection.length
       for (const { raw } of selection) if (typeof raw === 'string') characters -= raw.length
       if (characters < 0) break
-      const test = predicate(rule, type, selection)
+      const origin = ranges[0][0]
+      const test =
+        type === 'cellIs'
+          ? origin && comparison(rule, origin, position, read)
+          : predicate(rule, type, selection)
       if (!test) continue
       const dxf = dxfs[num(rule, 'dxfId', -1)]
       const pattern = get(dxf, 'fill', 'patternFill')
@@ -173,7 +242,8 @@ export function conditional(
         italic = get(dxf, 'font', 'i')
       if (bold) style.fontWeight = yes(attr(bold, 'val') ?? '1') ? 'bold' : 'normal'
       if (italic) style.fontStyle = yes(attr(italic, 'val') ?? '1') ? 'italic' : 'normal'
-      for (const { cell, raw } of selection) if (test(raw)) update(cell, style)
+      for (const value of selection)
+        if (!stopped.has(value.cell) && test(value)) update(value.cell, style)
     } else {
       const scale = get(rule, 'colorScale')
       const colors = children(scale, 'color').map(color)

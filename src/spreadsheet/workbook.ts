@@ -247,7 +247,10 @@ export function workbook(pkg: Package, path: string) {
           wrapped.consider(index)
         // Preserve formatted numeric inputs for charts on other worksheets.
         if (numeric && (text === '' || +text !== +value)) rawNumbers.set(cell, +value)
-        if (hasRules && text) values.push({ row, col, cell, raw: numeric ? +value : text })
+        // Compare stored values, including numbers hidden by their format.
+        // Never use a displayed formula or error in place of a cached value.
+        if (hasRules && (numeric || (text && !uncached && type !== 'e')))
+          values.push({ row, col, cell, raw: numeric ? +value : text })
         rows = Math.max(rows, row + 1)
         columns = Math.max(columns, col + 1)
       }
