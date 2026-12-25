@@ -1,7 +1,7 @@
 import { lineBuilder } from './wrapping.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
-import { attr, children, get, num, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import {
   type Run,
   type Row,
@@ -58,6 +58,7 @@ function wrapParagraph(
   scale: number,
   list: ReturnType<typeof listLayout>,
   presentation: boolean,
+  advances?: Map<string, Map<string, number>>,
 ) {
   const { c } = frame
   const defs = ps.map((n) => get(n, 'defRPr'))
@@ -81,6 +82,15 @@ function wrapParagraph(
     marker,
     japaneseLineRules,
   )
+  // Keep mixed-script paragraphs, tabs and math on their existing paths.
+  const plain =
+    advances &&
+    !yes(prop(ps, 'rtl')) &&
+    runs.every((r) =>
+      r.localName === 'r' || r.localName === 'fld'
+        ? /^[\x20-\x7e\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(runText(r))
+        : ['pPr', 'br', 'endParaRPr'].includes(r.localName),
+    )
   let equationAlign: string | undefined
   for (const [index, r] of runs.entries()) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
@@ -126,7 +136,15 @@ function wrapParagraph(
         if (nextChar) break
       }
     }
-    addText(content, latin, asian, r === lastRun, nextChar)
+    let widths: Map<string, number> | undefined
+    if (plain && !latin.shift && !latin.tracking && !latin.meiryoLatin && latin.caps !== 'small') {
+      widths = advances.get(latin.font)
+      if (!widths && advances.size < 64) {
+        widths = new Map()
+        advances.set(latin.font, widths)
+      }
+    }
+    addText(content, latin, asian, r === lastRun, nextChar, widths)
   }
   const row = finish()
   const endMark = get(para, 'endParaRPr')
@@ -200,6 +218,11 @@ export function layoutText(frame: TextFrame, scale: number) {
   const body = bodies[0]
   const rows: Row[] = []
   const presentation = isSlideShape(frame)
+  // Keep measurements local to this layout and its resolved font aliases.
+  const advances =
+    presentation && (!frame.vertical || frame.vertical === 'horz')
+      ? new Map<string, Map<string, number>>()
+      : undefined
   const pptFit = fit && presentation
   const reduction = percentage(fit, 'lnSpcReduction', 0)
   let y = 0,
@@ -223,6 +246,7 @@ export function layoutText(frame: TextFrame, scale: number) {
       scale,
       list,
       presentation,
+      advances,
     )
     const align =
       prop([pp, get(bodies[0], 'lstStyle', key), get(bodies[0], 'lstStyle', 'defPPr')], 'algn') ??

@@ -101,6 +101,37 @@ function recoverTracking(c: TextFrame['c'], row: Row, available: number) {
   }
 }
 
+// Canvas can truncate a fractional em to 1/64 px before measuring.
+// For untracked slide Latin, normalize both isolated and shaped widths
+// from the same large em before rounding. Keep painting at the run size.
+function measurementRatio(c: TextFrame['c'], style: Run, widths?: Map<string, number>) {
+  if (!widths || Number.isInteger(style.size * 64)) return 1 / apply(c, style)
+  c.font = style.font.replace(/[\d.]+px/, '2048px')
+  c.letterSpacing = '0px'
+  return style.size / 2048
+}
+
+// PowerPoint advances simple Latin glyphs in eighths of a point (six
+// steps per CSS pixel). Round isolated advances, then restore the shaping
+// difference of the intact token. Never split ligatures for painting.
+function advance(c: TextFrame['c'], text: string, ratio: number, widths?: Map<string, number>) {
+  if (!widths) return c.measureText(text).width * ratio
+  const toEighths = ratio * 6
+  let units = 0,
+    natural = 0
+  for (const ch of text) {
+    let width = widths.get(ch)
+    if (width === undefined) {
+      width = c.measureText(ch).width
+      if (widths.size < 256) widths.set(ch, width)
+    }
+    units += Math.round(width * toEighths)
+    natural += width
+  }
+  const shaping = text.length === 1 ? 0 : c.measureText(text).width - natural
+  return units / 6 + shaping * ratio
+}
+
 // Measure the same parts we paint, including punctuation boundaries.
 function tokenWidth(
   c: TextFrame['c'],
@@ -108,15 +139,16 @@ function tokenWidth(
   parts: string[],
   style: Run,
   recover: boolean,
+  widths?: Map<string, number>,
 ) {
   if (!recover && !address(token)) return
-  const scale = apply(c, style)
+  const ratio = measurementRatio(c, style, widths)
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part
-    const advance = c.measureText(glyphs).width / scale
-    width += advance
-    if (recover) width += romanDeficit(glyphs, advance, style.tracking)
+    const length = advance(c, glyphs, ratio, widths)
+    width += length
+    if (recover) width += romanDeficit(glyphs, length, style.tracking)
   }
   return width
 }
@@ -137,6 +169,7 @@ function measureToken(
   style: Run,
   asian: boolean,
   approximate: boolean,
+  widths?: Map<string, number>,
 ): Run {
   if (style.numericAdvance) {
     let width = 0
@@ -146,10 +179,10 @@ function measureToken(
   // DrawingML capitalization changes glyphs and advances only. Keep
   // original text for search, including one-to-many case mappings.
   const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
-  const factor = apply(c, style)
+  const factor = measurementRatio(c, style, widths)
   const measured = style.upright
     ? style.size + style.tracking
-    : c.measureText(displayText ?? token).width / factor
+    : advance(c, displayText ?? token, factor, widths)
   // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
   // before accumulating widths, without widening proportional glyphs.
   const em = style.size + style.tracking
@@ -297,7 +330,14 @@ export function lineBuilder(
   }
   let inAddress = false
   let elastic = false
-  function addText(content: string, latin: Run, asian: Run, terminal: boolean, nextChar?: string) {
+  function addText(
+    content: string,
+    latin: Run,
+    asian: Run,
+    terminal: boolean,
+    nextChar?: string,
+    widths?: Map<string, number>,
+  ) {
     if (!row.runs.length) inAddress = false
     const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
     if (japanese) asian.eastScript = 'Jpan'
@@ -323,7 +363,14 @@ export function lineBuilder(
     let numeric: Run | undefined
     let offset = 0
     const add = (token: string, style: Run, split = true) => {
-      const measured = measureToken(c, token, style, style === asian, !!approximate)
+      const measured = measureToken(
+        c,
+        token,
+        style,
+        style === asian,
+        !!approximate,
+        style === latin ? widths : undefined,
+      )
       const len = measured.width
       const next = row.left + row.width + len
       if (wrap && next > width - right + 1e-9 && !/^\s+$/.test(token)) {
@@ -377,7 +424,7 @@ export function lineBuilder(
             !splitLatin &&
             /^[^\S\t]$/u.test(last.text) &&
             romanText(token)
-          const span = tokenWidth(c, token, parts, latin, !!recover)
+          const span = tokenWidth(c, token, parts, latin, !!recover, widths)
           if (span !== undefined && row.left + row.width + span > width - right + 1e-9) {
             // The opener may be in a preceding Japanese run. If the pair
             // cannot fit, allow ordinary URL segment breaks instead.
