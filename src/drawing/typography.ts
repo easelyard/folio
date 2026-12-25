@@ -28,6 +28,7 @@ export type Run = {
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
   eastScript?: string
+  kernFace?: string
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
@@ -127,10 +128,17 @@ function family(
   }
   const alias = substitute(theme.fonts, name)
   const prefix = alias ? quote(alias) + ', ' : ''
+  // Office leaves Yu Gothic kana unkerned, even on systems where
+  // browser shaping enables pair adjustments for the installed face.
+  const yuGothic = /^(?:Yu Gothic|游ゴシック)$/i.test(alias ?? name ?? '')
   const meiryoUI = !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
   const meiryoLatin = !ea && !alias && /^(Meiryo|メイリオ)(?:\s*UI)?$/i.test(name ?? '')
   return {
     face: prefix + fallbackFamily(name, ea, script, theme.fonts),
+    // Only the requested face, its local equivalents, or a document alias
+    // may supply pair metrics. The rest of the CSS stack is for display.
+    kernFace:
+      ea && name && !yuGothic ? prefix || quote(name) + ', ' + localCjkFallback(name) : undefined,
     script,
     meiryoUI,
     meiryoLatin,
@@ -209,6 +217,7 @@ export function apply(c: Context, r: Run) {
 
 export interface TextFrame {
   c: Context
+  kanaPairs?: Map<string, number>
   theme: Theme
   bodies: NodeRef[]
   slide?: { number: number; standalone: boolean }
@@ -306,7 +315,7 @@ export function runFormat(
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, script, meiryoUI, meiryoLatin } = family(
+    const { face, kernFace, script, meiryoUI, meiryoLatin } = family(
       faces,
       theme,
       ea,
@@ -355,6 +364,11 @@ export function runFormat(
           ? paint(c, theme, fill, w, h)
           : undefined,
       eastScript: ea ? script : undefined,
+      // DrawingML kern is the minimum effective size in hundredths of a point.
+      kernFace:
+        kernFace && (presentation || cell) && scaled >= number(rs, 'kern', 1200)
+          ? kernFace
+          : undefined,
       meiryoUI,
       meiryoLatin: meiryoLatin && !shift,
       meiryoDigits: meiryoLatin && !shift && !link,

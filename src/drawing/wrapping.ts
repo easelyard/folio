@@ -2,6 +2,7 @@ import { attr, children, num, px, yes, type NodeRef } from '../container/package
 import type { Formula } from './math.js'
 import {
   fullWidthKana,
+  kanaKerning,
   measureToken,
   narrowFallback,
   recoverTracking,
@@ -132,6 +133,13 @@ export function lineBuilder(
   }
   function breakBefore(token: string, len: number, kinsoku: boolean) {
     const last = kinsoku ? carryGlyph(row, token, len, room) : undefined
+    if (last) {
+      // A carried glyph no longer kerns with its former neighbour.
+      const before = row.runs.at(-1)!
+      const delta = kanaKerning(frame, before, last)
+      before.width -= delta
+      row.width -= delta
+    }
     newline()
     if (last) {
       row.runs.push(last)
@@ -199,6 +207,8 @@ export function lineBuilder(
       !asian.shift &&
       japanese &&
       fullWidthKana(c, asian.font)
+    if (!slideHorizontal || !japanese || approximate || asian.shift || asian.tracking)
+      asian.kernFace = undefined
     const kinsoku =
       (japanese || (frame.cell && row.runs.at(-1)?.eastScript === 'Jpan')) && eastBreaks
     const end = terminal ? content.trimEnd().length : -1
@@ -214,7 +224,9 @@ export function lineBuilder(
         style === latin ? widths : undefined,
       )
       const len = measured.width
-      const next = row.left + row.width + len
+      const previous = measured.kernFace ? row.runs.at(-1) : undefined
+      const delta = previous ? kanaKerning(frame, previous, measured) : 0
+      const next = row.left + row.width + len + delta
       if (wrap && next > width - right + 1e-9 && !/^\s+$/.test(token)) {
         if (split && token.length > 1 && (splitLatin || len > room)) {
           if (path) splitPath(token)
@@ -234,8 +246,13 @@ export function lineBuilder(
         if (row.runs.length && !canHang) {
           const join =
             slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
-          if (!join || !carryWord(token, len)) breakBefore(token, len, !!kinsoku)
+          if (!join || !carryWord(token, len)) breakBefore(token, len + delta, !!kinsoku)
         }
+      }
+      // Apply the delta only when the pair ended up on the same line.
+      if (delta && previous && previous === row.runs.at(-1)) {
+        previous.width += delta
+        row.width += delta
       }
       row.runs.push(measured)
       row.width += len

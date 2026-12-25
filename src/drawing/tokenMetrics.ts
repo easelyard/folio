@@ -38,6 +38,66 @@ export function narrowFallback(c: TextFrame['c'], font: string, digits: boolean)
   return narrow
 }
 
+// The two generic tails distinguish missing families. Check ink as
+// well as advance: even different kana fonts often have full-em cells.
+// A Latin-only alias must not inherit the Japanese fallback's kerning.
+function hasKana(c: TextFrame['c'], primary: string, pair: string) {
+  c.font = primary + 'monospace, "Noto Sans CJK JP"'
+  const a = c.measureText(pair + '0')
+  c.font = primary + 'sans-serif, "Noto Serif CJK JP"'
+  const b = c.measureText(pair + '0')
+  return (
+    a.width === b.width &&
+    a.actualBoundingBoxLeft === b.actualBoundingBoxLeft &&
+    a.actualBoundingBoxRight === b.actualBoundingBoxRight &&
+    a.actualBoundingBoxAscent === b.actualBoundingBoxAscent &&
+    a.actualBoundingBoxDescent === b.actualBoundingBoxDescent
+  )
+}
+
+// Isolate actual pair positioning from other shaping. Some canvas
+// implementations skip kana kerning unless legibility is requested.
+export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
+  if (
+    !left.kernFace ||
+    left.kernFace !== right.kernFace ||
+    left.font !== right.font ||
+    !/^[ぁ-ゖゝゞァ-ヺーヽヾ]$/u.test(left.text) ||
+    !/^[ぁ-ゖゝゞァ-ヺーヽヾ、。]$/u.test(right.text)
+  )
+    return 0
+  const c = frame.c
+  const cache = (frame.kanaPairs ??= new Map<string, number>())
+  const pair = left.text + right.text
+  const key = left.font + pair
+  const prior = cache.get(key)
+  if (prior !== undefined) return prior
+  if (cache.size >= 512 || !('fontKerning' in c) || !('textRendering' in c)) return 0
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    c.textRendering = 'optimizeLegibility'
+    c.fontKerning = 'normal'
+    const font = left.font.replace(/[\d.]+px/, '1024px')
+    c.font = font
+    const together = c.measureText(pair).width
+    c.fontKerning = 'none'
+    const delta = together - c.measureText(pair).width
+    // PowerPoint rounds the change in advance to eighths of a point.
+    const rounded = Math.round((delta * (left.size * 6)) / 1024) / 6
+    let adjustment = 0
+    if (rounded && Math.abs(rounded) < left.width) {
+      c.fontKerning = 'normal'
+      const primary = font.slice(0, font.indexOf('px ') + 3) + left.kernFace
+      if (hasKana(c, primary, pair)) adjustment = rounded
+    }
+    cache.set(key, adjustment)
+    return adjustment
+  } finally {
+    c.restore()
+  }
+}
+
 function kanaAdvance(ch: string) {
   if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return 0.782
   if (ch === 'ー') return 0.813
