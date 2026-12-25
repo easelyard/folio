@@ -74,6 +74,7 @@ function drawRun(paint: PaintContext, item: TextItem, text: string) {
   }
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
+    const inkX = x + (item.inkOffset ?? 0)
     if (text === '\t') {
       const mark =
         item.leader === 'dot'
@@ -91,11 +92,11 @@ function drawRun(paint: PaintContext, item: TextItem, text: string) {
       }
     } else if (font.widthScale !== 1) {
       c.save()
-      c.translate(x, 0)
+      c.translate(inkX, 0)
       c.scale(font.widthScale, 1)
       paintText(c, text, 0, y + font.size * 0.86, scale)
       c.restore()
-    } else paintText(c, text, x, y + font.size * 0.86, scale)
+    } else paintText(c, text, inkX, y + font.size * 0.86, scale)
     if (font.underline === 'words') {
       for (const word of text.matchAll(/\S+/gu)) {
         const start = advance(text.slice(0, word.index))

@@ -7,6 +7,10 @@ import {
 } from './characters.js'
 import type { Item, Line } from './model.js'
 import { twips, number, type Font } from './styles.js'
+
+// JLREQ cl-05, full-width forms. These have a quarter em on each side.
+export const middleDot = /^[・：；]$/u
+
 interface LineMetrics {
   base: Font
   rule: string
@@ -125,10 +129,15 @@ export function finishLine(
     )
   let dominant: Font | undefined
   let hasEastAsianCell = false
+  let afterTab = 0,
+    punctuation = false
   let ascent = 0,
     descent = 0
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
     if (item.kind === 'text') {
+      if (item.text === '\t') afterTab = i + 1
+      else if (item.shrink && item.text !== ' ') punctuation = true
       size = Math.max(size, item.font.size + Math.abs(item.font.shift))
       if (item.text.trim()) {
         const font = item.font
@@ -210,26 +219,39 @@ export function finishLine(
     used -= item.width
     visible--
   }
+  // Keep tab anchors fixed during CJK compression and justification.
+  const start = punctuation ? afterTab : 0
   // Resolve only the excess actually needed. A closing mark at the
   // justified edge sheds its trailing side bearing before distribution.
-  if (used > end && visible) {
+  if (used > end && visible > start) {
     const tail = items[visible - 1]
-    const terminal = tail.kind === 'text' ? (tail.shrink ?? 0) : 0
-    let capacity = 0
-    for (let i = 0; i < visible - 1; i++) {
+    const terminal = tail.kind === 'text' && !middleDot.test(tail.text) ? (tail.shrink ?? 0) : 0
+    let capacity = 0,
+      centered = 0
+    for (let i = start; i < visible; i++) {
       const item = items[i]
-      if (item.kind === 'text') capacity += item.shrink ?? 0
+      if (item.kind !== 'text' || !item.shrink) continue
+      if (middleDot.test(item.text)) centered += item.shrink
+      else if (item !== tail) capacity += item.shrink
     }
     // When the terminal mark must hang, fit the preceding content
     // to the margin independently. Its half-cell remains in the text box.
     const excess = used - end - terminal
-    const hang = metrics.hangClosing && visible > 1 && excess > capacity + 0.01 ? terminal : 0
-    const fraction = capacity ? Math.min(1, Math.max(0, excess - hang) / capacity) : 0
+    const hang =
+      metrics.hangClosing && visible > 1 && excess > capacity + centered + 0.01 ? terminal : 0
+    // JLREQ §3.8. Reduce middle-dot side bearings proportionally before
+    // tightening interior closing marks. Glyphs retain their original size.
+    const need = Math.max(0, excess - hang)
+    const middle = centered ? Math.min(1, need / centered) : 0
+    const fraction = capacity ? Math.min(1, Math.max(0, need - centered) / capacity) : 0
     let shift = 0
-    for (const item of items) {
+    for (let i = start; i < items.length; i++) {
+      const item = items[i]
       item.x -= shift
       if (item.kind === 'text' && item.shrink) {
-        const removed = item.shrink * (item === tail ? 1 : fraction)
+        const symmetric = middleDot.test(item.text)
+        const removed = item.shrink * (symmetric ? middle : item === tail ? 1 : fraction)
+        if (symmetric) item.inkOffset = -removed / 2
         item.width -= removed
         shift += removed
       }
@@ -243,12 +265,13 @@ export function finishLine(
     !items.some((item) => item.kind === 'text' && item.fitted)
   let gaps = 0
   if (justify) {
-    for (let i = 0; i < visible; i++) {
+    for (let i = start; i < visible; i++) {
       const item = items[i]
       if (item.kind === 'text' && /^\s+$/.test(item.text)) gaps++
     }
   }
-  for (const item of items) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
     item.x += offset
     item.y =
       item.kind === 'text'
@@ -258,8 +281,8 @@ export function finishLine(
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale
           : height - item.height
-    if (justify) {
-      if (gaps === 0 && visible > 1) offset += extra / (visible - 1)
+    if (justify && i >= start) {
+      if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
     }
   }
@@ -267,6 +290,8 @@ export function finishLine(
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []
   for (const item of items) {
+    if (item.kind === 'text' && item.shrink && !item.inkOffset && middleDot.test(item.text))
+      item.shrink = undefined
     const prev = compact.at(-1)
     if (
       item.kind === 'text' &&

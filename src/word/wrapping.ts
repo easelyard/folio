@@ -1,6 +1,6 @@
 import { children, get, type NodeRef } from '../container/package.js'
 import { cellHeight, sideInset, sameBorder } from './characters.js'
-import { finishLine, fitInterwordSpaces, wordStart } from './lines.js'
+import { finishLine, fitInterwordSpaces, middleDot, wordStart } from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -10,6 +10,8 @@ const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛�
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
 const hangable = /^[、。，．]$/u
+// MS-OI29500 §2.1.52, Japanese full-width hanging punctuation.
+const japaneseHang = /^[、。，．）」』】］｝]$/u
 
 function tabStops(props: NodeRef[]) {
   const stops = new Map<number, Element>()
@@ -37,7 +39,15 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0 }
   let savedAt = -1
   let breakHint = false
-  let capacity = 0
+  let capacity = 0,
+    middleSpace = 0
+  function reserve(item: Item) {
+    if (item.kind !== 'text') return
+    if (item.text === '\t') middleSpace = capacity = 0
+    else if (!item.shrink) return
+    else if (middleDot.test(item.text)) middleSpace += item.shrink
+    else capacity += item.shrink
+  }
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
   let tabField:
@@ -67,6 +77,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     breakHint = false
     savedAt = -1
     capacity = 0
+    middleSpace = 0
     cursor.items = []
     cursor.x = left
   }
@@ -102,6 +113,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
     if (!numbering) {
       if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
+      // Shrinking punctuation before a tab cannot free space after it.
+      if (compress) middleSpace = capacity = 0
       cursor.items.push({
         kind: 'text',
         text: '\t',
@@ -141,7 +154,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const delta = cursor.x - tail[0].x
       for (const item of tail) {
         item.x += delta
-        if (item.kind === 'text') capacity += item.shrink ?? 0
+        reserve(item)
       }
       cursor.items = tail
       cursor.x = tail.at(-1)!.x + tail.at(-1)!.width
@@ -177,23 +190,42 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prior && text && !note && !font.shift && prev?.kind === 'text' && prev.font !== label?.font
         ? scriptGap(prior, text[0], prev.font, font)
         : 0
-    // Closing punctuation has a trailing half-cell of whitespace in
-    // full-width fonts. A proportional substitute already spent it.
+    // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
+    // bearings available. A proportional substitute already spent them.
+    const centered =
+      compress &&
+      font.japanese &&
+      !vertical &&
+      !pad &&
+      !field &&
+      !note &&
+      !font.spacing &&
+      middleDot.test(text)
     const shrink =
       compress &&
       !(font.pgothic && font !== original) &&
       length > 0 &&
       !font.shift &&
-      /^[、。，．）」』】〕〉》］｝]$/u.test(text) &&
+      (centered || /^[、。，．）」』】〕〉》］｝]$/u.test(text)) &&
       Math.abs(length - (font.size + font.spacing) * font.widthScale) < 1 / 64
         ? Math.min(length / 2, (font.size * font.widthScale) / 2)
         : 0
-    // A terminal half-cell can hang, but cannot contribute extra
-    // capacity to any subsequent character.
-    const available = () =>
-      end + capacity + shrink + (hangClosing && cursor.items.length ? shrink : 0) + 0.01
+    const japaneseClosing = font.japanese && japaneseHang.test(text)
+    const available = () => {
+      // Complete a character straddling the margin. A long run of dots
+      // must not keep pulling ordinary characters from beyond that edge.
+      const room = end + capacity
+      const hang =
+        hangClosing && cursor.items.length && (!font.japanese || japaneseClosing) ? shrink : 0
+      const adjust = font.japanese && (cursor.x + gap < room || hang) ? middleSpace : 0
+      return room + adjust + shrink + hang + 0.01
+    }
     const hanging =
-      !compress && overflow && cursor.items.length > 0 && cursor.x <= end && hangable.test(text)
+      !compress &&
+      overflow &&
+      cursor.items.length > 0 &&
+      cursor.x <= end &&
+      (font.japanese ? japaneseClosing : hangable.test(text))
     const exceeds =
       cursor.x + gap + length + (joined ? 0 : 2 * pad) > available() &&
       !hanging &&
@@ -241,6 +273,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
             (kinsoku &&
               (opening.test(last.text) ||
                 closing.test(text) ||
+                japaneseClosing ||
                 (strictBreaks && strictClosing.test(text)))))
         ) {
           cursor.items.pop()
@@ -248,7 +281,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           finish()
           last.x = cursor.x
           cursor.items.push(last)
-          capacity = last.shrink ?? 0
+          reserve(last)
           cursor.x += last.width
         } else finish()
       }
@@ -259,7 +292,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       if (separator >= 0)
         tabField.decimal = cursor.x + measurement.decimalOffset(text.slice(0, separator), font)
     }
-    cursor.items.push({
+    const item: Item = {
       kind: 'text',
       text,
       font,
@@ -270,8 +303,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       y: 0,
       width: length,
       height: itemHeight,
-    })
-    capacity += shrink
+    }
+    cursor.items.push(item)
+    if (shrink) reserve(item)
     cursor.x += length + pad
   }
 

@@ -78,6 +78,7 @@ export interface Font {
   leading: number
   ascent?: number
   eastAsianCell?: boolean
+  japanese?: boolean
   legacyCell?: ReturnType<typeof eastAsianCell>
   fixedJapanese?: boolean
   pgothic?: boolean
@@ -409,12 +410,21 @@ export class WordStyles {
     for (const p of props) {
       const fonts = get(p, 'rFonts')
       if (!fonts) continue
-      const ref = east
-        ? value(fonts, 'eastAsiaTheme')
-        : (value(fonts, 'asciiTheme') ?? value(fonts, 'hAnsiTheme'))
-      const themed = ref ? themeFace(this.theme, ref.startsWith('major'), east, script) : undefined
-      name =
-        themed || (east ? value(fonts, 'eastAsia') : value(fonts, 'ascii') || value(fonts, 'hAnsi'))
+      // MS-OI29500 §2.1.88. Resolve the run slot at this style level
+      // before using hAnsi as a fallback for an unspecified ASCII face.
+      name = value(fonts, east ? 'eastAsia' : 'ascii')
+      let ref = value(fonts, east ? 'eastAsiaTheme' : 'asciiTheme')
+      if (!east && !name) {
+        name = value(fonts, 'hAnsi')
+        ref ??= value(fonts, 'hAnsiTheme')
+      }
+      if (ref) {
+        // ST_Theme selects the scheme slot independently of the run slot.
+        const major = ref.startsWith('major')
+        const themeEast = ref.endsWith('EastAsia') || (east && !/(?:Ascii|HAnsi)$/.test(ref))
+        name = themeFace(this.theme, major, themeEast, script) || name
+        if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
+      }
       if (name) break
     }
     name ||= !east
@@ -478,6 +488,7 @@ export class WordStyles {
           : undefined,
       underlineColor: this.paint(underline, 'color'),
       fixedJapanese,
+      japanese: east && japanese && !this.legacy,
       pgothic,
       // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
       // East Asian leading. Explicit grids and fixed lines override this.
