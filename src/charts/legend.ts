@@ -1,3 +1,4 @@
+import { radarSeriesStroke } from './radar.js'
 import { wrapWords } from './wrapping.js'
 import { attr, children, get, num, px, yes } from '../container/package.js'
 import { color } from '../drawing/style.js'
@@ -68,6 +69,8 @@ export function chartBounds(ctx: ChartContext): Bounds {
   return legendBounds(ctx, { l, r, t, b })
 }
 
+const lineKey = (g: Group) =>
+  lineType(g) && !(g.type === 'radar' && val(g.node, 'radarStyle') === 'filled')
 const markerOnly = (g: Group) => g.type === 'scatter' && val(g.node, 'scatterStyle') === 'marker'
 
 function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
@@ -140,7 +143,7 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
       }[] = []
       for (const entry of entries) {
         let key = 1.1 * n
-        if (lineType(entry.g)) {
+        if (lineKey(entry.g)) {
           const sample = markerOnly(entry.g) ? 0.8 : 1.2
           key = n * (ctx.autoPlot && vertical ? sample : 2.15)
         }
@@ -176,8 +179,13 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
       let x = vertical ? (pos === 'l' ? l : r - layout.span) : (w - items.span) / 2
       for (const { entry, key, width } of items.items) {
         const { s, g, i } = entry
-        if (lineType(g)) {
-          if (!markerOnly(g))
+        if (lineKey(g)) {
+          if (g.type === 'radar') {
+            ctx.c.beginPath()
+            ctx.c.moveTo(x, y)
+            ctx.c.lineTo(x + key * 0.85, y)
+            radarSeriesStroke(ctx, s)
+          } else if (!markerOnly(g))
             line(
               x,
               y,
