@@ -1,3 +1,4 @@
+import { patternPng } from './images.js'
 import type { Binary } from '../container/binary.js'
 import { rgb, type LegacyParts } from '../container/legacy.js'
 import { propertyArrays, type ArtRecord } from '../container/officeArt.js'
@@ -115,6 +116,7 @@ export function shapePaint(
           val: percent(((color >>> 16) & 255) / 255),
         })
       if (alpha !== 1) add(node, 'alpha', { val: percent(alpha) })
+      return node
     }
     // Picture frames use pib independently of the shape's fill properties.
     const pib = opts.get(260)
@@ -132,7 +134,8 @@ export function shapePaint(
     if (type === 1 || type === 2 || type === 3) {
       const index = opts.get(390)
       const image = index && picture(index)
-      if (!image || (type === 1 && !patternMask(image))) {
+      const png = type === 1 && image && patternPng(image)
+      if (!image || (type === 1 && !png && !patternMask(image))) {
         onIncompleteFill?.()
         // Only a pattern has an authored foreground (MS-ODRAW §2.3.7.2).
         // Approximate it only when the caller can disclose the substitution.
@@ -145,8 +148,20 @@ export function shapePaint(
       const blip = node.firstElementChild!
       if (type === 1) {
         const duo = add(blip, 'duotone')
-        ink(duo, front, opacity)
-        ink(duo, back, backOpacity)
+        // OfficeArt PNG patterns map light pixels to the foreground.
+        // Preserve the opposite polarity of a one-bit DIB.
+        if (png) {
+          ink(duo, back, backOpacity)
+          const foreground = ink(duo, front, opacity)
+          if (onIncompleteFill)
+            parts.patternFallbacks.set(node, {
+              report: onIncompleteFill,
+              foreground: opts.has(385) ? foreground : undefined,
+            })
+        } else {
+          ink(duo, front, opacity)
+          ink(duo, back, backOpacity)
+        }
       } else if (opacity !== 1) add(blip, 'alphaModFix', { amt: percent(opacity) })
       add(node, type === 3 ? 'stretch' : 'tile')
       return

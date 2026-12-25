@@ -335,5 +335,6 @@ export function binarySlides(
     draw(path, children, slide, master, false, firstNumber + i)
     parts.connect(add(list, 'sldId'), path)
   }
-  return { ...slidesDocument(parts, 'ppt', timelines), ...notice }
+  // A damaged PNG can first fail during lazy slide rendering.
+  return Object.assign(notice, slidesDocument(parts, 'ppt', timelines))
 }

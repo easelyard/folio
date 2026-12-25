@@ -1,3 +1,5 @@
+import { LegacyParts } from '../container/legacy.js'
+import { colorValue } from './colors.js'
 import { tiff } from './tiff.js'
 import { BitmapEffects } from './bitmap.js'
 import { vectorPreview } from './metafile/vector.js'
@@ -64,7 +66,25 @@ function svg(data: Uint8Array) {
 }
 
 const maxPixels = 64_000_000
-async function decode(data: Uint8Array, vector: boolean) {
+
+// Check PNG framing and dimensions without inflating any pixels. The
+// browser still performs the actual decode on first use.
+export function patternPng(data: Uint8Array) {
+  if (data.length < 57 || data[0] !== 137) return false
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const pixels = view.getUint32(16) * view.getUint32(20)
+  return (
+    view.getUint32(0) === 0x89504e47 &&
+    view.getUint32(4) === 0x0d0a1a0a &&
+    view.getUint32(8) === 13 &&
+    view.getUint32(12) === 0x49484452 &&
+    pixels > 0 &&
+    pixels <= maxPixels &&
+    view.getUint32(data.length - 8) === 0x49454e44
+  )
+}
+
+async function decode(data: Uint8Array, vector: boolean, pattern = false) {
   if (!vector && (data[0] === 73 || data[0] === 77)) return tiff(data, maxPixels)
   const type =
     data[0] === 66 && data[1] === 77
@@ -84,6 +104,9 @@ async function decode(data: Uint8Array, vector: boolean) {
       ? new Blob([data.slice()], { type: 'image/' + type })
       : undefined
   if (!blob) return
+  // A corrupt IDAT can satisfy Image.decode() with no usable pixels.
+  // Pattern dimensions have already been checked before creating the BLIP.
+  if (pattern && typeof createImageBitmap === 'function') return createImageBitmap(blob)
   const url = URL.createObjectURL(blob)
   try {
     const img = new Image()
@@ -124,6 +147,7 @@ export class Images {
       const path = this.pkg.link(base, undefined, id)
       const data = this.pkg.bytes(path)
       if (!data) continue
+      const fallback = this.pkg instanceof LegacyParts && this.pkg.patternFallbacks.get(fill)
       if (!this.cache.has(path)) {
         if (this.cache.size >= 64) {
           const oldest = this.cache.keys().next().value!
@@ -138,13 +162,27 @@ export class Images {
           }
           this.vectors.add(path)
         }
+        const source = fallback
+          ? decode(data, false, true)
+          : packageImage(data, path, /\.svg$/i.test(path) || node === vector)
         this.cache.set(
           path,
-          packageImage(data, path, /\.svg$/i.test(path) || node === vector).catch(() => undefined),
+          source.catch(() => undefined),
         )
       }
       const img = await this.cache.get(path)
-      if (!img) continue
+      if (!img) {
+        if (fallback) {
+          fallback.report()
+          if (fallback.foreground) {
+            c.save()
+            c.fillStyle = colorValue(fallback.foreground, theme)
+            c.fillRect(0, 0, w, h)
+            c.restore()
+          }
+        }
+        continue
+      }
       const src = get(fill, 'srcRect'),
         dst = get(fill, 'stretch', 'fillRect')
       const rect = (

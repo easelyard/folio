@@ -9,6 +9,7 @@ const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/rel
 export class LegacyParts implements Parts {
   constructor(readonly fonts?: ReadonlyMap<string, string>) {}
   readonly paths = new WeakMap<Document, string>()
+  readonly patternFallbacks = new WeakMap<Element, { report: () => void; foreground?: Element }>()
   private roots = new Map<string, Element>()
   private media = new Map<string, Uint8Array>()
   private links = new Map<string, Map<string, string>>()

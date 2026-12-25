@@ -85,7 +85,10 @@ export async function openDocument(input: Input, limits?: OpenOptions): Promise<
       const streams = data
       const slides = streams('PowerPoint Document')
       if (slides)
-        return { dispose, kind: 'ppt', ...binarySlides(streams, slides, limits?.password, aliases) }
+        return Object.assign(binarySlides(streams, slides, limits?.password, aliases), {
+          dispose,
+          kind: 'ppt' as const,
+        })
       const word = streams('WordDocument')
       if (word)
         return { dispose, kind: 'doc', ...binaryWord(streams, word, limits?.password, aliases) }

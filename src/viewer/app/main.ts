@@ -14,7 +14,7 @@ import { sheetReader } from '../sheets/grid.js'
 import { bindControls } from './controls.js'
 import { button, element } from './dom.js'
 import { setLanguage, t } from './labels.js'
-import type { Reader } from './reader.js'
+import type { PageDocument, Reader } from './reader.js'
 import { bindSearch } from './search.js'
 import { bindFilePicker } from './standalone.js'
 
@@ -76,13 +76,27 @@ function position(index: number, ratio: number) {
   controls.update(index, scale)
   if (changed && reader) notify()
 }
+// A legacy pattern can fail only when its pixels are first decoded.
+// Thumbnails, search and static build states share the same document.
+function watchFills(view: PageDocument): PageDocument {
+  const source = doc
+  if (source?.kind !== 'ppt' || source.incompleteFills) return view
+  return {
+    ...view,
+    async renderPage(...args) {
+      const items = await view.renderPage(...args)
+      if (source === doc && source.incompleteFills) element('fill-warning').hidden = false
+      return items
+    },
+  }
+}
 function toggleStrip(enabled: boolean) {
   strip?.destroy()
   strip = undefined
   button('thumbnails').setAttribute('aria-expanded', String(enabled))
   sidebar.hidden = !enabled
   if (!enabled || !doc || 'sheets' in doc) return
-  strip = thumbnails(story ?? doc, sidebar, (i) => {
+  strip = thumbnails(watchFills(story ?? doc), sidebar, (i) => {
     reader?.go(i)
     if (matchMedia('(max-width: 760px)').matches) toggleStrip(false)
     stage.focus({ preventScroll: true })
@@ -129,7 +143,7 @@ function slideView(expand: boolean) {
   story = next
   count = (story ?? doc).pageCount
   controls.reset(doc, story?.frames)
-  const active = pageReader(story ?? doc, stage, position, start, zoom)
+  const active = pageReader(watchFills(story ?? doc), stage, position, start, zoom)
   reader = active
   if (strip) toggleStrip(true)
   search.refresh()
@@ -195,7 +209,7 @@ async function open(file: ViewerFile, options?: OpenOptions) {
     stage.scrollTo(0, 0)
     reader = book
       ? sheetReader(next, stage, element('tabs'), position)
-      : pageReader(next, stage, position)
+      : pageReader(watchFills(next), stage, position)
     await reader.ready
     if (id !== request) return
     status()
