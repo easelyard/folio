@@ -1,5 +1,5 @@
 import { setTextFont, paintText } from '../render/advances.js'
-import { calibriStack, substitute, themeFace } from '../fonts/family.js'
+import { calibriStack, drawingFace, eastLanguage, scriptFor, substitute } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { slideColor } from '../drawing/colors.js'
@@ -63,13 +63,18 @@ export function chartContext(
     theme,
     classic ? slideColor(theme, 'tx1') : '#454545',
   )
+  const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
   const font = (n: number, bold = false, style?: NodeRef) => {
     const requested =
-      attr(get(style, 'latin'), 'typeface') ??
-      attr(get(space, 'txPr', 'p', 'pPr', 'defRPr', 'latin'), 'typeface')
-    const resolved = requested?.startsWith('+')
-      ? themeFace(theme.root, requested.startsWith('+mj'), false, 'Latn')
-      : requested
+      attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface')
+    let resolved = requested
+    if (requested?.startsWith('+')) {
+      const lang = eastLanguage(
+        attr(style, 'lang') ?? attr(defaults, 'lang'),
+        attr(style, 'altLang') ?? attr(defaults, 'altLang'),
+      )
+      resolved = drawingFace(theme.root, requested, false, lang ? scriptFor(lang) : 'Latn')
+    }
     const face = substitute(theme.fonts, resolved ?? 'Calibri') ?? resolved
     const family = face && /^[\p{L}\p{N} ._-]+$/u.test(face) ? '"' + face + '", ' : ''
     return (

@@ -22,6 +22,28 @@ export function themeFace(theme: NodeRef, major: boolean, east: boolean, script:
   )
 }
 
+// DrawingML theme typefaces name a slot in the major/minor collection
+// (§20.1.4.1.24–25). The suffix need not match the requesting element.
+export function drawingFace(theme: NodeRef, token: string, east: boolean, script: string) {
+  const major = token.startsWith('+mj')
+  const slot = /^\+m[jn]-(lt|ea|cs)$/.exec(token)?.[1]
+  if (slot === 'cs') {
+    const cs = get(theme, 'fontScheme', major ? 'majorFont' : 'minorFont', 'cs')
+    const name = attr(cs, 'typeface')
+    if (name) return name
+  } else if (slot && (slot === 'ea') !== east) {
+    const name = themeFace(theme, major, slot === 'ea', script)
+    if (name) return name
+  }
+  // Empty slots fall back to the original script's normal theme choice.
+  return themeFace(theme, major, east, script)
+}
+
+export function eastLanguage(lang?: string, alt?: string) {
+  const east = /^(ja|zh|ko)(-|$)/i
+  return east.test(lang ?? '') ? lang : east.test(alt ?? '') ? alt : undefined
+}
+
 export function substitute(fonts: ReadonlyMap<string, string> | undefined, name?: string) {
   return name ? fonts?.get(name.trim().toLowerCase()) : undefined
 }

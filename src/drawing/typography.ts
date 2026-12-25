@@ -1,7 +1,14 @@
 import { setTextFont } from '../render/advances.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
+import {
+  calibriStack,
+  drawingFace,
+  eastLanguage,
+  scriptFor,
+  themeFace,
+  substitute,
+} from '../fonts/family.js'
 import { type Formula } from './math.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, paint, type Context, type Theme } from './style.js'
@@ -105,13 +112,15 @@ function family(
     }
   }
   const lang = prop(languageStyles, 'lang')
-  const alt = prop(languageStyles, 'altLang')
-  const language = ea && !/^(ja|zh|ko)(-|$)/i.test(lang ?? '') ? alt : lang
+  const eastLang = eastLanguage(lang, prop(languageStyles, 'altLang'))
+  const language = ea ? eastLang : lang
   let script = scriptFor(language)
   const useMajor = !!face?.startsWith('+mj') || (!face && major)
-  const name = face && !face.startsWith('+') ? face : themeFace(theme.root, useMajor, ea, script)
+  const name = face?.startsWith('+')
+    ? drawingFace(theme.root, face, ea, ea || eastLang ? scriptFor(eastLang) : 'Latn')
+    : face || themeFace(theme.root, useMajor, ea, script)
   // Inherited theme faces can be the only script hint on an untagged run.
-  if (ea && name && !/^(ja|zh|ko)(-|$)/i.test(language ?? '')) {
+  if (ea && name && !eastLang) {
     const group = get(theme.root, 'fontScheme', useMajor ? 'majorFont' : 'minorFont')
     const match = children(group, 'font').find(
       (n) =>
@@ -416,10 +425,10 @@ export function listLayout(
 }
 
 function bulletFamily(theme: Theme, face: string, script: string) {
-  const slot = /^\+(mj|mn)-(ea|lt)$/.exec(face)
+  const slot = /^\+m[jn]-(ea|lt|cs)$/.exec(face)
   if (!slot) return quote(substitute(theme.fonts, face) ?? face) + ', sans-serif'
-  const east = slot[2] === 'ea'
-  const name = themeFace(theme.root, slot[1] === 'mj', east, script)
+  const east = slot[1] === 'ea'
+  const name = drawingFace(theme.root, face, east, script)
   const alias = substitute(theme.fonts, name)
   return (alias ? quote(alias) + ', ' : '') + fallbackFamily(name, east, script, theme.fonts)
 }
