@@ -5,6 +5,7 @@ import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant } from './runs.js'
 import type { Item, Paragraph, Note } from './model.js'
 import { gridTail } from './lines.js'
+import { cellHeight } from './characters.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
 import { get, type NodeRef } from '../container/package.js'
@@ -162,7 +163,15 @@ export class Layout {
     )
       finish(true)
     paragraphBox(this.styles, props, lines, width, left, right)
-    if (style.gridFit && !floats.length) for (const line of lines) line.gridTail = gridTail(line)
+    if (style.gridFit && !floats.length) {
+      // An empty paragraph still advances a full pitch. At the page edge
+      // only its invisible mark's natural cell needs to fit.
+      for (const line of lines)
+        line.gridTail =
+          lines.length === 1 && !line.items.length && !line.pageBreak
+            ? Math.max(0, line.height - cellHeight(base))
+            : gridTail(line)
+    }
     return { lines, floats, ...style.pagination }
   }
 }
