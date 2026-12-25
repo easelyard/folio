@@ -1,3 +1,4 @@
+import { get, num } from '../container/package.js'
 import {
   ascent as cellAscent,
   cellHeight,
@@ -110,6 +111,8 @@ export function finishLine(
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
     imageHeight = 0,
+    pictureAbove = 0,
+    pictureBelow = 0,
     above = 0,
     below = 0
   let decorated = false,
@@ -160,7 +163,21 @@ export function finishLine(
     } else if (item.kind === 'formula') {
       above = Math.max(above, item.box.above * item.scale)
       below = Math.max(below, item.box.below * item.scale)
-    } else imageHeight = Math.max(imageHeight, item.height)
+    } else {
+      imageHeight = Math.max(imageHeight, item.height)
+      if (item.kind === 'image' && rule === 'auto' && grid > 0) {
+        const inline = item.fill.closest('*|inline')
+        if (inline) {
+          // Include wp:effectExtent at the same scale as the drawing.
+          // Pictures on one line share a bottom edge.
+          const effects = get(inline, 'effectExtent')
+          const cy = num(get(inline, 'extent'), 'cy')
+          const scale = cy > 0 ? item.height / cy : 0
+          pictureAbove = Math.max(pictureAbove, item.height + num(effects, 't') * scale)
+          pictureBelow = Math.max(pictureBelow, num(effects, 'b') * scale)
+        }
+      }
+    }
   }
   // Keep both descenders and a tall inline equation within the same
   // baseline box. Snap the resulting advance to the document line grid.
@@ -186,6 +203,11 @@ export function finishLine(
       : rule === 'atLeast'
         ? Math.max(natural, twips(spacing))
         : (autoHeight * number(spacing, 240)) / 240
+  // Word rounds the combined extent to twips before counting grid lines.
+  // Icons that already fit in the text line keep their normal placement.
+  const pictureTwips = Math.round((pictureAbove + pictureBelow) * 15)
+  const snapPicture = pictureAbove > 0 && pictureTwips > Math.round(line * 15)
+  if (snapPicture) imageHeight = Math.ceil(pictureTwips / Math.max(1, Math.round(grid * 15))) * grid
   let height = Math.max(1, line, imageHeight, above + below)
   // Automatic spacing changes the distance to the next line, while the
   // first baseline stays at the font's cell ascent.
@@ -200,6 +222,9 @@ export function finishLine(
             imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36,
           ),
         )
+  const pictureBottom = snapPicture ? (height + pictureAbove - pictureBelow) / 2 : height
+  if (snapPicture)
+    baseline = Math.max(above, Math.min(pictureBottom, height - Math.max(descent, below)))
   // Apply automatic line spacing to the body only. Move its baseline
   // and bottom together, retaining room for the marker's actual descent.
   if (useCells && raisedMarker && marker?.legacyCell) {
@@ -280,7 +305,7 @@ export function finishLine(
           item.font.shift
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale
-          : height - item.height
+          : pictureBottom - item.height
     if (justify && i >= start) {
       if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
