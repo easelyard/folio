@@ -5,6 +5,7 @@ import {
   calibriStack,
   drawingFace,
   eastLanguage,
+  localCjkFallback,
   scriptFor,
   themeFace,
   substitute,
@@ -67,22 +68,16 @@ function japaneseFamily(name?: string) {
     ? 'MS PGothic'
     : /MSゴシック|MSGothic/i.test(normalized)
       ? 'MS Gothic'
-      : /メイリオ/.test(normalized)
-        ? 'Meiryo'
-        : /游ゴシック/.test(normalized)
-          ? 'Yu Gothic'
-          : undefined
+      : /游ゴシック/.test(normalized)
+        ? 'Yu Gothic'
+        : undefined
   const serif = /明朝|Mincho|Serif/i.test(normalized)
   const proportional = /MSP|UDP/i.test(normalized)
   const substitutes = serif
     ? '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP", serif'
     : (proportional ? '"BIZ UDPGothic", ' : '') +
       '"Yu Gothic", Meiryo, "Hiragino Kaku Gothic ProN", "Noto Sans CJK JP", "Noto Sans JP", sans-serif'
-  return (
-    (name ? quote(name) + ', ' : '') +
-    (alias && name !== alias ? quote(alias) + ', ' : '') +
-    substitutes
-  )
+  return (alias && name !== alias ? quote(alias) + ', ' : '') + substitutes
 }
 
 function family(
@@ -105,6 +100,7 @@ function family(
       latin &&
       (yahei.test(latin) ||
         cjkFace.test(latin) ||
+        localCjkFallback(latin) ||
         (substitute(theme.fonts, latin) && !get(style, 'ea')))
     ) {
       face = latin
@@ -153,18 +149,18 @@ function fallbackFamily(
     return quote(name) + ', "Lucida Grande", "Lucida Sans", "Adwaita Sans", "Noto Sans", sans-serif'
   if (!ea && name && /^Arial Black$/i.test(name))
     return quote(name) + ', "Noto Sans Black", "Noto Sans ExtraBold", Arial, sans-serif'
+  const preferred = (name ? quote(name) + ', ' : '') + localCjkFallback(name)
   const japanese = script === 'Jpan'
-  if (ea && script === 'Hang')
-    return (name ? quote(name) + ', ' : '') + '"Malgun Gothic", "Noto Sans CJK KR", sans-serif'
+  if (ea && script === 'Hang') return preferred + '"Malgun Gothic", "Noto Sans CJK KR", sans-serif'
   if (ea && script === 'Hant')
-    return (name ? quote(name) + ', ' : '') + '"Microsoft JhengHei", "Noto Sans CJK TC", sans-serif'
+    return preferred + '"Microsoft JhengHei", "Noto Sans CJK TC", sans-serif'
   if (
     name &&
     /^(Consolas|Courier( New)?|Cascadia (Code|Mono)|Lucida Console|Menlo|Monaco)$/i.test(name)
   )
     return quote(name) + ', "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace'
   if (japanese || /Meiryo|メイリオ|ゴシック|明朝|Yu Gothic|MS P?Gothic/i.test(name ?? ''))
-    return japaneseFamily(name)
+    return preferred + japaneseFamily(name)
   if (name && yahei.test(name))
     return (
       quote(name) +
@@ -175,7 +171,7 @@ function fallbackFamily(
     ? '"Noto Serif CJK SC", SimSun, serif'
     : '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
   return (
-    (name ? quote(name) + ', ' : '') +
+    preferred +
     (ea ? '' : serif ? '"Times New Roman", ' : calibriStack(fonts, name) + 'Arial, ') +
     fallback
   )
@@ -426,7 +422,10 @@ export function listLayout(
 
 function bulletFamily(theme: Theme, face: string, script: string) {
   const slot = /^\+m[jn]-(ea|lt|cs)$/.exec(face)
-  if (!slot) return quote(substitute(theme.fonts, face) ?? face) + ', sans-serif'
+  if (!slot) {
+    const primary = substitute(theme.fonts, face) ?? face
+    return quote(primary) + ', ' + localCjkFallback(face, primary) + 'sans-serif'
+  }
   const east = slot[1] === 'ea'
   const name = drawingFace(theme.root, face, east, script)
   const alias = substitute(theme.fonts, name)

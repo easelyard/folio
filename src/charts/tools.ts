@@ -1,5 +1,12 @@
 import { setTextFont, paintText } from '../render/advances.js'
-import { calibriStack, drawingFace, eastLanguage, scriptFor, substitute } from '../fonts/family.js'
+import {
+  calibriStack,
+  drawingFace,
+  eastLanguage,
+  localCjkFallback,
+  scriptFor,
+  substitute,
+} from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { slideColor } from '../drawing/colors.js'
@@ -83,6 +90,7 @@ export function chartContext(
       n +
       'px ' +
       family +
+      localCjkFallback(resolved, face) +
       calibriStack(theme.fonts, resolved) +
       'Arial, "Microsoft YaHei", sans-serif'
     )

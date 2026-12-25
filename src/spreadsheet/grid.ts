@@ -1,4 +1,4 @@
-import { calibriStack, substitute } from '../fonts/family.js'
+import { calibriStack, localCjkFallback, substitute } from '../fonts/family.js'
 
 const japaneseFaces = [
   ['Yu Gothic', '游ゴシック'],
@@ -28,7 +28,7 @@ export function cellFamily(
   const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
   if (!pair) {
     const face = alias ?? name
-    if (valid(face)) return '"' + face + '", ' + tail
+    if (valid(face)) return '"' + face + '", ' + (tail ? localCjkFallback(name, face) : '') + tail
     return
   }
   const faces = new Set([alias, name, ...pair])

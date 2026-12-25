@@ -48,6 +48,23 @@ export function substitute(fonts: ReadonlyMap<string, string> | undefined, name?
   return name ? fonts?.get(name.trim().toLowerCase()) : undefined
 }
 
+// Local CSS alternatives follow the requested face and its document
+// alias. Keep regional glyph variants and the distinct UI face intact.
+export function localCjkFallback(name?: string, first = name) {
+  if (!name || name.length > 100) return ''
+  const face = name.trim()
+  const noto = /^Noto (Sans|Serif) (JP|KR|SC|TC|HK)$/i.exec(face)
+  const alternate = noto
+    ? `Noto ${noto[1]} CJK ${noto[2]}`
+    : /^メイリオ[ \u3000]*UI$/i.test(face)
+      ? 'Meiryo UI'
+      : face === 'メイリオ'
+        ? 'Meiryo'
+        : undefined
+  if (!alternate) return ''
+  return (first === name ? '' : `"${face}", `) + (first === alternate ? '' : `"${alternate}", `)
+}
+
 // A separate key space keeps the fallback out of caller and embedded aliases.
 export const bundledFamilies = new WeakMap<ReadonlyMap<string, string>, string>()
 

@@ -1,7 +1,14 @@
 import type { Edge } from './model.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
-import { embeddedMetrics, calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
+import {
+  embeddedMetrics,
+  calibriStack,
+  localCjkFallback,
+  scriptFor,
+  themeFace,
+  substitute,
+} from '../fonts/family.js'
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
@@ -120,7 +127,7 @@ function family(
   fonts?: ReadonlyMap<string, string>,
   alternates = '',
 ) {
-  const name = '"' + face.replace(/["\\\r\n]/g, '') + '", '
+  const name = '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
   if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
