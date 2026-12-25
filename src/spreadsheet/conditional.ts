@@ -1,6 +1,7 @@
 import { formatCellNumber } from '../render/numbers.js'
 import type { styles } from './styles.js'
-import { key, maxCols, maxRows, position, validIndex } from './grid.js'
+import { key, position } from './grid.js'
+import { comparison, expression, type Scalar } from './conditions.js'
 import { barRule, iconRule } from './visualRules.js'
 import { decorate, type Visual } from './visuals.js'
 import { colorScale } from './gradient.js'
@@ -11,78 +12,16 @@ export interface Value {
   row: number
   col: number
   cell: Cell
-  raw: number | string
+  raw: Scalar
 }
 
-type Scalar = Value['raw']
-type Address = { row: number; col: number }
 type Test = (value: Value) => boolean
-
-function matches(op: string | undefined, raw: Scalar, a?: Scalar, b?: Scalar) {
-  if (a === undefined) return false
-  switch (op) {
-    case 'equal':
-      return raw === a
-    case 'notEqual':
-      return raw !== a
-    case 'lessThan':
-      return raw < a
-    case 'greaterThan':
-      return raw > a
-    case 'lessThanOrEqual':
-      return raw <= a
-    case 'greaterThanOrEqual':
-      return raw >= a
-    case 'between':
-      return b !== undefined && raw >= a && raw <= b
-    case 'notBetween':
-      return b !== undefined && (raw < a || raw > b)
-    default:
-      return false
-  }
-}
 
 function numericValues(selection: Value[]) {
   return selection
     .map((v) => v.raw)
     .filter((v) => typeof v === 'number')
     .sort((a, b) => a - b)
-}
-
-// Accept one literal or one local A1 address per operand. The first
-// sqref origin stays fixed across disjoint areas and missing cells.
-function comparison(
-  rule: Element,
-  origin: Address,
-  read: (index: number) => Scalar | undefined,
-): Test | undefined {
-  const op = attr(rule, 'operator')
-  const pair = op === 'between' || op === 'notBetween'
-  const inputs = children(rule, 'formula')
-  if (inputs.length !== (pair ? 2 : 1)) return
-  const [first, second] = inputs.map((n) => {
-    const s = n.textContent?.trim() ?? ''
-    if (!s || s.length > 32769) return
-    if (/^"(?:[^"]|"")*"$/.test(s)) {
-      const text = s.slice(1, -1).replaceAll('""', '"')
-      return () => text
-    }
-    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) {
-      const number = Number(s)
-      return Number.isFinite(number) ? () => number : undefined
-    }
-    const ref = position(s)
-    if (!ref) return
-    const fixedRow = /\$\d/.test(s),
-      fixedCol = s.startsWith('$')
-    return ({ row, col }: Value) => {
-      const r = ref.row + (fixedRow ? 0 : row - origin.row)
-      const c = ref.col + (fixedCol ? 0 : col - origin.col)
-      if (validIndex(r, maxRows) && validIndex(c, maxCols)) return read(key(r, c))
-    }
-  })
-  if (!first || (pair && !second)) return
-  return (v) => matches(op, v.raw, first(v), second?.(v))
 }
 
 // Aggregate the whole numeric selection, including cells stopped by
@@ -236,6 +175,7 @@ export function conditional(
       !type ||
       ![
         'cellIs',
+        'expression',
         'aboveAverage',
         'colorScale',
         'dataBar',
@@ -291,10 +231,18 @@ export function conditional(
       for (const { raw } of selection) if (typeof raw === 'string') characters -= raw.length
       if (characters < 0) break
       const origin = ranges[0][0]
-      const test =
-        type === 'cellIs'
-          ? origin && comparison(rule, origin, read)
-          : predicate(rule, type, selection)
+      let test: Test | undefined
+      if (type === 'expression') {
+        const parsed = origin && expression(rule, origin, read)
+        if (!parsed) continue
+        if ((budget -= parsed.cost * selection.length) < 0) break
+        test = parsed.test
+      } else {
+        test =
+          type === 'cellIs'
+            ? origin && comparison(rule, origin, read)
+            : predicate(rule, type, selection)
+      }
       if (!test) continue
       const dxf = dxfs[num(rule, 'dxfId', -1)]
       const pattern = get(dxf, 'fill', 'patternFill')
