@@ -102,6 +102,18 @@ function eastAsianCell(ascent: number, descent: number) {
 }
 const yahei = eastAsianCell(2167, 536)
 const meiryo = eastAsianCell(2171, 901)
+// Yu faces use OS/2 Win metrics. The weights share a pitch but have
+// different baselines. Explicit Light and Medium are separate families.
+const yuMincho = eastAsianCell(2038, 598)
+const yuCells = new Map([
+  ['yu gothic', eastAsianCell(2017, 619)],
+  ['yu gothic light', eastAsianCell(2026, 610)],
+  ['yu gothic medium', eastAsianCell(2028, 608)],
+  ['yu gothic bold', eastAsianCell(2024, 612)],
+  ['yu mincho', yuMincho],
+  ['yu mincho light', yuMincho],
+  ['yu mincho demibold', eastAsianCell(2005, 631)],
+])
 const calibri = { ascent: 1950 / 2048, leading: 2500 / 2048 }
 // Aptos v2.01 sets USE_TYPO_METRICS. The win bounds include extra
 // clipping clearance and are not the natural baseline pitch.
@@ -203,6 +215,7 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   private theme: NodeRef
   private eastLanguage?: string
+  private installedYu = new Map<string, boolean>()
   readonly compressPunctuation: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -406,6 +419,26 @@ export class WordStyles {
     return [direct, ...style.map((n) => get(n, 'rPr')), ...inherited]
   }
 
+  private yuCell(name: string, bold: boolean) {
+    const face = name.toLowerCase()
+    let key = face.replace(/^游ゴシック/, 'yu gothic').replace(/^游明朝/, 'yu mincho')
+    if (bold && key === 'yu gothic') key += ' bold'
+    if (bold && key === 'yu mincho') key += ' demibold'
+    const cell = yuCells.get(key)
+    if (!cell) return
+    // Probe only the requested family, once. If the fallback changes
+    // the advance, the browser is drawing a substitute.
+    if (!this.installedYu.has(face)) {
+      const c = document.createElement('canvas').getContext('2d')
+      if (!c) return
+      c.font = '256px "' + face + '", monospace'
+      const width = c.measureText('Wim03').width
+      c.font = '256px "' + face + '", serif'
+      this.installedYu.set(face, width > 0 && width === c.measureText('Wim03').width)
+    }
+    return this.installedYu.get(face) ? cell : undefined
+  }
+
   font(props: NodeRef[], east: boolean, link = false, reference = false): Font {
     const script = scriptFor(
       setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang'),
@@ -470,6 +503,7 @@ export class WordStyles {
       italic = enabled(property(props, 'i'))
     const embedded =
       !east && alias ? embeddedMetrics(this.pkg.fonts, name, bold, italic) : undefined
+    const yu = east && !alias && /^(?:Yu |游)/i.test(name) ? this.yuCell(name, bold) : undefined
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
@@ -512,7 +546,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...(embedded ?? cellMetrics(name, east, this.legacy)),
+      ...(embedded ?? yu ?? cellMetrics(name, east, this.legacy)),
       legacyCell: this.legacy && !alias ? familyCell(name) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),
