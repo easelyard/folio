@@ -1,5 +1,5 @@
 import { get, num, px, type NodeRef } from '../container/package.js'
-import { axisAngle, categoryLayout, labelGap } from './wrapping.js'
+import { axisAngle, categoryLayout, classicTicks, labelGap } from './wrapping.js'
 import { chartColor, flag, formatted, title, val } from './model.js'
 import type { ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
@@ -20,6 +20,8 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     xDomain,
     cat,
     catSize,
+    catTicks,
+    classic,
     catTitle,
     labels,
     showCat,
@@ -43,20 +45,32 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     angle: number | undefined,
     alongX: boolean,
     high: boolean,
+    ticks: ReturnType<typeof classicTicks> | undefined,
   ) {
     if (!angle) {
-      label(text, x, y, limit, alongX ? 'center' : high ? 'left' : 'right', n)
+      label(
+        text,
+        x,
+        y,
+        limit,
+        alongX ? 'center' : high ? 'left' : 'right',
+        n,
+        ticks?.ink,
+        ticks?.bold,
+        ticks?.rp,
+      )
       return
     }
-    const length = Math.min(limit, ctx.measure(text, n))
-    const dx = (length * Math.abs(Math.cos(angle)) + n * Math.abs(Math.sin(angle))) / 2
-    const dy = (length * Math.abs(Math.sin(angle)) + n * Math.abs(Math.cos(angle))) / 2
+    const cell = ticks?.cell ?? n
+    const length = Math.min(limit, ticks?.measure(text) ?? ctx.measure(text, n))
+    const dx = (length * Math.abs(Math.cos(angle)) + cell * Math.abs(Math.sin(angle))) / 2
+    const dy = (length * Math.abs(Math.sin(angle)) + cell * Math.abs(Math.cos(angle))) / 2
     const cx = alongX ? x : x + (high ? dx : -dx),
-      cy = alongX ? y + (high ? -1 : 1) * (dy - n / 2) : y
+      cy = alongX ? y + (high ? -1 : 1) * (dy - cell / 2) : y
     c.save()
     c.translate(Math.max(dx, Math.min(ctx.w - dx, cx)), Math.max(dy, Math.min(ctx.h - dy, cy)))
     c.rotate(angle)
-    label(text, 0, 0, limit, 'center', n)
+    label(text, 0, 0, limit, 'center', n, ticks?.ink, ticks?.bold, ticks?.rp)
     c.restore()
   }
   const axisLabels: (() => void)[] = []
@@ -82,8 +96,11 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     const categoryX = catPos === 'low' ? l : catPos === 'high' ? r : catX
     const categoryY = catPos === 'low' ? b : catPos === 'high' ? t : catY
     const catSign = catPos === 'high' || (catPos === 'nextTo' && base === 1) ? -1 : 1
-    const labelY = categoryY + catSign * (catSize / 2 + labelGap(ctx, cat, catSize))
-    const labelX = categoryX - catSign * catSize * 0.45
+    const labelY =
+      categoryY +
+      catSign *
+        (catTicks ? catTicks.cell / 2 + catTicks.gap : catSize / 2 + labelGap(ctx, cat, catSize))
+    const labelX = categoryX - catSign * (catTicks?.side ?? catSize * 0.45)
     for (const [axis, domain] of axes) {
       if (flag(axis, 'delete')) continue
       const opposite = val(axis, 'axPos') === (horizontal ? 't' : 'r')
@@ -91,6 +108,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const style = chartColor(grid, theme, gridInk, true)
       const gridWidth = Math.max(0.5, px(num(get(grid, 'spPr', 'ln'), 'w', 12700)))
       const axisSize = textSize(axis, size)
+      const ticks = classic ? classicTicks(ctx, axis, axisSize) : undefined
       const angle = axisAngle(axis)
       const text = title(get(axis, 'title'))
       const span = sideWidth.get(axis) ?? 0
@@ -98,10 +116,13 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
         axisY = opposite ? t : valueY
       const pos = val(axis, 'tickLblPos') ?? 'nextTo'
       const high = pos === 'high' || (pos === 'nextTo' && opposite)
-      const xLabel = (pos === 'nextTo' ? axisX : high ? r : l) + (high ? 1 : -1) * axisSize * 0.42
+      const xLabel =
+        (pos === 'nextTo' ? axisX : high ? r : l) +
+        (high ? 1 : -1) * (ticks?.side ?? axisSize * 0.42)
       const yLabel =
         (pos === 'nextTo' ? axisY : high ? t : b) +
-        (high ? -1 : 1) * (axisSize / 2 + labelGap(ctx, axis, axisSize))
+        (high ? -1 : 1) *
+          (ticks ? ticks.cell / 2 + ticks.gap : axisSize / 2 + labelGap(ctx, axis, axisSize))
       for (const mark of domain.ticks) {
         const ratio = domain.ratio(mark),
           x = l + width * ratio,
@@ -118,7 +139,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
           ? width / domain.ticks.length
           : angle
             ? height / domain.ticks.length
-            : span - (ctx.autoPlot ? axisSize : size) * 0.4
+            : span - (ticks?.sideSpace ?? (ctx.autoPlot ? axisSize : size) * 0.4)
         axisLabels.push(() =>
           numberLabel(
             value,
@@ -129,6 +150,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
             angle,
             horizontal,
             high,
+            ticks,
           ),
         )
       }
@@ -167,6 +189,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
                 angle,
                 true,
                 catSign < 0,
+                catTicks,
               ),
             )
         }
@@ -183,6 +206,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
                 height,
                 between,
                 true,
+                plot,
               )
             : labels
         const skip = plan?.skip ?? 1

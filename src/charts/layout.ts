@@ -1,14 +1,15 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
-import { axisAngle, categoryLayout } from './wrapping.js'
+import { axisAngle, categoryLayout, classicTicks } from './wrapping.js'
 import { get, num, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
-import { circular, type ChartContext, type Bounds } from './tools.js'
+import { circular, pt, type ChartContext, type Bounds } from './tools.js'
 
 export type Plot = NonNullable<ReturnType<typeof layoutPlot>>
 export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const { groups, size, textSize, c, categories, measure, w, h, epoch, chart, theme, count } = ctx
   let { l, r, t, b } = bounds
+  const { classic } = bounds
   const cartesian = groups.filter((g) => !circular(g) && g.type !== 'radar')
   const horizontal = cartesian[0]?.horizontal
   const { axes, refit } = valueAxes(ctx, cartesian, horizontal, r - l, b - t)
@@ -29,24 +30,34 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const catTitle = title(get(cat, 'title'))
   const catSize = textSize(cat, size)
   const showCat = !flag(cat, 'delete') && val(cat, 'tickLblPos') !== 'none'
+  const catTicks = first && classic && showCat ? classicTicks(ctx, cat, catSize) : undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
     if (horizontal) {
-      const widest = categories
-        .slice(0, 1000)
-        .reduce((m, v) => Math.max(m, measure(v, catSize)), size * 2)
       if (showCat) {
+        const names = catTicks
+          ? Array.from({ length: Math.min(count, 1000) }, (_, i) => ctx.category(i))
+          : categories.slice(0, 1000)
+        const widest = names.reduce(
+          (m, v) => Math.max(m, catTicks ? catTicks.measure(v) : measure(v, catSize)),
+          catTicks ? 0 : size * 2,
+        )
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
-        const required = Math.min(w * 0.33, widest + catSize * 0.7)
-        l +=
-          cross > 0 && cross < 1
-            ? Math.max(0, (required - (r - l) * cross) / (1 - cross))
-            : required
+        const required = Math.max(
+          0,
+          Math.min(w * 0.33, widest + (catTicks?.sideSpace ?? catSize * 0.7)),
+        )
+        if (classic && (catPos === 'high' || cross === 1)) r -= required
+        else
+          l +=
+            cross > 0 && cross < 1
+              ? Math.max(0, (required - (r - l) * cross) / (1 - cross))
+              : required
       }
       if (catTitle) l += size * 1.6
     } else {
-      if (showCat && first.numeric) b -= catSize * 1.5
+      if (showCat && first.numeric) b -= catTicks?.depth() ?? catSize * 1.5
       if (catTitle) b -= size * 1.6
     }
     for (const [axis, domain] of axes) {
@@ -54,31 +65,42 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const axisSize = textSize(axis, size)
       const extra = title(get(axis, 'title')) ? size * 1.6 : 0
       const angle = axisAngle(axis) ?? 0
+      const ticks = classic ? classicTicks(ctx, axis, axisSize) : undefined
+      const pos = classic ? val(axis, 'tickLblPos') : undefined
+      const hidden = pos === 'none'
+      const opposite = val(axis, 'axPos') === (horizontal ? 't' : 'r')
+      const high = pos === 'high' || (pos !== 'low' && opposite)
       const longest = Math.max(
-        ctx.autoPlot && !horizontal ? axisSize / 2 : size,
-        ...domain.ticks.map((n) => measure(formatted(n, domain.format, epoch), axisSize)),
+        ticks ? 0 : ctx.autoPlot && !horizontal ? axisSize / 2 : size,
+        ...domain.ticks.map((n) => {
+          const label = formatted(n, domain.format, epoch)
+          return ticks ? ticks.measure(label) : measure(label, axisSize)
+        }),
       )
-      const span = Math.min(
-        w * 0.22,
-        Math.abs(Math.cos(angle)) * longest +
-          Math.abs(Math.sin(angle)) * axisSize +
-          (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7),
-      )
+      const sin = Math.abs(Math.sin(angle)),
+        cos = Math.abs(Math.cos(angle))
+      const projected = cos * longest + sin * (ticks?.cell ?? axisSize)
+      const gap = ticks?.sideSpace ?? (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7)
+      const span = hidden ? 0 : Math.max(0, Math.min(w * 0.22, projected + gap))
       sideWidth.set(axis, span)
       if (horizontal) {
-        const depth = angle
-          ? Math.abs(Math.sin(angle)) * longest + Math.abs(Math.cos(angle)) * axisSize + size * 0.5
-          : size * 1.5
-        if (val(axis, 'axPos') === 't') t += depth + extra
+        const height = sin * longest + cos * (ticks?.cell ?? axisSize)
+        const depth = hidden ? 0 : (ticks?.depth(height) ?? (angle ? height : size) + size * 0.5)
+        if (high) t += depth + extra
         else b -= depth + extra
-      } else if (val(axis, 'axPos') === 'r') r -= span + extra
+      } else if (high) r -= span + extra
       else l += span + extra
     }
   }
   const crossing = val(first?.axis, 'crossBetween')
+  // Dates on a classic line axis use the endpoint ticks. A column
+  // series sharing the axis still needs half a category on either side.
+  const dateAxis = classic && (cat?.localName === 'dateAx' || ctx.dateCategories)
   const between = crossing
     ? crossing === 'between'
-    : cartesian.some((g) => ['line', 'bar', 'stock'].includes(g.type))
+    : cartesian.some(
+        (g) => g.type === 'bar' || g.type === 'stock' || (!dateAxis && g.type === 'line'),
+      )
   const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
   const plan = (width: number) =>
     categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds)
@@ -89,12 +111,13 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     const before = l,
       after = r
     // Reserving space for horizontal end labels can itself trigger tilt.
-    const overhang = Math.min(labels.overhang, (after - before) * 0.2)
-    const symmetricLeft = Math.max(before, bounds.l + overhang)
-    const symmetricRight = Math.min(after, bounds.r - overhang)
+    const cap = (after - before) * 0.2
+    const reverse = val(get(cat, 'scaling'), 'orientation') === 'maxMin'
+    const flatLeft = Math.max(before, bounds.l + Math.min(labels.overhang(reverse), cap))
+    const flatRight = Math.min(after, bounds.r - Math.min(labels.overhang(!reverse), cap))
     if (!labels.tilt) {
-      l = symmetricLeft
-      r = symmetricRight
+      l = flatLeft
+      r = flatRight
       if (r > l && (before !== l || after !== r)) labels = plan(r - l)
     }
     if (labels.tilt) {
@@ -102,30 +125,32 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       r = after
       // A tick at fraction u moves by (1-u) of a left inset or u of
       // a right inset. Fit the short side before the baseline side.
-      const { direction, half, reach } = labels.tilt
+      const { direction, short, reach } = labels.tilt
       const rightward = above ? direction < 0 : direction > 0
       for (const baseline of [false, true]) {
         const left = baseline ? !rightward : rightward
         for (let i = 0; i < count && i / labels.skip < 8000; i += labels.skip) {
           const u = categoryRatio(i, cat)
           const x = l + (r - l) * u
-          const extent = half + (baseline ? reach(i) : 0)
+          const extent = baseline ? reach(i) : short
           if (left && u < 1) l += Math.max(0, (bounds.l + extent - x) / (1 - u))
           if (!left && u > 0) r -= Math.max(0, (x + extent - bounds.r) / u)
         }
       }
       const fitted = r - l >= 8 ? plan(r - l) : undefined
       if (fitted?.tilt) labels = fitted
-      else {
-        l = symmetricLeft
-        r = symmetricRight
+      // A tilted box can free just enough width for horizontal text,
+      // but restoring the horizontal end margins would force tilt again.
+      else if (!classic || !fitted) {
+        l = flatLeft
+        r = flatRight
         if (r > l) labels = plan(r - l)
       }
     }
-    if (catPos === 'high' || (labels.tilt && above)) t += labels.depth
+    if (catPos === 'high' || ((classic || labels.tilt) && above)) t += labels.depth
     else if (ctx.autoPlot && catPos === 'nextTo' && base > 0 && base < 1) {
       // Only reserve the portion of the label block below the plot.
-      b = Math.min(b, h - size * 0.875)
+      if (!classic) b = Math.min(b, h - size * 0.875)
       b -= Math.max(0, (labels.depth - base * (b - t)) / (1 - base))
     } else b -= labels.depth
   }
@@ -154,21 +179,10 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   if (r - l < 8 || b - t < 8) {
     return
   }
-  const width = r - l,
+  let width = r - l,
     height = b - t
   for (const [axis, plan] of refit) axes.set(axis, plan(horizontal ? width : height))
   if (first && refit.has(first.axis)) base = axisCrossing(first.axis, axes.get(first.axis)!)
-  const plotFill = fillNode(get(chart, 'plotArea', 'spPr'))
-  if (plotFill) {
-    c.save()
-    c.translate(l, t)
-    const brush = paint(c, theme, plotFill, width, height)
-    if (brush) {
-      c.fillStyle = brush
-      c.fillRect(0, 0, width, height)
-    }
-    c.restore()
-  }
   const xDomain = new Map<NodeRef, ReturnType<typeof scale>>()
   for (const g of cartesian)
     if (g.numeric && !xDomain.has(g.category)) {
@@ -193,6 +207,48 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
             })
       xDomain.set(g.category, domain)
     }
+  // Centered numeric labels can share space with perpendicular labels.
+  // Measure the actual extremes after interval selection, including axes
+  // with a reversed direction or an explicit limit between major ticks.
+  function endpoints(axis: NodeRef, domain: ReturnType<typeof scale>, alongX: boolean) {
+    if (flag(axis, 'delete') || val(axis, 'tickLblPos') === 'none' || !domain.ticks.length) return
+    const ticks = classicTicks(ctx, axis, textSize(axis, size))
+    const angle = axisAngle(axis) ?? 0
+    const sin = Math.abs(Math.sin(angle)),
+      cos = Math.abs(Math.cos(angle))
+    for (const value of [domain.ticks[0], domain.ticks.at(-1)!]) {
+      const u = domain.ratio(value)
+      const slot = (alongX ? width : height) / Math.max(2, domain.ticks.length)
+      const length = Math.min(slot, ticks.measure(formatted(value, domain.format, epoch)))
+      if (alongX) {
+        const half = Math.min(width / 2, (length * cos + ticks.cell * sin) / 2)
+        l = Math.max(l, bounds.l + half - u * width)
+        r = Math.min(r, bounds.r - half + (1 - u) * width)
+      } else {
+        const half = Math.min(height / 2, (length * sin + ticks.cell * cos) / 2) - 6 * pt
+        t = Math.max(t, bounds.t + half - (1 - u) * height)
+        b = Math.min(b, bounds.b - half + u * height)
+      }
+    }
+  }
+  if (classic) {
+    for (const [axis, domain] of axes) endpoints(axis, domain, horizontal)
+    for (const [axis, domain] of xDomain) endpoints(axis, domain, true)
+    width = r - l
+    height = b - t
+    if (width < 8 || height < 8) return
+  }
+  const plotFill = fillNode(get(chart, 'plotArea', 'spPr'))
+  if (plotFill) {
+    c.save()
+    c.translate(l, t)
+    const brush = paint(c, theme, plotFill, width, height)
+    if (brush) {
+      c.fillStyle = brush
+      c.fillRect(0, 0, width, height)
+    }
+    c.restore()
+  }
   function categoryRatio(index: number, axis: NodeRef) {
     const ratio = between || count <= 1 ? (index + 0.5) / Math.max(1, count) : index / (count - 1)
     return val(get(axis, 'scaling'), 'orientation') === 'maxMin' ? 1 - ratio : ratio
@@ -205,6 +261,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     b,
     width,
     height,
+    classic,
+    catTicks,
     cartesian,
     horizontal,
     axes,

@@ -22,6 +22,8 @@ import {
   type Point,
 } from './model.js'
 export const tau = Math.PI * 2
+export const pt = 4 / 3
+export const classicLine = 2500 / 2048
 export const circular = (g: Group) => ['pie', 'ofPie', 'doughnut'].includes(g.type)
 export const clamp = (x: number) => Math.max(0, Math.min(1, x))
 export const lineType = (g: Group) => ['line', 'scatter', 'radar'].includes(g.type)
@@ -33,7 +35,7 @@ export function explosion(series: Element, point?: Element) {
   )
 }
 
-export type Bounds = { l: number; r: number; t: number; b: number }
+export type Bounds = { l: number; r: number; t: number; b: number; classic?: boolean }
 export type ChartContext = ReturnType<typeof chartContext>
 export function chartContext(
   page: PaintContext,
@@ -65,6 +67,7 @@ export function chartContext(
     val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
     val(get(space, 'AlternateContent', 'Choice'), 'style')
   const classic = presentation && (styleId === '2' || styleId === '102')
+  const flatPie = groups.length > 0 && groups.every((g) => g.node.localName === 'pieChart')
   const ink = color(
     get(space, 'txPr', 'p', 'pPr', 'defRPr', 'solidFill'),
     theme,
@@ -166,7 +169,7 @@ export function chartContext(
   }
   function sliceOutline(s: Series, p: Point, flat: boolean) {
     const spec = get(p.node, 'spPr', 'ln') ?? get(s.node, 'spPr', 'ln')
-    if (!spec && !flat) return
+    if (!spec && (!flat || (classic && flatPie))) return
     c.save()
     if (spec) {
       if (stroke(c, theme, w, h, spec)) c.stroke()
@@ -243,13 +246,11 @@ export function chartContext(
     w,
     h,
     presentation,
-    // A pie has no axes. Its chart margins use the unscaled chart
-    // type size even when the legend has to shrink to fit.
+    classic,
+    // Keep flat auto pies square. The compact layout uses the unscaled
+    // chart type size even when the legend has to shrink to fit.
     pieInset:
-      presentation &&
-      groups.length &&
-      groups.every((g) => g.node.localName === 'pieChart') &&
-      !get(chart, 'plotArea', 'layout', 'manualLayout')
+      presentation && flatPie && !get(chart, 'plotArea', 'layout', 'manualLayout')
         ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4)
         : 0,
     // Slide plots share a text-relative heading and margin. Preserve

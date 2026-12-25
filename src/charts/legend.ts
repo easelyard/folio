@@ -3,15 +3,37 @@ import { wrapWords } from './wrapping.js'
 import { attr, children, get, num, px, yes } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import { flag, title, val, type Group } from './model.js'
-import { circular, lineType, type ChartContext, type Bounds } from './tools.js'
+import { circular, classicLine, lineType, pt, type ChartContext, type Bounds } from './tools.js'
+
+// Classic slide charts keep the outer spacing in chart points. Their
+// measured Calibri line cells scale with the effective title/legend em.
+const edge = 6 * pt
+const inset = 11 * pt
+const padding = 3 * pt
+const legendCell = 2475 / 2048
 
 export function chartBounds(ctx: ChartContext): Bounds {
+  const { chart, groups, w, h } = ctx
+  // Respect the existing margin limits on compact charts.
+  const classic =
+    ctx.classic &&
+    ctx.autoPlot &&
+    inset <= Math.min(w, h) / (ctx.pieInset ? 4 : 12) &&
+    !groups.some((g) => g.node.localName.endsWith('3DChart')) &&
+    !get(chart, 'title', 'layout', 'manualLayout') &&
+    !get(chart, 'legend', 'layout', 'manualLayout')
+  return arrange(ctx, classic)
+}
+
+function arrange(ctx: ChartContext, classic: boolean): Bounds {
   const { w, h, size, chart, lookup, label, theme, ink } = ctx
-  const margin = ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.7, w / 12, h / 12) : size)
-  let l = margin,
-    r = w - margin,
-    t = ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.875, h / 8) : size * 0.4),
-    b = h - (ctx.autoPlot ? margin : size * 0.25)
+  const margin = classic
+    ? inset
+    : ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.7, w / 12, h / 12) : size)
+  let t = classic
+    ? inset
+    : ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.875, h / 8) : size * 0.4)
+  let drawTitle: (() => void) | undefined
   const heading = get(chart, 'title')
   const sole =
     ctx.groups.length === 1 && ctx.groups[0].series.length === 1
@@ -53,27 +75,38 @@ export function chartBounds(ctx: ChartContext): Bounds {
       (s) => ctx.measure(s, n, bold, rp),
     )
     const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
-    // Leave room for the plotted data even in a short chart. Reduce
-    // title padding before reducing its authored type size.
-    const block = n * 1.15 * lines.length
-    const padding = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
-    const top = ctx.autoPlot ? padding * 0.6 : t
-    for (const [i, text] of lines.entries())
-      label(text, w / 2, top + n * (0.5 + i * 1.15), width, 'center', n, foreground, bold, rp)
+    // The classic title has one padded block, irrespective of line count.
+    const pitch = n * (classic ? classicLine : 1.15)
+    const block = pitch * lines.length + (classic ? padding : 0)
+    if (classic && edge + block + inset > h / 3) return arrange(ctx, false)
+    const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
+    const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
+    const center = top + (classic ? (pitch + padding) / 2 : n / 2)
+    drawTitle = () => {
+      for (const [i, text] of lines.entries())
+        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp)
+    }
     if (!flag(heading, 'overlay'))
       t = ctx.autoPlot
-        ? top + block + padding * 0.9
+        ? top + block + (classic ? inset : space * 0.9)
         : t + n * (1 + (lines.length - 1) * 1.15) + size * 0.85
   }
 
-  return legendBounds(ctx, { l, r, t, b })
+  const bounds = { l: margin, r: w - margin, t, b: h - (ctx.autoPlot ? margin : size * 0.25) }
+  // Plan both elements before drawing. A crowded legend or title needs
+  // the compact fitting rules for the whole chart.
+  const legend = legendLayout(ctx, bounds, classic)
+  if (!legend && classic) return arrange(ctx, false)
+  drawTitle?.()
+  legend?.draw?.()
+  return { ...(legend?.bounds ?? bounds), classic }
 }
 
 const lineKey = (g: Group) =>
   lineType(g) && !(g.type === 'radar' && val(g.node, 'radarStyle') === 'filled')
 const markerOnly = (g: Group) => g.type === 'scatter' && val(g.node, 'scatterStyle') === 'marker'
 
-function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
+function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   let { l, r, t, b } = bounds
   const {
     chart,
@@ -92,89 +125,97 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
     label,
   } = ctx
   const legend = get(chart, 'legend')
-  if (legend && groups.length) {
-    const deleted = new Set(
-      children(legend, 'legendEntry')
-        .filter((n) => flag(n, 'delete'))
-        .map((n) => num(get(n, 'idx'), 'val')),
+  if (!legend || !groups.length) return { bounds }
+  const deleted = new Set(
+    children(legend, 'legendEntry')
+      .filter((n) => flag(n, 'delete'))
+      .map((n) => num(get(n, 'idx'), 'val')),
+  )
+  const pos = val(legend, 'legendPos') ?? 'r'
+  const vertical = !['t', 'b'].includes(pos)
+  const entries = groups.flatMap((g) => {
+    const groupEntries = circular(g)
+      ? g.series[0].points.slice(0, 512).map((_, i) => ({
+          name: category(i),
+          g,
+          s: g.series[0],
+          i,
+        }))
+      : g.series.map((s, i) => ({ name: s.name, g, s, i }))
+    const visible = groupEntries.filter(
+      (entry) => !deleted.has(circular(g) ? entry.i : entry.s.ordinal),
     )
-    const pos = val(legend, 'legendPos') ?? 'r'
-    const vertical = !['t', 'b'].includes(pos)
-    const entries = groups.flatMap((g) => {
-      const groupEntries = circular(g)
-        ? g.series[0].points.slice(0, 512).map((_, i) => ({
-            name: category(i),
-            g,
-            s: g.series[0],
-            i,
-          }))
-        : g.series.map((s, i) => ({ name: s.name, g, s, i }))
-      const visible = groupEntries.filter(
-        (entry) => !deleted.has(circular(g) ? entry.i : entry.s.ordinal),
-      )
-      // Reverse only the entries within a group. Mixed area/column
-      // legends retain the area series order and the column stack order.
-      const stack =
-        vertical &&
-        g.stacked &&
-        !g.horizontal &&
-        (g.type === 'bar' || (g.type === 'area' && !groups.some((other) => other.type === 'bar')))
-      const cluster = pos === 'b' && g.type === 'bar' && g.horizontal && !g.stacked
-      const axis = cluster ? g.category : g.axis
-      if ((stack || cluster) && val(get(axis, 'scaling'), 'orientation') !== 'maxMin')
-        visible.reverse()
-      return visible
-    })
-    const rp = get(legend, 'txPr', 'p', 'pPr', 'defRPr') ?? get(legend, 'txPr', 'p', 'endParaRPr')
-    const bold = ['1', 'true'].includes(attr(rp, 'b') ?? '')
-    const foreground = color(get(rp, 'solidFill'), theme, ink)
-    const requested = textSize(legend, textSize(space, Math.min(size, 40 / 3)))
-    // Pack by measured label width, then wrap. Never truncate a final
-    // incomplete row to make the legend fit an estimated column count.
-    function pack(n: number) {
-      const gap = n * 0.9,
-        pitch = n * 1.25
-      const extent = Math.max(n * 2, r - l)
-      const lines: {
-        span: number
-        items: { entry: (typeof entries)[number]; key: number; width: number }[]
-      }[] = []
-      for (const entry of entries) {
-        let key = 1.1 * n
-        if (lineKey(entry.g)) {
-          const sample = markerOnly(entry.g) ? 0.8 : 1.2
-          key = n * (ctx.autoPlot && vertical ? sample : 2.15)
-        }
-        const width = Math.min(
-          measure(entry.name, n, bold, rp) + key,
-          extent * (vertical ? 0.38 : 1),
-        )
-        let current = lines.at(-1)
-        if (!current || vertical || current.span + gap + width > extent) {
-          current = { span: 0, items: [] }
-          lines.push(current)
-        }
-        current.span += (current.items.length ? gap : 0) + width
-        current.items.push({ entry, key, width })
+    // Reverse only the entries within a group. Mixed area/column
+    // legends retain the area series order and the column stack order.
+    const stack =
+      vertical &&
+      g.stacked &&
+      !g.horizontal &&
+      (g.type === 'bar' || (g.type === 'area' && !groups.some((other) => other.type === 'bar')))
+    const cluster = pos === 'b' && g.type === 'bar' && g.horizontal && !g.stacked
+    const axis = cluster ? g.category : g.axis
+    if ((stack || cluster) && val(get(axis, 'scaling'), 'orientation') !== 'maxMin')
+      visible.reverse()
+    return visible
+  })
+  const rp = get(legend, 'txPr', 'p', 'pPr', 'defRPr') ?? get(legend, 'txPr', 'p', 'endParaRPr')
+  const bold = ['1', 'true'].includes(attr(rp, 'b') ?? '')
+  const foreground = color(get(rp, 'solidFill'), theme, ink)
+  if (classic && !entries.length) return { bounds }
+  const requested = textSize(legend, classic ? size : textSize(space, Math.min(size, 40 / 3)))
+  // Pack by measured label width, then wrap. Never truncate a final
+  // incomplete row to make the legend fit an estimated column count.
+  function pack(n: number) {
+    const gap = n * 0.9,
+      pitch = classic ? n * legendCell + 2 * padding : n * 1.25
+    const extent = Math.max(n * 2, r - l)
+    const lines: {
+      span: number
+      items: { entry: (typeof entries)[number]; key: number; width: number }[]
+    }[] = []
+    for (const entry of entries) {
+      let key = 1.1 * n
+      if (lineKey(entry.g)) {
+        const sample = markerOnly(entry.g) ? 0.8 : 1.2
+        key = n * (ctx.autoPlot && vertical ? sample : 2.15)
       }
-      return {
-        lines,
-        pitch,
-        height: lines.length * pitch,
-        span: lines.reduce((m, v) => Math.max(m, v.span), 0),
+      const width = Math.min(measure(entry.name, n, bold, rp) + key, extent * (vertical ? 0.38 : 1))
+      let current = lines.at(-1)
+      if (!current || vertical || current.span + gap + width > extent) {
+        current = { span: 0, items: [] }
+        lines.push(current)
       }
+      current.span += (current.items.length ? gap : 0) + width
+      current.items.push({ entry, key, width })
     }
-    let n = requested,
-      layout = pack(n)
-    const available = (b - t) * (vertical ? 1 : 0.33)
-    if (layout.height > available) {
-      n *= Math.max(0.75, available / layout.height)
-      layout = pack(n)
+    return {
+      lines,
+      pitch,
+      height: lines.length * pitch,
+      span: lines.reduce((m, v) => Math.max(m, v.span), 0),
     }
-    const startY = vertical ? (b + t - layout.height) / 2 : pos === 't' ? t : b - layout.height
+  }
+  let n = requested,
+    layout = pack(n)
+  const available = (b - t) * (vertical ? 1 : 0.33)
+  if (layout.height > available) {
+    if (classic) return
+    n *= Math.max(0.75, available / layout.height)
+    layout = pack(n)
+  }
+  // The legend's outer edge sits nearer the frame than the bare plot.
+  const outset = classic ? inset - edge : 0
+  const pad = classic ? padding : 0
+  const startY = vertical
+    ? (b + t - layout.height) / 2
+    : pos === 't'
+      ? t - outset
+      : b + outset - layout.height
+  const startX = pos === 'l' ? l - outset + pad : r + outset - pad - layout.span
+  const draw = () => {
     for (const [row, items] of layout.lines.entries()) {
       const y = startY + (row + 0.5) * layout.pitch
-      let x = vertical ? (pos === 'l' ? l : r - layout.span) : (w - items.span) / 2
+      let x = vertical ? startX : (w - items.span) / 2
       for (const { entry, key, width } of items.items) {
         const { s, g, i } = entry
         if (lineKey(g)) {
@@ -195,21 +236,26 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
           marker(s, undefined, x + key * 0.425, y, defaultMarker(g, i), n * 0.4)
         } else {
           ctx.c.fillStyle = ctx.dataFill(g, s, circular(g) ? i : undefined)
-          ctx.c.fillRect(x, y - n * 0.35, n * 0.7, n * 0.7)
+          const side = n * (classic ? 0.55 : 0.7)
+          ctx.c.fillRect(x + (classic ? (n - side) / 2 : 0), y - side / 2, side, side)
         }
         label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
         x += width + n * 0.9
       }
     }
-    if (!flag(legend, 'overlay')) {
-      if (vertical) {
-        const reserve = layout.span + n * (ctx.autoPlot ? 0.85 : 0.5)
-        if (pos === 'l') l += reserve
-        else r -= reserve
-      } else if (pos === 't') t += layout.height + n * 0.6
-      else b -= layout.height + n * 0.6
+  }
+  if (!flag(legend, 'overlay')) {
+    // A legend replaces the chart edge as the origin of the 11 pt plot inset.
+    if (vertical) {
+      const reserve =
+        layout.span + (classic ? 2 * pad + inset - outset : n * (ctx.autoPlot ? 0.85 : 0.5))
+      if (pos === 'l') l += reserve
+      else r -= reserve
+    } else {
+      const reserve = layout.height + (classic ? inset - outset : n * 0.6)
+      if (pos === 't') t += reserve
+      else b -= reserve
     }
   }
-
-  return { l, r, t, b }
+  return { bounds: { l, r, t, b }, draw }
 }

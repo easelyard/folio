@@ -1,6 +1,6 @@
 import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
-import type { Bounds, ChartContext } from './tools.js'
+import { classicLine, pt, type Bounds, type ChartContext } from './tools.js'
 
 // lblOffset is a percentage of the default distance. Outward tick
 // marks consume their own space before the text block begins.
@@ -10,11 +10,41 @@ function labelOffset(axis: NodeRef) {
   return Number.isFinite(amount) ? Math.max(0, Math.min(10, amount / 100)) : 1
 }
 
+function outsideTick(ctx: ChartContext, axis: NodeRef) {
+  const mark = attr(get(axis, 'majorTickMark'), 'val') ?? 'out'
+  return mark === 'out' || mark === 'cross' ? ctx.size * 0.22 : 0
+}
+
 export function labelGap(ctx: ChartContext, axis: NodeRef, size: number) {
   if (!ctx.autoPlot) return size * 0.35
-  const mark = attr(get(axis, 'majorTickMark'), 'val') ?? 'out'
-  const tick = mark === 'out' || mark === 'cross' ? ctx.size * 0.22 : 0
-  return size * 0.45 * labelOffset(axis) + tick
+  return size * 0.45 * labelOffset(axis) + outsideTick(ctx, axis)
+}
+
+function tickText(ctx: ChartContext, axis: NodeRef, size: number) {
+  const props = get(axis, 'txPr')
+  const rp = get(props, 'p', 'pPr', 'defRPr') ?? get(props, 'p', 'endParaRPr')
+  const bold = yes(attr(rp, 'b'))
+  const ink = color(get(rp, 'solidFill'), ctx.theme, ctx.ink)
+  return { rp, bold, ink, measure: (s: string) => ctx.measure(s, size, bold, rp) }
+}
+
+// The label offset scales with the font cell, but part of the box can
+// extend into the fixed outer plot margin. Only debit the remainder.
+export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
+  const cell = size * classicLine
+  const offset = cell * labelOffset(axis)
+  const tick = outsideTick(ctx, axis)
+  const gap = Math.max(tick, offset * 0.52)
+  const side = Math.max(tick, offset * 0.76)
+  const allowance = 4.5 * pt
+  return {
+    ...tickText(ctx, axis, size),
+    cell,
+    gap,
+    side,
+    depth: (height = cell) => Math.max(0, height + gap - allowance),
+    sideSpace: side - allowance,
+  }
 }
 
 // Chart label rotation is limited to ±90 degrees. Office can write an
@@ -59,14 +89,12 @@ export function categoryLayout(
   bounds?: Bounds,
 ) {
   const { count, category, c, label } = ctx
-  const inset = labelGap(ctx, axis, size)
+  const classic = bounds?.classic ? classicTicks(ctx, axis, size) : undefined
+  const inset = classic?.gap ?? labelGap(ctx, axis, size)
+  const cell = classic?.cell ?? size
   // The normal plot margin already accommodates the default label gap.
   const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * 0.45 : 0
-  const props = get(axis, 'txPr')
-  const rp = get(props, 'p', 'pPr', 'defRPr') ?? get(props, 'p', 'endParaRPr')
-  const bold = yes(attr(rp, 'b'))
-  const ink = color(get(rp, 'solidFill'), ctx.theme, ctx.ink)
-  const measure = (text: string) => ctx.measure(text, size, bold, rp)
+  const { rp, bold, ink, measure } = classic ?? tickText(ctx, axis, size)
   const rotation = axisAngle(axis)
   const manual = Math.max(0, Math.min(count, Math.floor(num(get(axis, 'tickLblSkip'), 'val'))))
   const spacing = (horizontal ? height : width) / Math.max(1, between ? count : count - 1)
@@ -107,7 +135,8 @@ export function categoryLayout(
   // Parallel tilted labels need only a line height of perpendicular
   // separation. Their projected width instead governs the outer margins.
   const crowded = dates ? longest + gap > slot : widest > available * 1.1
-  const canTilt = !dates || (longest + size) * Math.SQRT1_2 + size * 0.5 < height - size * 2
+  const diagonal = (longest + cell) * Math.SQRT1_2
+  const canTilt = !dates || (classic?.depth(diagonal) ?? diagonal + size * 0.5) < height - size * 2
   const angle = rotation ?? (!horizontal && crowded && canTilt ? -Math.PI / 4 : 0)
   const fittedWidth = dates || crowded ? widest : Math.min(widest, available)
   const sin = Math.abs(Math.sin(angle)),
@@ -125,9 +154,10 @@ export function categoryLayout(
   // Keep a long projected baseline inside the space left by the legend.
   const limit =
     tilted && cos > 0
-      ? Math.min(naturalLimit, Math.max(0, right - left - size * sin) / cos)
+      ? Math.min(naturalLimit, Math.max(0, right - left - cell * sin) / cos)
       : naturalLimit
-  const depth = angle ? limit * sin + size * cos : size * (1 + (rows - 1) * 1.15)
+  const linePitch = classic ? cell : size * 1.15
+  const depth = angle ? limit * sin + cell * cos : cell + (rows - 1) * linePitch
   const pitch = horizontal
     ? angle
       ? Math.min(depth, size / Math.max(0.01, cos))
@@ -136,26 +166,29 @@ export function categoryLayout(
       ? Math.min(limit * cos + size * sin + gap, (size + gap) / Math.max(sin, 0.01))
       : fittedWidth + gap
   const skip = manual > 0 ? manual : Math.max(1, Math.ceil(pitch / spacing))
-  // The endpoint nearest the axis sits over the tick. Its half-height
-  // projects to both sides, but the baseline extends only to one side.
+  // Classic tilted labels anchor the nearest corner at the tick. The
+  // baseline and the cell height then project to opposite sides of it.
   const direction = Math.sign(angle)
   const lengthAt = (i: number) =>
     Math.min(limit, i % stride ? measure(category(i)) : lengths[i / stride])
-  const reach = (i: number) => lengthAt(i) * cos
-  const overhang = Math.max(0, (limit * cos + size * sin - (between ? spacing : 0)) / 2)
+  const short = cell * sin * (classic ? 1 : 0.5)
+  const reach = (i: number) => lengthAt(i) * cos + cell * sin - short
+  const overhang = (last: boolean) => {
+    const ends = classic && dates && !angle
+    const skipped = ends && last ? (count - 1) % skip : 0
+    const extent = ends ? lengthAt(last ? count - 1 - skipped : 0) : limit
+    const offset = skipped + (between || (ends && count === 1) ? 0.5 : 0)
+    return Math.max(0, (extent * cos + cell * sin) / 2 - offset * spacing)
+  }
   function draw(i: number, x: number, y: number, sign: number) {
     const text = category(i)
     if (horizontal && !angle) {
       label(text, x, y, limit, sign === 1 ? 'right' : 'left', size, ink, bold, rp)
     } else if (angle) {
       const length = tilted ? lengthAt(i) : limit
-      const dx = (length * cos + size * sin) / 2
-      const dy = (length * sin + size * cos) / 2
-      const center = horizontal
-        ? x - sign * dx
-        : tilted
-          ? x + (direction * sign * length * cos) / 2
-          : x
+      const dx = (length * cos + cell * sin) / 2
+      const dy = (length * sin + cell * cos) / 2
+      const center = horizontal ? x - sign * dx : tilted ? x + direction * sign * (dx - short) : x
       c.save()
       c.translate(
         Math.max(left + dx, Math.min(right - dx, center)),
@@ -169,7 +202,7 @@ export function categoryLayout(
         label(
           line,
           x,
-          y + sign * (inset + size * (0.5 + j * 1.15)),
+          y + sign * (inset + cell / 2 + j * linePitch),
           dates ? measure(line) : Math.min(spacing * skip, limit),
           'center',
           size,
@@ -183,7 +216,7 @@ export function categoryLayout(
     draw,
     skip,
     overhang,
-    tilt: tilted ? { direction, reach, half: (size * sin) / 2 } : undefined,
-    depth: depth + size * 0.5 + extra,
+    tilt: tilted ? { direction, reach, short } : undefined,
+    depth: classic?.depth(depth) ?? depth + size * 0.5 + extra,
   }
 }
