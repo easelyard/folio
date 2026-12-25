@@ -27,41 +27,94 @@ function numericBoundary(ch?: string) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const opening = /^[「『【〔（〈《［｛]$/u
+const continuation = /^[\p{Grapheme_Extend}\p{M}]/u
 const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u
-function carryGlyph(
-  c: TextFrame['c'],
+
+// Keep the usual Latin spans, but attach combining marks and variation
+// selectors to their Japanese base before measuring or breaking a line.
+function tokens(content: string, japanese: boolean) {
+  if (japanese && /[\p{Grapheme_Extend}\p{M}\u200d]/u.test(content)) {
+    const parts: string[] = []
+    let start = 0
+    for (const { index, segment } of graphemes.segment(content)) {
+      if (!east.test(segment) && !/^[\s\p{Grapheme_Extend}\p{M}]/u.test(segment)) continue
+      if (index > start) parts.push(content.slice(start, index))
+      parts.push(segment)
+      start = index + segment.length
+    }
+    if (start < content.length) parts.push(content.slice(start))
+    return parts
+  }
+  return content.match(/\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu) ?? []
+}
+
+// Walk back to the first legal boundary. Commit the move only if the
+// complete suffix fits beside the incoming token and leaves a line behind.
+function carryRuns(
+  frame: TextFrame,
   row: Row,
   token: string,
   len: number,
   room: number,
   slide: boolean,
 ) {
-  // Move the preceding glyph with a Japanese closing mark, or
-  // carry an opening bracket to the start of the following line.
-  const last = row.runs.at(-1)!
-  const paren = slide && last.text.endsWith('(') && east.test(token)
-  // The Latin tokenizer can leave the opener attached to a word.
-  if (paren && last.text.length > 1 && !last.box) {
-    const bracket = measureToken(c, '(', last, false, false)
-    if (bracket.width + len > room + 1e-9) return
-    const word = measureToken(c, last.text.slice(0, -1), last, false, false)
-    row.runs[row.runs.length - 1] = word
-    row.width += word.width - last.width
-    return bracket
+  const runs = row.runs
+  let start = runs.length,
+    width = 0
+  let bracket: Run | undefined
+  while (start) {
+    // A mark or variation selector can have its own run properties.
+    let base = start - 1
+    while (slide && base && continuation.test(runs[base].text)) base--
+    const last = runs[base]
+    if (last.box || last.text === '\t') break
+    const paren = slide && last.text.endsWith('(') && (east.test(token) || token === '(')
+    // The Latin tokenizer can leave opening parentheses attached to a word.
+    if (paren && base === start - 1 && last.text.length > 1) {
+      let cut = last.text.length - 1
+      while (cut && last.text[cut - 1] === '(') cut--
+      if (cut) {
+        bracket = measureToken(frame.c, last.text.slice(cut), last, false, false)
+        if (width + bracket.width + len > room + 1e-9) return
+        const word = measureToken(frame.c, last.text.slice(0, cut), last, false, false)
+        runs[start - 1] = word
+        row.width += word.width - last.width
+        break
+      }
+    }
+    const closer = closing.test(slide ? token[0] : token) || (slide && token[0] === '・')
+    const connected =
+      paren ||
+      opening.test(slide ? last.text[0] : last.text) ||
+      (closer && east.test(last.text)) ||
+      (slide && continuation.test(token))
+    if (!connected) break
+    if (!base) return
+    while (start > base) {
+      start--
+      width += runs[start].width
+    }
+    if (width + len > room + 1e-9) return
+    if (!slide) break
+    token = last.text
   }
-  const opener = opening.test(last.text) || paren
-  const closer = closing.test(token) || (slide && token === '・')
-  const carry =
-    row.runs.length > 1 &&
-    !last.box &&
-    (opener || (closer && east.test(last.text))) &&
-    last.width + len <= room + 1e-9
-  if (!carry) return
-
-  row.runs.pop()
-  row.width -= last.width
-  if (row.height === last.size) row.height = row.runs.reduce((m, r) => Math.max(m, r.size), 0)
-  return last
+  if (start === runs.length && !bracket) return
+  if (slide && !bracket && !runs.some((r, i) => i < start && (r.box || r.text.trim()))) return
+  const tail = runs.splice(start)
+  row.width -= width
+  if (bracket) {
+    tail.unshift(bracket)
+    width += bracket.width
+  }
+  // Interior pairs retain their original widths. Only the pair across
+  // the chosen break loses its adjustment.
+  const before = runs[start - 1]
+  const delta = kanaKerning(frame, before, tail[0])
+  before.width -= delta
+  row.width -= delta
+  const height = tail.reduce((m, r) => Math.max(m, r.size), 0)
+  if (row.height === height) row.height = runs.reduce((m, r) => Math.max(m, r.size), 0)
+  return { runs: tail, width, height }
 }
 
 function paragraphTabs(ps: NodeRef[], hanging?: number) {
@@ -149,19 +202,12 @@ export function lineBuilder(
     lines.push(row)
   }
   function breakBefore(token: string, len: number, kinsoku: boolean) {
-    const last = kinsoku ? carryGlyph(c, row, token, len, room, slideHorizontal) : undefined
-    if (last) {
-      // A carried glyph no longer kerns with its former neighbour.
-      const before = row.runs.at(-1)!
-      const delta = kanaKerning(frame, before, last)
-      before.width -= delta
-      row.width -= delta
-    }
+    const tail = kinsoku ? carryRuns(frame, row, token, len, room, slideHorizontal) : undefined
     newline()
-    if (last) {
-      row.runs.push(last)
-      row.width = last.width
-      row.height = last.size
+    if (tail) {
+      row.runs = tail.runs
+      row.width = tail.width
+      row.height = tail.height
     }
   }
   // A formatting change is not a word boundary. Only revisit the tail
@@ -251,7 +297,9 @@ export function lineBuilder(
       if (wrap && next > width - right + 1e-9 && !/^\s+$/.test(token)) {
         if (split && token.length > 1 && (splitLatin || len > room)) {
           if (path) splitPath(token)
-          else for (const letter of token) add(letter, style, false)
+          else if (slideHorizontal && kinsoku) {
+            for (const { segment } of graphemes.segment(token)) add(segment, style, false)
+          } else for (const letter of token) add(letter, style, false)
           return
         }
         // The Japanese Noto families keep a full punctuation cell even
@@ -318,9 +366,7 @@ export function lineBuilder(
         if (i < count) newline()
       }
     }
-    for (const token of content.match(
-      /\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu,
-    ) ?? []) {
+    for (const token of tokens(content, slideHorizontal && !!kinsoku)) {
       offset += token.length
       // An internationalized URL may span East Asian tokens and styled runs.
       if (inAddress) inAddress = !/^\s/.test(token)
