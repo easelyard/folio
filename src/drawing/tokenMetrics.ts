@@ -115,6 +115,21 @@ function advance(c: TextFrame['c'], text: string, ratio: number, widths?: Map<st
   return units / 6 + shaping * ratio
 }
 
+// Only choose a split point once the natural token cannot fit a full
+// line. Use the existing substitute correction without changing the ink.
+export function splitWidth(
+  c: TextFrame['c'],
+  text: string,
+  style: Run,
+  widths?: Map<string, number>,
+) {
+  const glyphs = style.caps === 'all' ? text.toUpperCase() : text
+  const width = advance(c, glyphs, measurementRatio(c, style, widths), widths)
+  return style.meiryoLatin && !style.meiryoUI
+    ? width + romanDeficit(glyphs, width, style.tracking)
+    : width
+}
+
 // Measure the same parts we paint, including punctuation boundaries.
 export function tokenWidth(
   c: TextFrame['c'],

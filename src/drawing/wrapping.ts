@@ -5,6 +5,7 @@ import {
   measureToken,
   narrowFallback,
   recoverTracking,
+  splitWidth,
   tokenWidth,
 } from './tokenMetrics.js'
 import {
@@ -22,6 +23,7 @@ function numericBoundary(ch?: string) {
   return !ch || /\s/.test(ch) || east.test(ch)
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const opening = /^[「『【〔（〈《［｛]$/u
 function carryGlyph(row: Row, token: string, len: number, room: number) {
   // Move the preceding glyph with a Japanese closing mark, or
@@ -191,7 +193,7 @@ export function lineBuilder(
     const end = terminal ? content.trimEnd().length : -1
     let numeric: Run | undefined
     let offset = 0
-    const add = (token: string, style: Run, split = true) => {
+    const add = (token: string, style: Run, split = true, path = false) => {
       const measured = measureToken(
         c,
         token,
@@ -204,7 +206,8 @@ export function lineBuilder(
       const next = row.left + row.width + len
       if (wrap && next > width - right + 1e-9 && !/^\s+$/.test(token)) {
         if (split && token.length > 1 && (splitLatin || len > room)) {
-          for (const letter of token) add(letter, style, false)
+          if (path) splitPath(token)
+          else for (const letter of token) add(letter, style, false)
           return
         }
         // Let one Japanese stop or comma finish an otherwise fitting line.
@@ -227,6 +230,44 @@ export function lineBuilder(
       row.width += len
       row.height = Math.max(row.height, style.size)
     }
+    // A space or a real hyphen takes precedence over splitting a long
+    // path. If no glyph fits, resolve any Japanese opener before fitting.
+    function splitPath(text: string) {
+      const ends = /[^ -~]/.test(text)
+        ? Array.from(graphemes.segment(text), (p) => p.index + p.segment.length)
+        : undefined
+      const count = ends?.length ?? text.length
+      const end = (i: number) => (ends ? ends[i - 1] : i)
+      const measure = (s: string) => splitWidth(c, s, latin, widths)
+      const last = row.runs.at(-1)
+      if (last) {
+        const first = text.slice(0, end(1))
+        const len = measure(first)
+        if (/[ \u3000-]$/u.test(last.text) || row.left + row.width + len > width - right + 1e-9)
+          breakBefore(first, len, !!kinsoku)
+      }
+      // Grow each candidate geometrically, then bisect. Measuring only
+      // prefixes of this line avoids rescanning a long remaining suffix.
+      for (let i = 0; i < count; ) {
+        const start = i ? end(i) : 0
+        const available = width - right - row.left - row.width
+        const fits = (n: number) => measure(text.slice(start, end(n))) <= available + 1e-9
+        let lo = i + 1,
+          hi = Math.min(count, i + 2)
+        while (hi < count && fits(hi)) {
+          lo = hi
+          hi = Math.min(count, i + 2 * (hi - i))
+        }
+        while (lo < hi) {
+          const mid = Math.ceil((lo + hi) / 2)
+          if (fits(mid)) lo = mid
+          else hi = mid - 1
+        }
+        add(text.slice(start, end(lo)), latin, false)
+        i = lo
+        if (i < count) newline()
+      }
+    }
     for (const token of content.match(
       /\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu,
     ) ?? []) {
@@ -240,16 +281,25 @@ export function lineBuilder(
         for (const glyph of token) add(glyph, asian)
       } else if (east.test(token)) add(token, asian)
       else {
-        // Break after separators, keeping decimal and thousands marks in numbers.
-        const parts = token.split(/(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)
-        if (presentation && wrap && row.runs.length) {
+        // PowerPoint keeps slashes and internal dots within Latin paths.
+        // Preserve the ordinary punctuation and numeric rules elsewhere.
+        const path =
+          slideHorizontal &&
+          wrap &&
+          !splitLatin &&
+          (inAddress || (token.includes('/') && /\p{Script=Latin}/u.test(token)))
+        const parts = token.split(path ? /(?<=-)(?!\p{M})/u : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)
+        if ((presentation || path) && wrap && row.runs.length) {
           const last = row.runs.at(-1)!
-          // In cells and proportional UI text use only leftover space.
-          // In regular text allow the conservative advance at a word break
-          // only when the complete token fits on a fresh line.
+          const afterSpace = /^[^\S\t]$/u.test(last.text)
+          // A single part after a space already wraps as a unit in add().
+          // Only preflight it if the fallback needs a wider advance.
           const canRecover =
-            latin.meiryoLatin && !latin.meiryoUI && !splitLatin && /^[^\S\t]$/u.test(last.text)
-          const span = tokenWidth(c, token, parts, latin, !!canRecover, widths)
+            presentation && latin.meiryoLatin && !latin.meiryoUI && !splitLatin && afterSpace
+          const span =
+            path && parts.length === 1 && afterSpace && !canRecover
+              ? undefined
+              : tokenWidth(c, token, parts, latin, !!canRecover, widths)
           if (span !== undefined && row.left + row.width + span > width - right + 1e-9) {
             // The opener may be in a preceding Japanese run. If the pair
             // cannot fit, allow ordinary URL segment breaks instead.
@@ -273,7 +323,7 @@ export function lineBuilder(
             : latin
           style = numeric
         }
-        for (const part of parts) add(part, style)
+        for (const part of parts) add(part, style, true, path)
       }
     }
   }
