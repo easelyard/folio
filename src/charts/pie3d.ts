@@ -44,14 +44,46 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
   const cx = (plot.l + plot.r) / 2,
     cy = (plot.t + plot.b - radius * (top + bottom)) / 2
   const label = output.ringLabels(g, series, total)
-  // A separated slice exposes radial faces as well as its outer rim.
-  // Draw back-to-front by surface, with the top disks covering hidden edges.
-  for (const surface of ['cut', 'rim', 'top']) {
-    let start = rotation - tau / 4
-    for (const [index, { p, offset }] of slices.entries()) {
-      const portion = Math.abs(p.raw) / total
-      const end = start + portion * tau,
-        mid = (start + end) / 2
+  // Explosion translates a sector along its bisector, keeping it inside
+  // its original angular interval. In plan view each sight ray crosses
+  // these intervals monotonically away from the camera's +z direction.
+  // A sector spanning the front or back has priority on both sides.
+  let cursor = rotation - tau / 4
+  const wedges = slices.map(({ p, offset }, index) => {
+    const portion = Math.abs(p.raw) / total
+    const start = cursor
+    cursor += portion * tau
+    const end = cursor
+    const mid = (start + end) / 2
+    return { p, offset, index, portion, start, end, mid }
+  })
+  const sides =
+    extent > 1 && wedges.length > 1
+      ? wedges
+          .flatMap((w) => {
+            const distance = Math.acos(Math.sin(w.mid))
+            const half = w.portion * Math.PI
+            const front = half > distance
+            const back = half > Math.PI - distance
+            // A reflex wedge spanning both directions has a side on each
+            // depth extreme. Keep the explosion vector and omit the internal cut.
+            if (front && back) {
+              const firstNear = Math.sin(w.mid - half / 2) > Math.sin(w.mid + half / 2)
+              return [
+                { ...w, end: w.mid, order: firstNear ? 0 : Math.PI },
+                { ...w, start: w.mid, order: firstNear ? Math.PI : 0 },
+              ]
+            }
+            return [{ ...w, order: front ? 0 : back ? Math.PI : distance }]
+          })
+          .sort((a, b) => b.order - a.order)
+      : wedges
+  // All tops lie in the same plane above the side walls. Keep their
+  // original order for shared edges, outlines and data label placement.
+  for (const surface of ['side', 'top']) {
+    for (const { p, offset, index, portion, start, end, mid } of surface === 'side'
+      ? sides
+      : wedges) {
       const dx = offset * Math.cos(mid),
         dz = offset * Math.sin(mid)
       const fill = pointColor(g, series, p.index)
@@ -72,7 +104,7 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
         const angle = (t: number) => Math.atan2(d * Math.sin(t) - q, root * Math.cos(t))
         const first = angle(a),
           last = portion >= 1 && surface === 'top' ? first + tau : angle(b)
-        if (sin === 0 && y === 0) {
+        if (sin === 0 && (y === 0 || !k)) {
           c.lineTo(...point(a, y))
           c.lineTo(...point(b, y))
           return
@@ -91,23 +123,26 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
       }
       const forward = cos - k * dz,
         lateral = -k * dx
-      if (surface === 'cut' && extent > 1 && slices.length > 1) {
+      // Join same-color side faces in one fill to avoid translucent
+      // hairlines along their shared projected edges.
+      c.beginPath()
+      if (surface === 'side' && extent > 1 && slices.length > 1) {
         for (const sign of [-1, 1]) {
           const neighbor = slices[(index + sign + slices.length) % slices.length]
           if (!offset && !neighbor.offset) continue
           const a = sign < 0 ? start : end
+          if (a === mid) continue
           // Outward normal dotted with the vector toward the camera.
           if (sign * (forward * Math.cos(a) - lateral * Math.sin(a)) <= 0) continue
-          c.beginPath()
-          c.moveTo(...point(a, 0, 0))
-          c.lineTo(...point(a, 0))
-          c.lineTo(...point(a, depth))
-          c.lineTo(...point(a, depth, 0))
+          const from = sign < 0 ? 0 : 1
+          c.moveTo(...point(a, 0, from))
+          c.lineTo(...point(a, 0, 1 - from))
+          c.lineTo(...point(a, depth, 1 - from))
+          c.lineTo(...point(a, depth, from))
           c.closePath()
-          c.fillStyle = shade(fill)
-          c.fill()
         }
-      } else if (surface === 'rim') {
+      }
+      if (surface === 'side') {
         // Intersect this sector with the front-facing arc of the cylinder.
         const length = Math.hypot(forward, lateral)
         if (length > k) {
@@ -118,17 +153,15 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
             const a = Math.max(start, first + i * tau)
             const b = Math.min(end, first + i * tau + Math.PI - 2 * limit)
             if (b <= a) continue
-            c.beginPath()
             c.moveTo(...point(a, 0))
             arc(a, b, 0)
             arc(b, a, depth, true)
             c.closePath()
-            c.fillStyle = shade(fill)
-            c.fill()
           }
         }
-      } else if (surface === 'top') {
-        c.beginPath()
+        c.fillStyle = shade(fill)
+        c.fill()
+      } else {
         if (portion < 1) c.moveTo(...point(mid, 0, 0))
         arc(start, end, 0)
         c.closePath()
@@ -137,7 +170,6 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
         ctx.sliceOutline(series, p, false)
         label(p, portion, point(mid, 0, 0), point(mid, 0))
       }
-      start = end
     }
   }
 }
