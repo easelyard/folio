@@ -48,3 +48,30 @@ export function mathStack(fonts?: ReadonlyMap<string, string>, authored?: string
   if (bundled) names.add(bundled)
   return [...names].map((name) => '"' + name + '"').join(', ') + ', "DejaVu Serif", serif'
 }
+
+export interface LineMetrics {
+  ascent: number
+  leading: number
+}
+
+// Key by the document's aliases and the source name, so an explicit
+// caller alias cannot acquire the metrics of an unrelated private face.
+export type FaceMetrics = Map<string, LineMetrics | undefined>
+export const wordMetrics = new WeakMap<ReadonlyMap<string, string>, Map<string, FaceMetrics>>()
+
+// CSS face matching chooses style before weight. A missing bold or
+// italic face can use a synthesized variant of a registered face.
+export function embeddedMetrics(
+  fonts: ReadonlyMap<string, string> | undefined,
+  name: string,
+  bold: boolean,
+  italic: boolean,
+) {
+  const faces = fonts && wordMetrics.get(fonts)?.get(name.trim().toLowerCase())
+  if (!faces) return
+  const regular = bold ? ['embedBold', 'embedRegular'] : ['embedRegular', 'embedBold']
+  const slanted = bold ? ['embedBoldItalic', 'embedItalic'] : ['embedItalic', 'embedBoldItalic']
+  const order = italic ? slanted.concat(regular) : regular.concat(slanted)
+  const role = order.find((key) => faces.has(key))
+  return role ? faces.get(role) : undefined
+}

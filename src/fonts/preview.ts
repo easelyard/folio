@@ -1,3 +1,4 @@
+import type { LineMetrics } from './family.js'
 import { normalizeCmap } from './cmap.js'
 import { decompressMtx } from 'mtx-decompressor'
 
@@ -107,6 +108,39 @@ function wordFace(data: Uint8Array, key: string) {
   return face
 }
 
+// Only inspect a private Word SFNT after the directory and embedding
+// permissions have passed allowed(). OpenType OS/2.fsSelection bit 7
+// requests typographic line spacing. Fall back to horizontal header metrics.
+function lineMetrics(data: Uint8Array): LineMetrics | undefined {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  let em = 0,
+    typo = 0,
+    horizontal = 0
+  for (let i = 12; i < 12 + 16 * v.getUint16(4); i += 16) {
+    const tag = v.getUint32(i),
+      offset = v.getUint32(i + 8),
+      length = v.getUint32(i + 12)
+    if (tag === 0x68656164 && length >= 54) em = v.getUint16(offset + 18)
+    if (
+      tag === 0x4f532f32 &&
+      length >= 96 &&
+      v.getUint16(offset) >= 4 &&
+      v.getUint16(offset + 62) & 128
+    )
+      typo = offset + 68
+    if (tag === 0x68686561 && length >= 36) horizontal = offset + 4
+  }
+  if (em < 16 || em > 16384) return
+  for (const at of [typo, horizontal]) {
+    if (!at) continue
+    const ascent = v.getInt16(at) / em,
+      descent = -v.getInt16(at + 2) / em,
+      gap = Math.max(0, v.getInt16(at + 4)) / em
+    const leading = ascent + descent + gap
+    if (ascent > 0 && descent >= 0 && leading >= 0.5 && leading <= 3) return { ascent, leading }
+  }
+}
+
 // Only construct an in-memory FontFace after the rights checks. The browser
 // validates the remaining SFNT structures before registering the face.
 export function previewFace(
@@ -133,5 +167,7 @@ export function previewFace(
       if (decoded && allowed(decoded, subset)) binary = decoded
     }
   }
-  if (binary) return new FontFace(family, binary, descriptors)
+  if (!binary) return
+  const face = new FontFace(family, binary, descriptors)
+  return { face, metrics: word ? lineMetrics(binary) : undefined }
 }

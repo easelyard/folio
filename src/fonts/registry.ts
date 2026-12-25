@@ -1,6 +1,6 @@
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type Package } from '../container/package.js'
-import { bundledFamilies, bundledMath } from './family.js'
+import { bundledFamilies, bundledMath, wordMetrics, type FaceMetrics } from './family.js'
 import { previewFace } from './preview.js'
 
 const wordAttr = (node: Element, key: string) =>
@@ -60,6 +60,7 @@ function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, st
     loaded.length = 0
     bundledFamilies.delete(aliases)
     bundledMath.delete(aliases)
+    wordMetrics.delete(aliases)
   }
 }
 
@@ -109,7 +110,7 @@ export async function prepareFonts(
         .toLowerCase()
       if (!name || name.length > 256 || aliases.has(name)) continue
       const family = 'FolioLocal' + ++serial
-      const variants = new Set<string>()
+      const variants: FaceMetrics = new Map()
       for (const item of children(entry)) {
         const role = item.localName
         if (
@@ -134,7 +135,7 @@ export async function prepareFonts(
           const data = pkg.bytes(path)
           if (!data || data.length > bytesLeft) continue
           bytesLeft -= data.length
-          const face = previewFace(
+          const preview = previewFace(
             family,
             data,
             {
@@ -146,11 +147,12 @@ export async function prepareFonts(
             yes(wordAttr(item, 'subsetted')),
             output,
           )
-          if (!face) continue
+          if (!preview) continue
+          const { face, metrics } = preview
           await face.load()
           fonts.add(face)
           loaded.push(face)
-          variants.add(role)
+          variants.set(role, metrics)
         } catch {
           /* A malformed optional face must not prevent other variants loading. */
         }
@@ -160,6 +162,12 @@ export async function prepareFonts(
       const alternate = get(entry, 'altName')
       const alt = alternate && wordAttr(alternate, 'val')?.trim().toLowerCase()
       if (alt && !aliases.has(alt)) aliases.set(alt, family)
+      if (word) {
+        const catalog = wordMetrics.get(aliases) ?? new Map<string, FaceMetrics>()
+        catalog.set(name, variants)
+        if (alt && aliases.get(alt) === family) catalog.set(alt, variants)
+        wordMetrics.set(aliases, catalog)
+      }
     }
   } catch (error) {
     dispose()

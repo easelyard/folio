@@ -1,7 +1,7 @@
 import type { Edge } from './model.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
-import { calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
+import { embeddedMetrics, calibriStack, scriptFor, themeFace, substitute } from '../fonts/family.js'
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
@@ -415,6 +415,8 @@ export class WordStyles {
       alternates = '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
+    const embedded =
+      !east && alias ? embeddedMetrics(this.pkg.fonts, name, bold, italic) : undefined
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
@@ -456,7 +458,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...cellMetrics(name, east, this.legacy),
+      ...(embedded ?? cellMetrics(name, east, this.legacy)),
       legacyCell: this.legacy && !alias ? familyCell(name) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),
