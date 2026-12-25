@@ -1,3 +1,4 @@
+import { WrappedRows } from '../rowHeight.js'
 import { workbookStream } from '../../container/encryption/legacy.js'
 import type { Cell, Sheet } from '../../api.js'
 import { extendedFills, workbookColors } from './colors.js'
@@ -6,7 +7,16 @@ import { DrawingStream, drawingData, sheetPictures } from './pictures.js'
 import { pictureStore } from '../../container/officeArt.js'
 import { Binary, encrypted } from '../../container/binary.js'
 import { formatCellNumber } from '../../render/numbers.js'
-import { cellFamily, alignmentStyles, validIndex, indexed } from '../grid.js'
+import {
+  basePixels,
+  columnPixels,
+  digitWidth,
+  cellFamily,
+  alignmentStyles,
+  validIndex,
+  indexed,
+  wrapMargins,
+} from '../grid.js'
 
 type Style = Partial<CSSStyleDeclaration>
 type XF = { style: Style; format: number }
@@ -100,6 +110,11 @@ class Strings {
   }
 }
 
+// BIFF reserves font index 4 without a corresponding FONT record.
+function xfFont(fonts: Binary[], index: number) {
+  return fonts[index > 4 ? index - 1 : index]
+}
+
 function xfStyle(
   xf: Binary,
   fonts: Binary[],
@@ -108,9 +123,7 @@ function xfStyle(
 ): XF {
   const style: Style = {}
   const color = (index: number) => (palette[index] ? '#' + palette[index] : undefined)
-  const fontId = xf.u16(0)
-  // BIFF reserves font index 4 without a corresponding FONT record.
-  const font = fonts[fontId > 4 ? fontId - 1 : fontId]
+  const font = xfFont(fonts, xf.u16(0))
   if (font && font.length >= 16) {
     const name = new Strings([font], 14).read(true)
     const family = cellFamily(name, aliases)
@@ -155,6 +168,7 @@ function xfStyle(
             : 'solid'
     style[`border${side}`] = width + 'px ' + line + ' ' + (color(colors[i] & 127) ?? 'black')
   }
+  wrapMargins(style)
   return { style, format: xf.u16(2) }
 }
 
@@ -247,6 +261,18 @@ export function binaryWorkbook(
     }
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
+  // MS-XLS §2.2.6.1.2.2: Normal references the first style XF.
+  const normal = xfFont(fonts, xfs[0]?.u16(0) ?? 0) ?? fonts[0]
+  const mdw =
+    normal && normal.length >= 16
+      ? digitWidth(
+          new Strings([normal], 14).read(true),
+          normal.u16(0) / 20,
+          aliases,
+          normal.u16(6) >= 600,
+          !!(normal.u16(2) & 2),
+        )
+      : 7
   const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, aliases))
   const color = workbookColors(palette, theme)
   for (const [index, fill] of extendedFills(xfs, check, extensions, color))
@@ -254,17 +280,19 @@ export function binaryWorkbook(
   let fillBudget = 10000000
   const picture = pictureStore(drawingData(group))
   const offsets = new Set<number>()
+  const wrapped = new WrappedRows(256)
   const sheets: Sheet[] = tabs.map(({ name, offset }) => {
     if (offsets.has(offset) || book.u16(offset) !== 0x809) throw Error('Invalid worksheet offset')
     offsets.add(offset)
     const cells = new Map<number, Cell>()
     const columnStyles = new Map<number, Style>()
+    const fixed = new Set<number>()
     const heights = new Map<number, number>(),
       widths = new Map<number, number>()
     let rows = 1,
       columns = 1
     let defaultHeight = 20,
-      defaultWidth = 64
+      defaultWidth = basePixels(8, mdw)
     let showGridLines = true
     let frozen = false,
       splitX = 0,
@@ -292,6 +320,14 @@ export function binaryWorkbook(
       cell.style = aligned(style, align)
       if (typeof value === 'number') conditional.remember(cell, value)
       cells.set(row * 256 + col, cell)
+      if (
+        typeof value === 'string' &&
+        style?.whiteSpace === 'pre-wrap' &&
+        !fixed.has(row) &&
+        !xfs[index].u8(7) &&
+        !(xfs[index].u8(8) & 16)
+      )
+        wrapped.consider(row * 256 + col)
       rows = Math.max(rows, row + 1)
       columns = Math.max(columns, col + 1)
       return cell
@@ -345,6 +381,7 @@ export function binaryWorkbook(
           break
         case 0x208: {
           const h = p.u16(6) & 0x7fff
+          if (p.u16(12) & 0x40) fixed.add(p.u16(0))
           heights.set(p.u16(0), p.u16(12) & 0x20 ? 0 : h / 15 || defaultHeight)
           break
         }
@@ -352,10 +389,10 @@ export function binaryWorkbook(
           defaultHeight = p.u16(0) & 2 ? 0 : p.u16(2) / 15
           break
         case 0x55:
-          defaultWidth = Math.min(2048, p.u16(0) * 7 + 5)
+          defaultWidth = basePixels(p.u16(0), mdw)
           break
         case 0x99:
-          defaultWidth = Math.round((p.u16(0) * 7) / 256)
+          defaultWidth = columnPixels(p.u16(0) / 256, mdw)
           break
         case 0x7d:
           for (let i = p.u16(0); i <= Math.min(255, p.u16(2)); i++) {
@@ -363,7 +400,7 @@ export function binaryWorkbook(
             const style = styles[p.u16(6)]?.style
             if (style && p.u16(6) !== 0) columnStyles.set(i, style)
             else columnStyles.delete(i)
-            widths.set(i, p.u16(8) & 1 ? 0 : Math.round((p.u16(4) * 7) / 256))
+            widths.set(i, p.u16(8) & 1 ? 0 : columnPixels(p.u16(4) / 256, mdw))
           }
           break
         case 0x23e:
@@ -390,7 +427,8 @@ export function binaryWorkbook(
         if (c > d || a > b || d >= 256) continue
         rows = Math.max(rows, b + 1)
         columns = Math.max(columns, d + 1)
-        for (let row = a; row <= b; row++)
+        for (let row = a; row <= b; row++) {
+          if (a !== b) fixed.add(row)
           for (let col = c; col <= d; col++) {
             if (--budget < 0) throw Error('Excessive merged cells')
             const k = row * 256 + col
@@ -400,8 +438,10 @@ export function binaryWorkbook(
               cells.set(k, { ...anchor, rowSpan: b - a + 1, colSpan: d - c + 1 })
             } else cells.set(k, { text: '', covered: true, ownerRow: a, ownerCol: c })
           }
+        }
       }
     }
+    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
     const media = sheetPictures(drawing, picture, rowHeight, columnWidth)
     rows = Math.max(rows, media.rows)
     columns = Math.max(columns, media.columns)

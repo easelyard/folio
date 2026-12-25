@@ -45,7 +45,7 @@ export function contentWidth(cell: Cell, text = cell.text) {
   ].join(' ')
   let width = 0
   for (const part of text.split(/\r?\n/)) width = Math.max(width, metrics.measureText(part).width)
-  // The gridline is inset. Match the two-pixel padding on each side of the cell.
+  // Match the grid margins, including indent and wide-border adjustments.
   const pad = Number.parseFloat(style?.paddingLeft ?? '2')
   const fontSize = Number.parseFloat(style?.fontSize ?? '14')
   const left = style?.paddingLeft?.endsWith('em')
@@ -54,7 +54,7 @@ export function contentWidth(cell: Cell, text = cell.text) {
   return (
     width +
     left +
-    2 +
+    Number.parseFloat(style?.paddingRight ?? '2') +
     (parseFloat(style?.borderLeft ?? '') || 0) +
     (parseFloat(style?.borderRight ?? '') || 0)
   )

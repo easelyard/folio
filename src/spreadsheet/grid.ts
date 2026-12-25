@@ -7,6 +7,65 @@ export function cellFamily(name: string, aliases?: ReadonlyMap<string, string>) 
   if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(face)) return '"' + face + '", '
 }
 
+// ECMA-376 §18.3.1.13 uses the widest digit of the Normal style at
+// 96 dpi. Different generic tails distinguish a loaded face from fallback.
+export function digitWidth(
+  name: string,
+  points: number,
+  aliases?: ReadonlyMap<string, string>,
+  bold = false,
+  italic = false,
+) {
+  const size = points > 0 && points <= 400 ? points : 11
+  const family = cellFamily(name, aliases)
+  const c =
+    family && typeof document !== 'undefined' && document.createElement('canvas').getContext('2d')
+  if (c) {
+    const font = (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + size + 'pt ' + family
+    const digits = (tail: string) => {
+      c.font = font + tail
+      let widest = 0
+      for (const d of '0123456789') widest = Math.max(widest, c.measureText(d).width)
+      return widest
+    }
+    const width = digits('monospace')
+    if (Number.isFinite(width) && width > 0 && width === digits('sans-serif'))
+      return Math.max(1, Math.round(width))
+  }
+  // A half-em fallback preserves Calibri 11 and Yu Gothic 12 without
+  // assuming a wider default for all East Asian fonts.
+  const em = /^Arial$/i.test(substitute(aliases, name) ?? name) ? 0.556 : 0.5
+  return Math.max(1, Math.round(((size * 4) / 3) * em))
+}
+
+export function columnPixels(width: number, mdw: number) {
+  return Math.max(
+    0,
+    Math.min(3000, Math.trunc(((256 * width + Math.trunc(128 / mdw)) * mdw) / 256)),
+  )
+}
+
+// Base character counts exclude two margins and the gridline. Excel's
+// implicit eight-character default rounds up to an eight-pixel boundary.
+export function basePixels(count: number, mdw: number) {
+  if (count <= 0) return 0
+  const pixels = Math.min(255, count) * mdw + 5
+  return Math.min(3000, count === 8 ? Math.ceil(pixels / 8) * 8 : pixels)
+}
+
+// ECMA-376 §18.3.1.13: wide borders overlap the cell margins.
+// CSS paints the entire rule inside the box. Credit the outer half
+// against the two-pixel margin without changing the rule or an indent.
+export function wrapMargins(style: Partial<CSSStyleDeclaration>) {
+  if (style.whiteSpace !== 'pre-wrap' || style.paddingLeft) return
+  for (const side of ['Left', 'Right'] as const) {
+    const border = style[`border${side}`]
+    if (!border) continue
+    const width = parseFloat(border)
+    if (width > 1) style[`padding${side}`] = Math.max(0, 2 - width / 2) + 'px'
+  }
+}
+
 export const validIndex = (i: number, limit: number) => Number.isInteger(i) && i >= 0 && i < limit
 
 // Style records are shared; conditional formatting replaces the affected

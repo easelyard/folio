@@ -1,3 +1,4 @@
+import { WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, type Value } from './conditional.js'
 import { accent, tint } from '../drawing/colors.js'
@@ -13,7 +14,15 @@ import {
   type Package,
 } from '../container/package.js'
 import { formatCellNumber } from '../render/numbers.js'
-import { alignmentStyles, maxRows, maxCols, validIndex, key } from './grid.js'
+import {
+  basePixels,
+  columnPixels,
+  alignmentStyles,
+  maxRows,
+  maxCols,
+  validIndex,
+  key,
+} from './grid.js'
 import { drawings } from './drawings.js'
 import { styles } from './styles.js'
 function position(address: string) {
@@ -77,10 +86,6 @@ function richString(node: NodeRef) {
     .replace(/_x([a-f\d]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
 }
 
-function pixels(width: number) {
-  return Math.max(0, Math.min(3000, Math.floor(width * 7 + 0.5)))
-}
-
 export function workbook(pkg: Package, path: string) {
   const book = pkg.xml(path)
   const part = (type: string) => pkg.xml(pkg.link(path, type))
@@ -92,8 +97,9 @@ export function workbook(pkg: Package, path: string) {
   const activeTab = num(get(book, 'bookViews', 'workbookView'), 'activeTab', 0)
   let activeSheet = 0
   const images = new Images(pkg)
-  const { formats, color, dxfs } = styles(part('styles'), part('theme'), pkg.fonts)
+  const { formats, mdw, color, dxfs } = styles(part('styles'), part('theme'), pkg.fonts)
   const sheets: Sheet[] = []
+  const wrapped = new WrappedRows(maxCols)
   const rawNumbers = new WeakMap<Cell, number>()
   // For charts with no serialized cache, accept only local, one-dimensional
   // A1 references. Never evaluate a formula or follow a workbook link.
@@ -124,13 +130,17 @@ export function workbook(pkg: Package, path: string) {
     if (index === activeTab) activeSheet = sheets.length
     const hasRules = !!get(root, 'conditionalFormatting')
     const defaults = get(root, 'sheetFormatPr')
-    const defaultWidth = pixels(num(defaults, 'defaultColWidth', 9.14))
+    const stored = num(defaults, 'defaultColWidth', NaN)
+    const defaultWidth = Number.isFinite(stored)
+      ? columnPixels(stored, mdw)
+      : basePixels(num(defaults, 'baseColWidth', 8), mdw)
     const defaultHeight = Math.max(
       1,
       Math.min(1000, (num(defaults, 'defaultRowHeight', 15) * 4) / 3),
     )
     const widths = new Map<number, number>(),
       heights = new Map<number, number>()
+    const fixed = new Set<number>()
     const columnStyle = new Map<number, number>()
     const cells = new Map<number, Cell>()
     const values: Value[] = []
@@ -145,7 +155,12 @@ export function workbook(pkg: Package, path: string) {
       columns = Math.max(columns, b.col + 1)
     }
     for (const col of children(get(root, 'cols'), 'col')) {
-      const width = yes(attr(col, 'hidden')) ? 0 : pixels(num(col, 'width', defaultWidth / 7))
+      const authored = num(col, 'width', NaN)
+      const width = yes(attr(col, 'hidden'))
+        ? 0
+        : Number.isFinite(authored)
+          ? columnPixels(authored, mdw)
+          : defaultWidth
       const start = num(col, 'min', NaN) - 1,
         end = num(col, 'max', NaN)
       if (!validIndex(start, maxCols) || !validIndex(end - 1, maxCols)) continue
@@ -161,6 +176,7 @@ export function workbook(pkg: Package, path: string) {
       const next = rowRef === undefined ? row + 1 : Number(rowRef) - 1
       if (!validIndex(next, maxRows)) continue
       row = next
+      if (yes(attr(line, 'customHeight'))) fixed.add(row)
       const height = (num(line, 'ht', defaultHeight * 0.75) * 4) / 3
       heights.set(row, yes(attr(line, 'hidden')) ? 0 : Math.max(0, Math.min(1000, height)))
       if ((budget -= tables.length) < 0) throw Error('Workbook too large')
@@ -216,8 +232,19 @@ export function workbook(pkg: Package, path: string) {
           }
         }
         const { text } = cell
-        cells.set(key(row, col), cell)
+        const index = key(row, col)
+        cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
+        if (
+          !numeric &&
+          !uncached &&
+          xf?.autoWrap &&
+          text &&
+          !fixed.has(row) &&
+          rowHeight(row) &&
+          columnWidth(col)
+        )
+          wrapped.consider(index)
         // Preserve formatted numeric inputs for charts on other worksheets.
         if (numeric && (text === '' || +text !== +value)) rawNumbers.set(cell, +value)
         if (hasRules && text) values.push({ row, col, cell, raw: numeric ? +value : text })
@@ -232,6 +259,7 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
+        if (a.row !== b.row) fixed.add(y)
         for (let x = a.col; x <= b.col; x++) {
           if (--budget < 0) throw Error('Workbook too large')
           const k = key(y, x)
@@ -243,6 +271,7 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
+    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
     const name = attr(tab, 'name') ?? 'Sheet ' + (sheets.length + 1)
     const media = drawings(
       pkg,

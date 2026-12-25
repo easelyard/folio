@@ -1,5 +1,6 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
-import { cellFamily, indexed } from './grid.js'
+import { themeFace } from '../fonts/family.js'
+import { cellFamily, digitWidth, indexed, wrapMargins } from './grid.js'
 export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<string, string>) {
   const scheme = get(theme, 'themeElements', 'clrScheme')
   const colors = [
@@ -43,6 +44,25 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     children(get(root, 'numFmts')).map((n) => [num(n, 'numFmtId'), attr(n, 'formatCode')]),
   )
   const bases = children(get(root, 'cellStyleXfs'))
+  const normal = children(get(root, 'cellStyles'), 'cellStyle').find(
+    (n) => attr(n, 'builtinId') === '0',
+  )
+  const normalXF = bases[num(normal, 'xfId')] ?? get(root, 'cellXfs', 'xf')
+  const normalFont = fonts[num(normalXF, 'fontId')] ?? fonts[0]
+  const role = attr(get(normalFont, 'scheme'), 'val')
+  const themeName =
+    role === 'major' || role === 'minor'
+      ? themeFace(get(theme, 'themeElements'), role === 'major', false, 'Latn')
+      : undefined
+  const on = (font: NodeRef, key: string) =>
+    !!get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
+  const mdw = digitWidth(
+    attr(get(normalFont, 'name'), 'val') || themeName || 'Calibri',
+    num(get(normalFont, 'sz'), 'val', 11),
+    aliases,
+    on(normalFont, 'b'),
+    on(normalFont, 'i'),
+  )
   const formats = children(get(root, 'cellXfs'), 'xf').map((xf) => {
     const base = bases[num(xf, 'xfId')]
     const index = (name: string) => num(xf, name, num(base, name))
@@ -51,12 +71,11 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     const border = borders[index('borderId')]
     const align = get(xf, 'alignment') ?? get(base, 'alignment')
     const style: Partial<CSSStyleDeclaration> = {}
-    const on = (key: string) =>
-      get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
-    if (on('b')) style.fontWeight = 'bold'
-    if (on('i')) style.fontStyle = 'italic'
-    if (on('u') || on('strike'))
-      style.textDecoration = (on('u') ? 'underline ' : '') + (on('strike') ? 'line-through' : '')
+    if (on(font, 'b')) style.fontWeight = 'bold'
+    if (on(font, 'i')) style.fontStyle = 'italic'
+    if (on(font, 'u') || on(font, 'strike'))
+      style.textDecoration =
+        (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
     const original = attr(get(font, 'name'), 'val')
     const family = original && cellFamily(original, aliases)
     if (family) style.fontFamily = family + '"Microsoft YaHei", sans-serif'
@@ -91,8 +110,13 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
               : 'solid'
       style[`border${side}`] = width + 'px ' + rule + ' ' + (color(get(edge, 'color')) ?? 'black')
     }
+    wrapMargins(style)
     const id = index('numFmtId')
-    return { style, id, customFont: index('fontId') !== 0, format: codes.get(id) }
+    const autoWrap =
+      style.whiteSpace === 'pre-wrap' &&
+      !num(align, 'textRotation') &&
+      !yes(attr(align, 'shrinkToFit'))
+    return { autoWrap, style, id, customFont: index('fontId') !== 0, format: codes.get(id) }
   })
-  return { formats, color, dxfs: children(get(root, 'dxfs'), 'dxf') }
+  return { formats, mdw, color, dxfs: children(get(root, 'dxfs'), 'dxf') }
 }
