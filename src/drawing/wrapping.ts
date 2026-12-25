@@ -193,9 +193,10 @@ export function lineBuilder(
   const room = width - right - margin
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
-  let row = makeRow(firstLeft)
+  const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
+  let row = makeRow(slideLtr && !marker ? Math.max(0, firstLeft) : firstLeft)
   const lines = [row]
-  const hanging = slideHorizontal && firstLeft < margin && !yes(prop(ps, 'rtl'))
+  const hanging = slideLtr && row.left < margin
   const tabs = paragraphTabs(ps, hanging ? margin : undefined)
   const newline = () => {
     tabs.finish(row)
@@ -269,15 +270,14 @@ export function lineBuilder(
         narrowFallback(c, latin.font, false)
       elastic ||= latin.meiryoLatin
     }
-    if (slideHorizontal && japanese && asian.meiryoUI)
-      asian.meiryoWidths = meiryoWidths(frame, asian)
-    const approximate =
-      !asian.meiryoWidths &&
-      japaneseLineRules &&
-      asian.meiryoUI &&
-      !asian.shift &&
-      japanese &&
-      fullWidthKana(c, asian.font)
+    // Meiryo UI punctuation keeps its proportional advance even when
+    // the run has no kana and uses another language's line rules.
+    let approximate = false
+    if (slideHorizontal && asian.meiryoUI && east.test(content)) {
+      const installed = meiryoWidths(frame, asian)
+      if (japanese) asian.meiryoWidths = installed
+      approximate = !installed && !asian.shift && fullWidthKana(c, asian.font)
+    }
     if (!slideHorizontal || !japanese || approximate || asian.shift || asian.tracking)
       asian.kernFace = undefined
     const kinsoku =
@@ -311,10 +311,9 @@ export function lineBuilder(
         // The Japanese Noto families keep a full punctuation cell even
         // with hanging enabled. Other faces may borrow the right inset.
         const canHang =
-          japaneseHang !== undefined &&
-          (token === '。' || token === '、') &&
-          (japanese || row.runs.at(-1)?.eastScript === 'Jpan')
-            ? yes(japaneseHang) &&
+          japaneseHang !== undefined && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')
+            ? (token === '。' || token === '、') &&
+              yes(japaneseHang) &&
               !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
               row.left + row.width <= width - right + 1e-9 &&
               (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))

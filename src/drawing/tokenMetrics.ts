@@ -133,13 +133,13 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   }
 }
 
-function kanaAdvance(ch: string) {
-  if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return 0.782
-  if (ch === 'ー') return 0.813
-  if (/[ァ-ヺヽ-ヿ]/u.test(ch)) return 0.743
-  if (ch === '、' || ch === '。') return 0.672
-  if (ch === '「' || ch === '」' || ch === '・') return 0.5
-  return 1
+function kanaAdvance(ch: string, size: number) {
+  if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return size * 0.782
+  if (ch === 'ー') return size * 0.813
+  if (/[ァ-ヺヽ-ヿ]/u.test(ch)) return size * 0.743
+  // Regular and bold Meiryo UI share this advance. Round before tracking.
+  if (ch === '、' || ch === '。') return Math.round((1360 * (size * 6)) / 2048) / 6
+  if (ch === '「' || ch === '」' || ch === '・') return size * 0.5
 }
 
 // Use the conservative end of the measured Roman deficit. Added
@@ -317,8 +317,8 @@ export function measureToken(
   // before accumulating widths, without widening proportional glyphs.
   const em = style.size + style.tracking
   const full = asian && Math.abs(measured - em) < 1 / 64
-  const ratio = approximate && full ? kanaAdvance(token) : 1
-  const glyphLimit = ratio < 1 ? Math.max(0, style.size * ratio + style.tracking) : undefined
+  const kana = approximate && full ? kanaAdvance(token, style.size) : undefined
+  const glyphLimit = kana === undefined ? undefined : Math.max(0, kana + style.tracking)
   const len = glyphLimit ?? (full ? em : measured)
   return { ...style, text: token, displayText, width: len, glyphLimit, meiryoWidths: undefined }
 }
