@@ -127,7 +127,7 @@ function xfStyle(
   if (font && font.length >= 16) {
     const name = new Strings([font], 14).read(true)
     const family = cellFamily(name, aliases)
-    if (family) style.fontFamily = family + 'sans-serif'
+    if (family) style.fontFamily = family
     style.fontSize = Math.max(1, Math.min(400, font.u16(0) / 20)) + 'pt'
     if (font.u16(6) >= 600) style.fontWeight = 'bold'
     if (font.u16(2) & 2) style.fontStyle = 'italic'

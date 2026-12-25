@@ -1,10 +1,51 @@
 import { calibriStack, substitute } from '../fonts/family.js'
 
-export function cellFamily(name: string, aliases?: ReadonlyMap<string, string>) {
-  const alias = substitute(aliases, name)
-  if (/^calibri$/i.test(name)) return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases)
-  const face = alias ?? name
-  if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(face)) return '"' + face + '", '
+const japaneseFaces = [
+  ['Yu Gothic', '游ゴシック'],
+  ['Yu Gothic UI', '游ゴシック UI'],
+  ['Yu Mincho', '游明朝'],
+  ['MS Gothic', 'ＭＳ ゴシック'],
+  ['MS PGothic', 'ＭＳ Ｐゴシック'],
+  ['MS Mincho', 'ＭＳ 明朝'],
+  ['MS PMincho', 'ＭＳ Ｐ明朝'],
+  ['Meiryo', 'メイリオ'],
+  ['Meiryo UI', 'メイリオ UI'],
+]
+const faceKey = (name: string) => name.normalize('NFKC').replace(/\s/g, '').toLowerCase()
+const japaneseNames = new Map(
+  japaneseFaces.flatMap((pair) => pair.map((name) => [faceKey(name), pair] as const)),
+)
+
+export function cellFamily(
+  name: string,
+  aliases?: ReadonlyMap<string, string>,
+  tail = 'sans-serif',
+) {
+  const pair = name.length <= 100 ? japaneseNames.get(faceKey(name)) : undefined
+  const alias = substitute(aliases, name) ?? pair?.map((n) => substitute(aliases, n)).find(Boolean)
+  if (/^calibri$/i.test(name))
+    return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases) + tail
+  const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
+  if (!pair) {
+    const face = alias ?? name
+    if (valid(face)) return '"' + face + '", ' + tail
+    return
+  }
+  const faces = new Set([alias, name, ...pair])
+  // Only the requested face and its equivalent names participate in MDW.
+  if (tail) {
+    const serif = pair[0].endsWith('Mincho')
+    faces.add(serif ? 'MS Mincho' : 'MS Gothic')
+    tail = serif
+      ? '"Noto Serif CJK JP", "Noto Serif JP", serif'
+      : '"Noto Sans CJK JP", "Noto Sans JP", sans-serif'
+  }
+  return (
+    [...faces]
+      .filter((n) => n && valid(n))
+      .map((n) => '"' + n + '", ')
+      .join('') + tail
+  )
 }
 
 // ECMA-376 §18.3.1.13 uses the widest digit of the Normal style at
@@ -17,7 +58,7 @@ export function digitWidth(
   italic = false,
 ) {
   const size = points > 0 && points <= 400 ? points : 11
-  const family = cellFamily(name, aliases)
+  const family = cellFamily(name, aliases, '')
   const c =
     family && typeof document !== 'undefined' && document.createElement('canvas').getContext('2d')
   if (c) {

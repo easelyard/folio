@@ -77,8 +77,8 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
       style.textDecoration =
         (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
     const original = attr(get(font, 'name'), 'val')
-    const family = original && cellFamily(original, aliases)
-    if (family) style.fontFamily = family + '"Microsoft YaHei", sans-serif'
+    const family = original && cellFamily(original, aliases, '"Microsoft YaHei", sans-serif')
+    if (family) style.fontFamily = family
     if (get(font, 'sz'))
       style.fontSize = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val'))) + 'pt'
     const ink = color(get(font, 'color'))
