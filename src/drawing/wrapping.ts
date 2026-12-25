@@ -46,7 +46,7 @@ function carryGlyph(row: Row, token: string, len: number, room: number) {
   return last
 }
 
-function paragraphTabs(ps: NodeRef[]) {
+function paragraphTabs(ps: NodeRef[], hanging?: number) {
   const tabs = children(child(ps, 'tabLst'), 'tab')
   const defaultTab = Math.max(1, px(number(ps, 'defTabSz', 914400)))
 
@@ -64,8 +64,18 @@ function paragraphTabs(ps: NodeRef[]) {
     finish(row)
     const current = row.left + row.width
     const tab = tabs.find((n) => px(num(n, 'pos')) > current + 0.01)
-    const stop = tab ? px(num(tab, 'pos')) : (Math.floor(current / defaultTab) + 1) * defaultTab
-    const align = attr(tab, 'algn') ?? 'l'
+    // The hanging margin competes with authored stops before PowerPoint
+    // uses the default grid. A coincident authored stop keeps its alignment.
+    const explicit = tab && px(num(tab, 'pos'))
+    const atMargin =
+      hanging !== undefined &&
+      row.left < hanging &&
+      current + 1e-9 < hanging &&
+      (explicit === undefined || hanging < explicit)
+    const stop = atMargin
+      ? hanging
+      : (explicit ?? (Math.floor(current / defaultTab) + 1) * defaultTab)
+    const align = atMargin ? 'l' : (attr(tab, 'algn') ?? 'l')
     if (align !== 'l') tabField = { index: row.runs.length, align, target: stop }
     const length = tabField ? 0 : stop - current
     row.runs.push({ ...latin, text: '\t', width: length })
@@ -113,7 +123,8 @@ export function lineBuilder(
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
   let row = makeRow(firstLeft)
   const lines = [row]
-  const tabs = paragraphTabs(ps)
+  const hanging = slideHorizontal && firstLeft < margin && !yes(prop(ps, 'rtl'))
+  const tabs = paragraphTabs(ps, hanging ? margin : undefined)
   const newline = () => {
     tabs.finish(row)
     row = makeRow(margin)
