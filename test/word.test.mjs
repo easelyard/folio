@@ -88,3 +88,47 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
   assert.match(result.text, /湾岸観測/)
   assert.doesNotMatch(result.text, /&/)
 })
+
+test('Word splits a table row on the section line grid when enabled', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')
+  // The first paragraph leaves 90 pt. Two half-point rules leave room for four 18 pt lines.
+  const doc = zipSync({
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+    </Relationships>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:compat><w:adjustLineHeightInTable/></w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:spacing w:line="1800" w:lineRule="exact" w:after="0"/></w:pPr></w:p>
+      <w:tbl><w:tblPr><w:tblBorders><w:top w:val="single" w:sz="4"/><w:bottom w:val="single" w:sz="4"/></w:tblBorders></w:tblPr>
+        <w:tr><w:tc><w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr>
+          <w:r><w:rPr><w:sz w:val="21"/></w:rPr>${lines}</w:r>
+        </w:p></w:tc></w:tr></w:tbl>
+      <w:sectPr><w:pgSz w:w="12240" w:h="5040"/><w:pgMar w:top="720" w:bottom="720"/>
+        <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const pages = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      const canvas = document.createElement('canvas')
+      const text = []
+      for (let i = 0; i < file.pageCount; i++) {
+        const items = await file.renderPage(i, canvas)
+        text.push(items.map((item) => item.text).join(''))
+      }
+      file.dispose?.()
+      return text
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.deepEqual(pages, ['ABCD', 'EFGHI'])
+})
