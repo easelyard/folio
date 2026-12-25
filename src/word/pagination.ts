@@ -2,7 +2,7 @@ import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
 import { readNotes, noteFragments } from './notes.js'
-import { children, get, rel, type NodeRef, type Parts } from '../container/package.js'
+import { children, get, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
@@ -447,7 +447,22 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       const gap = Math.max(p.before, after)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
-      const need = required(p, !next) + next
+      let need = required(p, !next) + next
+      // A foreground box wrapping beside the paragraph needs room on its
+      // anchor page. The body still advances only by its own lines.
+      for (const item of p.floats) {
+        if (item.kind !== 'image' || !item.textBox || item.behind) continue
+        const bottom = item.y + item.height
+        if (bottom <= need || bottom > full()) continue
+        const anchor = item.fill.closest('*|anchor')
+        if (
+          get(anchor, 'wrapSquare') &&
+          !yes(anchor?.getAttribute('simplePos') ?? '') &&
+          get(anchor, 'positionH')?.getAttribute('relativeFrom') === 'column' &&
+          get(anchor, 'positionV')?.getAttribute('relativeFrom') === 'paragraph'
+        )
+          need = bottom
+      }
       const startsWithBreak = continuous && !index && !layout.styles.legacy && lines[0]?.pageBreak
       if (
         !startsWithBreak &&
@@ -509,7 +524,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       after = 0
       const headers: Line[] = []
       let headerHeight = 0
-      const legacy = layout.styles.legacy
+      const legacy = layout.styles.legacy && tablePitch === 0
       const repeatHeight = () => (headerHeight < full() * 0.5 ? headerHeight : 0)
       function next(need = 0) {
         page = newPage()
@@ -524,7 +539,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       if (!legacy && rows[0]?.header && y > page.start) {
         let need = 0
         for (const row of rows) {
-          need += row.header ? row.height : rowStart(row)
+          need += row.header ? row.height : rowStart(row, full() - need)
           if (!row.header) break
         }
         if (need > available() + 0.01) page = newPage()
@@ -539,7 +554,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
             (row.together || row.height <= full() || room < 40)
           : y > page.start + repeatHeight() + 0.01 &&
             row.height > room + 0.01 &&
-            (leading || rowStart(row) > room + 0.01)
+            (leading || rowStart(row, full() - repeatHeight()) > room + 0.01)
         if (pageBreak) next()
         const fragments = splitRow(row, available(), legacy)
         let fragment = fragments.next()

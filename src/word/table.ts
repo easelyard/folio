@@ -25,6 +25,7 @@ export interface TableRow {
   together: boolean
   exact?: boolean
   minimum?: number
+  breakHint?: boolean
 }
 
 function measure(node: NodeRef, width: number) {
@@ -192,6 +193,7 @@ export function tableRows(
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = children(table, 'tr')
+  const sharedFlow = !layout.styles.legacy || linePitch > 0
   const { base, cellStyle } = tableStyles(props, rows, layout.styles)
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
@@ -295,13 +297,17 @@ export function tableRows(
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, linePitch, style.context)
           if (para.floats.length) para.lines[0].items.push(...para.floats)
-          // Keep DOCX paragraph spacing attached to the line it belongs to.
-          if (layout.styles.legacy) {
+          if (!sharedFlow) {
             if (para.before) lines.push({ items: [], height: para.before })
             lines.push(...para.lines)
             if (para.after) lines.push({ items: [], height: para.after })
             continue
           }
+          // Only a marker before the first cell's opening text can signal a
+          // row boundary. Word ignores widowControl and keepLines in cells
+          // (MS-OI29500 §§2.1.46, 2.1.66).
+          if (!depth && !layout.styles.legacy && !cells.length && lines.length === 1)
+            current.breakHint = para.lines[0].breakHint && para.lines[0].items.length > 0
           if (para.before) {
             para.lines[0].height += para.before
             for (const item of para.lines[0].items) item.y += para.before
@@ -339,8 +345,10 @@ export function tableRows(
     }
     // The content minimum excludes padding. Word adds only the largest
     // bottom padding to an exact row (MS-OI29500 §2.1.180).
-    if (!layout.styles.legacy && minimum) {
-      current.minimum = minimum + bottomPadding + (current.exact ? 0 : topPadding)
+    if (sharedFlow && minimum) {
+      current.minimum = layout.styles.legacy
+        ? minimum
+        : minimum + bottomPadding + (current.exact ? 0 : topPadding)
       current.height = Math.max(current.height, current.minimum)
     }
     if (rtl) cells.reverse()
@@ -356,7 +364,7 @@ export function tableRows(
     }
     if (i) joinRows(result[i - 1].cells, cells)
   }
-  if (!layout.styles.legacy || linePitch > 0) for (const row of result) reserveBorders(row)
+  if (sharedFlow) for (const row of result) reserveBorders(row)
   const measured = merges.map(measureMerge)
   for (const group of measured) mergeColumn(group)
   return result
@@ -388,8 +396,9 @@ function firstLine({ cell, next, end, top, bottom }: ReturnType<typeof cellFlow>
 
 // ECMA-376 §17.4.6. A splittable row can start as soon as one cell
 // fits a complete line, subject to the authored row height constraint.
-export function rowStart(row: TableRow) {
-  if (row.together || row.exact) return row.height
+export function rowStart(row: TableRow, fresh: number) {
+  // Use a saved boundary only if a fresh page can contain the entire row.
+  if (row.together || row.exact || (row.breakHint && row.height <= fresh + 0.01)) return row.height
   let first = row.height
   // A blank neighbor or a vertical merge's spacer cannot justify a break.
   for (const cell of row.cells) first = Math.min(first, firstLine(cellFlow(cell), true))
