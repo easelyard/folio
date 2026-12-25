@@ -198,7 +198,13 @@ export function shapePaint(
     // Line colour alone can be stored even on text boxes with no stroke.
     const drawLine = flag(opts, 511, 8, enabled)
     if (drawLine && opts.get(449) !== 0) {
-      const ln = add(pr, 'ln', { w: opts.get(459) ?? 12700 })
+      // MS-ODRAW §§2.3.8.15–16, 26–27. Unspecified lines use the
+      // shared single, flat, round-join defaults.
+      const ln = add(pr, 'ln', {
+        w: opts.get(459) ?? 12700,
+        cmpd: ['sng', 'dbl', 'thickThin', 'thinThick', 'tri'][opts.get(461) ?? 0],
+        cap: ['rnd', 'sq', 'flat'][opts.get(471) ?? 2],
+      })
       const lineColor = add(add(ln, 'solidFill'), 'srgbClr', {
         val: resolveColor(opts.get(448) ?? 0x08000001, scheme),
       })
@@ -221,6 +227,14 @@ export function shapePaint(
             'lgDashDotDot',
           ][dash],
         })
+      const join = opts.get(470)
+      if (join === 0) add(ln, 'bevel')
+      else if (join === 1) {
+        const limit = opts.get(460)
+        add(ln, 'miter', {
+          lim: limit === undefined ? undefined : Math.round(((limit | 0) * 100000) / 65536),
+        })
+      } else if (join === 2) add(ln, 'round')
       for (const [key, id] of [
         ['headEnd', 464],
         ['tailEnd', 465],
