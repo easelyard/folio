@@ -138,13 +138,19 @@ export function binaryWord(
   const paras = formatting(doc, range(13), true, data)
   const parts = new LegacyParts(aliases)
   const add = parts.add.bind(parts)
-  // MS-DOC Dop2000.Copts begins at 508. After Copts80, bit 27 of
-  // the next word is fSplitPgBreakAndParaMark (§2.7.13).
+  // DopBase.dxaTab is in twips. Dop2000.Copts starts at byte 508;
+  // the word following Copts80 holds the extended compatibility flags.
   const dop = range(31)
-  if (dop.length >= 544 && dop.u32(512) & (1 << 27)) {
+  const compatFlags = dop.length >= 544 ? dop.u32(512) : 0
+  if (dop.length >= 84) {
     const settings = parts.create('settings', 'settings')
     parts.relate('word', 'settings', 'settings')
-    add(add(settings, 'compat'), 'splitPgBreakAndParaMark')
+    add(settings, 'defaultTabStop', { val: dop.i16(10) })
+    const compat = add(settings, 'compat')
+    if (dop.u16(8) & 1) add(compat, 'noTabHangInd')
+    // MS-DOC §2.7.13 T (bit 19) MAY be ignored. Do not synthesize
+    // a DOCX numbering override from this optional binary flag.
+    if (compatFlags & (1 << 27)) add(compat, 'splitPgBreakAndParaMark')
   }
   const floating = floatingPictures(parts, doc, range(40), range(50))
   const properties = new DocProperties(parts, range(15))

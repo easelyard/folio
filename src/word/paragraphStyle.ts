@@ -14,8 +14,8 @@ import {
 
 const ideograph = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 
-function paragraphIndents(props: NodeRef[], em: number) {
-  const layers = props.map((p) => get(p, 'ind'))
+function paragraphIndents(props: NodeRef[], em: number, legacyIndents?: NodeRef[]) {
+  let layers = props.map((p) => get(p, 'ind'))
   // MS-OI29500 §2.1.44: resolve character and physical values separately.
   // Zero cancels inherited character units, leaving the twip value in force.
   function resolve(primary: string, alternate: string) {
@@ -39,6 +39,7 @@ function paragraphIndents(props: NodeRef[], em: number) {
     return physical ?? 0
   }
   const right = resolve('end', 'right')
+  if (legacyIndents) layers = legacyIndents.map((p) => get(p, 'ind'))
   const direct = layers[0]
   // Some Word exports cache the first visual start in character units
   // and the continuation start in twips. Use the cached coordinates only
@@ -69,10 +70,17 @@ export function paragraphStyle(
   grid: number,
   table: NodeRef[],
 ) {
-  const { props, runs, marker, markerStyle, compactBefore, compactAfter } = styles.paragraph(
-    p,
-    table,
-  )
+  const {
+    props,
+    runs,
+    marker,
+    markerStyle,
+    legacyIndents,
+    suffix,
+    justification,
+    compactBefore,
+    compactAfter,
+  } = styles.paragraph(p, table)
   const mark = get(p, 'pPr', 'rPr')
   const base = styles.font(styles.legacy && p.childElementCount > 1 ? runs : [mark, ...runs], false)
   const align = setting(props, 'jc')
@@ -88,7 +96,7 @@ export function paragraphStyle(
     if (ideograph.test(next) && autoSpace(prior)) return to.size / 4
     return 0
   }
-  const { left, right, first } = paragraphIndents(props, base.size)
+  const { left, right, first } = paragraphIndents(props, base.size, legacyIndents)
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
   const gridEnabled = grid && defaultOn('snapToGrid')
@@ -110,7 +118,13 @@ export function paragraphStyle(
   // (MS-DOC §2.4.6.3). Keep the body run cascade separate.
   const inherited = marker && styles.legacy && mark ? styles.run(mark, runs) : runs
   const label = marker
-    ? { text: marker, font: styles.font([markerStyle, ...inherited], east.test(marker)) }
+    ? {
+        text: marker,
+        suffix,
+        justification,
+        numberingIndent: styles.numberingIndent,
+        font: styles.font([markerStyle, ...inherited], east.test(marker)),
+      }
     : undefined
   const space = (key: 'before' | 'after') => {
     const auto = setting(props, 'spacing', key + 'Autospacing')
@@ -132,6 +146,7 @@ export function paragraphStyle(
     metrics,
     scriptGap,
     legacyWords,
+    defaultTabTwips: styles.defaultTabTwips,
     bidi,
     gridFit: gridEnabled && !styles.legacy && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {

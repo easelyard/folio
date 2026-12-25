@@ -268,10 +268,15 @@ export class DocProperties {
         lineRule: !line ? undefined : line.u16(2) ? 'auto' : amount < 0 ? 'exact' : 'atLeast',
       })
     }
-    const list = props.get(0x460b)?.i16(0)
-    if (list !== undefined && list >= 0) {
+    // MS-DOC §2.6.2: both 0 and 0xF801 cancel inherited numbering.
+    const ilfo = props.get(0x460b)?.i16(0)
+    const list = ilfo === -0x7ff ? 0 : ilfo
+    if (list !== undefined && Math.abs(list) <= 0x7fe) {
       const num = add(node, 'numPr')
-      add(num, 'numId', { val: list })
+      // Negative sprmPIlfo selects the same LFO but preserves the
+      // paragraph's logical left and first-line indents (§2.6.2).
+      if (list < 0) num.setAttribute('preserveIndent', '1')
+      add(num, 'numId', { val: Math.abs(list) })
       add(num, 'ilvl', { val: props.get(0x260a)?.u8(0) ?? 0 })
     }
   }
@@ -410,6 +415,11 @@ export class DocProperties {
           fmt = lists.u8(pos + 4)
         const ch = lists.u8(pos + 24),
           para = lists.u8(pos + 25)
+        // MS-DOC LVLF: jc occupies the low two bits. ixchFollow
+        // follows the nine one-byte placeholder positions.
+        const flags = lists.u8(pos + 5)
+        const suffix = lists.u8(pos + 15)
+        const restart = lists.u8(pos + 26)
         pos += 28
         if (pos + para + ch + 2 > lists.length) return
         const lvl = this.parts.add(list, 'lvl', { ilvl: j })
@@ -418,6 +428,9 @@ export class DocProperties {
           ['decimal', 'upperRoman', 'lowerRoman', 'upperLetter', 'lowerLetter'][fmt] ??
           (fmt === 23 ? 'bullet' : fmt === 255 ? 'none' : 'decimal')
         this.parts.add(lvl, 'numFmt', { val: kind })
+        if (flags & 8 && restart <= j) this.parts.add(lvl, 'lvlRestart', { val: restart })
+        this.parts.add(lvl, 'suff', { val: ['tab', 'space', 'nothing'][suffix] })
+        this.parts.add(lvl, 'lvlJc', { val: ['left', 'center', 'right'][flags & 3] })
         this.paragraph(this.parts.add(lvl, 'pPr'), modifiers(lists.slice(pos, para)))
         this.character(this.parts.add(lvl, 'rPr'), modifiers(lists.slice(pos + para, ch)))
         pos += para + ch

@@ -40,15 +40,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   let capacity = 0
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
-  let tabField: { index: number; target: number; align: string; decimal?: number } | undefined
+  let tabField:
+    | { index: number; start: number; target: number; align: string; decimal?: number }
+    | undefined
   function alignTab() {
     if (!tabField) return
-    const { index, target, align } = tabField
+    const { index, start, target, align } = tabField
     const tab = cursor.items[index]
-    const length = cursor.x - tab.x
-    const anchor = tabField.decimal ?? (align === 'center' ? tab.x + length / 2 : cursor.x)
+    const anchor =
+      tabField.decimal ?? (align === 'center' ? start + (cursor.x - start) / 2 : cursor.x)
     const offset = Math.max(0, Math.min(target - anchor, end - cursor.x))
-    tab.width = offset
+    if (tab.kind === 'text' && tab.text === '\t') tab.width = offset
     for (let i = index + 1; i < cursor.items.length; i++) cursor.items[i].x += offset
     cursor.x += offset
     tabField = undefined
@@ -69,14 +71,37 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     cursor.x = left
   }
 
-  function tab(font: Font) {
+  function nextTab(x: number, numbering = false) {
+    // The numbering suffix may end exactly on a stop. Compare in Word's
+    // integer twips; an ordinary typed tab must still advance past it.
+    const at = Math.round(x * 15)
+    const ahead = (pos: number) => (numbering ? Math.round(pos * 15) >= at : pos > x + 0.1)
+    const stop = tabs.find((t) => ahead(twips(value(t, 'pos'))))
+    const target = stop ? twips(value(stop, 'pos')) : undefined
+    // A hanging indent acts like a custom stop unless disabled by
+    // compatibility settings. Automatic stops follow all custom stops.
+    if (
+      numbering &&
+      label?.numberingIndent &&
+      first < 0 &&
+      ahead(left) &&
+      (target === undefined || left < target)
+    )
+      return { next: left }
+    const interval = style.defaultTabTwips
+    const multiple = numbering
+      ? Math.max(1, Math.ceil(at / interval))
+      : Math.floor((x * 15) / interval) + 1
+    return { stop, next: target ?? (multiple * interval) / 15 }
+  }
+
+  function tab(font: Font, numbering = false) {
     alignTab()
-    const stop = tabs.find((t) => twips(value(t, 'pos')) > cursor.x + 0.1)
-    const next = stop ? twips(value(stop, 'pos')) : (Math.floor(cursor.x / 48) + 1) * 48
+    const { stop, next } = nextTab(cursor.x, numbering)
     const alignment = value(stop) ?? 'left'
     const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
-    if (next > end + 0.5 && cursor.items.length && !alignField) finish()
-    else {
+    if (!numbering) {
+      if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
       cursor.items.push({
         kind: 'text',
         text: '\t',
@@ -87,10 +112,15 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         width: next - cursor.x,
         height: font.size,
       })
-      if (alignField)
-        tabField = { index: cursor.items.length - 1, target: Math.min(end, next), align: alignment }
-      else cursor.x = next
     }
+    if (alignField)
+      tabField = {
+        index: cursor.items.length - 1,
+        start: cursor.x,
+        target: Math.min(end, next),
+        align: alignment,
+      }
+    else cursor.x = next
   }
 
   function hint() {
@@ -144,7 +174,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? (prev.text.at(-1) ?? '')
         : ''
     let gap =
-      prior && text && !note && !font.shift && prev?.kind === 'text'
+      prior && text && !note && !font.shift && prev?.kind === 'text' && prev.font !== label?.font
         ? scriptGap(prior, text[0], prev.font, font)
         : 0
     // Closing punctuation has a trailing half-cell of whitespace in
@@ -249,7 +279,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const { text: marker, font } = label
     if (font.legacyCell && !font.eastAsianCell && !font.shift) markerFont = font
     const markerWidth = measurement.markerWidth(marker, font)
-    const start = Math.max(0, left + first)
+    const { justification, suffix } = label
+    const shift =
+      justification === 'center'
+        ? markerWidth / 2
+        : justification === 'right' || justification === 'end'
+          ? markerWidth
+          : 0
+    const start = Math.max(0, left + first) - shift
     cursor.items.push({
       kind: 'text',
       text: marker,
@@ -259,7 +296,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       width: markerWidth,
       height: font.size,
     })
-    cursor.x = Math.max(left, start + markerWidth + font.size * 0.35)
+    // Suffix advances affect the cursor only, never the searchable text.
+    cursor.x = start + markerWidth
+    if (suffix === 'space') cursor.x += measurement.markerWidth(' ', font)
+    else if (suffix !== 'nothing') tab(font, true)
   }
 
   return { cursor, lines, add, finish, tab, hint }

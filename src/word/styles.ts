@@ -199,6 +199,8 @@ export class WordStyles {
   readonly balanceWidths: boolean
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
+  readonly defaultTabTwips: number
+  readonly numberingIndent: boolean
   readonly legacy: boolean
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
@@ -228,6 +230,11 @@ export class WordStyles {
       this.abstracts.set(value(n, 'abstractNumId') ?? '', n)
     this.theme = get(pkg.xml(pkg.link(main, 'theme')), 'themeElements')
     const settings = pkg.xml(pkg.link(main, 'settings'))
+    const tab = number(value(get(settings, 'defaultTabStop')))
+    this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
+    this.numberingIndent =
+      !enabled(get(settings, 'compat', 'noTabHangInd')) &&
+      !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
@@ -315,16 +322,30 @@ export class WordStyles {
     const abstract = this.abstracts.get(value(get(instance, 'abstractNumId')) ?? '')
     const override = (i: number) =>
       children(instance, 'lvlOverride').find((n) => value(n, 'ilvl') === String(i))
-    const level = (i: number) =>
-      get(override(i), 'lvl') ??
+    const baseLevel = (i: number) =>
       children(abstract, 'lvl').find((n) => value(n, 'ilvl') === String(i))
+    const level = (i: number) => get(override(i), 'lvl') ?? baseLevel(i)
     const current = level(depth)
+    let legacyIndents: NodeRef[] | undefined
     let marker = ''
     const markerStyle = get(current, 'rPr')
     if (id !== '0' && current) {
-      props.splice(1, 0, get(current, 'pPr'))
+      const levelProps = get(current, 'pPr')
+      if (this.legacy) {
+        // MS-DOC §2.4.6.3 Part 3: list PAPX applies after paragraph
+        // formatting, except when sprmPIlfo preserves the paragraph indents.
+        const source = list.find((n) => get(n, 'numId'))
+        legacyIndents =
+          value(source, 'preserveIndent') === '1' ? props.slice() : [levelProps, ...props]
+      }
+      props.splice(1, 0, levelProps)
       const counts = this.counts.get(id) ?? []
-      counts.length = depth + 1
+      // MS-OI29500 §2.1.282: restart at the named level or higher.
+      // Zero preserves the counter. lvlRestart belongs to the abstract level.
+      for (let i = depth + 1; i < counts.length; i++) {
+        const restart = number(value(get(baseLevel(i), 'lvlRestart')), i)
+        if (depth < (restart >= 0 && restart <= i ? restart : i)) delete counts[i]
+      }
       for (let i = 0; i <= depth; i++) {
         const start = number(
           value(get(override(i), 'startOverride')) ?? value(get(level(i), 'start')),
@@ -359,6 +380,9 @@ export class WordStyles {
       runs,
       marker,
       markerStyle,
+      legacyIndents,
+      suffix: value(get(current, 'suff')) ?? 'tab',
+      justification: value(get(current, 'lvlJc')) ?? 'start',
       compactBefore: sameStyle(p.previousElementSibling),
       compactAfter: sameStyle(p.nextElementSibling),
     }
