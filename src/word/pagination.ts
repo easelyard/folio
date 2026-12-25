@@ -161,12 +161,14 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     after = 0,
     remaining = 2_000_000
   const parts = sections(pkg, path, body)
-  for (const section of parts) {
+  let breakAtBoundary = false
+  for (const [sectionIndex, section] of parts.entries()) {
     const sheet = paper(section)
     const { width, height, content, left, pitch } = sheet
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
-    numberNext = number(value(get(section.props, 'pgNumType'), 'start'), numberNext)
+    const start = value(get(section.props, 'pgNumType'), 'start')
+    numberNext = number(start, numberNext)
 
     function newPage() {
       if (output.length >= 10000) throw Error('Too many document pages')
@@ -223,7 +225,18 @@ export function paginate(pkg: Parts, path: string, body: Element) {
 
     const last = output.at(-1)
     const continuous =
-      last && type === 'continuous' && last.size.width === width && last.size.height === height
+      last &&
+      !breakAtBoundary &&
+      type === 'continuous' &&
+      last.size.width === width &&
+      last.size.height === height
+    breakAtBoundary = false
+    if (continuous && !layout.styles.legacy) {
+      // The shared page retains its original decorations but counts as the
+      // first page for the incoming section's titlePg and numbering restart.
+      section.count++
+      if (start !== undefined) numberNext++
+    }
     let page = continuous ? last : newPage()
     const available = () => page.end - page.noteHeight - y
     const full = () => page.end - page.start
@@ -434,7 +447,12 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
       const need = required(p, !next) + next
-      if (y > page.start && (p.breakBefore || (need <= full() && need + gap > available())))
+      const startsWithBreak = continuous && !index && !layout.styles.legacy && lines[0]?.pageBreak
+      if (
+        !startsWithBreak &&
+        y > page.start &&
+        (p.breakBefore || (need <= full() && need + gap > available()))
+      )
         page = newPage()
       if (y > page.start) y += gap
       else if (section.count === 1 && page.items.length === 0 && p.before + need <= available())
@@ -550,6 +568,13 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
     }
 
+    const next = parts[sectionIndex + 1]
+    const nextSheet =
+      !layout.styles.legacy && next && value(get(next.props, 'type')) === 'continuous'
+        ? paper(next)
+        : undefined
+    const joinsNext = nextSheet?.width === width && nextSheet.height === height
+    let lastIndex = section.content.length - 1
     let pending: Paragraph | undefined
     function flush(index: number, following: number) {
       if (!pending) return
@@ -560,8 +585,26 @@ export function paginate(pkg: Parts, path: string, body: Element) {
     for (const [index, block] of section.content.entries()) {
       if (block.localName === 'p') {
         const p = at(index)
+        // A bare sectPr carrier must not occupy a page of its own. Keep
+        // ordinary empty paragraphs and explicit breaks in document order.
+        const mark =
+          joinsNext &&
+          index === lastIndex &&
+          get(block, 'pPr', 'sectPr') &&
+          !p.breakBefore &&
+          !p.floats.length &&
+          p.lines.length === 1 &&
+          !p.lines[0].items.length &&
+          !p.lines[0].pageBreak &&
+          !block.getElementsByTagNameNS('*', 'br').length &&
+          !block.getElementsByTagNameNS('*', 'cr').length
+        if (mark && pending?.lines.at(-1)?.pageBreak) {
+          lastIndex--
+          break
+        }
         if (pending)
           flush(index - 1, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
+        if (mark && y > page.start && Math.max(after, p.before) + required(p) > available()) break
         pending = p
       } else {
         const rows = tableRows(block, content, layout, tablePitch)
@@ -569,7 +612,14 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         table(rows)
       }
     }
-    flush(section.content.length - 1, 0)
+    // Defer only the terminal manual break so the next section owns
+    // the new page, including its margins, headers and footers.
+    if (joinsNext && pending?.lines.at(-1)?.pageBreak) {
+      pending.lines.pop()
+      breakAtBoundary = true
+      if (!pending.lines.length && !pending.floats.length) pending = undefined
+    }
+    flush(lastIndex, 0)
     if (section === parts.at(-1) && endnotes.length) {
       let first = true
       for (const note of endnotes) {
