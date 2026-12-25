@@ -158,11 +158,7 @@ function wrapParagraph(
     endMark && prop([endMark, ...sizeDefs], 'sz') && runs.some((r) => r.localName === 'br')
       ? endStyle.size
       : 0
-  const japanese =
-    presentation &&
-    (lines.some((line) => line.runs.some((run) => run.eastScript === 'Jpan')) ||
-      (lines.length === 1 && !row.runs.length && runStyle(endMark, true).eastScript === 'Jpan'))
-  return { lines, base, right, endSize, equationAlign, japanese }
+  return { lines, base, right, endSize, equationAlign }
 }
 
 // Measure the resolved CSS font at a large nominal size to reduce pixel
@@ -213,6 +209,8 @@ export function isSlideShape(frame: TextFrame) {
   return !frame.cell && !!frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
 }
 
+const singleSpacing = 1.2
+
 export function layoutText(frame: TextFrame, scale: number) {
   const { bodies, styles, c, width, fit } = frame
   const body = bodies[0]
@@ -239,7 +237,7 @@ export function layoutText(frame: TextFrame, scale: number) {
     const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
     const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
     const list = listLayout(frame, ps, level, counters)
-    const { lines, base, right, endSize, equationAlign, japanese } = wrapParagraph(
+    const { lines, base, right, endSize, equationAlign } = wrapParagraph(
       frame,
       para,
       ps,
@@ -253,9 +251,9 @@ export function layoutText(frame: TextFrame, scale: number) {
       equationAlign ??
       prop(ps, 'algn') ??
       'l'
-    // Japanese PowerPoint paragraphs use the natural single-line height
-    // for percentage gaps, including an empty paragraph's end mark.
-    const gapBase = (line: Row) => (line.height || base.size) * (japanese ? 1.2 : 1)
+    // PowerPoint measures percentage gaps from the adjacent line's scaled
+    // single spacing, before line spacing overrides or autofit reduction.
+    const gapBase = (line: Row) => (line.height || base.size) * (presentation ? singleSpacing : 1)
     if (rows.length) y += after + spacing(child(ps, 'spcBef'), gapBase(lines[0]))
     const lineSpacing = child(ps, 'lnSpc')
     // PowerPoint treats omitted line spacing as 100% for normAutofit.
@@ -270,7 +268,7 @@ export function layoutText(frame: TextFrame, scale: number) {
       // The mark has no ink. It can increase the advance without resizing
       // the visible glyphs, their descent or their selection rectangles.
       const em = line === lines.at(-1) ? Math.max(size, endSize) : size
-      const natural = em * 1.2
+      const natural = em * singleSpacing
       const advance =
         relative === undefined
           ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
@@ -290,9 +288,9 @@ export function layoutText(frame: TextFrame, scale: number) {
         if (ratio !== undefined) {
           // Keep the visible font's natural descent under compression.
           // An enlarged paragraph mark still contributes only to advance.
-          line.inkCenter = size * 1.2 * (ratio - 0.5)
+          line.inkCenter = size * singleSpacing * (ratio - 0.5)
           const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
-          below = Math.min(advance / 2, size * 1.2 * (1 - ratio) + extra)
+          below = Math.min(advance / 2, size * singleSpacing * (1 - ratio) + extra)
           above = advance - below
         }
       }
