@@ -59,8 +59,10 @@ export async function drawChart(
       }
       c.restore()
     }
-    const background = fillNode(get(space, 'spPr'))
-    if (!background || background.localName !== 'noFill') {
+    // With no chart-area properties a classic slide chart shows the shapes beneath it.
+    const area = get(space, 'spPr')
+    const background = fillNode(area)
+    if ((area || !ctx.classic) && background?.localName !== 'noFill') {
       c.fillStyle = paint(c, theme, background, w, h) ?? '#fff'
       c.fillRect(0, 0, w, h)
     }

@@ -2,6 +2,8 @@ import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import { classicLine, pt, type Bounds, type ChartContext } from './tools.js'
 
+const labelClearance = 0.45 // em at the default label offset
+
 // lblOffset is a percentage of the default distance. Outward tick
 // marks consume their own space before the text block begins.
 function labelOffset(axis: NodeRef) {
@@ -17,7 +19,7 @@ function outsideTick(ctx: ChartContext, axis: NodeRef) {
 
 export function labelGap(ctx: ChartContext, axis: NodeRef, size: number) {
   if (!ctx.autoPlot) return size * 0.35
-  return size * 0.45 * labelOffset(axis) + outsideTick(ctx, axis)
+  return size * labelClearance * labelOffset(axis) + outsideTick(ctx, axis)
 }
 
 function tickText(ctx: ChartContext, axis: NodeRef, size: number) {
@@ -87,17 +89,19 @@ export function categoryLayout(
   between: boolean,
   horizontal = false,
   bounds?: Bounds,
+  verticalDates = false,
 ) {
   const { count, category, c, label } = ctx
   const classic = bounds?.classic ? classicTicks(ctx, axis, size) : undefined
   const inset = classic?.gap ?? labelGap(ctx, axis, size)
   const cell = classic?.cell ?? size
   // The normal plot margin already accommodates the default label gap.
-  const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * 0.45 : 0
+  const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * labelClearance : 0
   const { rp, bold, ink, measure } = classic ?? tickText(ctx, axis, size)
   const rotation = axisAngle(axis)
   const manual = Math.max(0, Math.min(count, Math.floor(num(get(axis, 'tickLblSkip'), 'val'))))
-  const spacing = (horizontal ? height : width) / Math.max(1, between ? count : count - 1)
+  const slots = Math.max(1, between ? count : count - 1)
+  const spacing = (horizontal ? height : width) / slots
   const slot = spacing * Math.max(1, manual)
   // Dates are atomic labels. Reserve whitespace between them instead
   // of using the modest fitting allowance for ordinary category words.
@@ -137,13 +141,19 @@ export function categoryLayout(
   const crowded = dates ? longest + gap > slot : widest > available * 1.1
   const diagonal = (longest + cell) * Math.SQRT1_2
   const canTilt = !dates || (classic?.depth(diagonal) ?? diagonal + size * 0.5) < height - size * 2
-  const angle = rotation ?? (!horizontal && crowded && canTilt ? -Math.PI / 4 : 0)
+  const autoAngle = verticalDates
+    ? -Math.PI / 2
+    : !horizontal && crowded && canTilt
+      ? -Math.PI / 4
+      : 0
+  const angle = rotation ?? autoAngle
   const fittedWidth = dates || crowded ? widest : Math.min(widest, available)
   const sin = Math.abs(Math.sin(angle)),
     cos = Math.abs(Math.cos(angle))
   const tilted = !!angle && !horizontal && ctx.autoPlot
-  const left = tilted && bounds ? bounds.l : 0
-  const right = tilted && bounds ? bounds.r : ctx.w
+  const corner = tilted && !verticalDates
+  const left = corner && bounds ? bounds.l : 0
+  const right = corner && bounds ? bounds.r : ctx.w
   const naturalLimit = dates
     ? longest
     : horizontal
@@ -158,13 +168,29 @@ export function categoryLayout(
       : naturalLimit
   const linePitch = classic ? cell : size * 1.15
   const depth = angle ? limit * sin + cell * cos : cell + (rows - 1) * linePitch
+  // Compare perpendicular separation with a full font cell plus the
+  // normal label clearance. Explicit angles keep their authored layout.
+  const autoDate = dates && rotation === undefined ? classic : undefined
+  const thickness = autoDate ? cell : size
+  const separation = autoDate ? size * labelClearance : gap
+  const clearance = thickness + separation
   const pitch = horizontal
     ? angle
       ? Math.min(depth, size / Math.max(0.01, cos))
       : size * 1.2
     : angle
-      ? Math.min(limit * cos + size * sin + gap, (size + gap) / Math.max(sin, 0.01))
+      ? Math.min(limit * cos + thickness * sin + separation, clearance / Math.max(sin, 0.01))
       : fittedWidth + gap
+  function preferVertical(diagonalWidth: number, fullWidth: number) {
+    return (
+      !!autoDate &&
+      count > interval &&
+      longest > cell &&
+      diagonalWidth * interval < slots * pitch &&
+      fullWidth * interval >= slots * clearance &&
+      autoDate.depth(longest) < height - size * 2
+    )
+  }
   const skip = manual > 0 ? manual : Math.max(1, Math.ceil(pitch / spacing))
   // Classic tilted labels anchor the nearest corner at the tick. The
   // baseline and the cell height then project to opposite sides of it.
@@ -188,7 +214,7 @@ export function categoryLayout(
       const length = tilted ? lengthAt(i) : limit
       const dx = (length * cos + cell * sin) / 2
       const dy = (length * sin + cell * cos) / 2
-      const center = horizontal ? x - sign * dx : tilted ? x + direction * sign * (dx - short) : x
+      const center = horizontal ? x - sign * dx : corner ? x + direction * sign * (dx - short) : x
       c.save()
       c.translate(
         Math.max(left + dx, Math.min(right - dx, center)),
@@ -216,7 +242,7 @@ export function categoryLayout(
     draw,
     skip,
     overhang,
-    tilt: tilted ? { direction, reach, short } : undefined,
+    tilt: tilted ? { direction, reach, short, preferVertical } : undefined,
     depth: classic?.depth(depth) ?? depth + size * 0.5 + extra,
   }
 }

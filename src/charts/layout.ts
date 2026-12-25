@@ -102,8 +102,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         (g) => g.type === 'bar' || g.type === 'stock' || (!dateAxis && g.type === 'line'),
       )
   const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
-  const plan = (width: number) =>
-    categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds)
+  const plan = (width: number, verticalDates = false) =>
+    categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds, verticalDates)
   let labels =
     first && !horizontal && !first.numeric && showCat && count && r > l ? plan(r - l) : undefined
   if (labels && !(manual && val(manual, 'layoutTarget') === 'inner')) {
@@ -137,7 +137,14 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
           if (!left && u > 0) r -= Math.max(0, (x + extent - bounds.r) / u)
         }
       }
-      const fitted = r - l >= 8 ? plan(r - l) : undefined
+      // Check diagonal clearance after fitting both ends. Vertical dates
+      // center over their ticks and can give back the diagonal overhang.
+      const verticalDates = labels.tilt.preferVertical(r - l, after - before)
+      if (verticalDates) {
+        l = before
+        r = after
+      }
+      const fitted = r - l >= 8 ? plan(r - l, verticalDates) : undefined
       if (fitted?.tilt) labels = fitted
       // A tilted box can free just enough width for horizontal text,
       // but restoring the horizontal end margins would force tilt again.
