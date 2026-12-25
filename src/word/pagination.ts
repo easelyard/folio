@@ -147,6 +147,9 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   const markers = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
+  // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
+  const gridInTables =
+    !layout.styles.legacy && enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
   const noteLayout = new Layout(new WordStyles(pkg, path), markers)
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
@@ -161,6 +164,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   for (const section of parts) {
     const sheet = paper(section)
     const { width, height, content, left, pitch } = sheet
+    const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
     numberNext = number(value(get(section.props, 'pgNumType'), 'start'), numberNext)
 
@@ -560,7 +564,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
           flush(index - 1, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
         pending = p
       } else {
-        const rows = tableRows(block, content, layout)
+        const rows = tableRows(block, content, layout, tablePitch)
         if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
         table(rows)
       }

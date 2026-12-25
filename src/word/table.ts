@@ -181,7 +181,13 @@ function joinRows(upper: CellLayout[], lower: CellLayout[]) {
   }
 }
 
-export function tableRows(table: Element, width: number, layout: Layout, depth = 0): TableRow[] {
+export function tableRows(
+  table: Element,
+  width: number,
+  layout: Layout,
+  linePitch = 0,
+  depth = 0,
+): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = children(table, 'tr')
@@ -272,7 +278,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
       const lines: Line[] = [{ items: [], height: top }]
       for (const block of blocks(node)) {
         if (block.localName === 'p') {
-          const para = layout.paragraph(block, content, 0, style.context)
+          const para = layout.paragraph(block, content, linePitch, style.context)
           if (para.floats.length) para.lines[0].items.push(...para.floats)
           // Keep DOCX paragraph spacing attached to the line it belongs to.
           if (layout.styles.legacy) {
@@ -288,7 +294,7 @@ export function tableRows(table: Element, width: number, layout: Layout, depth =
           if (para.after) para.lines.at(-1)!.height += para.after
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
-          for (const nested of tableRows(block, content, layout, depth + 1))
+          for (const nested of tableRows(block, content, layout, linePitch, depth + 1))
             lines.push(...splitRow(nested, Infinity))
         }
       }
