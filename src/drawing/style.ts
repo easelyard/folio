@@ -1,5 +1,6 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
 import { clamp, color, gradientStops, type Theme } from './colors.js'
+import { mirrored } from './tiles.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
 
 export type Context = CanvasRenderingContext2D
@@ -79,6 +80,81 @@ function boxGradient(c: Context, ramp: CanvasGradient, w: number, h: number, x: 
   return brush ?? undefined
 }
 
+// Canvas pads a radial gradient with the final stop. Office instead
+// repeats the circular tile, mirrored on both axes (MS-OI29500 §2.1.1297).
+function circleTile(c: Context, gradient: CanvasGradient, x: number, y: number, r: number) {
+  const tile = document.createElement('canvas')
+  const m = c.getTransform()
+  const scale = Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d))
+  const size = Math.max(1, Math.min(1024, Math.ceil(2 * r * scale)))
+  tile.width = tile.height = size
+  const ctx = tile.getContext('2d')
+  if (!ctx) return gradient
+  const step = (2 * r) / size
+  ctx.scale(1 / step, 1 / step)
+  ctx.translate(r - x, r - y)
+  ctx.fillStyle = gradient
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, 2 * Math.PI)
+  ctx.fill()
+  const brush = c.createPattern(mirrored(tile, 'xy'), 'repeat')
+  brush?.setTransform(new DOMMatrix().translate(x - r, y - r).scale(step))
+  return brush ?? gradient
+}
+
+// MS-OI29500 §2.1.1296: fillToRect is shape-relative in Office.
+// The focus divides the tile in proportion to the two inset distances.
+// Keep the source units until division so opposing distances cancel exactly.
+function circleGradient(
+  c: Context,
+  theme: Theme,
+  fill: Element,
+  rect: NodeRef,
+  w: number,
+  h: number,
+  base?: string,
+) {
+  const tile = get(fill, 'tileRect')
+  function inset(node: NodeRef, key: string) {
+    const raw = attr(node, key)
+    return raw?.endsWith('%') ? Number(raw.slice(0, -1)) * 1000 : num(node, key)
+  }
+  function axis(size: number, near: string, far: string) {
+    const a = inset(tile, near),
+      b = inset(tile, far)
+    const l = rect ? inset(rect, near) : 50000,
+      r = rect ? inset(rect, far) : 50000
+    const span = 100000 - a - b
+    const sum = l - a + (r - b)
+    // With no insets at either edge the focus starts at the leading
+    // edge. Otherwise a zero denominator has no preferred direction.
+    const t = sum ? (l - a) / sum : l || r || a || b ? 0.5 : 0
+    const focus = l + r > 100000 ? l : a + span * t
+    return {
+      focus: size * (focus / 100000),
+      center: size * ((a + span / 2) / 100000),
+      extent: size * (span / 100000),
+      inset: a > 0 || b > 0,
+    }
+  }
+  const x = axis(w, 'l', 'r'),
+    y = axis(h, 't', 'b')
+  const radius = Math.hypot(x.extent, y.extent) / 2
+  if (
+    !(Math.fround(radius) > 0) ||
+    ![x.focus, y.focus, x.center, y.center, radius].every((v) => Number.isFinite(Math.fround(v)))
+  )
+    return
+  const g = c.createRadialGradient(x.focus, y.focus, 0, x.center, y.center, radius)
+  gradientStops(g, fill, theme, base)
+  if (
+    (x.inset || y.inset) &&
+    Math.hypot(Math.max(x.center, w - x.center), Math.max(y.center, h - y.center)) > radius
+  )
+    return circleTile(c, g, x.center, y.center, radius)
+  return g
+}
+
 export function paint(
   c: Context,
   theme: Theme,
@@ -90,19 +166,21 @@ export function paint(
   if (!fill || fill.localName === 'noFill' || fill.localName === 'blipFill') return
   if (fill.localName === 'pattFill') return pattern(c, theme, fill)
   if (fill.localName === 'gradFill') {
+    const path = get(fill, 'path')
+    const rect = get(path, 'fillToRect')
+    if (attr(path, 'path') === 'circle') return circleGradient(c, theme, fill, rect, w, h, base)
     const a = (num(get(fill, 'lin'), 'ang') * Math.PI) / 10800000
     const scaled = ['1', 'true'].includes(attr(get(fill, 'lin'), 'scaled') ?? '')
     const angle = scaled ? Math.atan2(w * Math.sin(a), h * Math.cos(a)) : a
     const x = Math.cos(angle),
       y = Math.sin(angle),
       r = (Math.abs(w * x) + Math.abs(h * y)) / 2
-    const rect = get(fill, 'path', 'fillToRect')
     const cx = (w * (1 + (num(rect, 'l') - num(rect, 'r')) / 100000)) / 2
     const cy = (h * (1 + (num(rect, 't') - num(rect, 'b')) / 100000)) / 2
-    const box = attr(get(fill, 'path'), 'path') === 'rect' && w > 0 && h > 0
+    const box = attr(path, 'path') === 'rect' && w > 0 && h > 0
     const g = box
       ? c.createLinearGradient(0.5, 0, rampSize - 0.5, 0)
-      : get(fill, 'path')
+      : path
         ? c.createRadialGradient(
             cx,
             cy,

@@ -40,7 +40,7 @@ function resolution(data: Uint8Array, dpi: number) {
 
 type Source = HTMLImageElement | ImageBitmap | HTMLCanvasElement
 
-function mirrored(source: Source, flip: string | undefined) {
+export function mirrored(source: Source, flip: string | undefined) {
   const cols = flip === 'x' || flip === 'xy' ? 2 : 1,
     rows = flip === 'y' || flip === 'xy' ? 2 : 1
   if (cols * rows === 1) return source
