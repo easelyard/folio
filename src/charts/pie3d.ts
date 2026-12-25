@@ -5,21 +5,11 @@ import type { DataLabels } from './labels.js'
 import { explosion, tau, type ChartContext } from './tools.js'
 
 // Static projection of a circular disk. Use the same camera for the
-// top, the visible rim and the label anchors. View angles are degrees,
+// face, the visible rim and the label anchors. View angles are degrees,
 // except perspective, which is stored in half-degrees (§21.2.2.136).
 export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Group) {
-  const { c, chart, pointColor } = ctx
-  const view = get(chart, 'view3D')
-  const angle = (Math.min(90, Math.abs(num(get(view, 'rotX'), 'val', 30))) * tau) / 360
-  const rotation = ((num(get(view, 'rotY'), 'val') % 360) * tau) / 360
-  const perspective = flag(view, 'rAngAx')
-    ? 0
-    : Math.min(240, Math.max(0, num(get(view, 'perspective'), 'val', 30)))
-  const sin = Math.sin(angle),
-    cos = Math.cos(angle)
-  // MS-OI29500 §2.1.1481: pie hPercent multiplies the default thickness.
-  const depth = 0.25 * Math.min(5, Math.max(0.05, num(get(view, 'hPercent'), 'val', 100) / 100))
-  const focal = Math.sin((perspective * tau) / 1440) / 2
+  const { c, pointColor } = ctx
+  if (!(plot.width > 0 && plot.height > 0)) return
   const series = g.series[0]
   const slices = series.points.flatMap((p) =>
     p?.raw ? [{ p, offset: explosion(series.node, p.node) }] : [],
@@ -31,18 +21,7 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
     extent = Math.max(extent, 1 + offset)
   }
   if (!total) return
-  const k = focal / extent
-  // Fit the near and far edges to the plot without changing the angular
-  // share of any wedge. The perspective denominator stays positive.
-  const near = 1 - k * extent * cos,
-    far = 1 + k * extent * cos
-  const top = (-extent * sin) / far
-  const bottom = (extent * sin + depth * cos) / (near + k * depth * sin)
-  const halfWidth = extent / Math.sqrt(near * far)
-  const radius =
-    (ctx.autoPlot ? 1 : 0.88) * Math.min(plot.width / (2 * halfWidth), plot.height / (bottom - top))
-  const cx = (plot.l + plot.r) / 2,
-    cy = (plot.t + plot.b - radius * (top + bottom)) / 2
+  const { sector, depth, rotation, k, cap, visible } = diskProjection(ctx, plot, extent)
   const label = output.ringLabels(g, series, total)
   // Explosion translates a sector along its bisector, keeping it inside
   // its original angular interval. In plan view each sight ray crosses
@@ -78,51 +57,14 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
           })
           .sort((a, b) => b.order - a.order)
       : wedges
-  // All tops lie in the same plane above the side walls. Keep their
+  // All visible caps lie in the same plane above the side walls. Keep their
   // original order for shared edges, outlines and data label placement.
-  for (const surface of ['side', 'top']) {
+  for (const surface of ['side', 'cap']) {
     for (const { p, offset, index, portion, start, end, mid } of surface === 'side'
       ? sides
       : wedges) {
-      const dx = offset * Math.cos(mid),
-        dz = offset * Math.sin(mid)
       const fill = pointColor(g, series, p.index)
-      function point(a: number, y: number, r = 1): [number, number] {
-        const x = dx + r * Math.cos(a),
-          z = dz + r * Math.sin(a)
-        const scale = radius / (1 - k * (z * cos - y * sin))
-        return [cx + x * scale, cy + (z * sin + y * cos) * scale]
-      }
-      // The projected circle is an ellipse. Reparameterize by its angle
-      // so a single transformed canvas arc follows the perspective projection.
-      function arc(a: number, b: number, y: number, reverse = false) {
-        const d = 1 - k * (dz * cos - y * sin),
-          q = k * cos,
-          v = dz * sin + y * cos
-        const det = d * d - q * q,
-          root = Math.sqrt(det)
-        const angle = (t: number) => Math.atan2(d * Math.sin(t) - q, root * Math.cos(t))
-        const first = angle(a),
-          last = portion >= 1 && surface === 'top' ? first + tau : angle(b)
-        if (sin === 0 && (y === 0 || !k)) {
-          c.lineTo(...point(a, y))
-          c.lineTo(...point(b, y))
-          return
-        }
-        c.save()
-        c.transform(
-          radius / root,
-          0,
-          (radius * dx * q) / det,
-          (radius * (sin * d + v * q)) / det,
-          cx + (radius * dx * d) / det,
-          cy + (radius * (v * d + sin * q)) / det,
-        )
-        c.arc(0, 0, 1, first, last, reverse)
-        c.restore()
-      }
-      const forward = cos - k * dz,
-        lateral = -k * dx
+      const { point, arc, forward, lateral } = sector(offset, mid)
       // Join same-color side faces in one fill to avoid translucent
       // hairlines along their shared projected edges.
       c.beginPath()
@@ -162,16 +104,101 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
         c.fillStyle = shade(fill)
         c.fill()
       } else {
-        if (portion < 1) c.moveTo(...point(mid, 0, 0))
-        arc(start, end, 0)
-        c.closePath()
-        c.fillStyle = fill
-        c.fill()
-        ctx.sliceOutline(series, p, false)
-        label(p, portion, point(mid, 0, 0), point(mid, 0))
+        // Between the cap planes only the walls face the camera.
+        if (visible) {
+          if (portion < 1) c.moveTo(...point(mid, cap, 0))
+          arc(start, end, cap, false, portion >= 1)
+          c.closePath()
+          c.fillStyle = fill
+          c.fill()
+          ctx.sliceOutline(series, p, false)
+        }
+        label(p, portion, point(mid, cap, 0), point(mid, cap))
       }
     }
   }
+}
+
+function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
+  const { c, chart } = ctx
+  const view = get(chart, 'view3D')
+  const angle = (Math.min(90, Math.max(-90, num(get(view, 'rotX'), 'val', 30))) * tau) / 360
+  const rotation = ((num(get(view, 'rotY'), 'val') % 360) * tau) / 360
+  // MS-OI29500 §2.1.1516: perspective stores twice the vertical
+  // field of view. Zero means 0.1 degree; only rAngAx is orthographic.
+  const fov = Math.min(120, Math.max(0, num(get(view, 'perspective'), 'val', 30)) / 2) || 0.1
+  const focal = flag(view, 'rAngAx') ? Infinity : plot.height / (2 * Math.tan((fov * tau) / 720))
+  const sin = Math.sin(angle),
+    cos = Math.cos(angle)
+  // MS-OI29500 §2.1.1481: pie hPercent multiplies the default thickness.
+  const depth = 0.25 * Math.min(5, Math.max(0.05, num(get(view, 'hPercent'), 'val', 100) / 100))
+  // Aim at the bottom center of the disk. In orthographic views keep
+  // the silhouette centered instead. Model units are disk radii.
+  const origin = focal === Infinity ? depth / 2 : depth
+  const fit = ctx.autoPlot ? 1 : 0.88
+  const w = (fit * plot.width) / 2,
+    h = (fit * plot.height) / 2
+  // Negative elevations look up at the bottom face.
+  const cap = sin < 0 ? depth : 0
+  // The horizontal tangent to the nearer rim bounds the full cylinder
+  // and keeps its nearest point in front of the camera plane.
+  let radius = w / (extent * Math.hypot(1, (w / focal) * cos) + (w / focal) * (origin - cap) * sin)
+  // For each vertical extreme solve |R * screenY| <= h * (1 - R * distance / focal).
+  for (const z of [-extent, extent]) {
+    for (const y of [-origin, depth - origin]) {
+      const screenY = z * sin + y * cos
+      const distance = z * cos - y * sin
+      const limit = Math.abs(screenY) + (h / focal) * distance
+      if (limit > 0) radius = Math.min(radius, h / limit)
+    }
+  }
+  const k = radius / focal
+  const cx = (plot.l + plot.r) / 2,
+    cy = (plot.t + plot.b) / 2
+  function sector(offset: number, mid: number) {
+    const dx = offset * Math.cos(mid),
+      dz = offset * Math.sin(mid)
+    function point(a: number, y: number, r = 1): [number, number] {
+      y -= origin
+      const x = dx + r * Math.cos(a),
+        z = dz + r * Math.sin(a)
+      const scale = radius / (1 - k * (z * cos - y * sin))
+      return [cx + x * scale, cy + (z * sin + y * cos) * scale]
+    }
+    // The projected circle is an ellipse. Reparameterize by its angle
+    // so a single transformed canvas arc follows the perspective projection.
+    function arc(a: number, b: number, y: number, reverse = false, full = false) {
+      const level = y - origin
+      const d = 1 - k * (dz * cos - level * sin),
+        q = k * cos,
+        v = dz * sin + level * cos
+      const det = d * d - q * q,
+        root = Math.sqrt(det)
+      const angle = (t: number) => Math.atan2(d * Math.sin(t) - q, root * Math.cos(t))
+      const first = angle(a),
+        last = full ? first + tau : angle(b)
+      if (sin + k * level === 0) {
+        c.lineTo(...point(a, y))
+        c.lineTo(...point(b, y))
+        return
+      }
+      c.save()
+      c.transform(
+        radius / root,
+        0,
+        (radius * dx * q) / det,
+        (radius * (sin * d + v * q)) / det,
+        cx + (radius * dx * d) / det,
+        cy + (radius * (v * d + sin * q)) / det,
+      )
+      c.arc(0, 0, 1, first, last, reverse)
+      c.restore()
+    }
+    const forward = cos - k * dz,
+      lateral = -k * dx
+    return { point, arc, forward, lateral }
+  }
+  return { sector, depth, rotation, k, cap, visible: sin < 0 || !k || sin > k * origin }
 }
 
 // Retain the alpha channel of each point's authored paint.
