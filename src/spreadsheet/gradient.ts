@@ -3,7 +3,7 @@ export interface ScaleStop {
   value: number
 }
 
-function threshold({ type, value }: ScaleStop, data: number[]) {
+export function threshold({ type, value }: ScaleStop, data: number[]) {
   const first = data[0],
     last = data[data.length - 1]
   const percent = Math.max(0, Math.min(1, value / 100))

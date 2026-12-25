@@ -1,6 +1,6 @@
 import { WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
-import { conditional, type Value } from './conditional.js'
+import { conditional, sheetRules, type Value } from './conditional.js'
 import { accent, tint } from '../drawing/colors.js'
 import { Images } from '../drawing/images.js'
 import {
@@ -128,7 +128,7 @@ export function workbook(pkg: Package, path: string) {
     const root = pkg.sheetPart(sheetPath, 'worksheet')
     if (!root) continue
     if (index === activeTab) activeSheet = sheets.length
-    const hasRules = !!get(root, 'conditionalFormatting')
+    const rules = sheetRules(root)
     const defaults = get(root, 'sheetFormatPr')
     const stored = num(defaults, 'defaultColWidth', NaN)
     const defaultWidth = Number.isFinite(stored)
@@ -249,13 +249,15 @@ export function workbook(pkg: Package, path: string) {
         if (numeric && (text === '' || +text !== +value)) rawNumbers.set(cell, +value)
         // Compare stored values, including numbers hidden by their format.
         // Never use a displayed formula or error in place of a cached value.
-        if (hasRules && (numeric || (text && !uncached && type !== 'e')))
+        if (rules.length && (numeric || (text && !uncached && type !== 'e')))
           values.push({ row, col, cell, raw: numeric ? +value : text })
         rows = Math.max(rows, row + 1)
         columns = Math.max(columns, col + 1)
       }
     }
-    conditional(root, values, position, dxfs, color)
+    const views = children(get(root, 'sheetViews'), 'sheetView')
+    const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
+    conditional(rules, values, position, dxfs, color, yes(attr(view, 'rightToLeft')))
     for (const merge of children(get(root, 'mergeCells'), 'mergeCell')) {
       const [a, b] = (attr(merge, 'ref') ?? '').split(':').map(position)
       if (!a || !b || a.row > b.row || a.col > b.col) continue
@@ -288,8 +290,6 @@ export function workbook(pkg: Package, path: string) {
     rows = media.rows
     columns = media.columns
     budget = media.budget
-    const views = children(get(root, 'sheetViews'), 'sheetView')
-    const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
     const pane = get(view, 'pane')
     const frozen = (name: string, limit: number) =>
       ['frozen', 'frozenSplit'].includes(attr(pane, 'state') ?? '') &&

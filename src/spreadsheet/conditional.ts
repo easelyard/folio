@@ -1,4 +1,6 @@
 import { key, maxCols, maxRows, validIndex } from './grid.js'
+import { barRule, iconRule } from './visualRules.js'
+import { decorate, type Visual } from './visuals.js'
 import { colorScale } from './gradient.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import type { Cell } from '../api.js'
@@ -121,7 +123,7 @@ function predicate(rule: Element, type: string, selection: Value[]): Test | unde
     if (!sorted.length) return
     const count = Math.min(
       sorted.length,
-      yes(attr(rule, 'percent')) ? Math.ceil((sorted.length * rank) / 100) : rank,
+      yes(attr(rule, 'percent')) ? Math.max(1, Math.floor((sorted.length * rank) / 100)) : rank,
     )
     const bottom = yes(attr(rule, 'bottom'))
     const cutoff = sorted[bottom ? count - 1 : sorted.length - count]
@@ -155,18 +157,59 @@ function predicate(rule: Element, type: string, selection: Value[]): Test | unde
   }
 }
 
+type Rule = { rule: Element; refs: string; extension?: Element }
+
+// Modern bars can extend an ordinary rule by ID. Only rules with
+// their own priority participate separately in the sheet-wide order.
+export function sheetRules(root: Element) {
+  const rules: Rule[] = []
+  const bars = new Map<string, Element>()
+  for (const ext of children(get(root, 'extLst'), 'ext')) {
+    for (const group of children(get(ext, 'conditionalFormattings'), 'conditionalFormatting')) {
+      const refs = get(group, 'sqref')?.textContent ?? ''
+      for (const rule of children(group, 'cfRule')) {
+        const type = attr(rule, 'type')
+        if (type !== 'iconSet' && type !== 'dataBar') continue
+        if (attr(rule, 'priority')) rules.push({ rule, refs })
+        else {
+          const id = attr(rule, 'id'),
+            bar = get(rule, 'dataBar')
+          if (bar && id) bars.set(id.toUpperCase(), bar)
+        }
+      }
+    }
+  }
+  for (const group of children(root, 'conditionalFormatting')) {
+    const refs = attr(group, 'sqref') ?? ''
+    for (const rule of children(group, 'cfRule')) {
+      let extension: Element | undefined
+      if (bars.size && attr(rule, 'type') === 'dataBar') {
+        for (const ext of children(get(rule, 'extLst'), 'ext')) {
+          const id = get(ext, 'id')?.textContent?.trim().toUpperCase()
+          if (!id || !bars.has(id)) continue
+          extension = bars.get(id)
+          bars.delete(id)
+          break
+        }
+      }
+      rules.push({ rule, refs, extension })
+    }
+  }
+  return rules.sort((a, b) => num(a.rule, 'priority') - num(b.rule, 'priority'))
+}
+
+type Style = Partial<CSSStyleDeclaration>
+type Patch = { style?: Style; iconSet?: Visual; dataBar?: Visual }
+
 export function conditional(
-  root: Element,
+  rules: Rule[],
   values: Value[],
   position: Position,
   dxfs: Element[],
   color: (n: NodeRef) => string | undefined,
+  rtl: boolean,
 ) {
-  const rules = children(root, 'conditionalFormatting').flatMap((group) =>
-    children(group, 'cfRule').map((rule) => ({ group, rule })),
-  )
-  rules.sort((a, b) => num(a.rule, 'priority') - num(b.rule, 'priority'))
-  const patches = new Map<Cell, Partial<CSSStyleDeclaration>>()
+  const patches = new Map<Cell, Patch>()
   const stopped = new Set<Cell>()
   let budget = 10_000_000,
     characters = 64_000_000
@@ -182,7 +225,7 @@ export function conditional(
     if (typeof raw === 'string' && (characters -= raw.length) < 0) return
     return raw
   }
-  for (const { group, rule } of rules) {
+  for (const { refs, rule, extension } of rules) {
     const type = attr(rule, 'type')
     if (
       !type ||
@@ -190,6 +233,8 @@ export function conditional(
         'cellIs',
         'aboveAverage',
         'colorScale',
+        'dataBar',
+        'iconSet',
         'top10',
         'duplicateValues',
         'uniqueValues',
@@ -201,7 +246,6 @@ export function conditional(
       ].includes(type)
     )
       continue
-    const refs = attr(group, 'sqref') ?? ''
     if (refs.length > 1_000_000 || (characters -= refs.length) < 0) break
     const ranges = refs
       .trim()
@@ -215,13 +259,29 @@ export function conditional(
         ([a, b = a]) => a && b && a.row <= row && row <= b.row && a.col <= col && col <= b.col,
       ),
     )
-    const update = (cell: Cell, style: Partial<CSSStyleDeclaration>) => {
+    if (!selection.length) continue
+    const stop = yes(attr(rule, 'stopIfTrue'))
+    const update = (cell: Cell, style?: Style) => {
       if (stopped.has(cell)) return
-      patches.set(cell, { ...style, ...patches.get(cell) })
-      if (yes(attr(rule, 'stopIfTrue'))) stopped.add(cell)
+      const patch = patches.get(cell) ?? {}
+      if (style) patch.style = { ...style, ...patch.style }
+      patches.set(cell, patch)
+      if (stop) stopped.add(cell)
+      return patch
     }
-    if (type !== 'colorScale') {
-      if (!selection.length) continue
+    if (type === 'dataBar' || type === 'iconSet') {
+      const data = numericValues(selection)
+      const visual =
+        type === 'dataBar'
+          ? barRule(get(rule, type), extension, data, color, rtl)
+          : iconRule(get(rule, type), data)
+      if (!visual) continue
+      for (const { cell, raw } of selection) {
+        if (typeof raw !== 'number') continue
+        const patch = update(cell)
+        if (patch) patch[type] ??= visual(raw)
+      }
+    } else if (type !== 'colorScale') {
       characters -= (attr(rule, 'text')?.length ?? 0) * selection.length
       for (const { raw } of selection) if (typeof raw === 'string') characters -= raw.length
       if (characters < 0) break
@@ -235,7 +295,7 @@ export function conditional(
       const pattern = get(dxf, 'fill', 'patternFill')
       const bg = color(get(pattern, 'bgColor')) ?? color(get(pattern, 'fgColor'))
       const ink = color(get(dxf, 'font', 'color'))
-      const style: Partial<CSSStyleDeclaration> = {}
+      const style: Style = {}
       if (bg) style.backgroundColor = bg
       if (ink) style.color = ink
       const bold = get(dxf, 'font', 'b'),
@@ -260,5 +320,8 @@ export function conditional(
       }
     }
   }
-  for (const [cell, patch] of patches) cell.style = { ...cell.style, ...patch }
+  for (const [cell, { style, iconSet, dataBar }] of patches) {
+    cell.style = { ...cell.style, ...style }
+    if (iconSet || dataBar) decorate(cell.style, iconSet, dataBar, rtl)
+  }
 }
