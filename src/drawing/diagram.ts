@@ -81,16 +81,24 @@ export async function diagram(
         const tx = get(n, 'txXfrm'),
           txOff = get(tx, 'off'),
           txExt = get(tx, 'ext')
-        const tw = txExt ? px(num(txExt, 'cx')) : tx ? width : rect[2]
-        const th = txExt ? px(num(txExt, 'cy')) : tx ? height : rect[3]
-        const dx = txOff ? px(num(txOff, 'x')) - x : tx ? 0 : rect[0]
-        const dy = txOff ? px(num(txOff, 'y')) - y : tx ? 0 : rect[1]
+        // A coincident, axis-preserving txXfrm supplies orientation but
+        // no independent text box. Keep the geometry's text rectangle in
+        // shape space so its offset rotates with the shape, before insets.
+        const rotation = num(tx, 'rot')
+        const txX = txOff ? px(num(txOff, 'x')) - x : 0
+        const txY = txOff ? px(num(txOff, 'y')) - y : 0
+        const txW = txExt ? px(num(txExt, 'cx')) : width
+        const txH = txExt ? px(num(txExt, 'cy')) : height
+        const [dx, dy, tw, th] =
+          txX === 0 && txY === 0 && txW === width && txH === height && rotation % 10800000 === 0
+            ? rect
+            : [txX, txY, txW, txH]
         // Shape flips move the text frame without mirroring the glyphs.
         // The additional text transform acts about that frame's own center.
         c.translate(horizontal * (dx + (tw - width) / 2), vertical * (dy + (th - height) / 2))
         if (yes(attr(get(body, 'bodyPr'), 'upright'))) c.rotate(-angle)
         else {
-          c.rotate((num(tx, 'rot') * Math.PI) / 10800000)
+          c.rotate((rotation * Math.PI) / 10800000)
           c.scale(yes(attr(tx, 'flipH')) ? -1 : 1, yes(attr(tx, 'flipV')) ? -1 : 1)
         }
         c.translate(-tw / 2, -th / 2)
