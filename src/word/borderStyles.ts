@@ -54,7 +54,10 @@ export function sharedEdge(a?: Edge, b?: Edge): Edge | undefined {
   let winner = a ?? b
   if (a && b) {
     if (a.priority !== b.priority) winner = a.priority > b.priority ? a : b
-    else if (a.kind === 'nil' || b.kind === 'nil') return
+    // For two direct cell edges Word displays the opposing stroke
+    // (ECMA-376 §17.4.66). A direct nil still blocks inherited rules.
+    else if ((a.kind === 'nil' || b.kind === 'nil') && (a.priority !== 4 || !(a.width || b.width)))
+      return
     else if (!a.width || !b.width) winner = a.width ? a : b
     else {
       const difference =
