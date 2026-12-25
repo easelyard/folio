@@ -21,6 +21,7 @@ export type Run = {
   upright?: boolean
   eastScript?: string
   meiryoUI?: boolean
+  meiryoLatin?: boolean
   meiryoDigits?: boolean
   numericAdvance?: boolean
   glyphLimit?: number
@@ -121,13 +122,13 @@ function family(
   }
   const alias = substitute(theme.fonts, name)
   const prefix = alias ? quote(alias) + ', ' : ''
-  const meiryoUI = ea && !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
-  const meiryoDigits = !ea && !alias && /^(Meiryo|メイリオ)(?:\s*UI)?$/i.test(name ?? '')
+  const meiryoUI = !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
+  const meiryoLatin = !ea && !alias && /^(Meiryo|メイリオ)(?:\s*UI)?$/i.test(name ?? '')
   return {
     face: prefix + fallbackFamily(name, ea, script, theme.fonts),
     script,
     meiryoUI,
-    meiryoDigits,
+    meiryoLatin,
   }
 }
 
@@ -245,7 +246,6 @@ function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['
   return { kind, brush, dash, width: width > 0 && width <= 20116800 ? px(width) : undefined }
 }
 
-export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
 // Effect lists inherit as a unit. An empty list clears the parent shadow.
 function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
   const shadow = get(child(rs, 'effectLst'), 'outerShdw')
@@ -261,6 +261,7 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
   }
 }
 
+export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
   const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -286,7 +287,7 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, script, meiryoUI, meiryoDigits } = family(
+    const { face, script, meiryoUI, meiryoLatin } = family(
       faces,
       theme,
       ea,
@@ -326,8 +327,8 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
         cell || frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
           ? color(child(rs, 'highlight'), theme, '') || undefined
           : undefined,
-      ink: useLink ? hyperlinkColor(theme) : foreground,
       shadow: textShadow(rs, theme),
+      ink: useLink ? hyperlinkColor(theme) : foreground,
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
       brush:
@@ -336,7 +337,8 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
           : undefined,
       eastScript: ea ? script : undefined,
       meiryoUI,
-      meiryoDigits: meiryoDigits && !shift && !link,
+      meiryoLatin: meiryoLatin && !shift,
+      meiryoDigits: meiryoLatin && !shift && !link,
       upright: upright && (ea || vertical === 'wordArtVert'),
       shift,
       tracking: pt(number(rs, 'spc')),
@@ -453,9 +455,9 @@ function measureBullet(
         : size + 'px ' + bulletFamily(theme, typeface, script),
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
     highlight: undefined,
+    shadow: textShadow(defaults, theme),
     underline: underlineStyle(frame, defaults, false),
     strike: !['noStrike', undefined].includes(prop(defaults, 'strike')),
-    shadow: textShadow(defaults, theme),
   }
   const scale = apply(c, b)
   // Reserve the Wingdings marker's ink box, independent of a fallback

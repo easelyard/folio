@@ -26,22 +26,29 @@ function fullWidthKana(c: TextFrame['c'], font: string) {
   return full
 }
 
-// If changing the generic family changes the digit width, the named
-// face did not supply those glyphs. Fail closed on ambiguous probes.
-function narrowDigitFallback(c: TextFrame['c'], font: string) {
+// Changing the generic tail must change the primary-only measurement.
+// Only Noto Sans CJK JP has a measured Roman deficit. Verify the resolved
+// stack matches that actual face independently of the generic tail.
+function narrowFallback(c: TextFrame['c'], font: string, digits: boolean) {
   const probe = font.replace(/[\d.]+px/, '256px')
   const primary = probe.split(',', 1)[0]
+  const sample = digits ? '0123456789' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
   c.save()
   c.letterSpacing = '0px'
-  const digits = () => c.measureText('0123456789').width
-  c.font = probe
-  const width = digits()
-  c.font = primary + ', monospace'
-  const mono = digits()
-  c.font = primary + ', sans-serif'
-  const missing = digits() !== mono
+  function measure(face: string) {
+    c.font = face
+    return c.measureText(sample).width
+  }
+  const width = measure(probe)
+  const missing = measure(primary + ', monospace') !== measure(primary + ', sans-serif')
+  const noto = primary.replace(/"[^"]+"$/, '"Noto Sans CJK JP"')
+  const narrow =
+    missing &&
+    (digits
+      ? width < 10 * 256 * 0.621
+      : width === measure(noto + ', monospace') && width === measure(noto + ', sans-serif'))
   c.restore()
-  return missing && width < 10 * 256 * 0.621
+  return narrow
 }
 
 function numericBoundary(ch?: string) {
@@ -57,20 +64,71 @@ function kanaAdvance(ch: string) {
   return 1
 }
 
-// A URL can move as one unit, but wrapping must not change shaping
-// across punctuation or run boundaries. Measure the same parts we paint.
-function addressWidth(c: TextFrame['c'], token: string, parts: string[], style: Run) {
-  if (!/^https?:\/\//i.test(token)) return
-  try {
-    new URL(token)
-  } catch {
-    return
+// Use the conservative end of the measured Roman deficit. Added
+// tracking is optional: never spend space needed by the fitted text.
+const romanText = (text: string) => /^[!-~]+$/.test(text) && /[a-z]/.test(text)
+function romanDeficit(text: string, width: number, tracking: number) {
+  if (!romanText(text)) return 0
+  return Math.max(0, width - tracking * text.length) * 0.04
+}
+
+function recoverTracking(c: TextFrame['c'], row: Row, available: number) {
+  let spare = available - row.left - row.width
+  if (spare <= 0) return
+  let wanted = 0
+  for (const run of row.runs) {
+    if (run.text === '\t') return // Preserve tab stops and aligned fields.
+    if (run.meiryoLatin)
+      wanted += romanDeficit(run.displayText ?? run.text, run.width, run.tracking)
   }
+  if (!wanted) return
+  const share = Math.min(1, spare / wanted)
+  for (const run of row.runs) {
+    if (!run.meiryoLatin) continue
+    const text = run.displayText ?? run.text
+    const extra = romanDeficit(text, run.width, run.tracking) * share
+    if (!extra) continue
+    const tracking = run.tracking + extra / text.length
+    const scale = apply(c, { ...run, tracking })
+    const width = c.measureText(text).width / scale
+    const delta = width - run.width
+    if (delta > 0 && delta <= spare + 1e-9) {
+      run.tracking = tracking
+      run.width = width
+      row.width += delta
+      spare -= delta
+    }
+  }
+}
+
+// Measure the same parts we paint, including punctuation boundaries.
+function tokenWidth(
+  c: TextFrame['c'],
+  token: string,
+  parts: string[],
+  style: Run,
+  recover: boolean,
+) {
+  if (!recover && !address(token)) return
   const scale = apply(c, style)
   let width = 0
-  for (const part of parts)
-    width += c.measureText(style.caps === 'all' ? part.toUpperCase() : part).width / scale
+  for (const part of parts) {
+    const glyphs = style.caps === 'all' ? part.toUpperCase() : part
+    const advance = c.measureText(glyphs).width / scale
+    width += advance
+    if (recover) width += romanDeficit(glyphs, advance, style.tracking)
+  }
   return width
+}
+
+function address(token: string) {
+  if (!/^https?:\/\//i.test(token)) return false
+  try {
+    new URL(token)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function measureToken(
@@ -238,12 +296,21 @@ export function lineBuilder(
     row.height = Math.max(row.height, style.size)
   }
   let inAddress = false
+  let elastic = false
   function addText(content: string, latin: Run, asian: Run, terminal: boolean, nextChar?: string) {
     if (!row.runs.length) inAddress = false
     const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
     if (japanese) asian.eastScript = 'Jpan'
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], east.test(content[0]) ? asian : latin, asian.eastScript)
+    if (latin.meiryoLatin) {
+      latin.meiryoLatin =
+        slideHorizontal &&
+        latin.caps !== 'all' &&
+        /[a-z]/.test(content) &&
+        narrowFallback(c, latin.font, false)
+      elastic ||= latin.meiryoLatin
+    }
     const approximate =
       japaneseLineRules &&
       asian.meiryoUI &&
@@ -300,11 +367,20 @@ export function lineBuilder(
         // Break after separators, keeping decimal and thousands marks in numbers.
         const parts = token.split(/(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)
         if (presentation && wrap && row.runs.length) {
-          const span = addressWidth(c, token, parts, latin)
+          const last = row.runs.at(-1)!
+          // In cells and proportional UI text use only leftover space.
+          // In regular text allow the conservative advance at a word break
+          // only when the complete token fits on a fresh line.
+          const recover =
+            latin.meiryoLatin &&
+            !latin.meiryoUI &&
+            !splitLatin &&
+            /^[^\S\t]$/u.test(last.text) &&
+            romanText(token)
+          const span = tokenWidth(c, token, parts, latin, !!recover)
           if (span !== undefined && row.left + row.width + span > width - right + 1e-9) {
             // The opener may be in a preceding Japanese run. If the pair
             // cannot fit, allow ordinary URL segment breaks instead.
-            const last = row.runs.at(-1)!
             const carry =
               eastBreaks && (japanese || last.eastScript === 'Jpan') && opening.test(last.text)
             if (span + (carry ? last.width : 0) <= room + 1e-9) breakBefore(token, span, carry)
@@ -320,7 +396,7 @@ export function lineBuilder(
           numericBoundary(row.runs.at(-1)?.text.at(-1)) &&
           numericBoundary(content[offset] ?? nextChar)
         ) {
-          numeric ??= narrowDigitFallback(c, latin.font)
+          numeric ??= narrowFallback(c, latin.font, true)
             ? { ...latin, numericAdvance: true }
             : latin
           style = numeric
@@ -331,6 +407,7 @@ export function lineBuilder(
   }
   function finish() {
     tabs.finish(row)
+    if (elastic) for (const line of lines) recoverTracking(c, line, width - right)
     return row
   }
   return { lines, japaneseLineRules, addText, addEquation, newline, finish }
