@@ -192,8 +192,17 @@ export function formula(
           [a, (width - a.width) / 2, Math.min(-shift, axis - gap - a.below)],
           [b, (width - b.width) / 2, Math.max(shift, axis + gap + b.above)],
         ]
-        if (type !== 'noBar') parts.push([rule, 0, axis])
-        return combine(width, parts)
+        if (type === 'noBar') return combine(width, parts)
+        // Take half a thin space from each facing end of the rule.
+        // The numerator, denominator and overall advance stay fixed.
+        const withRule = (line: Formula, x: number) => combine(width, [...parts, [line, x, axis]])
+        return {
+          ...withRule(rule, 0),
+          trimRule(left, right) {
+            const inset = left ? n / 12 : 0
+            return withRule(bar(width - inset - (right ? n / 12 : 0), n), inset)
+          },
+        }
       }
       case 'sSup':
       case 'sSub':
@@ -236,14 +245,10 @@ export function formula(
           boxes.flatMap((b, i) => (i ? [sep, b] : [b])),
           n * 0.06,
         )
-        return row(
-          [
-            stretch(prop(props, 'begChr') ?? '(', bounds),
-            body,
-            stretch(prop(props, 'endChr') ?? ')', bounds),
-          ],
-          0.06 * n,
-        )
+        const open = stretch(prop(props, 'begChr') ?? '(', bounds)
+        const close = stretch(prop(props, 'endChr') ?? ')', bounds)
+        const group = row([open, body, close], 0.06 * n)
+        return open.width && close.width ? { ...group, fence: n } : group
       }
       case 'bar':
       case 'acc':

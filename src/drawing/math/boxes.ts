@@ -7,6 +7,8 @@ export interface Formula {
   width: number
   above: number
   below: number
+  trimRule?(left: boolean, right: boolean): Formula
+  fence?: number
   draw(page: PaintContext, x: number, baseline: number): void
 }
 
@@ -41,11 +43,23 @@ export function combine(width: number, parts: Piece[]): Formula {
 export function row(boxes: Formula[], gap = 0) {
   let x = 0
   const parts: Piece[] = []
-  for (const box of boxes) {
+  let prev: Formula | undefined
+  for (const [i, box] of boxes.entries()) {
     if (!box.width) continue
-    if (parts.length) x += gap
-    parts.push([box, x, 0])
+    // Neighboring fences need a thin math space. Fraction rules can
+    // use their existing side bearings without changing the row width.
+    if (prev) x += !gap && prev.fence && box.fence ? Math.min(prev.fence, box.fence) / 6 : gap
+    let placed = box
+    if (!gap && box.trimRule) {
+      let next = i + 1
+      while (next < boxes.length && !boxes[next].width) next++
+      const left = !!prev?.trimRule
+      const right = !!boxes[next]?.trimRule
+      if (left || right) placed = box.trimRule(left, right)
+    }
+    parts.push([placed, x, 0])
     x += box.width
+    prev = box
   }
   return combine(x, parts)
 }
