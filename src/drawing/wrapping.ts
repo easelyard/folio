@@ -3,6 +3,7 @@ import type { Formula } from './math.js'
 import {
   fullWidthKana,
   kanaKerning,
+  keepStop,
   measureToken,
   narrowFallback,
   recoverTracking,
@@ -26,18 +27,34 @@ function numericBoundary(ch?: string) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const opening = /^[「『【〔（〈《［｛]$/u
-function carryGlyph(row: Row, token: string, len: number, room: number) {
+const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u
+function carryGlyph(
+  c: TextFrame['c'],
+  row: Row,
+  token: string,
+  len: number,
+  room: number,
+  slide: boolean,
+) {
   // Move the preceding glyph with a Japanese closing mark, or
   // carry an opening bracket to the start of the following line.
   const last = row.runs.at(-1)!
+  const paren = slide && last.text.endsWith('(') && east.test(token)
+  // The Latin tokenizer can leave the opener attached to a word.
+  if (paren && last.text.length > 1 && !last.box) {
+    const bracket = measureToken(c, '(', last, false, false)
+    if (bracket.width + len > room + 1e-9) return
+    const word = measureToken(c, last.text.slice(0, -1), last, false, false)
+    row.runs[row.runs.length - 1] = word
+    row.width += word.width - last.width
+    return bracket
+  }
+  const opener = opening.test(last.text) || paren
+  const closer = closing.test(token) || (slide && token === '・')
   const carry =
     row.runs.length > 1 &&
     !last.box &&
-    (opening.test(last.text) ||
-      (/^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u.test(
-        token,
-      ) &&
-        east.test(last.text))) &&
+    (opener || (closer && east.test(last.text))) &&
     last.width + len <= room + 1e-9
   if (!carry) return
 
@@ -132,7 +149,7 @@ export function lineBuilder(
     lines.push(row)
   }
   function breakBefore(token: string, len: number, kinsoku: boolean) {
-    const last = kinsoku ? carryGlyph(row, token, len, room) : undefined
+    const last = kinsoku ? carryGlyph(c, row, token, len, room, slideHorizontal) : undefined
     if (last) {
       // A carried glyph no longer kerns with its former neighbour.
       const before = row.runs.at(-1)!
@@ -189,7 +206,9 @@ export function lineBuilder(
     widths?: Map<string, number>,
   ) {
     if (!row.runs.length) inAddress = false
-    const japanese = asian.eastScript === 'Jpan' || /[ぁ-ヿ]/u.test(content)
+    // A middle dot alone must not enable Japanese breaks in Chinese text.
+    const japanese =
+      asian.eastScript === 'Jpan' || (slideHorizontal ? /[ぁ-ヺー-ヿ]/u : /[ぁ-ヿ]/u).test(content)
     if (japanese) asian.eastScript = 'Jpan'
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], east.test(content[0]) ? asian : latin, asian.eastScript)
@@ -210,7 +229,9 @@ export function lineBuilder(
     if (!slideHorizontal || !japanese || approximate || asian.shift || asian.tracking)
       asian.kernFace = undefined
     const kinsoku =
-      (japanese || (frame.cell && row.runs.at(-1)?.eastScript === 'Jpan')) && eastBreaks
+      (japanese || ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
+      eastBreaks
+    let keepPunctuation: boolean | undefined
     const end = terminal ? content.trimEnd().length : -1
     let numeric: Run | undefined
     let offset = 0
@@ -233,13 +254,14 @@ export function lineBuilder(
           else for (const letter of token) add(letter, style, false)
           return
         }
-        // Let one Japanese stop or comma finish an otherwise fitting line.
-        // Keep its full advance for painting and selection.
+        // The Japanese Noto families keep a full punctuation cell even
+        // with hanging enabled. Other faces may borrow the right inset.
         const canHang =
           japaneseHang !== undefined &&
           (token === '。' || token === '、') &&
           (japanese || row.runs.at(-1)?.eastScript === 'Jpan')
             ? yes(japaneseHang) &&
+              !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
               row.left + row.width <= width - right + 1e-9 &&
               (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
             : hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)

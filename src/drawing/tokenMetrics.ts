@@ -55,6 +55,20 @@ function hasKana(c: TextFrame['c'], primary: string, pair: string) {
   )
 }
 
+// The Japanese Noto faces keep commas and stops inside the line even
+// when kerning is disabled. Verify coverage before changing a line break.
+export function keepStop(c: TextFrame['c'], run: Run) {
+  if (!run.stopFace) return false
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    const primary = run.font.slice(0, run.font.indexOf('px ') + 3) + run.stopFace
+    return hasKana(c, primary, run.text)
+  } finally {
+    c.restore()
+  }
+}
+
 // Isolate actual pair positioning from other shaping. Some canvas
 // implementations skip kana kerning unless legibility is requested.
 export function kanaKerning(frame: TextFrame, left: Run, right: Run) {

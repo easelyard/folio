@@ -29,6 +29,7 @@ export type Run = {
   upright?: boolean
   eastScript?: string
   kernFace?: string
+  stopFace?: string
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
@@ -139,6 +140,8 @@ function family(
     // may supply pair metrics. The rest of the CSS stack is for display.
     kernFace:
       ea && name && !yuGothic ? prefix || quote(name) + ', ' + localCjkFallback(name) : undefined,
+    // Use the requested or theme face, never the name of a substitute.
+    keepStop: ea && !alias && /^Noto (?:Sans|Serif) JP$/i.test(name ?? ''),
     script,
     meiryoUI,
     meiryoLatin,
@@ -315,7 +318,7 @@ export function runFormat(
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, kernFace, script, meiryoUI, meiryoLatin } = family(
+    const { face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
       faces,
       theme,
       ea,
@@ -364,6 +367,7 @@ export function runFormat(
           ? paint(c, theme, fill, w, h)
           : undefined,
       eastScript: ea ? script : undefined,
+      stopFace: keepStop ? kernFace : undefined,
       // DrawingML kern is the minimum effective size in hundredths of a point.
       kernFace:
         kernFace && (presentation || cell) && scaled >= number(rs, 'kern', 1200)
