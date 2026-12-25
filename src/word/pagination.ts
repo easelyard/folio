@@ -304,8 +304,12 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       return p
     }
     let lastBoundary = page
+    let explicitPage: PaperPage | undefined
     function hint(index: number, first: number, gap: number, initial = false) {
-      const advanced = lastBoundary !== page
+      // A manual break starts a new run of paragraphs. Only automatic
+      // overflow can already have satisfied a later paragraph boundary.
+      // Preserve the existing guard for hints inside a paragraph.
+      const advanced = lastBoundary !== page && (first > 0 || page !== explicitPage)
       lastBoundary = page
       const canBreak = !initial && !advanced && page.items.length > 0 && y > page.start
       if (!initial && !canBreak && y > page.start) return
@@ -396,6 +400,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
         if (y > page.start || !page.notes.length) page = newPage()
+        explicitPage = page
         return
       }
       const notes = notesFor(line)
@@ -468,8 +473,10 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         !startsWithBreak &&
         y > page.start &&
         (p.breakBefore || (need <= full() && need + gap > available()))
-      )
+      ) {
         page = newPage()
+        if (p.breakBefore) explicitPage = page
+      }
       if (y > page.start) y += gap
       else if (section.count === 1 && page.items.length === 0 && p.before + need <= available())
         y += p.before
