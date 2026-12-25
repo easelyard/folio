@@ -261,7 +261,13 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
   }
 }
 
-export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, sizeDefs: NodeRef[]) {
+export function runFormat(
+  frame: TextFrame,
+  defs: NodeRef[],
+  scale: number,
+  sizeDefs: NodeRef[],
+  presentation: boolean,
+) {
   const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -277,12 +283,20 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, size
     fillNode(n),
   )
   const role = attr(ref, 'idx')
+  // Use Office’s thousandths of a percent to avoid floating-point drift at ties.
+  const pptScale = presentation && frame.fit && scale < 1 ? Math.round(scale * 100000) : undefined
   const inheritedSize = number(cell ? [...sizeDefs, ref] : sizeDefs, 'sz', title ? 3200 : 1800)
   return (rp: NodeRef, ea: boolean): Run => {
     const rs = cell ? [rp, ...defs, ref] : [rp, ...defs]
     const raw = num(rp, 'sz', inheritedSize)
-    // Font sizes are hundredths of a point. Only autofit rounds to half points.
-    const scaled = scale === 1 ? raw : Math.round((raw * scale) / 50) * 50
+    // PowerPoint shrinks whole-point sizes to the nearest point. Retain
+    // the existing half-point precision for fractional sources and other hosts.
+    const scaled =
+      scale === 1
+        ? raw
+        : pptScale !== undefined && raw % 100 === 0
+          ? Math.round(((raw / 100) * pptScale) / 100000) * 100
+          : Math.round((raw * scale) / 50) * 50
     const size = Math.min(2048, Math.max(1, pt(scaled)))
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size

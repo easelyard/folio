@@ -74,7 +74,7 @@ function wrapParagraph(
   const sizeDefs = frame.slide?.standalone
     ? defs.filter((_, i) => ps[i]?.parentElement?.localName !== 'otherStyle')
     : defs
-  const runStyle = runFormat(frame, defs, scale, sizeDefs)
+  const runStyle = runFormat(frame, defs, scale, sizeDefs, presentation)
   const { runs, runText, lastRun, mathOnly } = paragraphContent(
     para,
     frame,
