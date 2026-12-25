@@ -10,7 +10,7 @@ import {
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { slideColor } from '../drawing/colors.js'
-import { accent, color, stroke, type Theme } from '../drawing/style.js'
+import { accent, color, fillNode, paint, stroke, type Theme } from '../drawing/style.js'
 import {
   chartColor,
   flag,
@@ -149,6 +149,21 @@ export function chartContext(
       : undefined
     return chartColor(point?.node, theme, inverted ? chartColor(invert, theme, '#ffffff') : base)
   }
+  function dataFill(g: Group, s: Series, i?: number, width = w, height = h) {
+    const bar = g.type === 'bar' && i !== undefined
+    if (bar || ['barChart', 'areaChart', 'pieChart', 'doughnutChart'].includes(g.node.localName)) {
+      const p = i === undefined ? undefined : s.points[i]
+      const fill =
+        fillNode(get(p?.node, 'spPr')) ??
+        (p && invertNegative(g, s, p) ? undefined : fillNode(get(s.node, 'spPr')))
+      if (fill?.localName === 'noFill') return 'transparent'
+      if (bar || fill?.localName === 'pattFill') {
+        const brush = paint(c, theme, fill, width, height)
+        if (brush) return brush
+      }
+    }
+    return i === undefined ? s.color : pointColor(g, s, i)
+  }
   function sliceOutline(s: Series, p: Point, flat: boolean) {
     const spec = get(p.node, 'spPr', 'ln') ?? get(s.node, 'spPr', 'ln')
     if (!spec && !flat) return
@@ -261,6 +276,7 @@ export function chartContext(
     line,
     invertNegative,
     pointColor,
+    dataFill,
     sliceOutline,
     category,
     defaultMarker,

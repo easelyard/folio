@@ -1,5 +1,5 @@
 import { get, num, px } from '../container/package.js'
-import { fillNode, lineJoin, paint } from '../drawing/style.js'
+import { lineJoin } from '../drawing/style.js'
 import { chartColor, flag, val, type Group, type Point } from './model.js'
 import { tau, clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
@@ -35,7 +35,7 @@ function stock(ctx: ChartContext, plot: Plot, g: Group) {
   }
 }
 function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels) {
-  const { pointColor, size, count, theme, c, invertNegative } = ctx
+  const { dataFill, size, count, theme, c, invertNegative } = ctx
   const { axes, categoryRatio, height, width, b, l } = plot
   const domain = axes.get(g.axis)!
   const at = (i: number) => categoryRatio(i, g.category)
@@ -63,11 +63,9 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
         const dx = g.horizontal ? length : thickness,
           dy = g.horizontal ? thickness : -length
         const inverted = invertNegative(g, s, p)
-        const fill =
-          fillNode(get(p.node, 'spPr')) ?? (inverted ? undefined : fillNode(get(s.node, 'spPr')))
         c.save()
         c.translate(x + Math.min(0, dx), y + Math.min(0, dy))
-        c.fillStyle = paint(c, theme, fill, Math.abs(dx), Math.abs(dy)) ?? pointColor(g, s, p.index)
+        c.fillStyle = dataFill(g, s, p.index, Math.abs(dx), Math.abs(dy))
         c.fillRect(0, 0, Math.abs(dx), Math.abs(dy))
         c.restore()
         const border = chartColor(
@@ -152,7 +150,7 @@ function plotPoints(
           for (let i = segment.length - 1; i >= 0; i--)
             c.lineTo(segment[i].x, yOf(segment[i].p.low))
           c.closePath()
-          c.fillStyle = s.color
+          c.fillStyle = ctx.dataFill(g, s)
           c.fill()
         } else {
           lineJoin(c, [get(s.node, 'spPr', 'ln')])

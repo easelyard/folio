@@ -14,7 +14,7 @@ export function paintRadial(ctx: ChartContext, plot: Plot, output: DataLabels) {
   }
 }
 function pie(ctx: ChartContext, plot: Plot, { ringLabels }: DataLabels, g: Group) {
-  const { pointColor, c } = ctx
+  const { dataFill, c } = ctx
   const { l, r, t, b, width, height } = plot
   const hole = g.type === 'doughnut' ? clamp(num(get(g.node, 'holeSize'), 'val', 50) / 100) : 0
   const rings = g.type === 'doughnut' ? g.series : g.series.slice(0, 1)
@@ -46,7 +46,7 @@ function pie(ctx: ChartContext, plot: Plot, { ringLabels }: DataLabels, g: Group
       if (inner) c.arc(x, y, inner, end, a, true)
       else c.lineTo(x, y)
       c.closePath()
-      c.fillStyle = pointColor(g, s, p.index)
+      c.fillStyle = dataFill(g, s, p.index)
       c.fill()
       ctx.sliceOutline(s, p, true)
       const at = (d: number): [number, number] => [x + Math.cos(mid) * d, y + Math.sin(mid) * d]

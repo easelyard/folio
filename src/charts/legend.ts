@@ -79,7 +79,6 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
     chart,
     groups,
     category,
-    pointColor,
     theme,
     ink,
     textSize,
@@ -105,12 +104,11 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
       const groupEntries = circular(g)
         ? g.series[0].points.slice(0, 512).map((_, i) => ({
             name: category(i),
-            fill: pointColor(g, g.series[0], i),
             g,
             s: g.series[0],
             i,
           }))
-        : g.series.map((s, i) => ({ name: s.name, fill: s.color, g, s, i }))
+        : g.series.map((s, i) => ({ name: s.name, g, s, i }))
       const visible = groupEntries.filter(
         (entry) => !deleted.has(circular(g) ? entry.i : entry.s.ordinal),
       )
@@ -196,7 +194,7 @@ function legendBounds(ctx: ChartContext, bounds: Bounds): Bounds {
             )
           marker(s, undefined, x + key * 0.425, y, defaultMarker(g, i), n * 0.4)
         } else {
-          ctx.c.fillStyle = entry.fill
+          ctx.c.fillStyle = ctx.dataFill(g, s, circular(g) ? i : undefined)
           ctx.c.fillRect(x, y - n * 0.35, n * 0.7, n * 0.7)
         }
         label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
