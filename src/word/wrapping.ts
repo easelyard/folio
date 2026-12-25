@@ -148,7 +148,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   }
 
   function hint() {
-    if (cursor.items.length) savedAt = cursor.items.length
+    // The generated list marker precedes the first authored run. Its
+    // suffix advances the cursor without adding another item.
+    const prefix = label && !lines.length ? 1 : 0
+    if (cursor.items.length > prefix) savedAt = cursor.items.length
     else breakHint = true
   }
 
@@ -264,9 +267,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.x + gap + length + (joined ? 0 : 2 * pad) > available() &&
       !hanging &&
       !/^\s+$/.test(text)
-    const ordinary =
+    const plain =
       exceeds &&
-      wrapWords &&
       split &&
       !field &&
       !note &&
@@ -275,10 +277,21 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !font.shift &&
       !tabField &&
       savedAt < 0
+    const ordinary = plain && wrapWords
+    // On legacy grid lines, fit only a detached closing mark after a
+    // Latin word. Keep whole-word wrapping on its existing path.
+    const punctuation =
+      plain &&
+      style.wrapping.legacy &&
+      metrics.grid > 0 &&
+      !style.bidi &&
+      !label &&
+      !font.spacing &&
+      /^[,.;:!?]$/.test(text) &&
+      /\p{Script=Latin}/u.test(prior)
     const fit =
-      ordinary &&
       align === 'both' &&
-      (prior === ' ' || /\p{Script=Latin}/u.test(prior)) &&
+      (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior)))) &&
       fitInterwordSpaces(cursor.items, text, cursor.x + length - end)
     if (exceeds && !fit) {
       gap = 0
