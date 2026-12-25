@@ -1,6 +1,7 @@
 import { legacyTokens } from './legacy/breaks.js'
 import { east, fitRuns, placeFit, tokens, WordMeasure } from './typography.js'
 import { inlineDrawing } from './drawings.js'
+import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant } from './runs.js'
 import type { Item, Paragraph, Note } from './model.js'
 import { gridTail } from './lines.js'
@@ -126,8 +127,10 @@ export class Layout {
             break
           }
           const { image, placement } = drawing
-          if (placement === 'float') floats.push(image)
-          else if (placement === 'block') {
+          if (placement === 'float') {
+            if (drawing.textBox) layoutTextBox(this, image, drawing.textBox, grid)
+            floats.push(image)
+          } else if (placement === 'block') {
             if (cursor.items.length) finish()
             cursor.items.push(image)
             finish()

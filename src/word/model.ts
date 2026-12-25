@@ -40,7 +40,7 @@ export type Item = Box &
         shrink?: number
         inkOffset?: number
       }
-    | { kind: 'image'; fill: Element; behind: boolean }
+    | { kind: 'image'; fill: Element; behind: boolean; textBox?: Item[] }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )
 

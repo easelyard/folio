@@ -1,4 +1,4 @@
-import { get, num, px } from '../container/package.js'
+import { attr, get, num, px, yes } from '../container/package.js'
 import { floatingLayers } from './legacy/pictures.js'
 import type { Item } from './model.js'
 import { descendant, wordShape } from './runs.js'
@@ -56,10 +56,13 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
   if (horizontal?.getAttribute('relativeFrom') === 'character' && floatingLayers.has(image.fill))
     image.x += x
   image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
-  image.behind = ['1', 'true'].includes(anchor.getAttribute('behindDoc') ?? '')
-  if (get(anchor, 'wrapNone') || image.behind) {
+  image.behind = yes(attr(anchor, 'behindDoc'))
+  const textBox = fill.localName === 'wsp' ? get(fill, 'txbx', 'txbxContent') : undefined
+  // Anchored text is laid out inside its own frame. Leave the anchor
+  // paragraph's mark and any visible runs in normal pagination.
+  if (textBox || get(anchor, 'wrapNone') || image.behind) {
     if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
-    return { image, placement: 'float' } as const
+    return { image, textBox, placement: 'float' } as const
   }
   image.width = Math.min(width, w)
   image.height = (h * image.width) / w

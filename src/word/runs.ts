@@ -60,16 +60,18 @@ export function descendant(n: Element, tag: string) {
 }
 
 export function wordShape(drawing: Element) {
-  const shape = get(
-    get(drawing, 'anchor') ?? get(drawing, 'inline'),
-    'graphic',
-    'graphicData',
-    'wsp',
-  )
+  const anchor = get(drawing, 'anchor')
+  const shape = get(anchor ?? get(drawing, 'inline'), 'graphic', 'graphicData', 'wsp')
   const props = get(shape, 'spPr')
-  return (get(props, 'prstGeom') || get(props, 'custGeom')) && !get(shape, 'txbx')
-    ? shape
-    : undefined
+  if (!get(props, 'prstGeom') && !get(props, 'custGeom')) return
+  // A Word text box is a separate story. Keep the text fallback for inline
+  // boxes and for nested text boxes, which w:txbxContent does not permit.
+  if (
+    get(shape, 'txbx') &&
+    (!anchor || !get(shape, 'txbx', 'txbxContent') || drawing.closest('*|txbxContent'))
+  )
+    return
+  return shape
 }
 
 // Resolve the Word run cascade and field markers before measuring the line.

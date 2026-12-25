@@ -13,6 +13,7 @@ import { pages, record, type PaintContext } from '../render/pages.js'
 import { Images } from '../drawing/images.js'
 import { fontContext } from './typography.js'
 import { paginate, type PaperPage } from './pagination.js'
+import { pageTextBoxes } from './textBox.js'
 import type { Theme } from '../drawing/style.js'
 function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
   const kind = font.underline
@@ -122,17 +123,11 @@ async function draw(
   c.textBaseline = 'alphabetic'
   c.textAlign = 'left'
   c.direction = 'ltr'
-  const floating = items.filter(
-    (item): item is Extract<Item, { kind: 'image' }> =>
-      item.kind === 'image' && floatingLayers.has(item.fill),
-  )
-  floating.sort((a, b) => floatingLayers.get(a.fill)!.order - floatingLayers.get(b.fill)!.order)
-  for (const item of floating) if (item.behind) await image(item)
-  for (const item of items) {
-    if (item.kind === 'image' && item.behind && !floatingLayers.has(item.fill)) await image(item)
-  }
-  async function image(item: Item) {
-    if (item.kind !== 'image') return
+  type ImageItem = Extract<Item, { kind: 'image' }>
+  const floating = (item: ImageItem) => !!item.textBox || floatingLayers.has(item.fill)
+  const order = (item: ImageItem) =>
+    floatingLayers.get(item.fill)?.order ?? num(item.fill.closest('*|anchor'), 'relativeHeight')
+  async function image(item: ImageItem) {
     c.save()
     c.translate(item.x, item.y)
     const legacy = floatingLayers.get(item.fill)
@@ -142,11 +137,14 @@ async function draw(
         pr = get(shape, 'spPr'),
         xf = get(pr, 'xfrm')
       const { width: w, height: h } = item
+      const flipX = yes(attr(xf, 'flipH')) ? -1 : 1
+      const flipY = yes(attr(xf, 'flipV')) ? -1 : 1
       c.translate(w / 2, h / 2)
       c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
-      c.scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+      c.save()
+      c.scale(flipX, flipY)
       c.translate(-w / 2, -h / 2)
-      await paintShape(c, theme, images, undefined, {
+      const [x, y, width, height] = await paintShape(c, theme, images, undefined, {
         shape,
         pr,
         props: [pr],
@@ -156,6 +154,16 @@ async function draw(
         w,
         h,
       })
+      c.restore()
+      if (item.textBox) {
+        // Mirror the frame's position while keeping its glyphs readable.
+        c.translate(flipX * (x + (width - w) / 2), flipY * (y + (height - h) / 2))
+        c.translate(-width / 2, -height / 2)
+        c.beginPath()
+        c.rect(0, 0, width, height)
+        c.clip()
+        await paintItems(item.textBox)
+      }
     } else if (item.fill.localName === 'chart') {
       const chart = chartPart(pkg, item.fill)
       if (chart) await drawChart(paint, pkg, chart, theme, item.width, item.height, images)
@@ -164,38 +172,50 @@ async function draw(
     else await images.draw(c, item.fill, item.width, item.height, theme)
     c.restore()
   }
-  for (const item of items) {
-    const { x, y, width, height } = item
-    if (item.kind === 'image') {
-      if (!item.behind && !floatingLayers.has(item.fill)) await image(item)
-    } else if (item.kind === 'formula') {
-      drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
-    } else if (item.kind === 'rect') {
-      if (item.fill) {
-        c.fillStyle = item.fill
-        c.fillRect(x, y, width, height)
-      }
-      drawBorders(c, item)
-    } else {
-      const text = item.field
-        ? String(
-            item.field === 'PAGE'
-              ? page.number
-              : item.field === 'SECTIONPAGES'
-                ? page.section.count
-                : total,
-          )
-        : item.text
-      drawRun(paint, item, text)
+  async function paintItems(items: Item[]) {
+    const layers = items.filter(
+      (item): item is ImageItem => item.kind === 'image' && floating(item),
+    )
+    layers.sort((a, b) => order(a) - order(b))
+    for (const item of layers) if (item.behind) await image(item)
+    for (const item of items) {
+      if (item.kind === 'image' && item.behind && !floating(item)) await image(item)
     }
+    for (const item of items) {
+      const { x, y, width, height } = item
+      if (item.kind === 'image') {
+        if (!item.behind && !floating(item)) await image(item)
+      } else if (item.kind === 'formula') {
+        drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
+      } else if (item.kind === 'rect') {
+        if (item.fill) {
+          c.fillStyle = item.fill
+          c.fillRect(x, y, width, height)
+        }
+        drawBorders(c, item)
+      } else {
+        const text = item.field
+          ? String(
+              item.field === 'PAGE'
+                ? page.number
+                : item.field === 'SECTIONPAGES'
+                  ? page.section.count
+                  : total,
+            )
+          : item.text
+        drawRun(paint, item, text)
+      }
+    }
+    for (const item of layers) if (!item.behind) await image(item)
   }
-  for (const item of floating) if (!item.behind) await image(item)
+  await paintItems(items)
 }
 
 export function wordDocument(pkg: Parts, path: string) {
   const body = get(pkg.xml(path), 'body')
   if (!body) throw Error('Missing Word document body')
   const output = paginate(pkg, path, body)
+  for (const page of output) pageTextBoxes(page)
   const images = new Images(pkg)
   const theme = {
     fonts: pkg.fonts,
