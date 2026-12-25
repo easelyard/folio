@@ -77,11 +77,13 @@ function draw(c: Context, r: Run, x: number, y: number) {
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
-  if (r.numericAdvance) {
+  if (r.numericAdvance || (r.meiryoWidths && glyphs.length > 1)) {
     let cursor = x
     for (const ch of glyphs) {
       paintText(c, ch, cursor, y, factor)
-      cursor += numericAdvance(r, ch)
+      cursor += r.meiryoWidths
+        ? Math.round((r.meiryoWidths.get(ch)! * (r.size * 6)) / 2048) / 6
+        : numericAdvance(r, ch)
     }
   } else if (r.upright) {
     c.save()

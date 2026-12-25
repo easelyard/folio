@@ -33,6 +33,7 @@ export type Run = {
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
+  meiryoWidths?: Map<string, number>
   numericAdvance?: boolean
   glyphLimit?: number
   shift: number
@@ -221,6 +222,7 @@ export function apply(c: Context, r: Run) {
 export interface TextFrame {
   c: Context
   kanaPairs?: Map<string, number>
+  meiryoWidths?: Map<string, Map<string, number> | null>
   theme: Theme
   bodies: NodeRef[]
   slide?: { number: number; standalone: boolean }

@@ -5,6 +5,7 @@ import {
   kanaKerning,
   keepStop,
   measureToken,
+  meiryoWidths,
   narrowFallback,
   recoverTracking,
   splitWidth,
@@ -259,14 +260,19 @@ export function lineBuilder(
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], east.test(content[0]) ? asian : latin, asian.eastScript)
     if (latin.meiryoLatin) {
+      if (slideHorizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
       latin.meiryoLatin =
+        !latin.meiryoWidths &&
         slideHorizontal &&
         latin.caps !== 'all' &&
         /[a-z]/.test(content) &&
         narrowFallback(c, latin.font, false)
       elastic ||= latin.meiryoLatin
     }
+    if (slideHorizontal && japanese && asian.meiryoUI)
+      asian.meiryoWidths = meiryoWidths(frame, asian)
     const approximate =
+      !asian.meiryoWidths &&
       japaneseLineRules &&
       asian.meiryoUI &&
       !asian.shift &&
@@ -408,6 +414,7 @@ export function lineBuilder(
         let style = latin
         if (
           slideHorizontal &&
+          !latin.meiryoWidths &&
           latin.meiryoDigits &&
           /^\d+(?:[.:/]\d+)*$/.test(token) &&
           !inAddress &&
