@@ -61,8 +61,10 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
       : undefined
   const on = (font: NodeRef, key: string) =>
     !!get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
+  // Normal's theme scheme supplies the Latin digits. The stored name
+  // may be a script-specific family and still applies to the cell glyphs.
   const mdw = digitWidth(
-    attr(get(normalFont, 'name'), 'val') || themeName || 'Calibri',
+    themeName?.trim() || attr(get(normalFont, 'name'), 'val') || 'Calibri',
     num(get(normalFont, 'sz'), 'val', 11),
     aliases,
     on(normalFont, 'b'),

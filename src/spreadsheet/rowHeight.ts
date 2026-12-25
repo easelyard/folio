@@ -41,6 +41,7 @@ export class WrappedRows {
     host.style.cssText =
       'all:initial;position:fixed;inset:0;visibility:hidden;contain:strict;pointer-events:none;font:14px/1.2 Arial,"Microsoft YaHei",sans-serif'
     const root = host.attachShadow({ mode: 'closed' })
+    const lang = document.documentElement.lang
     const boxes: { row: number; box: HTMLElement }[] = []
     for (const index of pending) {
       const cell = cells.get(index)
@@ -59,6 +60,8 @@ export class WrappedRows {
         continue
       const style = cell.style
       const box = document.createElement('div')
+      // The host reset clears the locale used for font fallback.
+      if (lang) box.lang = lang
       // The gridline is inset. Only authored borders consume space.
       box.style.cssText =
         'display:grid;box-sizing:border-box;padding:1px 2px;white-space:pre-wrap;overflow-wrap:anywhere'

@@ -48,6 +48,14 @@ export function cellFamily(
   )
 }
 
+// Nominal advances in em for missing faces only. Keep the half-em
+// default for Calibri, Yu Gothic and unrecognized families.
+const digitEm = new Map([
+  ['arial', 0.556],
+  ['verdana', 0.636],
+  ['aptos narrow', 0.506],
+])
+
 // ECMA-376 §18.3.1.13 uses the widest digit of the Normal style at
 // 96 dpi. Different generic tails distinguish a loaded face from fallback.
 export function digitWidth(
@@ -73,9 +81,8 @@ export function digitWidth(
     if (Number.isFinite(width) && width > 0 && width === digits('sans-serif'))
       return Math.max(1, Math.round(width))
   }
-  // A half-em fallback preserves Calibri 11 and Yu Gothic 12 without
-  // assuming a wider default for all East Asian fonts.
-  const em = /^Arial$/i.test(substitute(aliases, name) ?? name) ? 0.556 : 0.5
+  const face = substitute(aliases, name) ?? name
+  const em = digitEm.get(face.trim().toLowerCase()) ?? 0.5
   return Math.max(1, Math.round(((size * 4) / 3) * em))
 }
 
