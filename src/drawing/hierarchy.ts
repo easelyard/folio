@@ -12,7 +12,7 @@ interface Branch {
   y: number
   left: number
   right: number
-  side?: boolean
+  spine?: number
   height: number
 }
 
@@ -67,48 +67,128 @@ function tree(data: Element) {
 }
 
 const assistant = (node: Branch) => attr(node.point, 'type') === 'asst'
-const gap = 0.45
+const hierarchyDefaults = { height: 1, gap: 0.45 }
 
-// Extents are measured from the parent spine, in box heights. A hanging
-// subtree may need substantially more space on one side than the other.
-function measure(node: Branch, root = false) {
-  for (const child of node.children) measure(child)
+// Org-chart constraints are expressed as fractions of the box width.
+// Use half-width units throughout. Conflicting conditional constraints
+// retain the standard defaults instead of interpreting layout programs.
+function orgGeometry(layout: NodeRef) {
+  const factors = new Map<string, number>()
+  for (const n of layout?.getElementsByTagNameNS('*', 'constr') ?? []) {
+    const key = attr(n, 'type')
+    if (!key || (attr(n, 'op') ?? 'equ') !== 'equ') continue
+    // A branch-local override is not a diagram-wide alignment.
+    if (key === 'alignOff' && n.closest('choose')) continue
+    const offset = key === 'alignOff' && n.hasAttribute('val')
+    if (
+      !offset &&
+      (attr(n, 'refType') !== 'w' || !['h', 'sp', 'sibSp', 'secSibSp', 'alignOff'].includes(key))
+    )
+      continue
+    const value = num(n, offset ? 'val' : 'fact', NaN)
+    if (!(value > 0 && value <= 1)) continue
+    factors.set(key, factors.has(key) && factors.get(key) !== value ? NaN : value)
+  }
+  return {
+    height: 2 * (factors.get('h') || 0.5),
+    gap: 2 * (factors.get('sp') || 0.21),
+    sibling: 2 * (factors.get('sibSp') || 0.21),
+    secondary: 2 * (factors.get('secSibSp') || 0.21),
+    offset: 2 * (factors.get('alignOff') || 0.25),
+  }
+}
+
+type Org = ReturnType<typeof orgGeometry>
+
+// Pack each branch against earlier siblings, including their vertical
+// spines. A deeper level never widens the gap beside a shorter branch.
+function offsets(nodes: Branch[], org: Org) {
+  const occupied: { x: number; half: number; top: number; bottom: number }[] = []
+  return nodes.map((node) => {
+    const start = occupied.length
+    let shift = 0
+    function reserve(x: number, half: number, top: number, bottom: number) {
+      for (let i = 0; i < start; i++) {
+        const other = occupied[i]
+        if (other.top < bottom && top < other.bottom)
+          shift = Math.max(shift, other.x + other.half + half - x)
+      }
+      occupied.push({ x, half, top, bottom })
+    }
+    function visit(branch: Branch, x: number, y: number) {
+      reserve(x, 1 + org.sibling / 2, y, y + org.height)
+      for (const child of branch.children) {
+        if (child.spine !== undefined)
+          reserve(x + child.spine, 0, y + org.height, y + child.y + org.height / 2)
+        visit(child, x + child.x, y + child.y)
+      }
+    }
+    visit(node, 0, 0)
+    for (let i = start; i < occupied.length; i++) occupied[i].x += shift
+    return shift
+  })
+}
+
+// Extents are measured from the parent spine. A hanging subtree may
+// need substantially more space on one side than the other.
+function measure(node: Branch, org?: Org, root = false) {
+  const { gap, height } = org ?? hierarchyDefaults
+  node.height = height
+  for (const child of node.children) measure(child, org)
   const side = node.children.filter(assistant)
   const main = node.children.filter((n) => !assistant(n))
-  function place(child: Branch, x: number, y: number, side = false) {
+  function place(child: Branch, x: number, y: number, spine?: number) {
     child.x = x
     child.y = y
-    child.side = side
+    child.spine = spine
     node.height = Math.max(node.height, y + child.height)
     node.left = Math.max(node.left, child.left - x)
     node.right = Math.max(node.right, child.right + x)
   }
-  // Assistants occupy pairs along the same spine above the reports.
-  for (let i = 0; i < side.length; i += 2) {
-    const y = node.height + gap
-    place(side[i], -gap - side[i].right, y, true)
-    const other = side[i + 1]
-    if (other) place(other, gap + other.left, y, true)
+  // Assistants and both-sided hanging reports straddle the center spine.
+  function pairs(nodes: Branch[]) {
+    const half = org ? org.sibling / 2 : gap
+    for (let i = 0; i < nodes.length; i += 2) {
+      const y = node.height + (i && org ? org.secondary : gap)
+      place(nodes[i], -half - nodes[i].right, y, 0)
+      const other = nodes[i + 1]
+      if (other) place(other, half + other.left, y, 0)
+    }
   }
+  pairs(side)
   if (!main.length) return
+  if (org && node.mode === 'hang') return pairs(main)
   const auto = !node.mode || node.mode === 'init'
-  const leaves = !root && main.length > 1 && main.every((child) => !child.children.length)
+  const leaves =
+    !root &&
+    (org !== undefined || main.length > 1) &&
+    (org ? node.children : main).every((child) => !child.children.length)
   if ((auto && leaves) || ['l', 'r', 'hang'].includes(node.mode ?? '')) {
-    for (const child of main)
+    const left = node.mode === 'l'
+    const x = org ? (assistant(node) || side.length ? 2 * 0.65 : org.offset) - 1 : gap
+    // The vertical segment must clear the nearest child edge.
+    const spine = org ? Math.max(-1, Math.min(0, x - org.sibling / 2)) : 0
+    for (const [i, child] of main.entries()) {
       place(
         child,
-        node.mode === 'l' ? -gap - child.right : gap + child.left,
-        node.height + gap,
-        true,
+        left ? -x - child.right : x + child.left,
+        node.height + (i && org ? org.sibling : gap),
+        left ? -spine : spine,
       )
+    }
     return
   }
-  // Keep a lone report directly beneath its parent. For a row, center the
-  // bus between the first and last child, accounting for descendant spans.
+  // Center the bus between the first and last report.
+  const y = node.height + gap
+  if (org) {
+    const positions = offsets(main, org)
+    const center = positions.at(-1)! / 2
+    main.forEach((child, i) => place(child, positions[i] - center, y))
+    return
+  }
   let span = 0
   for (let i = 1; i < main.length; i++) span += main[i - 1].right + gap + main[i].left
   let x = -span / 2
-  const y = node.height + gap
   for (const [i, child] of main.entries()) {
     if (i) x += main[i - 1].right + gap + child.left
     place(child, x, y)
@@ -130,15 +210,20 @@ export function hierarchy(
 ) {
   const base = pkg.paths.get(ref.ownerDocument)!
   const part = (key: string) => pkg.xml(pkg.link(base, undefined, rel(ref, key)))
-  const id =
-    attr(part('lo'), 'uniqueId') ?? attr(get(data, 'ptLst', 'pt', 'prSet'), 'loTypeId') ?? ''
-  if (!/\/(?:orgChart|hierarchy)\d*(?:#\d+)?$/i.test(id) || !(w > 0 && h > 0)) return false
+  const layout = part('lo')
+  const id = attr(layout, 'uniqueId') ?? attr(get(data, 'ptLst', 'pt', 'prSet'), 'loTypeId') ?? ''
+  const kind = /\/(orgChart|hierarchy)\d*(?:#\d+)?$/i.exec(id)?.[1].toLowerCase()
+  if (!kind || !(w > 0 && h > 0)) return false
   const root = tree(data)
   if (!root) return false
-  measure(root, true)
+  const org = kind === 'orgchart' ? orgGeometry(layout) : undefined
+  measure(root, org, true)
   const colors = styleLabels(part('cs')),
     styles = styleLabels(part('qs'))
-  const unit = Math.min(w / (root.left + root.right + 0.25), h / (root.height + 0.25))
+  const pad = org ? 0 : 0.25
+  const unit = Math.min(w / (root.left + root.right + pad), h / (root.height + pad))
+  const { height: boxHeight, gap } = org ?? hierarchyDefaults
+  const height = boxHeight * unit
   const ctx = page.canvas
   const boxes: { node: Branch; x: number; y: number }[] = []
   function connect(node: Branch, x: number, y: number) {
@@ -146,21 +231,27 @@ export function hierarchy(
     for (const child of node.children) {
       const cx = x + child.x * unit,
         cy = y + child.y * unit
-      ctx.moveTo(x, y + unit / 2)
-      if (child.side) {
-        ctx.lineTo(x, cy)
+      ctx.moveTo(x, y + height / 2)
+      if (child.spine !== undefined) {
+        const spine = x + child.spine * unit
+        if (child.spine) ctx.lineTo(spine, y + height / 2)
+        ctx.lineTo(spine, cy)
         ctx.lineTo(cx - Math.sign(child.x) * unit, cy)
       } else {
-        const bus = cy - ((1 + gap) * unit) / 2
+        const bus = cy - ((boxHeight + gap) * unit) / 2
         ctx.lineTo(x, bus)
         ctx.lineTo(cx, bus)
-        ctx.lineTo(cx, cy - unit / 2)
+        ctx.lineTo(cx, cy - height / 2)
       }
       connect(child, cx, cy)
     }
   }
   ctx.beginPath()
-  connect(root, (w + (root.left - root.right) * unit) / 2, (h - (root.height - 1) * unit) / 2)
+  connect(
+    root,
+    (w + (root.left - root.right) * unit) / 2,
+    (h - (root.height - boxHeight) * unit) / 2,
+  )
   ctx.lineWidth = Math.max(0.5, Math.min(2, unit / 28))
   ctx.strokeStyle = color(get(colors.get('conn0'), 'linClrLst'), theme, accent(theme, 0))
   ctx.stroke()
@@ -172,7 +263,7 @@ export function hierarchy(
     const quickFill = color(get(style, 'fillRef'), theme, accent(theme, 0))
     const baseFill = color(get(palette, 'fillClrLst'), theme, quickFill)
     ctx.fillStyle = color(get(direct, 'solidFill'), theme, baseFill)
-    ctx.fillRect(x - unit, y - unit / 2, unit * 2, unit)
+    ctx.fillRect(x - unit, y - height / 2, unit * 2, height)
     const source = get(node.point, 't')
     if (!source) continue
     // Lay out a private copy with diagram-relative defaults. The producer's
@@ -200,11 +291,11 @@ export function hierarchy(
       .appendChild(doc.createElement('srgbClr'))
       .setAttribute('val', ink.slice(1, 7))
     ctx.save()
-    ctx.translate(x - unit, y - unit / 2)
+    ctx.translate(x - unit, y - height / 2)
     ctx.beginPath()
-    ctx.rect(0, 0, unit * 2, unit)
+    ctx.rect(0, 0, unit * 2, height)
     ctx.clip()
-    text(page, ctx, theme, [body], [defaults], undefined, unit * 2, unit)
+    text(page, ctx, theme, [body], [defaults], undefined, unit * 2, height)
     ctx.restore()
   }
   return true
