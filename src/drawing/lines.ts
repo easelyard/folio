@@ -1,5 +1,6 @@
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
+import { sourceMetrics } from '../fonts/metrics.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
@@ -9,6 +10,7 @@ import {
   type Row,
   type TextFrame,
   prop,
+  number,
   child,
   percentage,
   spacing,
@@ -87,6 +89,17 @@ function wrapParagraph(
         ? /^[\x20-\x7e\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(runText(r))
         : ['pPr', 'br', 'endParaRPr'].includes(r.localName),
     )
+  let inheritedKern = 0
+  if (plain) {
+    // MS-OI29500 §2.1.1399. A matching master text level ends the
+    // kerning cascade. Without a threshold there, Office leaves kerning
+    // off, even if the presentation enables it for ordinary shapes.
+    const master = ps.some((p) => p?.parentElement?.parentElement?.localName === 'txStyles')
+    const sources = master
+      ? defs.filter((_, i) => ps[i]?.parentElement?.localName !== 'defaultTextStyle')
+      : defs
+    inheritedKern = number(sources, 'kern')
+  }
   let equationAlign: string | undefined
   for (const [index, r] of runs.entries()) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
@@ -146,7 +159,19 @@ function wrapParagraph(
         advances.set(latin.font.face, widths)
       }
     }
+    if (widths) {
+      // An explicit zero switches off inherited kerning.
+      const threshold = num(rp, 'kern', inheritedKern)
+      latin.font = {
+        ...latin.font,
+        kerning: threshold > 0 && Math.round(latin.size * 75) >= threshold ? 'normal' : 'none',
+      }
+      // Suppress optional Latin ligatures independently of pair kerning.
+      c.save()
+      c.textRendering = 'optimizeSpeed'
+    }
     addText(content, latin, asian, r === lastRun, nextChar, widths)
+    if (widths) c.restore()
   }
   const row = finish()
   const endMark = get(para, 'endParaRPr')
@@ -163,15 +188,27 @@ function wrapParagraph(
   return { lines, base, right, endSize, equationAlign }
 }
 
-// Measure the resolved CSS font at a large nominal size to reduce pixel
-// rounding. Use font bounds, independent of the ink of individual glyphs.
-function baselineRatio(c: TextFrame['c'], line: Row, cache: Map<string, number>) {
+// PowerPoint uses the font cell's ascent fraction. Canvas can report
+// different typographic bounds for the same face on different systems.
+function baselineRatio(
+  c: TextFrame['c'],
+  line: Row,
+  cache: Map<string, number>,
+  presentation: boolean,
+) {
   let primary: Run | undefined
   for (const run of line.runs) {
     if (run.shift || run.upright || !run.text.trim()) continue
     if (!primary || run.size > primary.size) primary = run
   }
   if (!primary) return
+  if (presentation) {
+    const { family, alias, embedded } = primary.font.identity
+    const face =
+      embedded ?? (!alias && family && sourceMetrics[family as keyof typeof sourceMetrics])
+    if (face && 'ascent' in face && face.leading > 0) return face.ascent / face.leading
+  }
+  // An explicit substitute or an unknown face uses its measured bounds.
   const font = primary.font.face.replace(/[\d.]+px/, '1024px')
   const cached = cache.get(font)
   if (cached !== undefined) return cached
@@ -230,6 +267,7 @@ export function layoutText(frame: TextFrame, scale: number) {
   const pptFit = fit && presentation
   const reduction = percentage(fit, 'lnSpcReduction', 0)
   let y = 0,
+    endAdjustment = 0,
     after = 0
   const counters = new Map<number, number>()
   const metrics = new Map<string, number>()
@@ -279,6 +317,7 @@ export function layoutText(frame: TextFrame, scale: number) {
         relative === undefined
           ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
           : natural * relative
+      endAdjustment = 0
       let below = size * 0.24
       let above = advance - below
       if (line.runs.some((r) => r.box)) {
@@ -290,13 +329,27 @@ export function layoutText(frame: TextFrame, scale: number) {
             below = Math.max(below, r.box.below * factor)
           }
       } else if (!frame.vertical || frame.vertical === 'horz') {
-        const ratio = baselineRatio(c, line, metrics)
+        const ratio = baselineRatio(c, line, metrics, presentation)
         if (ratio !== undefined) {
-          // Keep the visible font's natural descent under compression.
-          // An enlarged paragraph mark still contributes only to advance.
-          line.inkCenter = size * singleSpacing * (ratio - 0.5)
-          const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
-          below = Math.min(advance / 2, size * singleSpacing * (1 - ratio) + extra)
+          const cell = size * singleSpacing
+          const descent = cell * (1 - ratio)
+          line.inkCenter = cell * (ratio - 0.5)
+          if (presentation) {
+            // In expanded lines Office reserves at least a quarter of the
+            // pitch below the baseline. In compressed lines it reserves at
+            // most that much. The terminal box retains the font descent,
+            // capped at one quarter of the single-spaced cell.
+            const quarter = advance / 4
+            if (
+              (advance > natural + 1e-9 && quarter > descent) ||
+              (advance < natural - 1e-9 && quarter < descent)
+            )
+              endAdjustment = Math.min(descent, cell / 4) - quarter
+            below = Math.min(advance / 2, descent - endAdjustment)
+          } else {
+            const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
+            below = Math.min(advance / 2, descent + extra)
+          }
           above = advance - below
         }
       }
@@ -308,5 +361,7 @@ export function layoutText(frame: TextFrame, scale: number) {
     }
     after = spacing(child(ps, 'spcAft'), gapBase(lines.at(-1)!))
   }
-  return { rows, y }
+  // Only the final line affects the block anchor. Intermediate lines
+  // always consume their full authored pitch.
+  return { rows, y: y + endAdjustment }
 }

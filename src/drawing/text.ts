@@ -61,9 +61,12 @@ function applyShadow(c: Context, shadow: NonNullable<Run['shadow']>, size: numbe
 }
 
 function draw(c: Context, r: Run, x: number, y: number) {
-  if (r.shadow) {
-    c.save()
-    applyShadow(c, r.shadow, r.size)
+  if (r.shadow || r.font.kerning) c.save()
+  if (r.shadow) applyShadow(c, r.shadow, r.size)
+  if (r.font.kerning) {
+    // Match the plain Latin layout pass, including gradient text.
+    c.textRendering = 'optimizeSpeed'
+    c.fontKerning = r.font.kerning
   }
   const glyphs = r.displayText ?? r.text
   const factor = apply(c, r)
@@ -96,7 +99,7 @@ function draw(c: Context, r: Run, x: number, y: number) {
     c.fillStyle = r.brush ?? r.ink
   }
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
-  if (r.shadow) c.restore()
+  if (r.shadow || r.font.kerning) c.restore()
 }
 
 export function text(

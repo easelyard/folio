@@ -37,7 +37,7 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   )
     return 0
   const c = frame.c
-  const cache = (frame.kanaPairs ??= new Map<string, number>())
+  const cache = (frame.pairAdjustments ??= new Map<string, number>())
   const pair = left.text + right.text
   const key = left.font.face + pair
   const prior = cache.get(key)
@@ -102,8 +102,34 @@ export function recoverTracking(c: TextFrame['c'], row: Row, available: number) 
   }
 }
 
-// Slide Latin advances are rounded in eighths of a point. Retain the
-// shaping delta from the whole token, never split ligatures into glyphs.
+// Use one design em across canvas backends. Even at integral font
+// sizes a rounded backend can otherwise change a glyph by an eighth.
+function designFont(font: MeasuredFont): MeasuredFont {
+  return { ...font, face: font.face.replace(/[\d.]+px/, '2048px'), size: 2048, spacing: 0 }
+}
+
+// Tokenization splits words, spaces, punctuation and formatted runs.
+// Keep pair positioning across those boundaries only on the same line.
+export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: GlyphWidths) {
+  if (left.font.kerning !== 'normal' || left.font.face !== right.font.face) return 0
+  const a = (left.displayText ?? left.text).at(-1)!
+  const b = (right.displayText ?? right.text)[0]
+  const first = widths.get(a),
+    second = widths.get(b)
+  if (!first || !second) return 0
+  const cache = (frame.pairAdjustments ??= new Map<string, number>())
+  const key = right.font.face + a + b
+  const prior = cache.get(key)
+  if (prior !== undefined) return prior
+  const probe = designFont(right.font)
+  const pair = measureAdvance(frame.c, a + b, probe).advance
+  const delta = (pair - first.raw - second.raw) * (right.font.size / probe.size)
+  if (cache.size < 512) cache.set(key, delta)
+  return delta
+}
+
+// PowerPoint rounds each nominal advance to an eighth of a point,
+// then adds the unrounded pair adjustments.
 function roundedAdvance(
   c: TextFrame['c'],
   text: string,
@@ -112,14 +138,7 @@ function roundedAdvance(
   isolated = false,
 ) {
   const { font } = style
-  // Use one design em across canvas backends. Even at integral font
-  // sizes a rounded backend can otherwise change a glyph by an eighth.
-  const probe: MeasuredFont = {
-    ...font,
-    face: font.face.replace(/[\d.]+px/, '2048px'),
-    size: 2048,
-    spacing: 0,
-  }
+  const probe = designFont(font)
   const scale = applyFont(c, probe)
   const measure = (s: string) => measureAdvance(c, s, probe, undefined, scale).advance
   const ratio = font.size / probe.size
@@ -139,7 +158,7 @@ function roundedAdvance(
     units += Math.round(glyph.advance * 6)
     natural += glyph.raw
   }
-  const shaped = text.length === 1 ? natural : measure(text)
+  const shaped = text.length === 1 || font.kerning === 'none' ? natural : measure(text)
   if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
   const advance = units / 6 + (shaped - natural) * ratio
   return layoutAdvance(text, font, advance, undefined, shaped * ratio)

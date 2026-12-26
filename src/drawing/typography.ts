@@ -222,7 +222,7 @@ export interface TextFrame {
   // Layout uses c exclusively. Brush creation needs the output transform.
   c: Context
   output?: Context
-  kanaPairs?: Map<string, number>
+  pairAdjustments?: Map<string, number>
   meiryoWidths?: Map<string, GlyphWidths | null>
   theme: Theme
   bodies: NodeRef[]

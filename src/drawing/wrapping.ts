@@ -3,6 +3,7 @@ import { fallbackCalibration } from '../render/advances.js'
 import type { Formula } from './math.js'
 import {
   kanaKerning,
+  latinKerning,
   keepStop,
   measureToken,
   meiryoWidths,
@@ -309,9 +310,17 @@ export function lineBuilder(
         style === latin ? widths : undefined,
       )
       const len = measured.width
-      const previous = measured.kernFace ? row.runs.at(-1) : undefined
-      const delta = previous ? kanaKerning(frame, previous, measured) : 0
-      const next = row.left + row.width + len + delta
+      const previous = row.runs.at(-1)
+      const delta =
+        previous && widths && measured.font.kerning === 'normal'
+          ? latinKerning(frame, previous, measured, widths)
+          : previous && measured.kernFace
+            ? kanaKerning(frame, previous, measured)
+            : 0
+      // Fit the complete Latin span in whole PowerPoint master units.
+      // Keep fractional pair spacing for layout and ink after the break.
+      const span = row.width + len + delta
+      const next = row.left + (widths ? Math.ceil(span * 6 - 1e-9) / 6 : span)
       if (wrap && wrapUnits(next) > edge + 1e-9 && !/^\s+$/.test(token)) {
         if (split && token.length > 1 && (splitLatin || wrapUnits(len) > lineLimit)) {
           if (path) splitPath(token)
