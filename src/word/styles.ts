@@ -138,12 +138,12 @@ function capitalization(layers: NodeRef[], legacy: boolean): Font['caps'] {
 // Word adds 15% of the family pitch on each side of an East Asian
 // cell, rounded in the typeface's design units before scaling.
 function eastAsianCell(
-  { ascent, leading, eastAsianUnits }: DesignCell,
-  units = eastAsianUnits ?? 2048,
+  { ascent, leading, eastAsianUnits, unitsPerEm }: DesignCell,
+  units = eastAsianUnits ?? unitsPerEm ?? 2048,
 ) {
-  // Recover the embedded face's integer pitch before rounding half units.
+  // Recover the face's integer pitch before rounding half units.
   const pitch = leading * units
-  const pad = Math.round(0.15 * (eastAsianUnits ? Math.round(pitch) : pitch)) / units
+  const pad = Math.round(0.15 * (eastAsianUnits || unitsPerEm ? Math.round(pitch) : pitch)) / units
   return {
     ascent: ascent + pad,
     descent: leading - ascent,
@@ -220,7 +220,6 @@ export function markerAscent(font: Font) {
 function asianMetrics(identity: FontIdentity) {
   const { family, alias } = identity
   if (alias || !family) return
-  if (family === 'Noto Sans JP') return eastAsianCell(sourceMetrics[family], 1000)
   if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/.test(family))
     return fullEm
   return asianCells.get(family) ?? familyCell(identity)
@@ -360,6 +359,21 @@ export class WordStyles {
     if ((!alt && !fallback) || substitute(this.fonts, name) || this.available(name)) return name
     if (alt && (substitute(this.fonts, alt) || this.available(alt))) return alt
     return fallback ?? name
+  }
+
+  private missingFace(identity: FontIdentity, east: boolean) {
+    const { name, family, alias } = identity
+    if (alias || family || name.length > 256 || textCell(identity) || localCjkFallback(name)) return
+    const key = name.trim().toLowerCase()
+    const unlisted = !this.legacy && !this.alternates?.declared.has(key)
+    // On import Word assigns Shift JIS to unlisted East Asian names,
+    // independent of the text's language. Binary FFNs carry that byte.
+    const asian =
+      unlisted &&
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
+    if ((east && !asian) || this.available(name) !== false) return
+    if (asian) return 'Yu Gothic'
+    return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
 
   private cellMetrics(identity: FontIdentity, east: boolean) {
@@ -598,16 +612,15 @@ export class WordStyles {
     const authored = name
     name = this.resolveFace(name)
     let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
-    // For a missing Latin face Word uses w:family independently of pitch
-    // or words in the family name.
-    const missing =
-      !east &&
+    const hgp =
+      east &&
+      japanese &&
+      !this.legacy &&
       !identity.alias &&
-      !identity.family &&
-      !localCjkFallback(name) &&
-      this.available(name) === false
-    if (missing) {
-      name = this.alternates?.roman.has(authored.trim().toLowerCase()) ? 'Cambria' : 'Calibri'
+      /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC'))
+    const inferred = !hgp && name === authored && this.missingFace(identity, east)
+    if (inferred) {
+      name = inferred
       identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     }
     const { alias, family: key } = identity
@@ -640,11 +653,8 @@ export class WordStyles {
           : 0)
     const size = ref?.size ?? (reference ? (base * 7) / 12 : shift ? base * 0.67 : base)
     const fixedJapanese = !alias && (key === 'MS Gothic' || key === 'MS Mincho')
-    const japaneseFace = east && japanese && !this.legacy && !alias
     const pgothic = !alias && key === 'MS PGothic'
-    let alternates = ''
-    if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC')))
-      alternates = '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
+    const alternates = hgp ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", ' : ''
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
@@ -701,7 +711,11 @@ export class WordStyles {
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,
     }
-    if (!missing && (cell || sourceCell(selected))) return font
-    return this.unprofiled(font, east, authored, missing)
+    if (!cell && !sourceCell(selected)) return this.unprofiled(font, east, authored, false)
+    // Word can save an inferred substitute as an FFN alternate or
+    // charset. Attribute the diagnostic to the original, used face.
+    const missing =
+      inferred || (this.legacy && name !== authored && !alias && this.available(authored) === false)
+    return missing ? this.unprofiled(font, east, authored, true) : font
   }
 }

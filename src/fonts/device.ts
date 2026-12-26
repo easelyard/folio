@@ -1,4 +1,4 @@
-import type { FontIdentity } from './metrics.js'
+import { windowsCell, type FontIdentity } from './metrics.js'
 import { deltas, digits, profiles, styles } from './deviceData.js'
 
 // Decode each distinct device profile once, only when requested. Deltas
@@ -28,7 +28,20 @@ export function deviceMetrics(identity: FontIdentity, em: number) {
   // device values were not measured. Require the selected name here.
   const face = family && family !== 'Times New Roman' ? family : name.trim()
   const variants = styles.get(face.toLowerCase())
-  if (!variants) return
+  if (!variants) {
+    const cell = windowsCell(identity)
+    if (!cell?.unitsPerEm) return
+    // GDI rounds the scale to 16.16 before rounding design distances.
+    // For power-of-two em sizes this is already exact.
+    const units = cell.unitsPerEm
+    const scale = Math.round((em * 65536) / units) / 65536
+    const pixels = (ratio: number) => Math.round(Math.round(ratio * units) * scale)
+    return {
+      ascent: pixels(cell.ascent),
+      descent: pixels(cell.leading - cell.ascent),
+      externalLeading: pixels(cell.externalLeading ?? 0),
+    }
+  }
   const id = variants[Number(bold) * 2 + Number(italic)]
   const cells = (cache[id] ??= unpack(profiles[id]))
   const cell = cells[em - 8]

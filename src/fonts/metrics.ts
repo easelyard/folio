@@ -3,6 +3,8 @@ import { embeddedMetrics, japaneseFamily, substitute, type LineMetrics } from '.
 export type DesignCell = Readonly<
   LineMetrics & {
     externalLeading?: number
+    /** Retain non-power-of-two em sizes for fixed-point Windows grid scaling. */
+    unitsPerEm?: number
     /** Units per em for a face that declares East Asian codepage coverage. */
     eastAsianUnits?: number
   }
@@ -38,7 +40,6 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^(Microsoft JhengHei|微軟正黑體)$/i.test(name)) return 'Microsoft JhengHei'
   if (/^(Malgun Gothic|맑은 고딕)$/i.test(name)) return 'Malgun Gothic'
-  if (/^Noto Sans JP$/i.test(name)) return 'Noto Sans JP'
   if (/^MS UI Gothic$/i.test(name)) return 'MS UI Gothic'
   if (/^BIZ UDPゴシック$/i.test(name)) return 'BIZ UDPGothic'
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
@@ -105,10 +106,32 @@ const kyokasho = cell(1802, 567)
 const dengXian = cell(1659, 475)
 const jhengHei = cell(2203, 521)
 const chineseUI = cell(2080, 521)
+// Variable and regional Noto faces can expose typographic bounds on
+// Linux. Keep the verified Windows cells independent of the CSS name.
+const notoSans = { ...cell(1160, 288, 1000), unitsPerEm: 1000 }
+const notoSerif = { ...cell(1151, 286, 1000), unitsPerEm: 1000 }
 
-// These East Asian cells use 2048 design units. Keep named weights and
-// UI families distinct for device selection even when their cells coincide.
+// Keep named weights and regional families distinct for device selection
+// even when their cells coincide. The default is 2048 design units.
 export const asianDesignCells = {
+  'Noto Sans JP': notoSans,
+  'Noto Sans SC': notoSans,
+  'Noto Serif JP': notoSerif,
+  'Noto Sans CJK JP': notoSans,
+  'Noto Sans CJK KR': notoSans,
+  'Noto Sans CJK SC': notoSans,
+  'Noto Sans CJK TC': notoSans,
+  'Noto Sans CJK HK': notoSans,
+  'Noto Sans Mono CJK JP': notoSans,
+  'Noto Sans Mono CJK KR': notoSans,
+  'Noto Sans Mono CJK SC': notoSans,
+  'Noto Sans Mono CJK TC': notoSans,
+  'Noto Sans Mono CJK HK': notoSans,
+  'Noto Serif CJK JP': notoSerif,
+  'Noto Serif CJK KR': notoSerif,
+  'Noto Serif CJK SC': notoSerif,
+  'Noto Serif CJK TC': notoSerif,
+  'Noto Serif CJK HK': notoSerif,
   'BIZ UDGothic': biz,
   'BIZ UDPGothic': biz,
   'BIZ UDMincho Medium': biz,
@@ -169,8 +192,6 @@ export const sourceMetrics = {
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
   'Microsoft JhengHei': { ...jhengHei, digit: 1187 / 2048 },
   'Malgun Gothic': { ...cell(2229, 495), digit: 1128 / 2048, boldDigit: 1187 / 2048 },
-  // The variable JP face can expose typo bounds instead of the Windows cell.
-  'Noto Sans JP': cell(1160, 288, 1000),
   SimSun: { ...chinese, digit: 0.5 },
   NSimSun: chinese,
   SimHei: chinese,
@@ -227,13 +248,16 @@ const designCells = new Map<string, DesignCell>([
   ['constantia', calibri],
   ['corbel', calibri],
   ['corbel light', calibri],
+  ['ebrima', { ...segoeUI, externalLeading: 57 / 2048 }],
   ['franklin gothic medium', cell(1877, 445)],
   ['gabriola', cell(2800 + 2867, 1296, 4096)],
   ['impact', cell(2066, 432)],
-  ['ink free', cell(910, 328, 1000)],
+  ['ink free', { ...cell(910, 328, 1000), unitsPerEm: 1000 }],
+  ['leelawadee ui', segoeUI],
   ['lucida console', cell(1616, 432)],
   ['lucida sans unicode', cell(2246, 901)],
   ['microsoft sans serif', cell(1888, 430)],
+  ['mv boli', cell(2333, 967)],
   ['palatino linotype', cell(2150, 613)],
   ['segoe print', { ...cell(2555, 1014), externalLeading: 46 / 2048 }],
   ['segoe script', segoeScript],
@@ -252,6 +276,7 @@ const designCells = new Map<string, DesignCell>([
 // For Bahnschrift this also matches the Windows cell. Gabriola and
 // Sitka Text have distinct text and grid metrics.
 const sitkaText = cell(1703 + 563, 547, 2250)
+const ebrimaBold = { ...cell(2056, 498), externalLeading: 59 / 2048 }
 const scriptBold = { ...segoeScript, externalLeading: 45 / 2048 }
 const semiboldItalic = { ...segoeUI, externalLeading: 9 / 2048 }
 
@@ -260,6 +285,7 @@ export function textCell(selected: FontIdentity): DesignCell | undefined {
   if (source || selected.alias) return source
   const name = selected.name.trim().toLowerCase()
   if (name === 'sitka text') return sitkaText
+  if (name === 'ebrima' && selected.bold) return ebrimaBold
   if (name === 'segoe script' && selected.bold) return scriptBold
   if (name === 'segoe ui semibold' && selected.italic) return semiboldItalic
   return designCells.get(name)
@@ -272,7 +298,7 @@ const windowsCells = new Map<string, DesignCell>([
   ['aptos display', aptosWindows],
   ['aptos narrow', aptosWindows],
   ['gabriola', cell(4880, 2660, 4096)],
-  ['sitka text', cell(2580, 670, 2250)],
+  ['sitka text', { ...cell(2580, 670, 2250), unitsPerEm: 2250 }],
 ])
 for (const family of [
   'Yu Gothic',

@@ -1,4 +1,4 @@
-// node scripts/device.mjs Extended.tsv Measure.tsv
+// node scripts/device.mjs Extended.tsv Measure.tsv ExtraGrid.tsv
 //
 // Capture on Windows with CreateCompatibleDC(NULL). For every family, style
 // and integer ppem 8..255, SelectObject the result of
@@ -15,9 +15,11 @@ import { fileURLToPath } from 'node:url'
 const families = [
   'Arial',
   'Comic Sans MS',
+  'Ebrima',
   'Franklin Gothic Medium',
   'Georgia',
   'Impact',
+  'Leelawadee UI',
   'Lucida Sans Unicode',
   'Malgun Gothic',
   'Meiryo UI',
@@ -30,6 +32,9 @@ const families = [
   'Microsoft YaHei Light',
   'Microsoft YaHei UI',
   'Microsoft YaHei UI Light',
+  'MV Boli',
+  'Nirmala Text',
+  'Nirmala UI',
   'Palatino Linotype',
   'Segoe Print',
   'Segoe Script',

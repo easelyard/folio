@@ -1,6 +1,8 @@
 import { borderTypes } from '../borderStyles.js'
 import { Binary } from '../../container/binary.js'
 import { LegacyParts, rgb } from '../../container/legacy.js'
+import { wordAlternates } from '../../fonts/family.js'
+import { WordFontTable } from '../../fonts/registry.js'
 
 // MS-OSHARED §2.2.1.3. Numbered list levels and footnotes use MSONFC.
 export const numberFormats = new Map([
@@ -122,15 +124,29 @@ export function formatting(doc: Binary, index: Binary, paragraph: boolean, data?
   }
 }
 
-function fontNames(table: Binary) {
+function fontNames(table: Binary, aliases?: LegacyParts['fonts']) {
   const fonts: string[] = []
-  // SttbfFfn stores variable-sized FFN records, not ordinary counted strings.
-  for (let i = 4; i + 40 <= table.length && fonts.length < table.u16(0); ) {
+  const metadata = new WordFontTable()
+  // MS-DOC §§2.9.80, 2.9.82, 2.9.286. SttbfFfn counts variable-sized
+  // FFNs. The alternate index counts UTF-16 units from the primary name.
+  const count = table.length >= 4 ? Math.min(table.u16(0), WordFontTable.limit) : 0
+  for (let i = 4; i + 40 <= table.length && fonts.length < count; ) {
     const size = 1 + table.u8(i)
     if (size < 40 || i + size > table.length) break
-    fonts.push(table.utf16(i + 40, Math.floor((size - 40) / 2)).split('\0')[0])
+    const names = table.utf16(i + 40, Math.floor((size - 40) / 2))
+    const [primary, alt] = names.split('\0', 2)
+    fonts.push(primary)
+    const index = table.u8(i + 5)
+    const alternate = index === primary.length + 1 && names.includes('\0', index) ? alt : undefined
+    metadata.add(
+      primary,
+      alternate,
+      table.u8(i + 4).toString(16),
+      (table.u8(i + 1) & 0x70) === 0x10,
+    )
     i += size
   }
+  if (aliases && metadata.declared.size) wordAlternates.set(aliases, metadata)
   return fonts
 }
 
@@ -230,7 +246,7 @@ export class DocProperties {
     private parts: LegacyParts,
     fontTable: Binary,
   ) {
-    this.fonts = fontNames(fontTable)
+    this.fonts = fontNames(fontTable, parts.fonts)
   }
 
   // MS-DOC §§2.6.1, 2.9.47: CSymbolOperand selects an FFN and a

@@ -6,6 +6,7 @@ import {
   embeddedFaces,
   wordAlternates,
   type FaceMetrics,
+  type WordAlternates,
 } from './family.js'
 import { previewFace } from './preview.js'
 import { clearCells, documentCells } from './fallback.js'
@@ -24,6 +25,52 @@ const charsetFaces = new Map([
   ['86', 'Microsoft YaHei'],
   ['88', 'Microsoft JhengHei'],
 ])
+
+// Both Word formats describe the primary face independently of any
+// alternative name or character set. Even an empty declaration matters.
+export class WordFontTable implements WordAlternates {
+  static readonly limit = 0x7ff0 // MS-DOC §2.9.286, SttbfFfn.cData
+  readonly declared = new Set<string>()
+  readonly names = new Map<string, string>()
+  readonly charsets = new Map<string, string>()
+  readonly roman = new Set<string>()
+
+  add(primary: string, alt: string | undefined, charset: string | undefined, roman: boolean) {
+    const name = primary.trim().toLowerCase()
+    if (!name || name.length > 256 || /["\\\p{Cc}]/u.test(name)) return
+    this.declared.add(name)
+    // MS-OI29500 §2.1.262: one family name, at most 31 characters.
+    alt = alt?.trim()
+    if (alt && alt.length <= 31 && !/["\\\p{Cc}]/u.test(alt) && !this.names.has(name))
+      this.names.set(name, alt)
+    const fallback = charset && charsetFaces.get(charset)
+    if (fallback && !this.charsets.has(name)) this.charsets.set(name, fallback)
+    if (roman) this.roman.add(name)
+  }
+}
+
+// Word's font table still controls substitution without the Font Loading
+// API. Bound it separately from the much smaller embedded font budget.
+function readWordFontTable(list: Element) {
+  const metadata = new WordFontTable()
+  let count = 0
+  for (let entry = list.firstElementChild; entry; entry = entry.nextElementSibling) {
+    if (entry.localName !== 'font') continue
+    if (++count > WordFontTable.limit) break
+    const name = wordAttr(entry, 'name')
+    if (!name) continue
+    const alt = get(entry, 'altName')
+    const charset = get(entry, 'charset')
+    const kind = get(entry, 'family')
+    metadata.add(
+      name,
+      alt && wordAttr(alt, 'val'),
+      charset && wordAttr(charset, 'val')?.trim(),
+      !!kind && wordAttr(kind, 'val') === 'roman',
+    )
+  }
+  return metadata
+}
 
 function fontList(pkg: Package, main: string) {
   const source = pkg.xml(main)
@@ -75,9 +122,9 @@ async function bundled(
   }
 }
 
-function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, string>) {
+function cleanup(fonts: FontFaceSet | undefined, loaded: FontFace[], aliases: Map<string, string>) {
   return () => {
-    for (const face of loaded) fonts.delete(face)
+    for (const face of loaded) fonts?.delete(face)
     loaded.length = 0
     bundledFamilies.delete(aliases)
     bundledMath.delete(aliases)
@@ -98,11 +145,11 @@ export async function prepareFonts(
       aliases.set(key.trim().toLowerCase(), value)
   }
   if (options.onWarning) documentCells(aliases).listener = options.onWarning
-  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts)
-    return () => clearCells(aliases)
-  const fonts = document.fonts
+  const set =
+    typeof FontFace !== 'undefined' && typeof document !== 'undefined' ? document.fonts : undefined
+  const fonts = typeof set?.add === 'function' && typeof set.delete === 'function' ? set : undefined
   const loaded: FontFace[] = []
-  if (options.bundledFonts !== false) {
+  if (fonts && options.bundledFonts !== false) {
     // Word layout and slide measurement are synchronous. Load before either
     // starts without scanning all slides, headers and other text parts.
     const root = pkg && main ? pkg.xml(main) : undefined
@@ -123,9 +170,9 @@ export async function prepareFonts(
   }
   if (!pkg || !source?.list) return dispose
   const { list, base, word } = source
-  const alternates = new Map<string, string>()
-  const charsets = new Map<string, string>()
-  const roman = new Set<string>()
+  const metadata = word ? readWordFontTable(list) : undefined
+  if (metadata?.declared.size) wordAlternates.set(aliases, metadata)
+  if (!fonts || options.embeddedFonts === false) return dispose
   const output = { remaining: MAX_BYTES }
   let bytesLeft = MAX_BYTES,
     attempts = 0
@@ -137,19 +184,6 @@ export async function prepareFonts(
         ?.trim()
         .toLowerCase()
       if (!name || name.length > 256 || aliases.has(name)) continue
-      if (word && !/["\\\r\n]/.test(name)) {
-        // MS-OI29500 §2.1.262: one family name, at most 31 characters.
-        const node = get(entry, 'altName')
-        const alt = node && wordAttr(node, 'val')?.trim()
-        if (alt && alt.length <= 31 && !/["\\\r\n]/.test(alt) && !alternates.has(name))
-          alternates.set(name, alt)
-        const charset = get(entry, 'charset')
-        const fallback = charset && charsetFaces.get(wordAttr(charset, 'val')?.trim() ?? '')
-        if (fallback && !charsets.has(name)) charsets.set(name, fallback)
-        const kind = get(entry, 'family')
-        if (kind && wordAttr(kind, 'val') === 'roman') roman.add(name)
-      }
-      if (options.embeddedFonts === false) continue
       const family = 'FolioLocal' + ++serial
       const variants: FaceMetrics = new Map()
       for (const item of children(entry)) {
@@ -205,14 +239,13 @@ export async function prepareFonts(
       catalog.set(name, variants)
       embeddedFaces.set(aliases, catalog)
     }
-    if (alternates.size || charsets.size || roman.size) {
+    if (metadata?.declared.size) {
       // An embedded face can also be requested by its alternate name.
       // Register this fallback only after all primary faces are known.
       for (const name of embeddedFaces.get(aliases)?.keys() ?? []) {
-        const alt = alternates.get(name)?.toLowerCase()
-        if (alt && !alternates.has(alt)) alternates.set(alt, name)
+        const alt = metadata.names.get(name)?.toLowerCase()
+        if (alt && !metadata.names.has(alt)) metadata.names.set(alt, name)
       }
-      wordAlternates.set(aliases, { names: alternates, charsets, roman })
     }
   } catch (error) {
     dispose()

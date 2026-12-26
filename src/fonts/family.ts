@@ -132,9 +132,11 @@ export function localCjkFallback(name?: string, first = name) {
     }
     return prefix
   }
-  const noto = /^Noto (Sans|Serif) (JP|KR|SC|TC|HK)$/i.exec(face)
+  // The regional release and CJK collection may be installed under
+  // different names. Keep the same region, serif and width class.
+  const noto = /^Noto (Sans|Serif) (CJK )?(JP|KR|SC|TC|HK)$/i.exec(face)
   if (!noto) return ''
-  const alternate = `Noto ${noto[1]} CJK ${noto[2]}`
+  const alternate = `Noto ${noto[1]} ${noto[2] ? '' : 'CJK '}${noto[3]}`
   return (first === name ? '' : `"${face}", `) + (first === alternate ? '' : `"${alternate}", `)
 }
 
@@ -174,6 +176,7 @@ export const embeddedFaces = new WeakMap<ReadonlyMap<string, string>, Map<string
 // Unlike a caller alias, a Word alternate is only considered if the
 // requested family is unavailable. Keep that choice local to the document.
 export interface WordAlternates {
+  readonly declared: ReadonlySet<string>
   readonly names: ReadonlyMap<string, string>
   readonly charsets: ReadonlyMap<string, string>
   readonly roman: ReadonlySet<string>
