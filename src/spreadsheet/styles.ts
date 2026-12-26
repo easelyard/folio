@@ -1,7 +1,7 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { substitute, themeFace } from '../fonts/family.js'
 import { cellFamily, cellProfile, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
-import { gridEm, indexedLookup, rowMetrics, setRowPitch } from './typography.js'
+import { gridEm, indexedLookup, rowMetrics, setRowPitch, sheetWarnings } from './typography.js'
 import { tint } from './tint.js'
 
 export function styles(
@@ -123,6 +123,7 @@ export function styles(
       tail,
     )
   }
+  const report = sheetWarnings(aliases)
   const normalProfile = profile(normalFont)
   const normalHeight = normalProfile.box?.pitch
   const normalBelow = normalProfile.box?.below ?? 0
@@ -152,7 +153,11 @@ export function styles(
     const pitch = named && sized ? box?.pitch : undefined
     // With no verified baseline, compare whole pitches only.
     const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
-    if (named && family) style.fontFamily = family
+    if (named && family) {
+      style.fontFamily = family
+      if (report && !box?.estimated && attr(get(font, 'name') ?? get(font, 'rFont'), 'val'))
+        report.faces.set(style, display)
+    }
     if (named && weight) style.fontWeight = weight
     if (sized) style.fontSize = size + 'pt'
     if (run && (named || sized)) style.lineHeight = pitch ? pitch + 'px' : '1.2'
@@ -209,6 +214,7 @@ export function styles(
   return {
     format,
     fontStyle,
+    report,
     mdw,
     normalHeight,
     normalEstimated: normalProfile.box?.estimated,

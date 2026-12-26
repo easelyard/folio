@@ -89,7 +89,12 @@ export function chartContext(
   const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
   const report = fontWarnings(theme.fonts)
   const presets = report && new WeakMap<Element, string>()
-  const font = (n: number, bold = false, style?: NodeRef, fallback?: string): MeasuredFont => {
+  const font = (
+    n: number,
+    bold = false,
+    style?: NodeRef,
+    fallback?: string,
+  ): MeasuredFont & { requested?: string } => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface') ?? fallback
     let resolved = requested
@@ -113,7 +118,7 @@ export function chartContext(
       localCjkFallback(resolved, face) +
       calibriStack(theme.fonts, resolved) +
       'Arial, "Microsoft YaHei", sans-serif'
-    return { identity, face: css, size: n, spacing: 0, widthScale: 1 }
+    return { requested: resolved, identity, face: css, size: n, spacing: 0, widthScale: 1 }
   }
   // Share the requested face's measured cell with label(), which reports
   // only painted labels. Missing faces use the chart's Calibri default.
@@ -154,7 +159,8 @@ export function chartContext(
     paintAdvance(c, text, selected, left, y, measured)
     record(page, text, left, y - n / 2, width, n)
     // Layout also measures candidate labels that may never be painted.
-    if (report && text.trim()) report(selected, presets?.get(style ?? space) === selected.face)
+    if (report && selected.requested && text.trim())
+      report(selected, presets?.get(style ?? space) === selected.face)
   }
   function line(x: number, y: number, x2: number, y2: number, stroke: string, width = 1) {
     c.strokeStyle = stroke

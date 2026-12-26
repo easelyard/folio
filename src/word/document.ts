@@ -1,3 +1,4 @@
+import { presetWarnings } from '../fonts/fallback.js'
 import { FeatureHost } from './features.js'
 import { paintShape } from '../drawing/shape.js'
 import { applyFont, paintText } from '../render/advances.js'
@@ -105,6 +106,7 @@ async function draw(
   pkg: Parts,
   theme: Theme,
 ) {
+  const report = presetWarnings(pkg.fonts)
   const items = paint.compact ? page.items : page.header.concat(page.items, page.footer)
   const c = paint.canvas
   c.fillStyle = '#fff'
@@ -190,7 +192,10 @@ async function draw(
             c.fillRect(x, y, width, height)
           }
           drawBorders(c, item)
-        } else drawRun(paint, item, host)
+        } else {
+          drawRun(paint, item, host)
+          if (report && item.font.declaredPreset && item.text.trim()) report(item.font.identity)
+        }
       }
     } finally {
       host.close()

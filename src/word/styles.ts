@@ -93,6 +93,8 @@ const highlights = new Map(
   }),
 )
 
+type FontRequest = { name: string; declared: boolean }
+
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
@@ -116,6 +118,7 @@ export interface Font extends MeasuredFont, LineFont {
   shift: number
   referenceSize?: number
   noteMark?: boolean
+  declaredPreset?: boolean
 }
 
 // The case effects are mutually exclusive. Character styles toggle;
@@ -256,6 +259,7 @@ export class WordStyles {
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
   private readonly alternates?: WordAlternates
+  private readonly generated?: NodeRef
 
   constructor(
     private pkg: Parts,
@@ -319,6 +323,7 @@ export class WordStyles {
           '<pPrDefault><pPr><spacing line="278" lineRule="auto" after="160"/></pPr></pPrDefault></docDefaults>',
         'application/xml',
       ).documentElement
+      this.generated = get(this.defaults, 'rPrDefault', 'rPr')
     }
     const normal = this.chain(undefined, this.normal).map((style) => get(style, 'rPr'))
     this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
@@ -593,13 +598,21 @@ export class WordStyles {
           if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
         }
       }
-      if (name) return name
+      if (name)
+        return {
+          name,
+          declared: p !== this.generated || !!themeFace(this.theme, false, east, script),
+        }
     }
     if (slot === 'cs') return
     // Omitted slots use the document's minor scheme. Without a theme,
     // modern Word supplies its current Normal faces.
     const minor = !this.legacy && themeFace(this.theme, false, east, script)
-    if (minor) return minor
+    if (minor) return { name: minor, declared: true }
+    return { name: this.defaultFace(east, script), declared: false }
+  }
+
+  private defaultFace(east: boolean, script: string) {
     const modern = !this.legacy && this.compatibilityMode >= 15
     if (!east) return modern ? 'Aptos' : 'Calibri'
     if (script === 'Jpan') return modern ? 'Yu Mincho' : 'MS Gothic'
@@ -615,7 +628,7 @@ export class WordStyles {
   runFonts(props: NodeRef[], link: boolean) {
     const language = this.language(props)
     const script = scriptFor(language)
-    const make = (name: string, east = false) =>
+    const make = (name: FontRequest, east = false) =>
       this.createFont(props, name, east, script === 'Jpan', link)
     if (!this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))) {
       const cs = this.fontName(props, 'cs', script)
@@ -637,15 +650,22 @@ export class WordStyles {
       return { latin, asian, latinOnly }
     }
     const high = this.fontName(props, 'hAnsi', script)!
-    const same = high.toLowerCase() === ascii.toLowerCase()
-    if (same && /^Times New Roman$/i.test(east)) return { latin, asian: latin, latinOnly: true }
+    const same = high.name.toLowerCase() === ascii.name.toLowerCase()
+    if (same && /^Times New Roman$/i.test(east.name))
+      return { latin, asian: latin, latinOnly: true }
 
     // Construct a distinct high ANSI face only if a character uses it.
     // Decorations applied to the run after resolution carry over too.
     let ansi: Font | undefined = same ? latin : undefined
     const highAnsi = () => {
+      // A declared hAnsi can share an implicitly selected ASCII face.
+      if (same && high.declared && !ascii.declared && latin.identity.name === ascii.name)
+        latin.declaredPreset = true
       if (!ansi) {
-        if (this.alternates && this.resolveFace(ascii).name === this.resolveFace(high).name)
+        if (
+          this.alternates &&
+          this.resolveFace(ascii.name).name === this.resolveFace(high.name).name
+        )
           return (ansi = latin)
         const { ink, underline, underlineColor, border } = latin
         ansi = Object.assign(make(high), { ink, underline, underlineColor, border })
@@ -653,7 +673,7 @@ export class WordStyles {
       return ansi
     }
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
-    const charset = hint && substitute(this.alternates?.charsets, east)
+    const charset = hint && substitute(this.alternates?.charsets, east.name)
     const slot = fontSelector(
       latin,
       asian,
@@ -673,7 +693,7 @@ export class WordStyles {
 
   private createFont(
     props: NodeRef[],
-    name: string,
+    { name, declared }: FontRequest,
     east: boolean,
     japanese: boolean,
     link: boolean,
@@ -848,6 +868,9 @@ export class WordStyles {
         !alias &&
         !substitute(this.fonts, resolved.charset) &&
         this.available(authored) === false)
-    return missing ? this.unprofiled(font, east, authored, true) : font
+    if (missing) return this.unprofiled(font, east, authored, true)
+    if (declared && name === authored && !substitute(this.fonts, resolved.charset))
+      font.declaredPreset = true
+    return font
   }
 }

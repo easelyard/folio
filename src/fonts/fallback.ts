@@ -1,7 +1,7 @@
 import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
-import { japaneseFamily, localCjkFallback, type LineMetrics } from './family.js'
+import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
 import { metricFace, textCell, type FontIdentity, type MeasuredFont } from './metrics.js'
 
 type Fonts = ReadonlyMap<string, string>
@@ -237,7 +237,58 @@ class PresenceProbe {
   }
 }
 
+// The browser cannot enumerate installed faces. A loaded CSS subset can
+// cover the document's text while lacking the Latin sample entirely.
+function absent(c: CanvasRenderingContext2D, primary: string) {
+  const width = (tail: string) => {
+    c.font = primary + tail
+    return c.measureText('Wim03').width
+  }
+  const a = width('monospace')
+  const b = width('serif')
+  return a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
+}
+
 class DocumentCells {
+  private checked?: Set<string>
+  private loaded?: Set<string>
+
+  preset({ name, alias, embedded, bold, italic }: FontIdentity) {
+    if (!this.listener || embedded || this.warned.size >= limit) return
+    const family = name.trim()
+    const face = alias ?? family
+    if (!validFamily(family) || !validFamily(face)) return
+    const key = family.toLowerCase()
+    const checked = (this.checked ??= new Set())
+    if (checked.size >= limit || checked.has(key) || typeof document === 'undefined') return
+    checked.add(key)
+    const font =
+      primaryFont(face, bold, italic) + ', ' + (japaneseFamily(face) ? '' : localCjkFallback(face))
+    const probe = (this.diagnostics ??= new PresenceProbe())
+    try {
+      if (probe.context === undefined)
+        probe.context = document.createElement('canvas').getContext('2d')
+      const c = probe.context
+      if (!c || !absent(c, font)) return
+      const ui = uiSemilight(face)
+      if (ui && !absent(c, ui.weight + ' ' + em + 'px ' + ui.stack)) return
+      if (!this.loaded) {
+        if (document.fonts?.size > limit) return
+        const loaded = new Set<string>()
+        document.fonts?.forEach((entry) => {
+          if (entry.status !== 'error' && entry.family.length <= 258)
+            loaded.add(entry.family.replace(/^["']|["']$/g, '').toLowerCase())
+        })
+        this.loaded = loaded
+      }
+      for (const word of font.matchAll(/"([^"]+)"/g))
+        if (this.loaded.has(word[1].toLowerCase())) return
+      this.warn(family, 'font-unavailable', 'preset')
+    } catch {
+      // Absence is uncertain when the host does not expose font diagnostics.
+    }
+  }
+
   private readonly layout = new PresenceProbe()
   private substitutedNarrow?: boolean
   private diagnostics?: PresenceProbe
@@ -371,8 +422,14 @@ export function fontWarnings(fonts: Fonts | undefined, profile = textCell) {
     const { identity } = font
     if (identity === previous) return
     previous = identity
-    if (!profile(metricFace(identity))) state.painted(font, preset)
+    if (profile(metricFace(identity))) state.preset(identity)
+    else state.painted(font, preset)
   }
+}
+
+export function presetWarnings(fonts?: Fonts) {
+  const state = fonts && cells.get(fonts)
+  if (state?.listener) return (identity: FontIdentity) => state.preset(identity)
 }
 
 export function fallbackCell(

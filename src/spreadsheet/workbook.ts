@@ -95,7 +95,7 @@ export function workbook(pkg: Package, path: string) {
     children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si'),
     (item) => richString(item, bookStyles),
   )
-  const { format, mdw } = bookStyles
+  const { format, mdw, report } = bookStyles
   const sheets: Sheet[] = []
   const links = new SheetLinks()
   const wrapped = new WrappedRows(maxCols, mdw, pkg.fonts)
@@ -305,6 +305,7 @@ export function workbook(pkg: Package, path: string) {
           down = Math.max(down, descent)
         }
         if ((text || numeric) && columnWidth(col)) {
+          if (report && rowHeight(row)) report.cell(text, xf?.style, label?.runs)
           if (uncached || !xf?.measurable || !xf.pitch || label?.measurable === false)
             canShrink = false
           if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {

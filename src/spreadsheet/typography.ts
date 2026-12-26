@@ -1,6 +1,6 @@
 import type { Cell, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
-import { documentCells, fallbackCell } from '../fonts/fallback.js'
+import { documentCells, fallbackCell, presetWarnings } from '../fonts/fallback.js'
 import { uiSemilight } from '../fonts/family.js'
 import {
   fontIdentity,
@@ -186,6 +186,45 @@ export const displayText = (text: string) =>
 // cells without retaining the worksheet DOM or changing the public Cell.
 export type CellRun = { text: string; style: Style; hyphen?: { advance: number; spacing: number } }
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
+
+// Keep only explicit font declarations on styles. A format can supply
+// grid dimensions without ever supplying a glyph to a populated cell.
+export function sheetWarnings(aliases?: ReadonlyMap<string, string>) {
+  const report = presetWarnings(aliases)
+  if (!report) return
+  const faces = new WeakMap<Style, string>()
+  const shared = new WeakMap<readonly CellRun[], boolean>()
+  const check = (style: Style) => {
+    const name = faces.get(style)
+    if (!name) return
+    faces.delete(style)
+    const id = fontIdentity(
+      name,
+      aliases,
+      style.fontWeight === 'bold',
+      style.fontStyle === 'italic',
+    )
+    if (windowsCell(metricFace(id))) report(id)
+  }
+  // A shared string can inherit its cell's font on just some spans.
+  function cell(text: string, style?: Style, runs?: readonly CellRun[]) {
+    if (runs) {
+      let inherits = shared.get(runs)
+      if (inherits === undefined) {
+        inherits = false
+        for (const run of runs) {
+          if (!run.text.trim()) continue
+          if (run.style.fontFamily) check(run.style)
+          else inherits = true
+        }
+        shared.set(runs, inherits)
+      }
+      if (!inherits) return
+    }
+    if (style && faces.has(style) && text.trim()) check(style)
+  }
+  return { faces, cell }
+}
 
 // Generated spaces can hang at line ends without affecting Find or copy.
 // Scope the rule to one cell and share it between wrap measurements.

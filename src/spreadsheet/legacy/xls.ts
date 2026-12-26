@@ -1,6 +1,7 @@
 import {
   displayText,
   indexedLookup,
+  sheetWarnings,
   richCells,
   type CellRun,
   rowFloors,
@@ -231,6 +232,7 @@ function fontStyle(
   font: Binary,
   palette: string[],
   aliases?: ReadonlyMap<string, string>,
+  report?: ReturnType<typeof sheetWarnings>,
 ): Font | undefined {
   if (font.length < 16 || !font.u8(14) || 16 + font.u8(14) * (1 + (font.u8(15) & 1)) > font.length)
     return
@@ -260,6 +262,7 @@ function fontStyle(
   if (ink) style.color = '#' + ink
   const script = font.u16(8)
   if (script === 1 || script === 2) style.verticalAlign = script === 1 ? 'super' : 'sub'
+  if (report && family && !metrics?.estimated && display === name) report.faces.set(style, name)
   return { name: display, size, style, pitch, below: metrics?.below, estimated: metrics?.estimated }
 }
 
@@ -269,9 +272,11 @@ function xfStyle(
   palette: string[],
   mdw: number,
   aliases?: ReadonlyMap<string, string>,
+  report?: ReturnType<typeof sheetWarnings>,
 ): XF {
   const font = xfFont(fonts, xf.u16(0))
   const style: Style = { ...font?.style }
+  if (report && font && !font.estimated && font.style.fontFamily) report.faces.set(style, font.name)
   if (style.fontWeight === 'normal') delete style.fontWeight
   if (style.fontStyle === 'normal') delete style.fontStyle
   const name = font?.name ?? ''
@@ -395,7 +400,8 @@ export function binaryWorkbook(
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
   // MS-XLS §2.2.6.1.2.2: Normal references the first style XF.
-  const faces = indexedLookup(fonts, (font) => fontStyle(font, palette, aliases))
+  const report = sheetWarnings(aliases)
+  const faces = indexedLookup(fonts, (font) => fontStyle(font, palette, aliases, report))
   const normal = xfFont(faces, xfs[0]?.u16(0) ?? 0) ?? faces(0)
   const mdw = normal
     ? digitWidth(
@@ -417,7 +423,7 @@ export function binaryWorkbook(
   const color = workbookColors(palette, theme)
   const fills = extendedFills(xfs, check, extensions, color)
   const styleAt = indexedLookup(xfs, (xf, index) => {
-    const resolved = xfStyle(xf, faces, palette, mdw, aliases)
+    const resolved = xfStyle(xf, faces, palette, mdw, aliases, report)
     const fill = fills.get(index)
     if (fill) resolved.style.backgroundColor = fill
     return resolved
@@ -447,13 +453,20 @@ export function binaryWorkbook(
       splitX = 0,
       splitY = 0
     let pending: Cell | undefined
+    let pendingStyle: Style | undefined
     const rowHeight = (i: number) => heights.get(i) ?? defaultHeight
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
     const labelHeights = new Map<number, number>()
     const drawing = new DrawingStream()
     const conditional = new ConditionalFills(color)
-    function put(row: number, col: number, index: number, value: string | number | boolean | null) {
+    function put(
+      row: number,
+      col: number,
+      index: number,
+      value: string | number | boolean | null,
+      label?: Label,
+    ) {
       if (--budget < 0) throw Error('Workbook too large')
       if (!validIndex(col, 256) || !validIndex(row, 65536)) return
       if (typeof value === 'number' && !Number.isFinite(value)) value = '#NUM!'
@@ -466,6 +479,8 @@ export function binaryWorkbook(
             ? { text: '', blank: true }
             : { text: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : value }
       const style = xf?.style
+      if (label?.formats && label.text) Strings.formats(label, faces)
+      if (report && rowHeight(row) && columnWidth(col)) report.cell(cell.text, style, label?.runs)
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
       cell.style = aligned(style, align)
       if (typeof value === 'number') conditional.remember(cell, value)
@@ -497,9 +512,8 @@ export function binaryWorkbook(
         case 0xd6: {
           const label =
             type === 0xfd ? strings[p.u32(6)] : new Strings(parts, 6).label(table, type === 0xd6)
-          const target = cell(label?.text ?? '')
+          const target = put(p.u16(0), p.u16(2), p.u16(4), label?.text ?? '', label)
           if (!target || !label?.text) break
-          if (label.formats) Strings.formats(label, faces)
           if (label.runs) richCells.set(target, label.runs)
           else if (heights.has(p.u16(0))) break
           const xf = xfs[p.u16(4)]
@@ -541,13 +555,20 @@ export function binaryWorkbook(
           break
         case 6: // FormulaValue is either a number or a tagged result followed by STRING.
           if (p.u16(12) !== 0xffff) cell(p.double(6))
-          else if (p.u8(6) === 0) pending = cell('')
-          else if (p.u8(6) === 1) cell(!!p.u8(8))
+          else if (p.u8(6) === 0) {
+            pending = cell('')
+            if (report && pending && rowHeight(p.u16(0)) && columnWidth(p.u16(2)))
+              pendingStyle = styleAt(p.u16(4))?.style
+          } else if (p.u8(6) === 1) cell(!!p.u8(8))
           else if (p.u8(6) === 2) cell(errors[p.u8(8)] ?? '#ERROR!')
           else cell('')
           break
         case 0x207:
-          if (pending) pending.text = new Strings(parts).read()
+          if (pending) {
+            pending.text = new Strings(parts).read()
+            report?.cell(pending.text, pendingStyle)
+            pendingStyle = undefined
+          }
           pending = undefined
           break
         case 0x208: {
