@@ -168,10 +168,46 @@ export interface LineMetrics {
   leading: number
 }
 
+interface FontBounds extends Readonly<LineMetrics> {
+  readonly externalLeading?: number
+  /** Design units per em for fixed-point Windows grid scaling. */
+  readonly unitsPerEm?: number
+  /** Units per em for a face that declares East Asian codepage coverage. */
+  readonly eastAsianUnits?: number
+  /** Square-pixel VDMX ascents and descents by pixels per em. */
+  readonly vdmx?: ReadonlyMap<number, readonly [number, number]>
+}
+
+export interface DesignCell extends FontBounds {
+  /** Distinct Windows bounds when the text cell uses typographic metrics. */
+  readonly windows?: FontBounds
+  /** Bold requested from a supplied single-weight regular or italic face. */
+  readonly syntheticBold?: true
+  /** Supplied face with a legacy kern table and no GPOS table. */
+  readonly legacyKern?: true
+  /** Signed adjustments in em, keyed by a character and U+0020 in either order. */
+  readonly spacePairs?: ReadonlyMap<string, number>
+}
+
 // Key by the document's aliases and the source name, so an explicit
 // caller alias cannot acquire the metrics of an unrelated private face.
-export type FaceMetrics = Map<string, LineMetrics | undefined>
+export type FaceMetrics = Map<string, DesignCell | undefined>
 export const embeddedFaces = new WeakMap<ReadonlyMap<string, string>, Map<string, FaceMetrics>>()
+
+// Publish the CSS family and its metrics together, only after a variant loads.
+export function registerFamily(
+  aliases: Map<string, string>,
+  name: string,
+  family: string,
+  variants: FaceMetrics,
+) {
+  if (!variants.size) return
+  aliases.set(name, family)
+  registeredJapanese.delete(aliases)
+  const catalog = embeddedFaces.get(aliases) ?? new Map<string, FaceMetrics>()
+  catalog.set(name, variants)
+  embeddedFaces.set(aliases, catalog)
+}
 
 // Unlike a caller alias, a Word alternate is only considered if the
 // requested family is unavailable. Keep that choice local to the document.
@@ -185,6 +221,13 @@ export const wordAlternates = new WeakMap<ReadonlyMap<string, string>, WordAlter
 
 // CSS face matching chooses style before weight. A missing bold or
 // italic face can use a synthesized variant of a registered face.
+const faceOrder = [
+  ['embedRegular', 'embedBold', 'embedItalic', 'embedBoldItalic'],
+  ['embedBold', 'embedRegular', 'embedBoldItalic', 'embedItalic'],
+  ['embedItalic', 'embedBoldItalic', 'embedRegular', 'embedBold'],
+  ['embedBoldItalic', 'embedItalic', 'embedBold', 'embedRegular'],
+] as const
+
 export function embeddedMetrics(
   fonts: ReadonlyMap<string, string> | undefined,
   name: string,
@@ -193,9 +236,6 @@ export function embeddedMetrics(
 ) {
   const faces = fonts && embeddedFaces.get(fonts)?.get(registeredKey(fonts, name))
   if (!faces) return
-  const regular = bold ? ['embedBold', 'embedRegular'] : ['embedRegular', 'embedBold']
-  const slanted = bold ? ['embedBoldItalic', 'embedItalic'] : ['embedItalic', 'embedBoldItalic']
-  const order = italic ? slanted.concat(regular) : regular.concat(slanted)
-  const role = order.find((key) => faces.has(key))
-  return role ? faces.get(role) : undefined
+  const order = faceOrder[Number(italic) * 2 + Number(bold)]
+  for (const role of order) if (faces.has(role)) return faces.get(role)
 }

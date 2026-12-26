@@ -1,14 +1,12 @@
-import { embeddedMetrics, japaneseFamily, substitute, type LineMetrics } from './family.js'
+import {
+  embeddedMetrics,
+  japaneseFamily,
+  substitute,
+  type DesignCell,
+  type LineMetrics,
+} from './family.js'
 
-export type DesignCell = Readonly<
-  LineMetrics & {
-    externalLeading?: number
-    /** Retain non-power-of-two em sizes for fixed-point Windows grid scaling. */
-    unitsPerEm?: number
-    /** Units per em for a face that declares East Asian codepage coverage. */
-    eastAsianUnits?: number
-  }
->
+export type { DesignCell } from './family.js'
 
 // Keep the requested name for CSS and document lookups. The canonical
 // family only identifies known metrics, never the browser's fallback.
@@ -312,7 +310,7 @@ for (const family of [
   windowsCells.set(family.toLowerCase(), { ...sourceMetrics[family], externalLeading: 645 / 2048 })
 
 export function windowsCell(selected: FontIdentity): DesignCell | undefined {
-  if (selected.embedded || selected.alias) return selected.embedded
+  if (selected.embedded || selected.alias) return selected.embedded?.windows ?? selected.embedded
   let name = selected.family ?? selected.name.trim()
   // Bold on the base Yu Mincho family keeps the regular Windows cell.
   // Only a named Demibold face takes the Demibold bounds.

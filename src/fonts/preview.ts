@@ -1,8 +1,11 @@
-import type { DesignCell } from './metrics.js'
+import type { DesignCell } from './family.js'
 import { normalizeCmap } from './cmap.js'
+import { spacePairs } from './spacePairs.js'
 import { decompressMtx } from 'mtx-decompressor'
 
 const MAX_FACE_BYTES = 8 * 1024 * 1024
+// Caller-provided raw CJK faces can be considerably larger than Office subsets.
+const MAX_SUPPLIED_BYTES = 32 * 1024 * 1024
 export interface PreviewBudget {
   remaining: number
 }
@@ -136,19 +139,17 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
     if (tag === 0x68686561 && length >= 36) horizontal = offset + 4
   }
   if (em < 16 || em > 16384) return
-  function cell(ascent: number, descent: number, gap = 0) {
+  const vdmx = deviceHeights(table(data, 0x56444d58))
+  function cell(ascent: number, descent: number, gap = 0): DesignCell | undefined {
     const leading = ascent + descent + gap
     if (ascent > 0 && descent >= 0 && leading >= em / 2 && leading <= 3 * em)
       return {
         ascent: ascent / em,
         leading: leading / em,
+        unitsPerEm: em,
+        vdmx,
         eastAsianUnits: eastAsian ? em : undefined,
       }
-  }
-  // OS/2 USE_TYPO_METRICS includes the line gap above the baseline.
-  if (typo) {
-    const metrics = cell(v.getInt16(typo) + v.getInt16(typo + 4), -v.getInt16(typo + 2))
-    if (metrics) return metrics
   }
   const header = horizontal
     ? cell(
@@ -159,27 +160,101 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
     : undefined
   // Keep any excess hhea pitch outside the Windows cell. Word can
   // suppress this leading, and PowerPoint uses the cell alone.
-  if (windows) {
-    const metrics = cell(v.getUint16(windows), v.getUint16(windows + 2))
-    if (metrics && header && header.leading > metrics.leading)
-      return { ...metrics, externalLeading: header.leading - metrics.leading }
-    if (metrics) return metrics
+  let win = windows ? cell(v.getUint16(windows), v.getUint16(windows + 2)) : undefined
+  if (win && header && header.leading > win.leading)
+    win = { ...win, externalLeading: header.leading - win.leading }
+  // USE_TYPO_METRICS adds the line gap above the baseline for text.
+  // The spreadsheet grid still uses the Windows cell when it differs.
+  if (typo) {
+    const text = cell(v.getInt16(typo) + v.getInt16(typo + 4), -v.getInt16(typo + 2))
+    if (text) {
+      if (
+        win &&
+        (win.ascent !== text.ascent || win.leading !== text.leading || win.externalLeading)
+      )
+        return { ...text, windows: win }
+      return text
+    }
   }
-  return header
+  return win ?? header
 }
 
-// PowerPoint ignores GPOS-only kerning on embedded faces. Check just the
-// validated SFNT directory and leave all other positioning features intact.
-function gposOnly(data: Uint8Array) {
+// Only used after allowed() has checked all the table bounds.
+function table(data: Uint8Array, tag: number) {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   const end = 12 + 16 * view.getUint16(4)
-  let gpos = false
   for (let i = 12; i < end; i += 16) {
-    const tag = view.getUint32(i)
-    if (tag === 0x6b65726e) return false // kern
-    if (tag === 0x47504f53) gpos = true // GPOS
+    if (view.getUint32(i) === tag)
+      return new DataView(
+        data.buffer,
+        data.byteOffset + view.getUint32(i + 8),
+        view.getUint32(i + 12),
+      )
   }
-  return gpos
+}
+
+// VDMX ratio offsets are relative to the table, not the font. Prefer
+// square pixels to the all-zero wildcard, ignoring reserved charsets.
+function deviceHeights(v: DataView | undefined) {
+  if (!v || v.byteLength < 6 || v.getUint16(0) > 1) return
+  const groups = v.getUint16(2)
+  const ratios = v.getUint16(4)
+  const offsets = 6 + ratios * 4
+  const start = offsets + ratios * 2
+  if (!groups || groups > ratios || ratios > 256 || start > v.byteLength) return
+  let group = 0,
+    priority = 0
+  for (let i = 0; i < ratios; i++) {
+    const p = 6 + 4 * i
+    const charset = v.getUint8(p)
+    const x = v.getUint8(p + 1)
+    const low = v.getUint8(p + 2)
+    const high = v.getUint8(p + 3)
+    const square = low > 0 && low <= x && x <= high
+    if (charset > 1 || (!square && (x || low || high))) continue
+    const offset = v.getUint16(offsets + 2 * i)
+    const rank = (square ? 3 : 1) + charset
+    if (rank > priority && offset >= start && offset + 4 <= v.byteLength) {
+      group = offset
+      priority = rank
+    }
+  }
+  if (!group) return
+  const count = v.getUint16(group)
+  const first = v.getUint8(group + 2)
+  const last = v.getUint8(group + 3)
+  if (!count || count > last - first + 1 || group + 4 + 6 * count > v.byteLength) return
+  const heights = new Map<number, readonly [number, number]>()
+  let previous = first - 1
+  for (let i = group + 4; i < group + 4 + 6 * count; i += 6) {
+    const em = v.getUint16(i)
+    if (em <= previous || em > last) return
+    previous = em
+    if (em < 8) continue
+    const ascent = v.getInt16(i + 2)
+    const descent = -v.getInt16(i + 4)
+    const pitch = ascent + descent
+    if (ascent > 0 && descent > 0 && pitch >= em / 2 && pitch <= em * 3)
+      heights.set(em, [ascent, descent])
+  }
+  if (heights.size) return heights
+}
+
+// OpenType fvar 1.0 stores weight in CSS units as signed 16.16 values.
+function weightRange(data: Uint8Array) {
+  const axes = table(data, 0x66766172) // fvar
+  if (!axes || axes.byteLength < 16 || axes.getUint32(0) !== 0x10000) return
+  const start = axes.getUint16(4)
+  const end = start + axes.getUint16(8) * 20
+  if (start < 16 || axes.getUint16(10) !== 20 || end > axes.byteLength) return
+  for (let i = start; i < end; i += 20) {
+    if (axes.getUint32(i) !== 0x77676874) continue // wght
+    const min = axes.getInt32(i + 4) / 65536
+    const initial = axes.getInt32(i + 8) / 65536
+    const max = axes.getInt32(i + 12) / 65536
+    if (min >= 1 && min < max && max <= 1000 && min <= initial && initial <= max)
+      return min + ' ' + max
+  }
 }
 
 // Only construct an in-memory FontFace after the rights checks. The browser
@@ -188,28 +263,49 @@ export function previewFace(
   family: string,
   data: Uint8Array,
   descriptors: FontFaceDescriptors,
-  word: boolean,
-  key: string | undefined,
-  subset: boolean,
+  source: 'word' | 'presentation' | 'supplied',
   budget: PreviewBudget,
+  key?: string,
+  subset = false,
 ) {
-  if (data.length < 12 || data.length > MAX_FACE_BYTES) return
+  const limit = source === 'supplied' ? MAX_SUPPLIED_BYTES : MAX_FACE_BYTES
+  if (data.length < 12 || data.length > limit) return
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
   let binary: Uint8Array<ArrayBuffer> | undefined
   const raw = sfnt(view)
-  if (!word && !raw) binary = eot(data, view, budget)
+  if (source === 'presentation' && !raw) binary = eot(data, view, budget)
   else {
     if (data.length > budget.remaining) return
     budget.remaining -= data.length
     if (raw) {
-      if (allowed(data, subset)) binary = data.slice()
-    } else if (key) {
+      const copy = new Uint8Array(data)
+      if (allowed(copy, subset)) binary = copy
+    } else if (source === 'word' && key) {
       const decoded = wordFace(data, key)
       if (decoded && allowed(decoded, subset)) binary = decoded
     }
   }
   if (!binary) return
-  if (!word && gposOnly(binary)) descriptors = { ...descriptors, featureSettings: '"kern" 0' }
+  const gpos = source !== 'word' && table(binary, 0x47504f53)
+  const kern = source !== 'word' && table(binary, 0x6b65726e)
+  // PowerPoint disables GPOS-only kerning only for document-embedded faces.
+  if (source === 'presentation' && gpos && !kern)
+    descriptors = { ...descriptors, featureSettings: '"kern" 0' }
+  const range = source === 'supplied' && !descriptors.weight ? weightRange(binary) : undefined
+  if (range) descriptors = { ...descriptors, weight: range }
   const face = new FontFace(family, binary, descriptors)
-  return { face, metrics: lineMetrics(binary) }
+  let metrics = lineMetrics(binary)
+  if (source === 'supplied' && metrics && kern && !gpos) {
+    metrics = {
+      ...metrics,
+      legacyKern: true,
+      spacePairs: spacePairs(
+        kern,
+        table(binary, 0x636d6170),
+        table(binary, 0x6d617870),
+        metrics.unitsPerEm,
+      ),
+    }
+  }
+  return { face, metrics, variableWeight: !!range }
 }

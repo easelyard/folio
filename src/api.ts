@@ -32,6 +32,13 @@ export interface OpenOptions extends PackageLimits {
   password?: string
   /** Substitute installed local family names. Values are names, never font sources. */
   fontAliases?: Readonly<Record<string, string>>
+  /** Raw TTF/OTF faces for this document, after explicit aliases and embedded families. */
+  fontFaces?: readonly {
+    family: string
+    data: Uint8Array | ArrayBuffer
+    bold?: boolean
+    italic?: boolean
+  }[]
   /** Preview permitted embedded Office fonts by default. Set false to disable. Call dispose after reading. */
   embeddedFonts?: boolean
   /** Fall back to bundled Carlito Latin and STIX Two Math. Defaults to true. */
@@ -41,7 +48,7 @@ export interface OpenOptions extends PackageLimits {
 }
 
 export interface FontOwner {
-  /** Removes bundled and embedded fonts registered by this document. */
+  /** Removes all fonts registered by this document. */
   dispose?(): void
 }
 

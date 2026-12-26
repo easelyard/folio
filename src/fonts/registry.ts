@@ -4,6 +4,9 @@ import {
   bundledFamilies,
   bundledMath,
   embeddedFaces,
+  japaneseFamily,
+  registerFamily,
+  substitute,
   wordAlternates,
   type FaceMetrics,
   type WordAlternates,
@@ -14,6 +17,7 @@ import { clearCells, documentCells } from './fallback.js'
 const wordAttr = (node: Element, key: string) =>
   Array.from(node.attributes).find((a) => a.localName === key)?.value
 const MAX_BYTES = 32 * 1024 * 1024
+const MAX_SUPPLIED_TOTAL = 96 * 1024 * 1024
 const MAX_FACES = 32
 let serial = 0
 
@@ -134,6 +138,83 @@ function cleanup(fonts: FontFaceSet | undefined, loaded: FontFace[], aliases: Ma
   }
 }
 
+async function install(
+  fonts: FontFaceSet,
+  loaded: FontFace[],
+  variants: FaceMetrics,
+  variant: string,
+  preview: ReturnType<typeof previewFace>,
+) {
+  if (!preview) return
+  const { face, metrics } = preview
+  await face.load()
+  fonts.add(face)
+  loaded.push(face)
+  variants.set(variant, metrics)
+}
+
+type SuppliedFace = NonNullable<OpenOptions['fontFaces']>[number]
+
+async function supplied(
+  aliases: Map<string, string>,
+  fonts: FontFaceSet,
+  loaded: FontFace[],
+  entries: readonly SuppliedFace[],
+) {
+  const budget = { remaining: MAX_SUPPLIED_TOTAL }
+  const start = loaded.length
+  // Keep higher-priority families intact. Combine only caller variants,
+  // including equivalent localized names, without inspecting shadowed data.
+  const groups = new Map<string, SuppliedFace[]>()
+  for (let i = 0; i < entries.length && i < 128; i++) {
+    const entry = entries[i]
+    if (typeof entry?.family !== 'string') continue
+    const name = entry.family.trim().toLowerCase()
+    if (!name || name.length > 256 || /["\\\p{Cc}]/u.test(name) || substitute(aliases, name))
+      continue
+    const { bold = false, italic = false } = entry
+    if (typeof bold !== 'boolean' || typeof italic !== 'boolean') continue
+    const key = japaneseFamily(name)?.[0].toLowerCase() ?? name
+    const group = groups.get(key)
+    if (group) group.push(entry)
+    else groups.set(key, [entry])
+  }
+  for (const [name, group] of groups) {
+    const family = 'FolioLocal' + ++serial
+    const variants: FaceMetrics = new Map()
+    // Resolve explicit bold first. Only a regular face without a matching
+    // bold variant may cover the entire weight axis for that style.
+    group.sort((a, b) => Number(!!b.bold) - Number(!!a.bold))
+    for (const entry of group) {
+      if (loaded.length - start >= MAX_FACES || budget.remaining < 12) break
+      const { bold, italic } = entry
+      const heavy = italic ? 'embedBoldItalic' : 'embedBold'
+      const variant = bold ? heavy : italic ? 'embedItalic' : 'embedRegular'
+      if (variants.has(variant)) continue
+      try {
+        const { data } = entry
+        const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : data
+        if (!(bytes instanceof Uint8Array)) continue
+        const weight = bold ? 'bold' : variants.has(heavy) ? 'normal' : undefined
+        const preview = previewFace(
+          family,
+          bytes,
+          { weight, style: italic ? 'italic' : 'normal' },
+          'supplied',
+          budget,
+        )
+        await install(fonts, loaded, variants, variant, preview)
+        // Cache only a metrics override for CSS synthesis. No extra face.
+        if (!bold && !variants.has(heavy) && preview?.metrics && !preview.variableWeight)
+          variants.set(heavy, { ...preview.metrics, syntheticBold: true })
+      } catch {
+        // Invalid or unsupported local faces leave the normal fallback in place.
+      }
+    }
+    registerFamily(aliases, name, family, variants)
+  }
+}
+
 export async function prepareFonts(
   aliases: Map<string, string>,
   options: OpenOptions = {},
@@ -161,87 +242,21 @@ export async function prepareFonts(
     )
   }
   const dispose = cleanup(fonts, loaded, aliases)
-  const bundledCount = loaded.length
   let source
   try {
     if (pkg && main) source = fontList(pkg, main)
   } catch {
     // Ignore a malformed optional font list.
   }
-  if (!pkg || !source?.list) return dispose
-  const { list, base, word } = source
-  const metadata = word ? readWordFontTable(list) : undefined
+  const metadata = source?.word && source.list ? readWordFontTable(source.list) : undefined
   if (metadata?.declared.size) wordAlternates.set(aliases, metadata)
-  if (!fonts || options.embeddedFonts === false) return dispose
-  const output = { remaining: MAX_BYTES }
-  let bytesLeft = MAX_BYTES,
-    attempts = 0
-  // Do not expose the supplied family name to the host font set. Variants
-  // of one document share a private name, even during concurrent opens.
+  if (!fonts) return dispose
   try {
-    for (const entry of children(list, word ? 'font' : 'embeddedFont').slice(0, 128)) {
-      const name = (word ? wordAttr(entry, 'name') : attr(get(entry, 'font'), 'typeface'))
-        ?.trim()
-        .toLowerCase()
-      if (!name || name.length > 256 || aliases.has(name)) continue
-      const family = 'FolioLocal' + ++serial
-      const variants: FaceMetrics = new Map()
-      for (const item of children(entry)) {
-        const role = item.localName
-        if (
-          word
-            ? !/^embed(?:Regular|Bold|Italic|BoldItalic)$/.test(role)
-            : !['regular', 'bold', 'italic', 'boldItalic'].includes(role)
-        )
-          continue
-        const variant = word ? role : 'embed' + role[0].toUpperCase() + role.slice(1)
-        const id = rel(item)
-        if (
-          !id ||
-          variants.has(variant) ||
-          loaded.length - bundledCount >= MAX_FACES ||
-          bytesLeft <= 0 ||
-          output.remaining < 12 ||
-          ++attempts > 128
-        )
-          continue
-        try {
-          const path = pkg.link(base, undefined, id)
-          if (!path) continue
-          const data = pkg.bytes(path)
-          if (!data || data.length > bytesLeft) continue
-          bytesLeft -= data.length
-          const preview = previewFace(
-            family,
-            data,
-            {
-              weight: /bold/i.test(role) ? 'bold' : 'normal',
-              style: /italic/i.test(role) ? 'italic' : 'normal',
-            },
-            word,
-            wordAttr(item, 'fontKey'),
-            yes(wordAttr(item, 'subsetted')),
-            output,
-          )
-          if (!preview) continue
-          const { face, metrics } = preview
-          await face.load()
-          fonts.add(face)
-          loaded.push(face)
-          variants.set(variant, metrics)
-        } catch {
-          /* A malformed optional face must not prevent other variants loading. */
-        }
-      }
-      if (!variants.size) continue
-      aliases.set(name, family)
-      const catalog = embeddedFaces.get(aliases) ?? new Map<string, FaceMetrics>()
-      catalog.set(name, variants)
-      embeddedFaces.set(aliases, catalog)
-    }
+    if (pkg && source?.list && options.embeddedFonts !== false)
+      await embedded(aliases, fonts, loaded, pkg, source)
+    if (options.fontFaces?.length) await supplied(aliases, fonts, loaded, options.fontFaces)
     if (metadata?.declared.size) {
-      // An embedded face can also be requested by its alternate name.
-      // Register this fallback only after all primary faces are known.
+      // Register alternate names only after all primary faces are known.
       for (const name of embeddedFaces.get(aliases)?.keys() ?? []) {
         const alt = metadata.names.get(name)?.toLowerCase()
         if (alt && !metadata.names.has(alt)) metadata.names.set(alt, name)
@@ -252,4 +267,70 @@ export async function prepareFonts(
     throw error
   }
   return dispose
+}
+
+async function embedded(
+  aliases: Map<string, string>,
+  fonts: FontFaceSet,
+  loaded: FontFace[],
+  pkg: Package,
+  { list, base, word }: NonNullable<ReturnType<typeof fontList>>,
+) {
+  const bundledCount = loaded.length
+  const output = { remaining: MAX_BYTES }
+  let bytesLeft = MAX_BYTES,
+    attempts = 0
+  // Do not expose the supplied family name to the host font set. Variants
+  // of one document share a private name, even during concurrent opens.
+  for (const entry of children(list, word ? 'font' : 'embeddedFont').slice(0, 128)) {
+    const name = (word ? wordAttr(entry, 'name') : attr(get(entry, 'font'), 'typeface'))
+      ?.trim()
+      .toLowerCase()
+    if (!name || name.length > 256 || substitute(aliases, name)) continue
+    const family = 'FolioLocal' + ++serial
+    const variants: FaceMetrics = new Map()
+    for (const item of children(entry)) {
+      const role = item.localName
+      if (
+        word
+          ? !/^embed(?:Regular|Bold|Italic|BoldItalic)$/.test(role)
+          : !['regular', 'bold', 'italic', 'boldItalic'].includes(role)
+      )
+        continue
+      const variant = word ? role : 'embed' + role[0].toUpperCase() + role.slice(1)
+      const id = rel(item)
+      if (
+        !id ||
+        variants.has(variant) ||
+        loaded.length - bundledCount >= MAX_FACES ||
+        bytesLeft <= 0 ||
+        output.remaining < 12 ||
+        ++attempts > 128
+      )
+        continue
+      try {
+        const path = pkg.link(base, undefined, id)
+        if (!path) continue
+        const data = pkg.bytes(path)
+        if (!data || data.length > bytesLeft) continue
+        bytesLeft -= data.length
+        const preview = previewFace(
+          family,
+          data,
+          {
+            weight: /bold/i.test(role) ? 'bold' : 'normal',
+            style: /italic/i.test(role) ? 'italic' : 'normal',
+          },
+          word ? 'word' : 'presentation',
+          output,
+          wordAttr(item, 'fontKey'),
+          yes(wordAttr(item, 'subsetted')),
+        )
+        await install(fonts, loaded, variants, variant, preview)
+      } catch {
+        /* A malformed optional face must not prevent other variants loading. */
+      }
+    }
+    registerFamily(aliases, name, family, variants)
+  }
 }

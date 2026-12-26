@@ -19,15 +19,16 @@ function unpack(profile: string) {
   return cells
 }
 
-// The caller supplies the selected face and an integral grid em. Never
-// extrapolate rasterizer adjustments to another size or a private face.
+// The caller supplies the selected face and an integral grid em. Private
+// faces use their own Windows bounds and exact VDMX entries only.
 export function deviceMetrics(identity: FontIdentity, em: number) {
-  if (identity.alias || identity.embedded || !Number.isInteger(em) || em < 8 || em > 255) return
-  const { family, name, bold, italic } = identity
+  if (!Number.isInteger(em) || em < 8 || em > 255) return
+  const { family, name, bold, italic, alias, embedded } = identity
+  if (alias && !embedded) return
   // Liberation Serif shares a design cell with Times New Roman, but its
   // device values were not measured. Require the selected name here.
   const face = family && family !== 'Times New Roman' ? family : name.trim()
-  const variants = styles.get(face.toLowerCase())
+  const variants = embedded ? undefined : styles.get(face.toLowerCase())
   if (!variants) {
     const cell = windowsCell(identity)
     if (!cell?.unitsPerEm) return
@@ -36,9 +37,10 @@ export function deviceMetrics(identity: FontIdentity, em: number) {
     const units = cell.unitsPerEm
     const scale = Math.round((em * 65536) / units) / 65536
     const pixels = (ratio: number) => Math.round(Math.round(ratio * units) * scale)
+    const exact = embedded?.vdmx?.get(em)
     return {
-      ascent: pixels(cell.ascent),
-      descent: pixels(cell.leading - cell.ascent),
+      ascent: exact?.[0] ?? pixels(cell.ascent),
+      descent: exact?.[1] ?? pixels(cell.leading - cell.ascent),
       externalLeading: pixels(cell.externalLeading ?? 0),
     }
   }
