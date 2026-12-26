@@ -49,6 +49,15 @@ const variants = new Map<string, Variant[]>([
       [2018, 443, 2462],
     ],
   ],
+  [
+    'lucida bright',
+    [
+      [1900, 432, 2412],
+      [1900, 432, 2412],
+      [1900, 420, 2412],
+      [1900, 420, 2412],
+    ],
+  ],
   ['haettenschweiler', single(1884, 246, 2185)],
   ['monotype corsiva', single(1618, 620, 2298, true)],
   ['lucida handwriting', single(1964, 666, 2825)],
@@ -90,6 +99,7 @@ const office = new Map<string, DesignCell>([
   ['bell mt', cell(1646, 545)],
   ['bodoni mt', cell(1878, 578)],
   ['bradley hand itc', cell(1739, 815)],
+  ['broadway', cell(1869, 450)],
   ['copperplate gothic light', cell(1786, 423)],
   ['dubai', { ...cell(1129, 559, 1000), unitsPerEm: 1000 }],
   ['elephant', { ...cell(983, 306, 1000), unitsPerEm: 1000 }],
