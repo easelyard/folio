@@ -20,6 +20,7 @@ import {
   sourceCell,
   sourceMetrics,
   textCell,
+  type DesignCell,
   type FontIdentity,
   type LineFont,
   type MeasuredFont,
@@ -135,8 +136,13 @@ function capitalization(layers: NodeRef[], legacy: boolean): Font['caps'] {
 
 // Word adds 15% of the family pitch on each side of an East Asian
 // cell, rounded in the typeface's design units before scaling.
-function eastAsianCell({ ascent, leading }: LineMetrics, units = 2048) {
-  const pad = Math.round(0.15 * leading * units) / units
+function eastAsianCell(
+  { ascent, leading, eastAsianUnits }: DesignCell,
+  units = eastAsianUnits ?? 2048,
+) {
+  // Recover the embedded face's integer pitch before rounding half units.
+  const pitch = leading * units
+  const pad = Math.round(0.15 * (eastAsianUnits ? Math.round(pitch) : pitch)) / units
   return {
     ascent: ascent + pad,
     descent: leading - ascent,
@@ -356,12 +362,15 @@ export class WordStyles {
   }
 
   private cellMetrics(identity: FontIdentity, east: boolean) {
-    const { family, embedded } = identity
-    if (embedded) return embedded
-    const asian = asianMetrics(identity)
-    if (asian) return east || !this.legacy ? asian : undefined
-    if (east || family === 'Wingdings' || family === 'Symbol') return
-    if ((family === 'Cambria Math' || family === 'Georgia') && !this.available(family)) return
+    // The font's codepages apply even when the run uses the Latin slot.
+    if (identity.embedded?.eastAsianUnits) return eastAsianCell(identity.embedded)
+    if (!identity.embedded) {
+      const { family } = identity
+      const asian = asianMetrics(identity)
+      if (asian) return east || !this.legacy ? asian : undefined
+      if (east || family === 'Wingdings' || family === 'Symbol') return
+      if ((family === 'Cambria Math' || family === 'Georgia') && !this.available(family)) return
+    }
     const face = textCell(identity)
     if (!face) return
     // Word adds external leading above the baseline before applying the

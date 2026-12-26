@@ -1,4 +1,4 @@
-import type { LineMetrics } from './family.js'
+import type { DesignCell } from './metrics.js'
 import { normalizeCmap } from './cmap.js'
 import { decompressMtx } from 'mtx-decompressor'
 
@@ -109,36 +109,63 @@ function wordFace(data: Uint8Array, key: string) {
 }
 
 // Only inspect a private SFNT after the directory and embedding
-// permissions have passed allowed(). OpenType OS/2.fsSelection bit 7
-// requests typographic line spacing. Fall back to horizontal header metrics.
-function lineMetrics(data: Uint8Array): LineMetrics | undefined {
+// permissions have passed allowed(). All table offsets are in bytes.
+function lineMetrics(data: Uint8Array): DesignCell | undefined {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
   let em = 0,
     typo = 0,
-    horizontal = 0
+    windows = 0,
+    horizontal = 0,
+    eastAsian = false
   for (let i = 12; i < 12 + 16 * v.getUint16(4); i += 16) {
     const tag = v.getUint32(i),
       offset = v.getUint32(i + 8),
       length = v.getUint32(i + 12)
     if (tag === 0x68656164 && length >= 54) em = v.getUint16(offset + 18)
-    if (
-      tag === 0x4f532f32 &&
-      length >= 96 &&
-      v.getUint16(offset) >= 4 &&
-      v.getUint16(offset + 62) & 128
-    )
-      typo = offset + 68
+    if (tag === 0x4f532f32 && length >= 78) {
+      windows = offset + 74
+      const version = v.getUint16(offset)
+      if (length >= 96 && version >= 4 && v.getUint16(offset + 62) & 128) typo = offset + 68
+      if (version >= 1 && length >= 86) {
+        // OS/2.ulCodePageRange1 bits 17–21 cover Japanese, Chinese
+        // and Korean codepages. Bit 31 identifies a symbol face.
+        const pages = v.getUint32(offset + 78)
+        eastAsian = !!(pages & 0x003e0000) && !(pages & 0x80000000)
+      }
+    }
     if (tag === 0x68686561 && length >= 36) horizontal = offset + 4
   }
   if (em < 16 || em > 16384) return
-  for (const at of [typo, horizontal]) {
-    if (!at) continue
-    const ascent = v.getInt16(at) / em,
-      descent = -v.getInt16(at + 2) / em,
-      gap = Math.max(0, v.getInt16(at + 4)) / em
+  function cell(ascent: number, descent: number, gap = 0) {
     const leading = ascent + descent + gap
-    if (ascent > 0 && descent >= 0 && leading >= 0.5 && leading <= 3) return { ascent, leading }
+    if (ascent > 0 && descent >= 0 && leading >= em / 2 && leading <= 3 * em)
+      return {
+        ascent: ascent / em,
+        leading: leading / em,
+        eastAsianUnits: eastAsian ? em : undefined,
+      }
   }
+  // OS/2 USE_TYPO_METRICS includes the line gap above the baseline.
+  if (typo) {
+    const metrics = cell(v.getInt16(typo) + v.getInt16(typo + 4), -v.getInt16(typo + 2))
+    if (metrics) return metrics
+  }
+  const header = horizontal
+    ? cell(
+        v.getInt16(horizontal),
+        -v.getInt16(horizontal + 2),
+        Math.max(0, v.getInt16(horizontal + 4)),
+      )
+    : undefined
+  // Keep any excess hhea pitch outside the Windows cell. Word can
+  // suppress this leading, and PowerPoint uses the cell alone.
+  if (windows) {
+    const metrics = cell(v.getUint16(windows), v.getUint16(windows + 2))
+    if (metrics && header && header.leading > metrics.leading)
+      return { ...metrics, externalLeading: header.leading - metrics.leading }
+    if (metrics) return metrics
+  }
+  return header
 }
 
 // PowerPoint ignores GPOS-only kerning on embedded faces. Check just the

@@ -1,5 +1,13 @@
 import { embeddedMetrics, japaneseFamily, substitute, type LineMetrics } from './family.js'
 
+export type DesignCell = Readonly<
+  LineMetrics & {
+    externalLeading?: number
+    /** Units per em for a face that declares East Asian codepage coverage. */
+    eastAsianUnits?: number
+  }
+>
+
 // Keep the requested name for CSS and document lookups. The canonical
 // family only identifies known metrics, never the browser's fallback.
 export interface FontIdentity {
@@ -8,7 +16,7 @@ export interface FontIdentity {
   readonly alias?: string
   readonly bold: boolean
   readonly italic: boolean
-  readonly embedded?: Readonly<LineMetrics>
+  readonly embedded?: DesignCell
 }
 
 // All lengths are logical CSS pixels. The host supplies the resolved
@@ -205,8 +213,6 @@ export function sourceCell({ family, embedded, alias }: FontIdentity) {
     if ('ascent' in face) return face
   }
 }
-
-type DesignCell = Readonly<LineMetrics & { externalLeading?: number }>
 
 // Nominal cells verified at multiple em sizes. Match full family names
 // only. A Windows substitution is not evidence for the requested face.
