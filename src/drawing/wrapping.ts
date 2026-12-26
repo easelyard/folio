@@ -4,10 +4,11 @@ import type { Formula } from './math.js'
 import {
   kanaKerning,
   latinKerning,
+  notoGlyphs,
   keepStop,
   measureToken,
   meiryoWidths,
-  prepareJapaneseWidths,
+  prepareEastAsianWidths,
   reducedPair,
   recoverTracking,
   splitWidth,
@@ -79,12 +80,16 @@ function carryRuns(
     const paren = slide && last.text.endsWith('(') && (east.test(token) || token === '(')
     // The Latin tokenizer can leave opening parentheses attached to a word.
     if (paren && base === start - 1 && last.text.length > 1) {
-      let cut = last.text.length - 1
-      while (cut && last.text[cut - 1] === '(') cut--
+      // A Latin ligature has one slot in the displayed run. Keep the
+      // suffix positions aligned when a bracket moves to the next line.
+      const text = last.nominal ? last.displayText! : last.text
+      let cut = text.length - 1
+      while (cut && text[cut - 1] === '(') cut--
       if (cut) {
-        bracket = measureToken(frame.c, last.text.slice(cut), last, false, false)
+        const suffix = last.nominal ? { ...last, nominal: last.nominal.subarray(cut) } : last
+        bracket = measureToken(frame.c, text.slice(cut), suffix, false, false)
         if (width + bracket.width + len > room + 1e-9) return
-        const word = measureToken(frame.c, last.text.slice(0, cut), last, false, false)
+        const word = measureToken(frame.c, text.slice(0, cut), last, false, false)
         runs[start - 1] = word
         row.width += word.width - last.width
         break
@@ -279,9 +284,10 @@ export function lineBuilder(
       presentation && horizontal && (asian.eastScript === 'Hans' || asian.eastScript === 'Hant')
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], latin, asian, content[0])
+    if (widths) content = notoGlyphs(frame, latin, content, widths)
     if (slideHorizontal) {
-      if (/[ -~]/.test(content)) prepareJapaneseWidths(frame, latin)
-      if (east.test(content)) prepareJapaneseWidths(frame, asian)
+      if (/[ -~°\u00a0–—‘’“”•…]/u.test(content)) prepareEastAsianWidths(frame, latin, true)
+      if (east.test(content)) prepareEastAsianWidths(frame, asian, false)
     }
     if (latin.meiryoLatin) {
       if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
@@ -375,6 +381,7 @@ export function lineBuilder(
         previous.width += delta
         row.width += delta
       }
+      if (style.nominal) style.nominal = style.nominal.subarray(token.length)
       row.runs.push(measured)
       row.width += len
       row.height = Math.max(row.height, style.size)
@@ -382,9 +389,10 @@ export function lineBuilder(
     // Prefer a space, dash or East Asian boundary to a forced split in a
     // long path. Keep an existing internationalized URL continuous.
     function splitPath(text: string) {
-      const ends = /[^ -~]/.test(text)
-        ? Array.from(graphemes.segment(text), (p) => p.index + p.segment.length)
-        : undefined
+      const ends =
+        !latin.nominal && /[^ -~]/.test(text)
+          ? Array.from(graphemes.segment(text), (p) => p.index + p.segment.length)
+          : undefined
       const count = ends?.length ?? text.length
       const end = (i: number) => (ends ? ends[i - 1] : i)
       const measure = (s: string) => splitWidth(c, s, latin, widths)

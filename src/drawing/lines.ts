@@ -2,7 +2,7 @@ import { prepareRomanWidths } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import { metricFace, sourceCell, textCell } from '../fonts/metrics.js'
-import { fallbackCell, fontWarnings } from '../fonts/fallback.js'
+import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, type NodeRef } from '../container/package.js'
@@ -83,13 +83,16 @@ function wrapParagraph(
     japaneseLineRules,
   )
   // Keep mixed-script paragraphs, tabs and math on their existing paths.
+  let degree = false
   const plain =
     advances &&
-    runs.every((r) =>
-      r.localName === 'r' || r.localName === 'fld'
-        ? /^[\x20-\x7e\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(runText(r))
-        : ['pPr', 'br', 'endParaRPr'].includes(r.localName),
-    )
+    runs.every((r) => {
+      if (r.localName !== 'r' && r.localName !== 'fld')
+        return ['pPr', 'br', 'endParaRPr'].includes(r.localName)
+      const text = runText(r)
+      degree ||= text.includes('°')
+      return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
+    })
   let inheritedKern = 0
   if (advances) {
     // MS-OI29500 §2.1.1399. A matching master text level ends the
@@ -155,16 +158,23 @@ function wrapParagraph(
     const kern = threshold > 0 && Math.round(latin.size * 75) >= threshold
     if (advances && /[\x20-\x7e\p{Script=Latin}\u00a0°–—‘’“”•…]/u.test(content))
       prepareRomanWidths(frame, latin, kern)
+    // Tracking follows nominal glyph rounding. Preserve the original
+    // shaping path for aliases, embedded faces and complex text.
+    const { alias, embedded, family } = latin.font.identity
     let widths: GlyphWidths | undefined
     if (
       plain &&
       !latin.shift &&
+      (!degree ||
+        latin.substituteWidths ||
+        (!alias &&
+          !embedded &&
+          frame.theme.fonts &&
+          documentCells(frame.theme.fonts).localFamily(latin.font.identity.name))) &&
       (!latin.font.spacing ||
         latin.substituteWidths ||
         latin.meiryoLatin ||
-        (latin.font.identity.family === 'MS PGothic' &&
-          !latin.font.identity.alias &&
-          !latin.font.identity.embedded)) &&
+        (!alias && !embedded && (family === 'MS PGothic' || /^[\x20-\x7e]+$/.test(content)))) &&
       latin.caps !== 'small'
     ) {
       widths = advances.get(latin.font.face)

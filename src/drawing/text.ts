@@ -83,6 +83,11 @@ function draw(c: Context, r: Run, x: number, y: number) {
       paintAdvance(c, step.text, step.font, cursor, y, step.measured)
       cursor += step.measured.advance
     }
+  } else if (r.nominal && r.font.kerning === 'none' && glyphs.length > 1) {
+    for (let i = 0; i < glyphs.length; i++) {
+      const cursor = x + (r.nominal[i] - r.nominal[0]) / 6 + i * r.font.spacing
+      paintAdvance(c, glyphs[i], r.font, cursor, y, undefined, factor)
+    }
   } else if (steps && glyphs.length > 1) {
     let cursor = x
     let previous = ''

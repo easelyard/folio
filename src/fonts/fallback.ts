@@ -310,6 +310,14 @@ class DocumentCells {
     return this.layout.present(primaryFont(name))
   }
 
+  localFamily(name: string) {
+    try {
+      return !!this.available(name) && !this.cssFamily(name.trim())
+    } catch {
+      return false
+    }
+  }
+
   officeAvailable(name: string) {
     const present = this.available(name)
     if (!present || !/^Arial Narrow$/i.test(name) || !this.layout.context) return present
@@ -323,6 +331,37 @@ class DocumentCells {
     const cell = measure(this.layout.context, font)
     this.cache.set(key, cell)
     return cell
+  }
+
+  private heavyItalic?: boolean
+
+  // A partial local installation can resolve both italic weights to
+  // Aptos Bold Italic. Verify the upright face and both italic cuts.
+  aptosHeavyItalic() {
+    if (this.heavyItalic !== undefined) return this.heavyItalic
+    this.heavyItalic = false
+    if (!this.available('Aptos') || !this.layout.context) return false
+    const c = this.layout.context
+    c.save()
+    try {
+      if (this.cssFamily('Aptos')) return false
+      c.letterSpacing = '0px'
+      c.fontKerning = 'none'
+      const matches = (bold: boolean, italic: boolean, widths: number[]) => {
+        c.font = primaryFont('Aptos', bold, italic)
+        return widths.every((n, i) => c.measureText('WiXp0'[i]).width === (n * em) / 2048)
+      }
+      const heavy = [1927, 545, 1227, 1202, 1094]
+      this.heavyItalic =
+        matches(false, false, [1827, 489, 1132, 1149, 1094]) &&
+        matches(false, true, heavy) &&
+        matches(true, true, heavy)
+    } catch {
+      // Preserve the browser's selected style on uncertain results.
+    } finally {
+      c.restore()
+    }
+    return this.heavyItalic
   }
 
   // Keep CSS subsets and inconclusive probes on the browser path.

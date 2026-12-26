@@ -13,10 +13,14 @@ import {
 } from '../render/advances.js'
 import { east, type GlyphWidths, type Row, type Run, type TextFrame } from './typography.js'
 
+const simSun = (family?: string) => family === 'SimSun' || family === 'NSimSun'
+const simSunLatin = /^[ -~°\u00a0–—‘’“”•…]+$/u
+const simSunWide = /^[\u3000-\u301f㎝\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
+
 // PowerPoint rounds the nominal advances before adding tracking and
 // pair adjustments. Prefer measured advances if the face is available.
 // Only use a shared design profile after verifying both scripts are absent.
-export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
+export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolean) {
   const { identity, kerning } = run.font
   const { family, alias, embedded, bold, italic } = identity
   const fonts = frame.theme.fonts
@@ -32,6 +36,30 @@ export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
     (!run.reduced && (run.shift || run.caps === 'small'))
   )
     return
+  if (simSun(family)) {
+    const cells = documentCells(fonts)
+    if (cells.localFamily(identity.name)) {
+      if (latin) run.slideWidths = new Map()
+      return
+    }
+    if (!cells.missingCjk(identity)) return
+    const localized = family === 'SimSun' ? '宋体' : '新宋体'
+    const name = identity.name.trim() === localized ? family : localized
+    if (fonts.has(name.toLowerCase()) || !cells.missingCjk({ ...identity, name })) return
+    // Keep full-width glyphs out of the Latin paint cache. PowerPoint
+    // adds one native unit to either cell when simulating bold.
+    run.substituteWidths = {
+      latin,
+      nominal(ch) {
+        if (!(latin ? simSunLatin : simSunWide).test(ch)) return 0
+        const units = /^[ -~•]$/u.test(ch) ? 128 : 256
+        return (units + Number(bold)) / 256
+      },
+      steps: new Map(),
+    }
+    run.kernFace = undefined
+    return
+  }
   if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') return
   const cells = documentCells(fonts)
   if (cells.available(identity.name)) {
@@ -66,10 +94,10 @@ export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
 export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
   const fonts = frame.theme.fonts
   if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
-  const metrics = romanMetrics(fonts, run.font.identity)
+  const pairs = run.reduced ? !!run.reduced.pairs : kern
+  const metrics = romanMetrics(fonts, run.font.identity, pairs)
   if (!metrics) return
   const extra = Number(metrics.simulatedBold && run.font.identity.bold)
-  const pairs = run.reduced ? !!run.reduced.pairs : kern
   run.substituteWidths = {
     latin: true,
     nominal(ch) {
@@ -271,6 +299,70 @@ function simulation(c: TextFrame['c'], font: MeasuredFont) {
 
 const simulatedWidths = new WeakMap<MeasuredFont, GlyphWidths>()
 
+const ligatures = new Map([
+  ['ff', 'ﬀ'],
+  ['fi', 'ﬁ'],
+  ['fl', 'ﬂ'],
+  ['ffi', 'ﬃ'],
+  ['ffl', 'ﬄ'],
+])
+
+// Noto Sans JP keeps its standard Latin ligatures with tracking enabled.
+// Shape printable ASCII before splitting, keeping each ligature indivisible.
+export function notoGlyphs(frame: TextFrame, run: Run, text: string, widths: GlyphWidths) {
+  const { font } = run
+  const { identity } = font
+  const fonts = frame.theme.fonts
+  if (
+    !fonts ||
+    identity.family !== 'Noto Sans JP' ||
+    identity.alias ||
+    identity.embedded ||
+    identity.bold ||
+    identity.italic ||
+    run.caps === 'all' ||
+    !/^[ -~]+$/.test(text)
+  )
+    return text
+  const cells = documentCells(fonts)
+  const local =
+    cells.localFamily(identity.name) ||
+    (cells.missingLatin(identity) &&
+      !fonts.has('noto sans cjk jp') &&
+      cells.localFamily('Noto Sans CJK JP'))
+  if (!local) return text
+  const glyphs = text.replace(/ff[il]?|f[il]/g, (key) => ligatures.get(key)!)
+  // Guard against incomplete local subsets without changing the visible stack.
+  if (
+    text !== glyphs &&
+    !fontAvailable(frame.c, '1024px "Noto Sans JP", "Noto Sans CJK JP", ', 'ﬀﬁﬂﬃﬄ')
+  )
+    return text
+  const positions = new Float64Array(glyphs.length + 1)
+  // Quantize successive origins to 1/200 pt before taking the
+  // difference and rounding each advance to a master unit.
+  let units = 0,
+    origin = 0
+  const probe = designFont(font)
+  const scale = applyFont(frame.c, probe)
+  for (let i = 0; i < glyphs.length; i++) {
+    const ch = glyphs[i]
+    let glyph = widths.get(ch)
+    if (!glyph) {
+      const raw = measureAdvance(frame.c, ch, probe, undefined, scale).advance
+      glyph = { raw, advance: Math.round(raw * ((font.size * 6) / probe.size)) / 6 }
+      if (widths.size < 256) widths.set(ch, glyph)
+    }
+    units += Math.round((glyph.raw * 1000) / probe.size)
+    const next = Math.round((units * (font.size * 150)) / 1000)
+    positions[i + 1] = positions[i] + Math.round((next - origin) / 25)
+    origin = next
+    if (ch === '-' || ch === '\\') units = origin = 0
+  }
+  run.nominal = positions
+  return glyphs
+}
+
 // PowerPoint rounds each nominal advance to an eighth of a point,
 // then adds the unrounded pair adjustments.
 function roundedAdvance(
@@ -280,7 +372,10 @@ function roundedAdvance(
   widths: GlyphWidths,
   isolated = false,
 ) {
-  const { font } = style
+  const { font, nominal: positions } = style
+  const projected = positions && positions[text.length] - positions[0]
+  if (projected !== undefined && font.kerning === 'none')
+    return layoutAdvance(text, font, projected / 6 + font.spacing * text.length)
   const mode = simulation(c, font)
   const probe = designFont(font)
   const scale = applyFont(c, probe)
@@ -303,6 +398,7 @@ function roundedAdvance(
     units += Math.round(glyph.advance * 6)
     natural += glyph.raw
   }
+  units = projected ?? units
   // The simulated face uses isolated positions even above the authored
   // kerning threshold. Preserve the requested glyphs for painting.
   const shaped =
@@ -396,7 +492,11 @@ function designAdvance(c: TextFrame['c'], text: string, style: Run) {
   if (style.substituteWidths) return substituteAdvance(c, text, style)
   // Mixed runs have no Latin kerning override. Keep their ASCII glyphs
   // isolated so the browser's automatic pairs cannot move a line break.
-  if (style.slideWidths && !style.font.kerning && /^[\x20-\x7e]+$/.test(text))
+  if (
+    style.slideWidths &&
+    !style.font.kerning &&
+    (simSun(style.font.identity.family) ? simSunLatin : /^[\x20-\x7e]+$/).test(text)
+  )
     return roundedAdvance(c, text, style, style.slideWidths, true)
   if (
     !style.meiryoWidths ||
@@ -436,8 +536,8 @@ function advance(
   }
   if (style.slideWidths && text.length === 1 && asian && !/\p{M}/u.test(text))
     widths ??= style.slideWidths
-  if (widths) {
-    const rounded = roundedAdvance(c, text, style, widths)
+  if (widths || style.nominal) {
+    const rounded = roundedAdvance(c, text, style, widths ?? new Map())
     if (rounded) return rounded
   }
   return measureAdvance(c, text, style.font, {
@@ -468,6 +568,7 @@ export function tokenWidth(
 ) {
   const recover = canRecover && romanText(token)
   if (!recover && !address(token)) return
+  if (style.nominal) return splitWidth(c, token, style, widths)
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part
@@ -517,8 +618,8 @@ export function measureToken(
   const width = style.upright ? style.font.size + style.font.spacing : measured.advance
   return {
     ...style,
-    text: token,
-    displayText,
+    text: style.nominal ? token.normalize('NFKD') : token,
+    displayText: style.nominal ? token : displayText,
     width,
     measured,
     reduced: exact && !asian ? style.reduced : undefined,

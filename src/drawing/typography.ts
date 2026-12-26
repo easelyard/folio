@@ -39,6 +39,8 @@ export type Run = {
   meiryoLatin?: boolean
   meiryoDigits?: boolean
   slideWidths?: GlyphWidths
+  // Eighth-point positions in the run, before tracking and pair adjustments.
+  nominal?: Float64Array
   meiryoWidths?: GlyphWidths
   digits?: Map<string, TextAdvance>
   substituteWidths?: {
