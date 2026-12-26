@@ -323,9 +323,8 @@ class DocumentCells {
     return cell
   }
 
-  // A missing Latin sample alone cannot establish missing East Asian
-  // coverage. Keep local subsets and inconclusive probes on the browser path.
-  missingCjk(identity: FontIdentity) {
+  // Keep CSS subsets and inconclusive probes on the browser path.
+  missingLatin(identity: FontIdentity) {
     const name = identity.name.trim()
     if (this.available(name) !== false || !this.layout.context) return false
     const font = primaryFont(name, identity.bold, identity.italic)
@@ -334,15 +333,17 @@ class DocumentCells {
     if (this.missing.size >= limit) return false
     let missing = false
     try {
-      missing =
-        absent(this.layout.context, font + ', ') &&
-        !this.cssFamily(name) &&
-        this.coversCjk(identity) === false
+      missing = absent(this.layout.context, font + ', ') && !this.cssFamily(name)
     } catch {
       // Unavailable diagnostics keep the browser-selected face.
     }
     this.missing.set(key, missing)
     return missing
+  }
+
+  // An absent Latin sample alone cannot establish missing East Asian coverage.
+  missingCjk(identity: FontIdentity) {
+    return this.missingLatin(identity) && this.coversCjk(identity) === false
   }
 
   // Only Word asks about coverage, after the run has used a local cell.

@@ -197,8 +197,11 @@ export class WordMeasure {
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
     const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
+    const classicPair =
+      embedded?.classicPair ??
+      (font.spacing || font.noLigatures ? font.latinWidths?.classicPair : undefined)
     if (
-      embedded?.classicPair &&
+      classicPair &&
       font.kerning === 'normal' &&
       !font.caps &&
       !font.shift &&
@@ -210,7 +213,7 @@ export class WordMeasure {
       const known = this.pairFonts.get(font)
       if (known) return known
       // Do not add the browser's GPOS kerning to the classic adjustments.
-      const plain: Font = { ...font, kerning: 'none', classicPair: embedded.classicPair }
+      const plain: Font = { ...font, kerning: 'none', classicPair }
       const selected = this.latinFont(text, plain)
       this.pairFonts.set(font, selected)
       return selected
@@ -310,7 +313,33 @@ export class WordMeasure {
     return table?.fractional ? scaled : Math.round(scaled)
   }
 
+  private rememberCell(font: Font, profile: CellProfile | null) {
+    this.cells.set(font, profile)
+    if (profile && font !== profile.ink) {
+      this.cells.set(profile.ink, profile)
+      this.originalFonts.set(profile.ink, font)
+    }
+  }
+
   cellProfile(font: Font, text?: string) {
+    const latin = font.latinWidths
+    if (latin) {
+      // Retain browser shaping for any unsupported cluster. Keep a distinct
+      // ink font so adjacent non-ASCII text cannot absorb a measured span.
+      if (!text || font.caps || font.vertical || font.shift || !/^[\x20-\x7e]+$/.test(text)) return
+      let profile = this.cells.get(font)
+      if (!profile) {
+        profile = {
+          scale: scaledAverage(latin.average, font.widthScale) / latin.average,
+          extra: Number(font.identity.bold && !!latin.simulatedBold),
+          em: latin.em,
+          ink: { ...font, kerning: 'none' },
+          substitute: true,
+        }
+        this.rememberCell(font, profile)
+      }
+      return profile
+    }
     const { family, name, alias, embedded } = font.identity
     if (!family || alias || embedded) return
     const korean = family === 'Batang' || family === 'Malgun Gothic'
@@ -356,12 +385,8 @@ export class WordMeasure {
           table: local ? undefined : widths,
           em,
         }
-        if (font !== ink) {
-          this.cells.set(ink, profile)
-          this.originalFonts.set(ink, font)
-        }
       }
-      this.cells.set(font, profile)
+      this.rememberCell(font, profile)
     }
     if (!profile) return
     if (text !== undefined) {
@@ -384,6 +409,7 @@ export class WordMeasure {
     const glyph = text.startsWith('f') && text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
+      font.latinWidths?.ascii[text.charCodeAt(0) - 32] ??
       (table
         ? (japaneseAdvance(text[0], table) * em) / 256
         : text.charCodeAt(0) < 128
@@ -508,7 +534,7 @@ export class WordMeasure {
         for (const part of this.substitutePieces(text, profile))
           width += this.substituteWidth(part[0], font, profile)
       } else for (const ch of text) width += this.substituteWidth(ch, font, profile)
-      return width
+      return this.classicAdvance(text, font, width)
     }
     // At small sizes a fractional CSS em can accumulate rounding
     // error across tracked words before the horizontal transform.
@@ -530,14 +556,8 @@ export class WordMeasure {
     if (profile) return this.scaledAdvance(text, font, profile, advance)
     // Classic Word scales the glyphs before applying the pair adjustment.
     // Read the same run without kerning to isolate the unscaled delta.
-    const pair = font.classicPair
-    if (pair) {
-      if ((this.budget -= text.length >>> 5) < 0) throw Error('Document layout too large')
-      let delta = 0
-      for (let i = 1; i < text.length; i++)
-        delta += pair(text.charCodeAt(i - 1), text.charCodeAt(i))
-      advance = Math.max(0, advance + delta * font.size)
-    } else if (font.unscaledKern && precise && text.length > 1 && font.kerning === 'normal') {
+    if (font.classicPair) advance = this.classicAdvance(text, font, advance)
+    else if (font.unscaledKern && precise && text.length > 1 && font.kerning === 'normal') {
       this.c.fontKerning = 'none'
       const plain = this.c.measureText(text).width / this.fontScale
       this.c.fontKerning = 'normal'
@@ -573,6 +593,15 @@ export class WordMeasure {
       width += Math.floor((units * size) / em)
     }
     return design === Math.round((advance * em) / font.size) ? width / unitsPerPixel : advance
+  }
+
+  private classicAdvance(text: string, font: Font, advance: number) {
+    const pair = font.classicPair
+    if (!pair) return advance
+    if ((this.budget -= text.length >>> 5) < 0) throw Error('Document layout too large')
+    let delta = 0
+    for (let i = 1; i < text.length; i++) delta += pair(text.charCodeAt(i - 1), text.charCodeAt(i))
+    return Math.max(0, advance + delta * font.size)
   }
 
   // Spaces and punctuation may be measured separately for wrapping.
@@ -671,6 +700,10 @@ export class WordMeasure {
         const spans: CaseSpan[] = []
         let x = 0
         for (const part of this.substitutePieces(text, profile)) {
+          if (part.index && font.classicPair)
+            x +=
+              font.classicPair(text.charCodeAt(part.index - 1), text.charCodeAt(part.index)) *
+              font.size
           const length = this.substituteWidth(part[0], font, profile)
           spans.push({
             start: part.index,
@@ -691,7 +724,11 @@ export class WordMeasure {
         text.length === 1 &&
         (leadingMark.test(text) || trailingMark.test(text) || middleDot.test(text))
       const fitted = profile
-        ? this.cellInk(text, font, mark ? this.substituteWidth(text, font, profile) : width)
+        ? this.cellInk(
+            text,
+            font,
+            mark || font.classicPair ? this.substituteWidth(text, font, profile) : width,
+          )
         : font
       if (fitted !== font) {
         item.font = fitted

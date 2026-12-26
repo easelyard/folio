@@ -1,5 +1,6 @@
 import type { Edge } from './model.js'
 import { wordMode } from '../fonts/registry.js'
+import { latinWidths, type LatinWidths } from '../fonts/latinWidths.js'
 import { fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -106,6 +107,7 @@ export interface Font extends MeasuredFont, LineFont {
   underlineColor?: string
   eastAsianCell?: boolean
   japanese?: boolean
+  latinWidths?: LatinWidths
   legacyLid?: number
   legacyCell?: ReturnType<typeof eastAsianCell>
   legacyTextCell?: LineMetrics
@@ -921,6 +923,10 @@ export class WordStyles {
       // letter spacing inside the horizontal transform.
       spacing: spacing / widthScale,
       widthScale,
+    }
+    if (modern && this.fonts) {
+      const widths = latinWidths(identity)
+      if (widths && documentCells(this.fonts).missingLatin(identity)) font.latinWidths = widths
     }
     if (measure) return this.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
