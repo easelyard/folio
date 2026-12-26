@@ -3,6 +3,7 @@ import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
 import { wordPitch } from '../fonts/wordMetrics.js'
+import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   calibriStack,
@@ -168,39 +169,6 @@ function familyCell({ family }: FontIdentity) {
   if (family === 'Microsoft JhengHei') return jhenghei
   if (family === 'Malgun Gothic') return malgun
   if (family === 'Meiryo') return meiryo
-}
-
-// The reference occupies its original cell, with the smaller ink raised
-// inside it. Word rounds OS/2 superscript metrics to half points. Fixed
-// MS faces and Yu Gothic instead use the Office 60% size and the rest
-// of the em for the rise.
-function referenceInk({ family, alias, embedded }: FontIdentity, base: number) {
-  if (alias || embedded) return
-  const rounded = (ratio: number) => (Math.round(base * 1.5 * ratio) * 2) / 3
-  function ink(scale: number, rise?: number) {
-    const size = rounded(scale)
-    return { size, shift: rise === undefined ? base - size : rounded(rise) }
-  }
-  switch (family) {
-    case 'MS Mincho':
-    case 'MS Gothic':
-    case 'Yu Gothic':
-    case 'Yu Gothic Light':
-      return ink(0.6)
-    case 'Yu Mincho':
-    case 'Aptos':
-      return ink(1229 / 2048, 717 / 2048)
-    case 'Times New Roman':
-    case 'Arial':
-    case 'Calibri':
-    case 'Meiryo':
-    case 'Verdana':
-      return ink(1331 / 2048)
-    case 'Cambria':
-      return ink(1331 / 2048, 503 / 2048)
-    case 'Century':
-      return ink(1331 / 2048, 527 / 2048)
-  }
 }
 
 // A symbol bullet may be painted with a Unicode substitute. Its top
@@ -403,9 +371,16 @@ export class WordStyles {
 
   // Both script slots are prepared for a run. Only a slot that actually
   // contributes a cell should trigger measurement or a diagnostic.
-  private unprofiled(font: Font, east: boolean, authored: string, missing: boolean): Font {
+  private unprofiled(
+    font: Font,
+    east: boolean,
+    authored: string,
+    missing: boolean,
+    scriptShift?: ReturnType<typeof wordScript>['shift'],
+  ): Font {
     const { fonts, noLeading, alternates, legacy } = this
     let resolved: Pick<Font, 'ascent' | 'leading' | 'eastAsianCell'> | undefined
+    let shift: number | undefined
     function metrics() {
       if (resolved) return resolved
       if (missing) {
@@ -433,6 +408,9 @@ export class WordStyles {
     }
     return {
       ...font,
+      get shift() {
+        return (shift ??= scriptShift ? font.shift + scriptShift(metrics()) : font.shift)
+      },
       get leading() {
         return metrics().leading
       },
@@ -668,16 +646,22 @@ export class WordStyles {
       if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
-    const vertical = setting(props, 'vertAlign')
-    const ref = reference && !this.legacy ? referenceInk(identity, base) : undefined
-    const shift =
-      ref?.shift ??
-      (reference || vertical === 'superscript'
-        ? base * 0.35
-        : vertical === 'subscript'
-          ? -base * 0.2
-          : 0)
-    const size = ref?.size ?? (reference ? (base * 7) / 12 : shift ? base * 0.67 : base)
+    const selected = metricFace(identity)
+    const cell = this.cellMetrics(selected, east, authored)
+    const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
+    const lifted = vertical === 'superscript' || vertical === 'subscript'
+    const subscript = vertical === 'subscript'
+    const ink = lifted && !this.legacy ? wordScript(selected, base, subscript) : undefined
+    const measure = !cell && !sourceCell(selected)
+    let shift = (number(setting(props, 'position')) * 2) / 3
+    let size = base
+    if (ink) {
+      size = ink.size
+      if (!measure) shift += ink.shift(cell)
+    } else if (lifted) {
+      size = reference ? (base * 7) / 12 : base * 0.67
+      shift += base * (subscript ? -0.2 : 0.35)
+    }
     const fixedJapanese = !alias && (key === 'MS Gothic' || key === 'MS Mincho')
     const pgothic = !alias && key === 'MS PGothic'
     const alternates = hgp ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", ' : ''
@@ -697,8 +681,6 @@ export class WordStyles {
       (shd && value(shd) !== 'nil'
         ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
         : undefined)
-    const selected = metricFace(identity)
-    const cell = this.cellMetrics(selected, east, authored)
     const font: Font = {
       identity,
       face,
@@ -711,8 +693,8 @@ export class WordStyles {
         kerning === 'normal' &&
         (this.legacy || identity.embedded?.legacyKern),
       caps: capitalization(props, this.legacy),
-      referenceSize: ref ? base : undefined,
-      shift: shift + (number(setting(props, 'position')) * 2) / 3,
+      referenceSize: ink ? base : undefined,
+      shift,
       ink: hex(setting(props, 'color')) ?? (link ? '#0563c1' : '#000000'),
       strike: enabled(property(props, 'strike')),
       underline: underline
@@ -744,7 +726,7 @@ export class WordStyles {
       spacing,
       widthScale,
     }
-    if (!cell && !sourceCell(selected)) return this.unprofiled(font, east, authored, false)
+    if (measure) return this.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.
     const missing =

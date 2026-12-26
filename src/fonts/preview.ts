@@ -112,13 +112,31 @@ function wordFace(data: Uint8Array, key: string) {
   return face
 }
 
+function scriptMetrics(v: DataView, offset: number, em: number) {
+  const superSize = v.getInt16(offset + 20) / em
+  const superOffset = v.getInt16(offset + 24) / em
+  const subSize = v.getInt16(offset + 12) / em
+  const subOffset = v.getInt16(offset + 16) / em
+  if (
+    superSize > 0 &&
+    superSize < 1 &&
+    subSize > 0 &&
+    subSize < 1 &&
+    superOffset >= 0 &&
+    superOffset <= 1 &&
+    subOffset >= 0 &&
+    subOffset <= 1
+  )
+    return { superSize, superOffset, subSize, subOffset }
+}
+
 // Only inspect a private SFNT after the directory and embedding
 // permissions have passed allowed(). All table offsets are in bytes.
 function lineMetrics(data: Uint8Array): DesignCell | undefined {
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
   let em = 0,
     typo = 0,
-    windows = 0,
+    os2: number | undefined,
     horizontal = 0,
     eastAsian = false
   for (let i = 12; i < 12 + 16 * v.getUint16(4); i += 16) {
@@ -127,7 +145,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
       length = v.getUint32(i + 12)
     if (tag === 0x68656164 && length >= 54) em = v.getUint16(offset + 18)
     if (tag === 0x4f532f32 && length >= 78) {
-      windows = offset + 74
+      os2 = offset
       const version = v.getUint16(offset)
       if (length >= 96 && version >= 4 && v.getUint16(offset + 62) & 128) typo = offset + 68
       if (version >= 1 && length >= 86) {
@@ -141,6 +159,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
   }
   if (em < 16 || em > 16384) return
   const vdmx = deviceHeights(table(data, 0x56444d58))
+  const script = os2 !== undefined ? scriptMetrics(v, os2, em) : undefined
   function cell(ascent: number, descent: number, gap = 0): DesignCell | undefined {
     const leading = ascent + descent + gap
     if (ascent > 0 && descent >= 0 && leading >= em / 2 && leading <= 3 * em)
@@ -148,6 +167,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
         ascent: ascent / em,
         leading: leading / em,
         unitsPerEm: em,
+        script,
         vdmx,
         eastAsianUnits: eastAsian ? em : undefined,
       }
@@ -161,7 +181,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
     : undefined
   // Keep any excess hhea pitch outside the Windows cell. Word can
   // suppress this leading, and PowerPoint uses the cell alone.
-  let win = windows ? cell(v.getUint16(windows), v.getUint16(windows + 2)) : undefined
+  let win = os2 !== undefined ? cell(v.getUint16(os2 + 74), v.getUint16(os2 + 76)) : undefined
   if (win && header && header.leading > win.leading)
     win = { ...win, externalLeading: header.leading - win.leading }
   // USE_TYPO_METRICS adds the line gap above the baseline for text.

@@ -178,7 +178,16 @@ interface FontBounds extends Readonly<LineMetrics> {
   readonly vdmx?: ReadonlyMap<number, readonly [number, number]>
 }
 
+/** Vertical OS/2 script dimensions and unsigned offset magnitudes in em. */
+export interface ScriptMetrics {
+  readonly superSize: number
+  readonly superOffset: number
+  readonly subSize: number
+  readonly subOffset: number
+}
+
 export interface DesignCell extends FontBounds {
+  readonly script?: ScriptMetrics
   /** Distinct Windows bounds when the text cell uses typographic metrics. */
   readonly windows?: FontBounds
   /** Bold requested from a supplied single-weight regular or italic face. */
