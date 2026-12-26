@@ -1,4 +1,5 @@
 import { bands, extent } from './borderStyles.js'
+import { runCell, sameBorder } from './characters.js'
 import { get, type NodeRef } from '../container/package.js'
 import { enabled, number, property, value, type WordStyles } from './styles.js'
 import {
@@ -9,6 +10,7 @@ import {
   type Box,
   type Line,
   type Item,
+  type Paragraph,
 } from './model.js'
 
 export function shading(styles: WordStyles, layers: NodeRef[]) {
@@ -52,47 +54,125 @@ export function edge(
   }
 }
 
+type ParagraphBorders = Borders & { between?: Edge; bar?: Edge }
+type ParagraphRect = Extract<Item, { kind: 'rect' }>
+const paragraphSides = [...sides, 'between', 'bar'] as const
+
+// The layout holds the previous paragraph until it measures its neighbor.
+// Pass just the pending edge to the next sibling. Resolving its styles
+// ahead of time would also advance list numbering.
+const pending = new WeakMap<
+  Element,
+  {
+    line: Line
+    rect: ParagraphRect
+    rules: ParagraphBorders
+    after: number
+  }
+>()
+
+function matches(a: ParagraphBorders, b: ParagraphBorders) {
+  for (const side of paragraphSides) {
+    const left = a[side],
+      right = b[side]
+    if (left !== right && (!left || !sameBorder(left, right))) return false
+  }
+  return true
+}
+
 export function paragraphBox(
   styles: WordStyles,
+  p: Element,
   props: NodeRef[],
   lines: Line[],
-  width: number,
-  left: number,
-  right: number,
+  bounds: Pick<Paragraph, 'before' | 'after' | 'breakBefore'> & {
+    left: number
+    right: number
+    first: number
+    gridFit: boolean
+  },
 ) {
+  const previous = pending.get(p)
+  if (previous) pending.delete(p)
   const groups = props.map((n) => get(n, 'pBdr'))
   const fill = shading(styles, props)
   if (!fill && !groups.some(Boolean)) return
-  const borders: Borders = {}
+  const rules: ParagraphBorders = {}
   const rtl = enabled(property(props, 'bidi'))
-  for (const side of sides) borders[side] = edge(styles, groups, side, 0, rtl)
-  const padding = (side: Side) => {
-    const rule = borders[side]
-    return rule ? extent(rule) + rule.space : 0
+  for (const side of paragraphSides) {
+    const rule = edge(styles, groups, side, 0, rtl)
+    if (rule) rules[side] = { ...rule, color: rule.color.toLowerCase() }
   }
-  const x = left - padding('left')
-  const span = Math.max(0, width - right + padding('right') - x)
+  const bordered =
+    !styles.legacy && (sides.some((side) => rules[side]?.width) || !!rules.between?.width)
+  const padding = (rule?: Edge) => (rule ? extent(rule) + rule.space : 0)
+  // Word extends a paragraph border 1.5 pt beyond the text area at
+  // both ends. A hanging first line can widen that area.
+  const overhang = bordered ? 2 : 0
+  const x =
+    bounds.left + (bordered ? Math.min(0, bounds.first) : 0) - padding(rules.left) - overhang
+  const span = Math.max(0, bounds.right + padding(rules.right) + overhang - x)
   const first = lines.find((line) => !line.pageBreak)
-  const last = lines
-    .slice()
-    .reverse()
-    .find((line) => !line.pageBreak)
+  let last = lines.at(-1)
+  for (let i = lines.length - 2; last?.pageBreak; i--) last = lines[i]
+  // Footnote fragments and text boxes place their lines immediately,
+  // so the prior paragraph can no longer be resized in those stories.
+  const story =
+    bordered && p.closest('*|body,*|tc,*|hdr,*|ftr,*|footnote,*|endnote,*|txbxContent')?.localName
+  const contiguous =
+    story &&
+    story !== 'footnote' &&
+    story !== 'txbxContent' &&
+    !lines.some((line) => line.pageBreak)
+  // ECMA-376 §§17.3.1.5, 17.3.1.24. Equal borders share a perimeter
+  // regardless of shading. The between rule has space on both sides.
+  const joined =
+    contiguous &&
+    previous &&
+    !bounds.breakBefore &&
+    previous.rect.x === x &&
+    previous.rect.width === span &&
+    matches(previous.rules, rules)
+  if (joined) {
+    const delta = (rules.between?.space ?? 0) - padding(rules.bottom)
+    previous.line.height += delta
+    const gap =
+      story === 'body' || story === 'tc'
+        ? Math.max(previous.after, bounds.before)
+        : previous.after + bounds.before
+    previous.rect.height += delta + gap
+    previous.rect.omitBottom = true
+  }
+  const borders = joined ? { ...rules, top: rules.between } : rules
   for (const line of lines) {
     if (line.pageBreak) continue
-    const top = line === first ? padding('top') : 0
+    const top = line === first ? padding(borders.top) : 0
+    // The outer top follows the text cell past the grid's leading.
+    let y = 0
+    if (top && bordered && !joined && bounds.gridFit && line.items.length) {
+      y = line.height
+      for (const item of line.items)
+        y = Math.min(y, item.kind === 'text' ? runCell(item).y : item.y)
+      y = Math.max(0, y)
+    }
     if (top) for (const item of line.items) item.y += top
-    line.height += top + (line === last ? padding('bottom') : 0)
-    line.items.unshift({
+    line.height += top + (line === last ? padding(borders.bottom) : 0)
+    const rect: ParagraphRect = {
       kind: 'rect',
       x,
-      y: 0,
+      y,
       width: span,
-      height: line.height,
+      height: line.height - y,
       fill,
       borders,
       omitTop: line !== first,
       omitBottom: line !== last,
-    })
+    }
+    line.items.unshift(rect)
+    if (line === last && contiguous && !get(p, 'pPr', 'sectPr')) {
+      const next = p.nextElementSibling
+      if (next?.localName === 'p') pending.set(next, { line, rect, rules, after: bounds.after })
+    }
   }
 }
 

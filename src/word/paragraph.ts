@@ -229,7 +229,13 @@ export class Layout {
       (this.splitMark && trailingBreak === 'page' && !get(p, 'pPr', 'sectPr'))
     )
       finish(true)
-    paragraphBox(this.styles, props, lines, width, left, right)
+    paragraphBox(this.styles, p, props, lines, {
+      left,
+      right: width - right,
+      first: style.first,
+      gridFit: !!style.gridFit,
+      ...style.pagination,
+    })
     if (style.gridFit && !floats.length) {
       // An empty paragraph still advances a full pitch. At the page edge
       // only its invisible mark's natural cell needs to fit.
