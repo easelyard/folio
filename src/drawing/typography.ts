@@ -54,6 +54,7 @@ export type Row = {
   bullet?: Run & { offset: number; rtl: boolean; symbolHeight?: number }
   inkCenter?: number
   trailing?: string
+  manualBreak?: boolean
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
 export const prop = (nodes: NodeRef[], key: string) => attr(first(nodes, key), key)
@@ -416,6 +417,7 @@ export function listLayout(
   const marker = !!bullet && bullet.localName !== 'buNone'
   if (!marker) counters.delete(level)
   const rtl = yes(prop(ps, 'rtl'))
+  const reverse = rtl && presentation && (!frame.vertical || frame.vertical === 'horz')
   const indent = px(number(ps, 'indent'))
   const character = presentation && bullet?.localName === 'buChar'
   const implicit =
@@ -423,8 +425,10 @@ export function listLayout(
     ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
   // An unpositioned level advances even when buNone hides its marker.
   const step = implicit ? px(457200) * Math.max(0, Math.min(8, level)) : 0
-  const margin = px(number(ps, 'marL')) + (rtl ? 0 : step)
-  const right = px(number(ps, 'marR')) + (rtl ? step : 0)
+  // In slide paragraphs marL and indent are relative to the start
+  // edge. Wrap in logical coordinates, then place each line physically.
+  const margin = px(number(ps, 'marL')) + (rtl && !reverse ? 0 : step)
+  const right = px(number(ps, 'marR')) + (rtl && !reverse ? step : 0)
   function attach(row: Row, latin: Run, asian: Run, first: string) {
     if (!marker) return
     // A follow-text bullet selects the run's font slot by its own glyph.
@@ -433,21 +437,22 @@ export function listLayout(
     const b = measureBullet(frame, bullet, ps, level, counters, base, asian.eastScript)
     if (character && !b.symbolHeight) b.width = Math.round(b.width * 6) / 6
     let offset = indent < 0 ? indent : -b.width - b.size * 0.25
-    if (rtl) {
+    if (rtl && !reverse) {
       const span = Math.max(b.width, -indent)
       const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
       row.width += span - overhang
       offset = overhang - b.width
-    } else if (character) {
+    } else if (character || reverse) {
       // A hanging indent makes room for the marker. A wider glyph
       // pushes only the first line forward, never the continuation.
       const hanging = Math.max(0, -indent)
-      row.left += Math.max(0, b.width - hanging)
-      offset = -Math.max(hanging, b.width)
+      const span = Math.max(hanging, b.width)
+      row.left = Math.max(0, margin - hanging) + span
+      offset = reverse ? span - b.width : -span
     }
     row.bullet = { ...b, offset, rtl }
   }
-  return { marker, margin, right, firstLeft: margin + (marker ? 0 : indent), attach }
+  return { marker, margin, right, firstLeft: margin + (marker ? 0 : indent), attach, reverse }
 }
 
 function bulletFamily(theme: Theme, face: string, script: string) {

@@ -203,7 +203,7 @@ export function lineBuilder(
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
   const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
-  let row = makeRow(slideLtr && !marker ? Math.max(0, firstLeft) : firstLeft)
+  let row = makeRow((slideLtr || list.reverse) && !marker ? Math.max(0, firstLeft) : firstLeft)
   const lines = [row]
   const hanging = slideLtr && row.left < margin
   const tabs = paragraphTabs(ps, hanging ? margin : undefined)

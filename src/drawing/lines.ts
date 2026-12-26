@@ -3,7 +3,7 @@ import { measureBounds } from '../render/advances.js'
 import { sourceMetrics } from '../fonts/metrics.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
-import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, type NodeRef } from '../container/package.js'
 import {
   type GlyphWidths,
   type Run,
@@ -83,7 +83,6 @@ function wrapParagraph(
   // Keep mixed-script paragraphs, tabs and math on their existing paths.
   const plain =
     advances &&
-    !yes(prop(ps, 'rtl')) &&
     runs.every((r) =>
       r.localName === 'r' || r.localName === 'fld'
         ? /^[\x20-\x7e\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(runText(r))
@@ -101,6 +100,7 @@ function wrapParagraph(
     inheritedKern = number(sources, 'kern')
   }
   let equationAlign: string | undefined
+  let breakSize = 0
   for (const [index, r] of runs.entries()) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
       const style = runStyle(get(r, 'rPr'), false)
@@ -121,9 +121,12 @@ function wrapParagraph(
       continue
     }
     if (r.localName === 'br') {
-      // A break can carry its own run size for an otherwise empty line.
+      // The break also supplies the size of an empty following line
+      // when no paragraph-end formatting was saved.
       const row = lines.at(-1)!
-      if (!row.runs.length) row.height = runStyle(get(r, 'rPr'), false).size
+      breakSize = runStyle(get(r, 'rPr'), false).size
+      if (!row.runs.length) row.height = breakSize
+      if (list.reverse) row.manualBreak = true
       newline()
       continue
     }
@@ -176,13 +179,19 @@ function wrapParagraph(
   const row = finish()
   const endMark = get(para, 'endParaRPr')
   const endStyle = runStyle(endMark, false)
-  if (!row.runs.length) row.height = endStyle.size
+  if (!row.runs.length)
+    row.height = !endMark && breakSize && (presentation || frame.cell) ? breakSize : endStyle.size
   const base = lines[0].runs[0] ?? endStyle
 
-  // A formatted paragraph mark contributes to the last line after a manual
-  // break. Never promote a populated line using the renderer's fallback size.
+  // An explicit end mark formats an empty line, not the preceding text.
+  // A size inherited solely from the master can still set the final
+  // advance of a soft-broken placeholder with a language-only mark.
+  const sizeSource = ps.find((p) => attr(get(p, 'defRPr'), 'sz') !== undefined)
   const endSize =
-    endMark && prop([endMark, ...defs], 'sz') && runs.some((r) => r.localName === 'br')
+    breakSize &&
+    endMark &&
+    !attr(endMark, 'sz') &&
+    sizeSource?.parentElement?.parentElement?.localName === 'txStyles'
       ? endStyle.size
       : 0
   return { lines, base, right, endSize, equationAlign }
@@ -222,16 +231,33 @@ function baselineRatio(
   return ratio
 }
 
-function alignLine(line: Row, align: string, width: number, last: boolean) {
-  // Exclude trailing whitespace from alignment, retain it in search text.
+function alignLine(
+  line: Row,
+  align: string,
+  width: number,
+  last: boolean,
+  rtlMargin?: number,
+  keepBlanks = false,
+) {
+  // Keep trailing whitespace searchable even when it has no painted ink.
   let end = line.runs.length
+  let trailing = 0
   while (end && /^\s+$/.test(line.runs[end - 1].text)) end--
   if (end < line.runs.length) {
     const tail = line.runs.splice(end)
     line.trailing = tail.map((r) => r.text).join('')
-    line.width -= tail.reduce((sum, r) => sum + r.width, 0)
+    trailing = tail.reduce((sum, r) => sum + r.width, 0)
+    line.width -= trailing
   }
-  const extra = width - line.left - line.width
+  let extra = width - line.left - line.width
+  if (rtlMargin !== undefined) {
+    line.left = rtlMargin
+    // Authored blanks before a break or paragraph end occupy the
+    // RTL start edge. A wrapped separator can also precede a marker.
+    const gap = last || line.manualBreak || line.bullet ? Math.min(trailing, Math.max(0, extra)) : 0
+    extra -= gap
+    if (line.bullet) line.bullet.offset += gap
+  } else if (keepBlanks) extra -= trailing
   if (align === 'ctr') line.left += extra / 2
   if (align === 'r') line.left += extra
   if (extra > 0 && (align === 'dist' || (align === 'just' && !last))) {
@@ -295,6 +321,13 @@ export function layoutText(frame: TextFrame, scale: number) {
       equationAlign ??
       prop(ps, 'algn') ??
       'l'
+    // A centered, unbulleted RTL block includes the separator at its
+    // first word wrap when centering all lines of the paragraph.
+    const wrapEnd =
+      list.reverse && !list.marker && align === 'ctr'
+        ? lines.find((line, i) => !line.manualBreak && i + 1 < lines.length)?.runs.at(-1)
+        : undefined
+    const separator = wrapEnd?.text === ' ' ? wrapEnd.width : 0
     // PowerPoint measures percentage gaps from the adjacent line's scaled
     // single spacing, before line spacing overrides or autofit reduction.
     const gapBase = (line: Row) => (line.height || base.size) * (presentation ? singleSpacing : 1)
@@ -355,7 +388,14 @@ export function layoutText(frame: TextFrame, scale: number) {
       }
       line.top = y + above
       y += above + below
-      alignLine(line, align, width - right, line === lines.at(-1))
+      alignLine(
+        line,
+        align,
+        width - right - separator,
+        line === lines.at(-1),
+        list.reverse ? right : undefined,
+        presentation && !frame.wrap && align === 'ctr',
+      )
       line.paragraph = paragraph
       rows.push(line)
     }
