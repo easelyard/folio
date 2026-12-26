@@ -3,7 +3,7 @@ import type { Note } from './model.js'
 import { supportedMath } from '../drawing/math.js'
 import { children, get, rel, type NodeRef } from '../container/package.js'
 import { edge } from './borders.js'
-import { enabled, property, value, setting, type WordStyles, type Font } from './styles.js'
+import { enabled, property, runSize, value, setting, type WordStyles, type Font } from './styles.js'
 
 export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
   if (depth > 40) throw Error('Excessive document nesting')
@@ -138,6 +138,16 @@ export function wordShape(drawing: Element) {
   )
     return
   return shape
+}
+
+// A text box has its own paragraphs. Use the same inline traversal as
+// the layout pass to skip deleted text and inactive compatibility branches.
+export function firstTextSize(p: Element, styles: WordStyles, runs: NodeRef[]) {
+  for (const r of inline(p)) {
+    if (r.localName !== 'r' || !get(r, 't')?.textContent) continue
+    const props = styles.run(get(r, 'rPr'), runs)
+    if (!enabled(property(props, 'vanish'))) return runSize(props).em
+  }
 }
 
 // Resolve the Word run cascade and field markers before measuring the line.

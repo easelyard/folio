@@ -48,6 +48,13 @@ export function setting(list: NodeRef[], tag: string, key = 'val') {
   }
 }
 
+// The declared em also sets character indents, before superscript or
+// subscript reduces the displayed glyphs.
+export function runSize(props: NodeRef[]) {
+  const halfPoints = number(setting(props, 'sz'), 22)
+  return { halfPoints, em: Math.max(1, Math.min(600, (halfPoints * 2) / 3)) }
+}
+
 export function hex(s?: string) {
   if (s && /^[\da-f]{6}$/i.test(s)) return '#' + s
 }
@@ -260,6 +267,7 @@ export class WordStyles {
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
   readonly defaultTabTwips: number
+  readonly normalSize: number
   readonly numberingIndent: boolean
   readonly legacy: boolean
   readonly mathProperties: NodeRef
@@ -324,6 +332,8 @@ export class WordStyles {
         'application/xml',
       ).documentElement
     }
+    const normal = this.chain(undefined, this.normal).map((style) => get(style, 'rPr'))
+    this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
   }
 
   private chain(id?: string, fallback?: Element) {
@@ -504,8 +514,7 @@ export class WordStyles {
       italic = enabled(property(props, 'i'))
     const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const { alias, family: key } = identity
-    const halfPoints = number(setting(props, 'sz'), 22)
-    const base = Math.max(1, Math.min(600, (halfPoints * 2) / 3))
+    const { halfPoints, em: base } = runSize(props)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const kern = number(setting(props, 'kern'), -1)

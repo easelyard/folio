@@ -1,6 +1,7 @@
 import { get, type NodeRef } from '../container/package.js'
 import { legacyWordLayout } from './legacy/breaks.js'
 import { east } from './typography.js'
+import { firstTextSize } from './runs.js'
 import {
   enabled,
   number,
@@ -15,65 +16,51 @@ import {
 const ideograph = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 
 function paragraphIndents(
+  styles: WordStyles,
+  p: Element,
   props: NodeRef[],
-  em: number,
-  numbered: boolean,
+  runs: NodeRef[],
+  base: Font,
   legacyIndents?: NodeRef[],
 ) {
   let layers = props.map((p) => get(p, 'ind'))
   // MS-OI29500 §2.1.44: resolve character and physical values separately.
   // Zero cancels inherited character units, leaving the twip value in force.
-  function resolve(primary: string, alternate: string, characterOffset = 0) {
+  function resolve(primary: string, alternate: string) {
     let physical: number | undefined
-    let reset = false
+    let chars: number | undefined
     for (const layer of layers) {
       if (!layer) continue
       for (const key of [primary, alternate]) {
         // firstLine and hanging describe one signed offset (§17.3.1.12).
         const sign = key === 'hanging' ? -1 : 1
-        const chars = value(layer, key + 'Chars')
-        if (!reset && chars !== undefined) {
-          if (number(chars)) return (sign * number(chars) * em) / 100 + characterOffset
-          reset = true
-        }
+        const count = value(layer, key + 'Chars')
+        if (chars === undefined && count !== undefined) chars = sign * number(count)
         const amount = value(layer, key)
         if (physical === undefined && amount !== undefined) physical = sign * twips(amount)
       }
-      if (reset && physical !== undefined) break
+      if (chars || (chars === 0 && physical !== undefined)) break
     }
-    return physical ?? 0
+    return { chars: chars ?? 0, physical: physical ?? 0 }
   }
-  const right = resolve('end', 'right')
+  const end = resolve('end', 'right')
+  const right = end.chars ? (end.chars * base.size) / 100 : end.physical
   if (legacyIndents) layers = legacyIndents.map((p) => get(p, 'ind'))
-  const direct = layers[0]
-  // Some Word exports cache the first visual start in character units
-  // and the continuation start in twips. Use the cached coordinates only
-  // when both offsets corroborate that distinct origin at stored precision.
-  if (!numbered && direct && value(direct, 'hanging') !== undefined) {
-    const key = value(direct, 'startChars') !== undefined ? 'start' : 'left'
-    const chars = number(value(direct, key + 'Chars'))
-    const hangingChars = value(direct, 'hangingChars')
-    const start = number(value(direct, key), NaN)
-    const hanging = number(value(direct, 'hanging'), NaN)
-    const units = (tw: number) => Math.round((tw * 100) / (15 * em))
-    if (
-      chars &&
-      hanging > 0 &&
-      units(start - hanging) === chars &&
-      units(start) !== chars &&
-      (hangingChars === undefined
-        ? !layers.some(
-            (p) =>
-              value(p, 'hangingChars') !== undefined || value(p, 'firstLineChars') !== undefined,
-          )
-        : number(hangingChars) > 0 && units(hanging) === number(hangingChars))
-    )
-      return { left: start / 15, right, first: -hanging / 15 }
+  const start = resolve('start', 'left')
+  const offset = resolve('hanging', 'firstLine')
+  // Character starts use the default paragraph style. First-line and
+  // hanging offsets use the first visible run's nominal em, even if raised.
+  let first = offset.physical
+  if (offset.chars) {
+    const size = firstTextSize(p, styles, runs) ?? base.size
+    first = (offset.chars * size) / 100
   }
-  // A list's character indent locates the marker. A physical indent
-  // already locates the continuation, including after a character reset.
-  const first = resolve('hanging', 'firstLine')
-  const left = resolve('start', 'left', numbered ? Math.max(0, -first) : 0)
+  // A physical left already includes the hanging distance. A character
+  // hanging indent establishes its own origin even without startChars.
+  const left =
+    start.chars || offset.chars < 0
+      ? (start.chars * styles.normalSize) / 100 + Math.max(0, -first)
+      : start.physical
   return { left, right, first }
 }
 
@@ -109,12 +96,7 @@ export function paragraphStyle(
     if (ideograph.test(next) && autoSpace(prior)) return to.size / 4
     return 0
   }
-  const { left, right, first } = paragraphIndents(
-    props,
-    base.size,
-    !!marker && !styles.legacy,
-    legacyIndents,
-  )
+  const { left, right, first } = paragraphIndents(styles, p, props, runs, base, legacyIndents)
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
   const gridEnabled = grid && defaultOn('snapToGrid')
