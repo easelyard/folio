@@ -174,14 +174,15 @@ export const bundledMath = new WeakMap<ReadonlyMap<string, string>, string>()
 
 export function mathStack(fonts?: ReadonlyMap<string, string>, authored?: string) {
   const names = new Set<string>()
+  const bundled = fonts && bundledMath.get(fonts)
   for (const name of [authored?.trim(), 'Cambria Math', 'STIX Two Math']) {
     if (!name) continue
     const alias = substitute(fonts, name)
     if (alias) names.add(alias)
     if (/^[\p{L}\p{N} ._-]{1,100}$/u.test(name)) names.add(name)
+    // An explicitly requested STIX face takes priority over the default.
+    if (bundled && /^STIX Two Math$/i.test(name)) names.add(bundled)
   }
-  const bundled = fonts && bundledMath.get(fonts)
-  if (bundled) names.add(bundled)
   return [...names].map((name) => '"' + name + '"').join(', ') + ', "DejaVu Serif", serif'
 }
 

@@ -16,6 +16,8 @@ export interface Formula {
   displaySize?: number
   trimRule?(left: boolean, right: boolean): Formula
   fence?: number
+  fraction?: number
+  space?: boolean
   draw(page: PaintContext, x: number, baseline: number): void
 }
 
@@ -53,9 +55,17 @@ export function row(boxes: Formula[], gap = 0) {
   let prev: Formula | undefined
   for (const [i, box] of boxes.entries()) {
     if (!box.width) continue
-    // Neighboring fences need a thin math space. Fraction rules can
-    // use their existing side bearings without changing the row width.
-    if (prev) x += !gap && prev.fence && box.fence ? Math.min(prev.fence, box.fence) / 6 : gap
+    // Both neighboring fences and neighboring Word fraction rules
+    // need a thin space. Other fractions can use their side bearings.
+    if (prev) {
+      const space =
+        prev.fence && box.fence
+          ? Math.min(prev.fence, box.fence)
+          : prev.fraction && box.fraction
+            ? Math.min(prev.fraction, box.fraction)
+            : 0
+      x += gap || space / 6
+    }
     let placed = box
     if (!gap && box.trimRule) {
       let next = i + 1
@@ -66,7 +76,7 @@ export function row(boxes: Formula[], gap = 0) {
     }
     parts.push([placed, x, 0])
     x += box.width
-    prev = box
+    if (!box.space || !prev?.fraction) prev = box
   }
   return combine(x, parts)
 }

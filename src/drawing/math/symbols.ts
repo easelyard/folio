@@ -41,7 +41,7 @@ const letterlike: Record<number, string> = {
   0x1d551: 'ℤ',
 }
 const greek = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡϴΣΤΥΦΧΨΩ∇αβγδεζηθικλμνξοπρςστυφχψω∂ϵϑϰϕϱϖ'
-function variant(ch: string, script: string, bold: boolean, italic: boolean) {
+function variant(ch: string, script: string, bold: boolean, italic: boolean, word: boolean) {
   const code = ch.charCodeAt(0)
   const sans = script === 'sans-serif'
   const style = Number(bold) + 2 * Number(italic)
@@ -69,6 +69,7 @@ function variant(ch: string, script: string, bold: boolean, italic: boolean) {
               : 0
     if (base) point = base + code - 48
   } else {
+    if (word && script !== 'roman' && !(sans && bold)) return ch
     const i = greek.indexOf(ch)
     const base = sans && bold ? (italic ? 0x1d790 : 0x1d756) : [0, 0x1d6a8, 0x1d6e2, 0x1d71c][style]
     if (i >= 0 && base) point = base + i
@@ -82,6 +83,7 @@ const relations = '=≤≥≠≈<>∈∉∋∌→←↔⇒⇐⇔↦≡∼≃≅�
 const binary = '+−±×÷∓*∗⋅·⊕⊖⊗⊘⊙⊚⊛⊞⊟⊠⊡∘∙∧∨∩∪∖⊓⊔-'
 const operators = relations + binary
 const tokensPattern = new RegExp('([' + operators + ']|[a-zA-Zα-ωΑ-Ωϵϑϰϕϱϖ]+)', 'u')
+const displayTokens = new RegExp(tokensPattern.source + '|(:)', 'u')
 
 function neighbor(node: Element | null) {
   if (!node || node.localName.endsWith('Pr')) return ''
@@ -138,7 +140,7 @@ export function symbols(
     }
   }
 
-  function mathRun(e: Element, n: number, fragment?: string): Formula {
+  function mathRun(e: Element, n: number, fragment?: string, inherited = size): Formula {
     const text =
       fragment ??
       children(e, 't')
@@ -149,7 +151,8 @@ export function symbols(
     const style = setting('sty')
     const script = setting('scr') ?? 'roman'
     const explicit = properties.map(runSize).find(Boolean)
-    const run = explicit ? explicit * fontScale * (n / size) : n
+    const authored = explicit ? explicit * fontScale : size
+    const run = explicit ? authored * (n / size) : n
     const enabled = (key: string, fallback: boolean) => {
       for (const p of properties) {
         const v = attr(p, key)
@@ -162,24 +165,48 @@ export function symbols(
       attr(properties.map((p) => get(p, 'solidFill', 'srgbClr')).find(Boolean), 'val') ??
       setting('color')
     const color = rgb && /^[a-f0-9]{6}$/i.test(rgb) ? '#' + rgb : ink
-    const bold = style ? style === 'b' || style === 'bi' : enabled('b', false)
-    const italic = style ? style === 'i' || style === 'bi' : enabled('i', true)
-    if (!text || text.length > 4096 || properties.some((p) => on(p, 'nor') || on(p, 'lit'))) {
+    // Word uses math styles for variables, even on literal runs. Only
+    // normal text inherits the word processor's bold and italic switches.
+    const normal = properties.some((p) => on(p, 'nor') || (!control && on(p, 'lit')))
+    const math = !!control && !normal
+    const bold = style ? style === 'b' || style === 'bi' : !math && enabled('b', false)
+    const italic = style ? style === 'i' || style === 'bi' : math || enabled('i', true)
+    if (!text || text.length > 4096 || normal) {
       const literal = (enabled('i', !!style && italic) ? 'italic ' : '') + (bold ? 'bold ' : '')
       return glyph(text, run, text, color, literal)
     }
+    // Authored spaces are additive between fraction rules.
+    if (control && /^ +$/.test(text)) return { ...glyph(text, run, text, color), space: true }
     const name = e.parentElement?.localName === 'fName'
-    const tokens = text.split(tokensPattern).filter(Boolean)
+    const tokens = text.split(control ? displayTokens : tokensPattern).filter(Boolean)
     return row(
       tokens.map((token, i) => {
-        const variable = !name && !functions.test(token)
+        const variable = !name && (!!control || !functions.test(token))
         const display =
           token === '-'
             ? '−'
             : token === '*'
               ? '∗'
-              : Array.from(token, (ch) => variant(ch, script, bold, variable && italic)).join('')
+              : Array.from(token, (ch) =>
+                  variant(ch, script, bold, variable && italic, !!control),
+                ).join('')
         const box = glyph(token, run, display, color)
+        // Approximate the wider side bearings of optical script glyphs
+        // when the equation's control and character sizes agree.
+        if (control && n < size && authored === inherited && /^[A-Za-z0-9α-ωΑ-Ω]$/.test(token)) {
+          const bearing = run / (/^\d$/.test(token) ? 36 : 18)
+          return { ...box, width: box.width + bearing }
+        }
+        // A ratio colon takes a thin space on its right only.
+        if (
+          control &&
+          n === size &&
+          token === ':' &&
+          (tokens[i + 1] || neighbor(e.nextElementSibling))
+        ) {
+          const em = e.parentElement?.localName === 'oMath' ? run : inherited
+          return combine(box.width + em / 6, [[box, 0, 0]])
+        }
         if (token.length !== 1 || !operators.includes(token)) return box
         const before = tokens[i - 1] ?? neighbor(e.previousElementSibling)
         const after = tokens[i + 1] ?? neighbor(e.nextElementSibling)
@@ -193,23 +220,23 @@ export function symbols(
             (previous && ('([{^/'.includes(previous) || operators.includes(previous))))
         )
           return box
-        // A script is already tightly set. In display math the spacing
-        // beside a structure uses the smaller of the two adjoining ems.
+        // A script is already tightly set. Within a display object Word
+        // measures spaces in the outer control em, even for smaller runs.
         if (control && n < size) return box
         const gap = (relation ? 5 : 4) / 18
         const space = (neighbor: string) =>
           gap *
           (control && (neighbor === '\ufffc' || e.parentElement?.localName !== 'oMath')
-            ? Math.min(control, run)
+            ? inherited
             : run)
-        // In standalone slide math, ordinary spaces are authored content
+        // In standalone math, ordinary spaces are authored content
         // in addition to operator spacing. Respect explicit math spaces.
         const left =
-          before && (!/\s$/.test(before) || (slideDisplay && before.endsWith(' ')))
+          before && (!/\s$/.test(before) || ((slideDisplay || control) && before.endsWith(' ')))
             ? space(before)
             : 0
         const right =
-          after && (!/^\s/.test(after) || (slideDisplay && after.startsWith(' ')))
+          after && (!/^\s/.test(after) || ((slideDisplay || control) && after.startsWith(' ')))
             ? space(after)
             : 0
         return combine(left + box.width + right, [[box, left, 0]])

@@ -1,4 +1,6 @@
-import { mathStack } from '../fonts/family.js'
+import { bundledMath, mathStack } from '../fonts/family.js'
+import { warningCells } from '../fonts/fallback.js'
+import { fontIdentity } from '../fonts/metrics.js'
 import { delimiter, groupArrow } from './delimiter.js'
 import { children, get, yes, type NodeRef } from '../container/package.js'
 import { measureBounds } from '../render/advances.js'
@@ -74,7 +76,10 @@ function radical(
   if (wordDisplay) above = Math.max(above, (height + ascent - body.below) / 2 + thickness)
   const top = above - rule.above
   const below = height - above
-  const root = delimiter('√', { ...body, above, below }, em, ink)
+  // The small display variant occupies about two thirds of a control
+  // em. Larger variants need the full width of the extensible radical.
+  const small = wordDisplay && advance === displaySurds[0]
+  const root = delimiter('√', { ...body, above, below }, small ? (em * 5) / 6 : em, ink)
   const before = degree.width ? em * 0.065 : 0
   const start = Math.max(0, before + degree.width - em * 0.335)
   const x = start + root.width
@@ -118,7 +123,10 @@ export function formula(
       break
     }
   }
-  const family = mathStack(fonts, prop(mathProperties, 'mathFont'))
+  const requested = prop(mathProperties, 'mathFont')?.trim() || 'Cambria Math'
+  const family = mathStack(fonts, requested)
+  const identity = fontIdentity(requested, fonts)
+  const preset = identity.family === 'Cambria Math' && !identity.alias
   let budget = 12000
   c.save()
   c.letterSpacing = '0px'
@@ -200,9 +208,20 @@ export function formula(
     const items = (key: string) =>
       children(e, key).map((item) => parse(item, n, depth + 1, inherited))
     const axis = -em * axisHeight
-    function limits(body: Formula, upper: Formula, lower: Formula, operator = false) {
-      const width = Math.max(body.width, upper.width, lower.width)
-      const parts: Piece[] = [[body, (width - body.width) / 2, 0]]
+    function limits(
+      body: Formula,
+      upper: Formula,
+      lower: Formula,
+      operator = false,
+      correction = 0,
+    ) {
+      // OpenType MATH applies half the italic correction to each
+      // centered limit, in opposite directions. Include both overhangs.
+      const half = correction / 2
+      const center = Math.max(body.width / 2, upper.width / 2 - half, lower.width / 2 + half)
+      const width =
+        center + Math.max(body.width / 2, upper.width / 2 + half, lower.width / 2 - half)
+      const parts: Piece[] = [[body, center - body.width / 2, 0]]
       // MATH limit rise and drop are measured from the operator's
       // respective edges. Both limits also need a minimum ink gap.
       const rise = operator
@@ -211,14 +230,11 @@ export function formula(
       const drop = operator
         ? body.below + Math.max(em * 0.6055, lower.above + em * 0.065)
         : body.below + lower.above + em * 0.08
-      if (upper.width) parts.push([upper, (width - upper.width) / 2, -rise])
-      if (lower.width) parts.push([lower, (width - lower.width) / 2, drop])
+      if (upper.width) parts.push([upper, center + half - upper.width / 2, -rise])
+      if (lower.width) parts.push([lower, center - half - lower.width / 2, drop])
       return combine(width, parts)
     }
     function scripts(base: Formula, above: Formula, below: Formula, before = false) {
-      const extra = Math.max(above.width, below.width)
-      const x = (script: Formula) => (before ? extra - script.width : base.width)
-      const parts: Piece[] = [[base, before ? extra : 0, 0]]
       const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
       // Single glyphs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
@@ -244,6 +260,14 @@ export function formula(
         above = optical(above, 'sup')
         below = optical(below, 'sub')
       }
+      // Attach the optical scripts to the sloping edge of the base.
+      const shift =
+        simple && !before && n === size && /^[A-Za-zα-ωΑ-Ω]$/.test(atControlSize('e')) ? em / 24 : 0
+      const upper = above.width ? shift : 0
+      const lower = below.width && base.below > em / 8 ? -shift : 0
+      const extra = Math.max(above.width + upper, below.width + lower)
+      const x = (script: Formula) => (before ? extra - script.width : base.width)
+      const parts: Piece[] = [[base, before ? extra : 0, 0]]
       const rise = Math.max(
         wordDisplay ? (cramped ? 0.3 : 0.366) * em : 0.36 * n,
         simple ? 0 : base.above - (wordDisplay ? em * 0.225 : n * 0.38),
@@ -258,9 +282,11 @@ export function formula(
         above.width && below.width
           ? Math.max(0, above.below + below.above + 0.16 * n - rise - drop) / 2
           : 0
-      if (above.width) parts.push([above, x(above), -rise - clearance])
-      if (below.width) parts.push([below, x(below), drop + clearance])
-      return combine(base.width + extra + (wordDisplay && extra ? em * 0.06 : 0), parts)
+      if (above.width) parts.push([above, x(above) + upper, -rise - clearance])
+      if (below.width) parts.push([below, x(below) + lower, drop + clearance])
+      // Side limits share the operator's following space.
+      const trailing = wordDisplay && tag !== 'nary' && extra ? em * (simple ? 0.06 : 0.04) : 0
+      return combine(base.width + extra + trailing, parts)
     }
     function stretch(text: string, body: Formula) {
       if (!text) return empty
@@ -283,7 +309,7 @@ export function formula(
       case 't':
         return glyph(e.textContent ?? '', n)
       case 'r':
-        return mathRun(e, n, fragment)
+        return mathRun(e, n, fragment, inherited)
       case 'f': {
         const type = prop(props, 'type')
         const nested = !!e.parentElement?.closest('*|num,*|den')
@@ -325,9 +351,10 @@ export function formula(
           [b, (width - b.width) / 2, Math.max(down, axis + gap + b.above)],
         ]
         if (type === 'noBar') return combine(width, parts)
-        // Take half a thin space from each facing end of the rule.
-        // The numerator, denominator and overall advance stay fixed.
         const withRule = (line: Formula, x: number) => combine(width, [...parts, [line, x, axis]])
+        // Word separates adjacent fractions in the row. Elsewhere inset
+        // facing ends of the rules without changing the overall advance.
+        if (wordDisplay) return { ...withRule(rule, 0), fraction: em }
         return {
           ...withRule(rule, 0),
           trimRule(left, right) {
@@ -367,27 +394,45 @@ export function formula(
           prop(mathProperties, integral ? 'intLim' : 'naryLim') ??
           (!display || integral ? 'subSup' : 'undOvr')
         const location = get(props, 'limLoc') ? (prop(props, 'limLoc') ?? 'undOvr') : fallback
-        let symbol: Formula
-        if (location === 'undOvr') symbol = limits(sign, top, bottom, large && wordDisplay)
-        else if (integral && large && wordDisplay) {
-          // The slanted integral has separate attachment points at the
-          // top and bottom. Keep both scripts clear of the next operand.
-          const upperX = sign.width,
-            lowerX = sign.width * 0.55
-          const rise = Math.max(em * 1.13, top.below - axis)
-          const drop = Math.max(em * 0.95, bottom.above + axis + em * 0.1)
-          const parts: Piece[] = [[sign, 0, 0]]
-          if (top.width) parts.push([top, upperX, -rise])
-          if (bottom.width) parts.push([bottom, lowerX, drop])
-          symbol = combine(Math.max(upperX + top.width, lowerX + bottom.width), parts)
-        } else symbol = scripts(sign, top, bottom)
         // MS-OI29500 §§2.1.1707, 2.1.1709. Nonempty hidden limits
         // rejoin the base argument in Word, at the normal run size.
         const base =
           wordDisplay && (hideTop || hideBottom)
             ? row([hideBottom ? child('sub') : empty, hideTop ? child('sup') : empty, child('e')])
             : child('e')
-        return row([symbol, base], wordDisplay ? em / 6 : n * 0.14)
+        let gap = wordDisplay ? em / 6 : n * 0.14
+        // Integral variants share the slant of one stem, including
+        // double and triple signs. Approximate the offset in control ems.
+        const correction = integral && large && wordDisplay ? Math.min(sign.width, (em * 3) / 8) : 0
+        let symbol: Formula
+        if (location === 'undOvr')
+          symbol = limits(sign, top, bottom, large && wordDisplay, correction)
+        else if (integral && large && wordDisplay) {
+          // The slanted integral has separate attachment points at the
+          // top and bottom. Keep both scripts clear of the next operand.
+          const upperX = sign.width,
+            lowerX = sign.width - correction
+          const rise = Math.max(em * 1.13, top.below - axis)
+          const drop = Math.max(em * 0.95, bottom.above + axis + em * 0.1)
+          const parts: Piece[] = [[sign, 0, 0]]
+          if (top.width) parts.push([top, upperX, -rise])
+          if (bottom.width) parts.push([bottom, lowerX, drop])
+          // The operand can occupy the space above a long lower limit.
+          // Keep the usual thin space if their ink overlaps vertically.
+          const right = upperX + top.width
+          symbol = combine(Math.max(right, lowerX + bottom.width), parts)
+          if (bottom.above + base.below <= drop) gap = Math.max(0, gap - (symbol.width - right))
+        } else {
+          symbol = scripts(sign, top, bottom)
+          if (
+            wordDisplay &&
+            large &&
+            bottom.width > top.width &&
+            sign.below + em * 0.15625 >= base.below + bottom.above
+          )
+            gap = Math.max(0, gap - (bottom.width - top.width))
+        }
+        return row([symbol, base], gap)
       }
       case 'limLow':
         return limits(child('e'), empty, child('lim', small))
@@ -454,6 +499,19 @@ export function formula(
   }
   try {
     const box = parse(node, size, 0)
+    // A math-only paragraph can bypass all text-run diagnostics.
+    const warnings = warningCells(fonts)
+    if (box.width && warnings) {
+      const bundled =
+        fonts && !identity.alias && /^STIX Two Math$/i.test(requested) && bundledMath.has(fonts)
+      if (preset) warnings.preset(identity)
+      else if (!bundled && !identity.embedded) {
+        warnings.painted(
+          { identity, face: size + 'px ' + family, size, spacing: 0, widthScale: 1 },
+          false,
+        )
+      }
+    }
     if (!wordDisplay && !slideDisplay) return box
     // Add MathLeading once at the top of a display equation.
     const above = box.above + (wordDisplay ? (objectSize || control) * 0.1465 : control * 0.15)
