@@ -90,11 +90,11 @@ export function automaticScale(
   const measure = ctx.classic
     ? (s: string) => ctx.measure(s, size)
     : tickText(ctx, axis, size).measure
-  // Horizontal magnitude axes budget a nominal half-em per digit.
-  // Use the selected face for density, then fit the actual tick strings.
-  const unit =
-    bars && ctx.autoPlot && !ctx.classic && !percentage ? measure('0123456789') / 5 || size : size
-  const target = preferredLength / (unit * pitch)
+  // Budget two zeros for horizontal magnitude labels and reserve half
+  // that width for the endpoint. Fit the actual tick strings below.
+  const digit = bars && ctx.autoPlot && !ctx.classic && !percentage ? measure('0') : 0
+  const unit = 2 * digit || size
+  const target = (preferredLength - digit) / (unit * pitch)
   const intervals = Math.max(
     minimum,
     Math.min(maximum, percentage ? Math.round(target) : Math.floor(target)),

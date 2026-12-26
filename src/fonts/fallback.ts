@@ -190,7 +190,11 @@ class DocumentCells {
     invokeWarning(this.listener, { code: 'font-metrics-fallback', family, reason, provenance })
   }
 
-  fallback({ alias, name, bold, italic }: FontIdentity, stack?: string, authored = name) {
+  fallback(
+    { alias, name, bold, italic }: FontIdentity,
+    stack?: string,
+    authored: string | null = name,
+  ) {
     const family = name.trim()
     if (!family || family.length > 256 || /["\\\p{Cc}]/u.test(family)) return
     const requested = primaryFont(alias ?? family, bold, italic)
@@ -201,7 +205,7 @@ class DocumentCells {
     const cell = font ? this.read(font) : undefined
     const reason =
       present === false ? 'font-unavailable' : cell ? 'missing-profile' : 'metrics-unavailable'
-    this.warn(authored.trim(), reason, cell ? 'browser' : 'estimate')
+    if (authored !== null) this.warn(authored.trim(), reason, cell ? 'browser' : 'estimate')
     return cell
   }
 }
@@ -233,7 +237,8 @@ export function fallbackCell(
   fonts: Fonts | undefined,
   identity: FontIdentity,
   stack?: string,
-  authored?: string,
+  // Pass null to measure a layout candidate without reporting it as used.
+  authored?: string | null,
 ) {
   return fonts && documentCells(fonts).fallback(identity, stack, authored)
 }
