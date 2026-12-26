@@ -2,6 +2,7 @@ import type { Edge } from './model.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
+import { wordPitch } from '../fonts/wordMetrics.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   calibriStack,
@@ -378,7 +379,7 @@ export class WordStyles {
     return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
 
-  private cellMetrics(identity: FontIdentity, east: boolean) {
+  private cellMetrics(identity: FontIdentity, east: boolean, authored: string) {
     // The font's codepages apply even when the run uses the Latin slot.
     if (identity.embedded?.eastAsianUnits) return eastAsianCell(identity.embedded)
     if (!identity.embedded) {
@@ -390,6 +391,10 @@ export class WordStyles {
     }
     const face = textCell(identity)
     if (!face) return
+    if (!east && !this.noLeading && identity.embedded) {
+      const historical = wordPitch(identity, authored, face)
+      if (historical) return historical
+    }
     // Word adds external leading above the baseline before applying the
     // paragraph's spacing multiplier. PowerPoint uses the cell alone.
     const extra = this.noLeading ? 0 : (face.externalLeading ?? 0)
@@ -418,8 +423,11 @@ export class WordStyles {
         if (measured ?? (!alias && substitute(alternates?.charsets, name)))
           return (resolved = eastAsianCell(cell))
       }
-      resolved =
-        legacy && noLeading ? cell : browserTextCell(cell, noLeading ? 'intrinsic' : 'normal')
+      resolved = noLeading
+        ? legacy
+          ? cell
+          : browserTextCell(cell, 'intrinsic')
+        : (wordPitch(font.identity, authored, cell) ?? browserTextCell(cell, 'normal'))
       return resolved
     }
     return {
@@ -689,7 +697,7 @@ export class WordStyles {
         ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
         : undefined)
     const selected = metricFace(identity)
-    const cell = this.cellMetrics(selected, east)
+    const cell = this.cellMetrics(selected, east, authored)
     const font: Font = {
       identity,
       face,
