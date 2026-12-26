@@ -1,7 +1,7 @@
 import { clusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
-import { aptosAdjustments, pairTable, romanMetrics, slant } from './romanAdvances.js'
+import { aptosWidths, aptosStyle, pairTable, romanMetrics, slant } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 
 // Printable ASCII in native design units, independent of the substitute
@@ -15,6 +15,7 @@ export interface LatinWidths {
   readonly symbols?: Readonly<Record<string, number>>
   readonly simulatedBold?: boolean
   readonly ligatures?: ReadonlyMap<string, number>
+  readonly separateLigatures?: boolean
   readonly legacyPairsOnly?: boolean
   readonly substitutePair?: DesignCell['classicPair']
   readonly classicPair?: DesignCell['classicPair']
@@ -454,9 +455,7 @@ export function missingBatangChe(identity: FontIdentity, fonts: ReadonlyMap<stri
 
 type Pair = NonNullable<LatinWidths['substitutePair']>
 
-// The Display cut shares most Aptos pair positions. For Narrow
-// the scale approximates the observed ratio across Latin pairs.
-function pair(table: ReturnType<typeof pairTable>, scale = 1): Pair {
+function pair(table: () => ReadonlyMap<string, number>, scale = 1): Pair {
   return (a, b) => (table().get(String.fromCharCode(a, b)) ?? 0) * scale
 }
 
@@ -506,8 +505,10 @@ export function officeStyle(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
   widths: LatinWidths,
+  kern: boolean,
+  modern: boolean,
 ) {
-  if (!widths.office) return
+  if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
   const cells = documentCells(fonts)
   if (cells.matchesOffice(identity, widths)) return 'exact'
   if (!identity.italic) return
@@ -527,16 +528,6 @@ const lightItalic: LatinWidths = {
   ascii: slant(light.ascii, data.calibriLightItalic),
   ligatures: data.calibriLightItalicLigatures,
 }
-
-const display = officeWidths(data.aptosDisplay, pair(aptosAdjustments(false)))
-const displayBold = officeWidths(data.aptosDisplayBold, pair(aptosAdjustments(true)))
-const narrow = officeWidths(data.aptosNarrow, pair(aptosAdjustments(false), 0.89))
-const narrowBold = officeWidths(data.aptosNarrowBold, pair(aptosAdjustments(true), 0.79))
-const narrowItalic = officeWidths(data.aptosNarrowItalic, pair(aptosAdjustments(false), 0.86))
-const narrowBoldItalic = officeWidths(
-  data.aptosNarrowBoldItalic,
-  pair(aptosAdjustments(true), 0.79),
-)
 
 const ui = officeWidths(data.segoeUI, pair(pairTable(data.segoeUIPairs)))
 const uiBold = officeWidths(data.segoeUIBold, pair(pairTable(data.segoeUIBoldPairs)))
@@ -561,9 +552,6 @@ const ebrima = [
 ]
 let consolas: LatinWidths | undefined
 
-// Reuse the measured Roman advances from DrawingML. Share each
-// cut and its pair function across styled runs.
-const aptosWidths: LatinWidths[] = []
 const verdanaWidths: LatinWidths[] = []
 
 export function latinWidths(
@@ -582,9 +570,8 @@ export function latinWidths(
   }
   const cut = Number(bold) * 2 + Number(italic)
   if (family === 'Cambria') return cambriaWidths[cut]
-  if (family === 'Aptos Display') return bold ? displayBold : display
-  if (family === 'Aptos Narrow')
-    return bold ? (italic ? narrowBoldItalic : narrowBold) : italic ? narrowItalic : narrow
+  const aptos = aptosWidths(identity, modern)
+  if (aptos) return aptos
   const name = identity.name.trim().toLowerCase()
   switch (name) {
     case 'calibri light':
@@ -607,37 +594,22 @@ export function latinWidths(
       }))
     }
   }
-  if (family !== 'Aptos' && family !== 'Verdana') {
+  if (family !== 'Verdana') {
     const widths = measuredOffice(name, cut)
     // Lato positions pairs only in the modern shaping path.
     if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
     return widths
   }
   const metrics = romanMetrics(fonts, identity, kern)
-  if (!metrics || (family === 'Aptos' && kern && !metrics.adjustments)) return
-  const pairs = metrics.adjustments
-  const widths = family === 'Verdana' ? verdanaWidths : aptosWidths
-  if (widths[cut]) return widths[cut]
+  if (!metrics) return
+  if (verdanaWidths[cut]) return verdanaWidths[cut]
+  // The slanted cuts share their weight's GDI average. Yen and
+  // middle dot match the zero and period for all four Verdana cuts.
+  const average = bold ? 1163 : sourceMetrics.Verdana.averageWidth * metrics.em
   const ascii = Array.from({ length: 95 }, (_, i) => metrics.units(String.fromCharCode(i + 32)))
-  const pair = pairs
-    ? (a: number, b: number) => pairs().get(String.fromCharCode(a, b)) ?? 0
-    : undefined
-  if (family === 'Verdana') {
-    // The slanted cuts share their weight's GDI average. Yen, middle
-    // dot and the remaining punctuation use the digit, period and
-    // measured Roman symbol advances respectively.
-    const average = bold ? 1163 : sourceMetrics.Verdana.averageWidth * metrics.em
-    const symbols = Array.from('‘’“”–—…', (ch) => metrics.units(ch))
-    return (widths[cut] = officeWidths(
-      { average, widths: [...ascii, metrics.units('0'), metrics.units('.'), ...symbols] },
-      pair,
-    ))
-  }
-  return (widths[cut] = {
-    em: metrics.em,
-    average: sourceMetrics.Aptos.averageWidth * metrics.em,
-    ascii,
-    yen: sourceMetrics.Aptos.digit * metrics.em,
-    substitutePair: pair,
-  })
+  const symbols = Array.from('0.‘’“”–—…', (ch) => metrics.units(ch))
+  return (verdanaWidths[cut] = officeWidths(
+    { average, widths: [...ascii, ...symbols] },
+    metrics.adjustments && pair(metrics.adjustments),
+  ))
 }

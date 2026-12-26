@@ -1087,9 +1087,14 @@ export class WordStyles {
         !missingLatin &&
         name === authored &&
         (italic || kerning === 'normal' || widthScale !== 1) &&
-        officeStyle(identity, this.fonts, widths)
-      if (missingLatin || local === 'fallback') {
-        font.latinWidths = widths
+        officeStyle(identity, this.fonts, widths, kerning === 'normal', modern)
+      if (
+        missingLatin ||
+        local === 'fallback' ||
+        (local === 'verified' && (kerning === 'normal' || widthScale !== 1))
+      ) {
+        if (local === 'verified') font.localLatin = widths
+        else font.latinWidths = widths
         // Modern Word scales the named face's OpenType pairs with
         // its glyphs. Keep classic and inferred faces on the base em.
         if (modern && name === authored && widths.substitutePair && widthScale !== 1)
@@ -1112,6 +1117,7 @@ export class WordStyles {
           font.localLatin = widths
       } else if (
         !widths.office &&
+        !widths.substitutePair &&
         modern &&
         (kerning === 'normal' || widthScale !== 1) &&
         cells.matchesClassic(identity, widths)

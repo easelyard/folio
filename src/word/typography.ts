@@ -70,6 +70,20 @@ function supportedLatin(text: string, widths?: Font['latinWidths']) {
   return true
 }
 
+// Standard ligatures can lose both adjacent pair adjustments.
+// Keep the source indices for paint and line breaking while excluding
+// the substituted glyphs from the pair lookup.
+function kerningText(text: string, font: Font) {
+  if (
+    font.noLigatures ||
+    font.spacing ||
+    !(font.latinWidths ?? font.localLatin)?.separateLigatures ||
+    !text.includes('f')
+  )
+    return text
+  return text.replace(/ff[il]|f[fil]/g, (s) => '\ufffc'.repeat(s.length))
+}
+
 function classicText(text: string, font: Font) {
   return (
     !font.caps &&
@@ -229,6 +243,7 @@ export class WordMeasure {
     const classicPair =
       embedded?.classicPair ??
       font.latinWidths?.substitutePair ??
+      (font.localLatin?.separateLigatures ? font.localLatin.substitutePair : undefined) ??
       (font.openTypePairs || (modernPairs && widths?.legacyPairsOnly)
         ? undefined
         : widths?.classicPair)
@@ -471,7 +486,7 @@ export class WordMeasure {
     text: string,
     { table, ligatures }: Pick<CellProfile, 'table' | 'ligatures'>,
   ) {
-    if (ligatures && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
+    if (ligatures?.has('ft') && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
     const pieces =
       ligatures && text.includes('f')
         ? /[\u3400-\u9fff\uf900-\ufaff]+|ff[il]|f[fil]|./gu
@@ -686,6 +701,7 @@ export class WordMeasure {
     const pair = font.classicPair
     if (!pair) return advance
     if ((this.budget -= text.length >>> 5) < 0) throw Error('Document layout too large')
+    text = kerningText(text, font)
     let delta = 0
     for (let i = 1; i < text.length; i++) delta += pair(text.charCodeAt(i - 1), text.charCodeAt(i))
     return Math.max(0, advance + delta * (font.pairSize ?? font.size))
@@ -812,10 +828,11 @@ export class WordMeasure {
         if (this.budget < 0) throw Error('Document layout too large')
         const spans: CaseSpan[] = []
         let x = 0
+        const keys = font.classicPair ? kerningText(text, font) : text
         for (const part of this.substitutePieces(text, profile)) {
           if (part.index && font.classicPair)
             x +=
-              font.classicPair(text.charCodeAt(part.index - 1), text.charCodeAt(part.index)) *
+              font.classicPair(keys.charCodeAt(part.index - 1), keys.charCodeAt(part.index)) *
               (font.pairSize ?? font.size)
           const length = this.substituteWidth(part[0], font, profile)
           // Only the supported Latin glyphs share the bounded ink cache.
@@ -874,11 +891,12 @@ export class WordMeasure {
       let start = 0,
         x = 0
       const spans: CaseSpan[] = []
+      const keys = exact ? kerningText(text, font) : text
       for (let i = 0; i < text.length; i++) {
         let delta = 0
         if (exact) {
           if (i + 1 < text.length)
-            delta = exact(text.charCodeAt(i), text.charCodeAt(i + 1)) * (font.pairSize ?? font.size)
+            delta = exact(keys.charCodeAt(i), keys.charCodeAt(i + 1)) * (font.pairSize ?? font.size)
         } else if (text[i] === ' ') {
           if (i) delta += this.pairKerning(text[i - 1], ' ', font)
           if (i + 1 < text.length) delta += this.pairKerning(' ', text[i + 1], font)
