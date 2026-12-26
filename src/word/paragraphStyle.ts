@@ -132,8 +132,18 @@ export function paragraphStyle(
   const hangClosing = compress && allowHang && defaultOn('overflowPunct')
 
   const end = width - right
+  // A lone binary picture still has a character run. Use its font for
+  // the automatic line cell, leaving paragraph indents and tabs alone.
+  const single =
+    styles.legacy && rule === 'auto' && !gridEnabled && !marker && p.childElementCount === 2
+      ? get(p, 'r')
+      : undefined
+  const pictureFont =
+    single?.childElementCount === 2 && get(single, 'drawing', 'inline')
+      ? get(single, 'rPr')
+      : undefined
   const metrics = {
-    base,
+    base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,
     balanceWidths: styles.balanceWidths && !bidi,
     rule,

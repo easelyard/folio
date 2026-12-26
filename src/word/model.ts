@@ -53,7 +53,7 @@ export type Item = Box &
         overhang?: number
         inkOffset?: number
       }
-    | { kind: 'image'; fill: Element; behind: boolean; textBox?: Item[] }
+    | { kind: 'image'; fill: Element; behind: boolean; textBox?: Item[]; clipTop?: number }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )
 

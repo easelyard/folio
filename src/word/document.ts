@@ -110,6 +110,11 @@ async function draw(
   async function image(item: ImageItem) {
     c.save()
     c.translate(item.x, item.y)
+    if (item.clipTop) {
+      c.beginPath()
+      c.rect(0, item.clipTop, item.width, item.height - item.clipTop)
+      c.clip()
+    }
     const legacy = floatingLayers.get(item.fill)
     if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
     else if (item.fill.localName === 'wsp') {

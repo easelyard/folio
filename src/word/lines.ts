@@ -328,7 +328,24 @@ export function finishLine(
       ? size * font.ascent
       : undefined
   let baseline: number
-  if (textOnly && rule === 'exact') baseline = height * 0.8
+  const inline =
+    imageHeight > 0 &&
+    rule === 'auto' &&
+    !grid &&
+    !above &&
+    !below &&
+    items.some((item) => item.kind === 'image' && item.fill.closest('*|inline'))
+  if (inline) {
+    // A picture sits on the text baseline. With no visible text it uses
+    // the whole line cell and leaves no separate descent.
+    const top = dominant ? ascent : cellHeight(base)
+    const factor = Math.max(0, number(spacing, 240) / 240)
+    // Space the font cell only. The part of the picture that extends
+    // above the ascent contributes its full height at any line spacing.
+    const excess = Math.max(0, imageHeight - top)
+    baseline = excess + top * Math.min(1, factor)
+    height = Math.max(1, excess + (top + descent) * factor)
+  } else if (textOnly && rule === 'exact') baseline = height * 0.8
   else if (textOnly && textAscent !== undefined) {
     if (grid) baseline = textAscent + (height - pitch) / 2
     else if (rule === 'atLeast') baseline = textAscent + height - pitch
@@ -337,9 +354,9 @@ export function finishLine(
     const center = imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36
     baseline = Math.max(above, Math.min(height - below, center))
   }
-  const pictureBottom = snapPicture ? (height + pictureAbove - pictureBelow) / 2 : height
+  const snappedBottom = snapPicture ? (height + pictureAbove - pictureBelow) / 2 : height
   if (snapPicture)
-    baseline = Math.max(above, Math.min(pictureBottom, height - Math.max(descent, below)))
+    baseline = Math.max(above, Math.min(snappedBottom, height - Math.max(descent, below)))
   // Move the baseline and bottom together after spacing the body. Legacy
   // East Asian markers also reserve room for the actual marker descent.
   const legacyCell = useCells && raisedMarker ? marker?.legacyCell : undefined
@@ -353,6 +370,15 @@ export function finishLine(
   if (rule !== 'exact' && (runAbove || runBelow)) {
     baseline = Math.max(baseline, runAbove)
     height = Math.max(height, baseline + runBelow)
+  }
+  const pictureBottom = inline ? baseline : snappedBottom
+  // WordprocessingML clips compressed inline pictures at the line top.
+  // LegacyParts uses unqualified elements and keeps the displaced ink.
+  if (inline && imageHeight > baseline) {
+    for (const item of items) {
+      if (item.kind === 'image' && item.fill.namespaceURI && item.height > baseline)
+        item.clipTop = item.height - baseline
+    }
   }
   let used = x,
     visible = items.length
