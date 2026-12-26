@@ -81,6 +81,8 @@ const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics>
   leading: (ascent + descent) / em,
 })
 const aptos = cell(1923, 577)
+const calibri = cell(1950, 550)
+const segoeUI = cell(2210, 514)
 // Cambria Math's typo ascender plus line gap (1593 + 353) matches
 // Cambria's Windows ascent for ordinary text.
 const cambria = cell(1946, 455)
@@ -97,8 +99,7 @@ export const sourceMetrics = {
   Symbol: cell(2059, 450),
   'Aptos Narrow': { digit: 0.506 },
   Calibri: {
-    ascent: 1950 / 2048,
-    leading: 2500 / 2048,
+    ...calibri,
     digit: 1038 / 2048,
     averageWidth: 1067 / 2048,
   },
@@ -128,7 +129,7 @@ export const sourceMetrics = {
   'BIZ UDPGothic': cell(1802, 246),
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
   'Meiryo UI': cell(2171, 430),
-  'Yu Gothic UI': cell(2210, 514),
+  'Yu Gothic UI': segoeUI,
   'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
   'Yu Gothic Light': cell(2026, 610),
   'Yu Gothic Medium': cell(2028, 608),
@@ -168,25 +169,62 @@ export function sourceCell({ family, embedded, alias }: FontIdentity) {
   }
 }
 
-type WindowsCell = Readonly<LineMetrics & { externalLeading?: number }>
+type DesignCell = Readonly<LineMetrics & { externalLeading?: number }>
 
-// Nominal Windows design cells in em. Keep them separate from the typo
-// metrics used by other hosts and from size-specific rasterizer adjustments.
+// Nominal cells verified at multiple em sizes. Match full family names
+// only. A Windows substitution is not evidence for the requested face.
+const segoeScript = cell(2230, 1014)
+const designCells = new Map<string, DesignCell>([
+  ['arial black', cell(2254, 634)],
+  ['bahnschrift', cell(1626 + 410, 422)],
+  ['candara', calibri],
+  ['comic sans ms', cell(2257, 597)],
+  ['consolas', cell(1884, 514)],
+  ['constantia', calibri],
+  ['corbel', calibri],
+  ['franklin gothic medium', cell(1877, 445)],
+  ['impact', cell(2066, 432)],
+  ['lucida console', cell(1616, 432)],
+  ['lucida sans unicode', cell(2246, 901)],
+  ['microsoft sans serif', cell(1888, 430)],
+  ['palatino linotype', cell(2150, 613)],
+  ['segoe print', { ...cell(2555, 1014), externalLeading: 46 / 2048 }],
+  ['segoe script', segoeScript],
+  ['segoe ui', segoeUI],
+  ['segoe ui black', segoeUI],
+  ['segoe ui light', segoeUI],
+  ['segoe ui semibold', segoeUI],
+  ['segoe ui semilight', segoeUI],
+  ['segoe ui symbol', segoeUI],
+  ['sylfaen', cell(2062, 635)],
+  ['tahoma', cell(2049, 423)],
+  ['trebuchet ms', cell(1923, 455)],
+])
+
+// USE_TYPO_METRICS incorporates the line gap above the baseline.
+// For Bahnschrift this also matches the Windows cell. Sitka Text uses
+// a 2250-unit em and has distinct text and grid metrics.
+const sitkaText = cell(1703 + 563, 547, 2250)
+const scriptBold = { ...segoeScript, externalLeading: 45 / 2048 }
+const semiboldItalic = { ...segoeUI, externalLeading: 9 / 2048 }
+
+export function textCell(selected: FontIdentity): DesignCell | undefined {
+  const source = sourceCell(selected)
+  if (source || selected.alias) return source
+  const name = selected.name.trim().toLowerCase()
+  if (name === 'sitka text') return sitkaText
+  if (name === 'segoe script' && selected.bold) return scriptBold
+  if (name === 'segoe ui semibold' && selected.italic) return semiboldItalic
+  return designCells.get(name)
+}
+
+// The spreadsheet grid uses Windows bounds before device-specific rounding.
 const aptosWindows = cell(2068, 563)
-const windowsCells = new Map<string, WindowsCell>([
+const windowsCells = new Map<string, DesignCell>([
   ['aptos', aptosWindows],
   ['aptos display', aptosWindows],
   ['aptos narrow', aptosWindows],
-  ['arial black', cell(2254, 634)],
-  ['bahnschrift', cell(2036, 422)],
-  ['candara', cell(1950, 550)],
-  ['consolas', cell(1884, 514)],
-  ['constantia', cell(1950, 550)],
-  ['corbel', cell(1950, 550)],
-  ['lucida console', cell(1616, 432)],
-  ['palatino linotype', cell(2150, 613)],
   ['sitka text', cell(2580, 670, 2250)],
-  ['tahoma', cell(2049, 423)],
 ])
 for (const family of [
   'Yu Gothic',
@@ -199,14 +237,14 @@ for (const family of [
 ] as const)
   windowsCells.set(family.toLowerCase(), { ...sourceMetrics[family], externalLeading: 645 / 2048 })
 
-export function windowsCell(selected: FontIdentity): WindowsCell | undefined {
+export function windowsCell(selected: FontIdentity): DesignCell | undefined {
   if (selected.embedded || selected.alias) return selected.embedded
   let name = selected.family ?? selected.name.trim()
   // Bold on the base Yu Mincho family keeps the regular Windows cell.
   // Only a named Demibold face takes the Demibold bounds.
   if (name === 'Yu Mincho Demibold' && japaneseFamily(selected.name)?.[0] === 'Yu Mincho')
     name = 'Yu Mincho'
-  return windowsCells.get(name.toLowerCase()) ?? sourceCell(selected)
+  return windowsCells.get(name.toLowerCase()) ?? textCell(selected)
 }
 
 // Fallback only. A registered alias supplies the digits ahead of the

@@ -18,6 +18,7 @@ import {
   metricFace,
   sourceCell,
   sourceMetrics,
+  textCell,
   type FontIdentity,
   type LineFont,
   type MeasuredFont,
@@ -361,33 +362,16 @@ export class WordStyles {
   private cellMetrics(identity: FontIdentity, east: boolean) {
     const { family, embedded } = identity
     if (embedded) return embedded
-    if (east || !this.legacy) {
-      const cell = asianMetrics(identity)
-      if (cell) return cell
-    }
-    if (east) return
-    switch (family) {
-      case 'Cambria Math':
-      case 'Georgia':
-        return !identity.alias && this.available(family) ? sourceMetrics[family] : undefined
-      case 'Century':
-        return identity.alias ? undefined : sourceMetrics.Century
-      case 'Arial':
-      case 'Aptos':
-      case 'Aptos Display':
-      case 'Calibri':
-      case 'Cambria':
-      case 'Courier New':
-      case 'Lucida Sans Typewriter':
-      case 'Times New Roman':
-      case 'Verdana': {
-        // Word adds external leading above the baseline before applying the
-        // paragraph's spacing multiplier. The cell itself stays host-neutral.
-        const face = sourceMetrics[family]
-        const extra = !this.noLeading && 'externalLeading' in face ? face.externalLeading : 0
-        return { ascent: face.ascent + extra, leading: face.leading + extra }
-      }
-    }
+    const asian = asianMetrics(identity)
+    if (asian) return east || !this.legacy ? asian : undefined
+    if (east || family === 'Wingdings' || family === 'Symbol') return
+    if ((family === 'Cambria Math' || family === 'Georgia') && !this.available(family)) return
+    const face = textCell(identity)
+    if (!face) return
+    // Word adds external leading above the baseline before applying the
+    // paragraph's spacing multiplier. PowerPoint uses the cell alone.
+    const extra = this.noLeading ? 0 : (face.externalLeading ?? 0)
+    return { ascent: face.ascent + extra, leading: face.leading + extra }
   }
 
   // Both script slots are prepared for a run. Only a slot that actually

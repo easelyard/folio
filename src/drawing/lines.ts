@@ -1,6 +1,6 @@
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
-import { metricFace, sourceCell } from '../fonts/metrics.js'
+import { metricFace, sourceCell, textCell } from '../fonts/metrics.js'
 import { fallbackCell } from '../fonts/fallback.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
@@ -213,7 +213,8 @@ function baselineRatio(
   }
   if (!primary) return
   const { identity } = primary.font
-  const known = sourceCell(metricFace(identity))
+  const selected = metricFace(identity)
+  const known = presentation ? textCell(selected) : sourceCell(selected)
   // The font cell sets the baseline fraction, never PowerPoint's pitch.
   const face = known
     ? presentation
