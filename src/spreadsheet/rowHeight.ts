@@ -178,7 +178,7 @@ export class WrappedRows {
         const required = wrap ? Math.min(546 + parseFloat(style.paddingBottom), rounded) : rounded
         if (substitute) {
           const content = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
-          if (content >= 2 * parseFloat(style.lineHeight))
+          if (content >= parseFloat(style.lineHeight))
             substituteLabels.set(substitute, { width: box.style.width, height: content })
         }
         const floor = reflow?.get(row)

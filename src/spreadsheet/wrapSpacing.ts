@@ -9,6 +9,7 @@ import {
   cellFont,
   displayText,
   hangHyphens,
+  localSheetStyles,
   richCells,
   wrapScale,
   wrapTrack,
@@ -295,7 +296,7 @@ export function wrapSpacing(
   const track = wrapTrack(mdw)
   const cache = new Map<string, ReturnType<typeof gridFont>>()
   let canvas: CanvasRenderingContext2D | null | undefined
-  return (cell: Cell) => {
+  const space = (cell: Cell) => {
     const { style } = cell
     if (
       !track ||
@@ -441,5 +442,27 @@ export function wrapSpacing(
       paddingLeft: margin / 2 + 'px',
       paddingRight: margin / 2 + 'px',
     }
+  }
+  // Local device pitches may leave accents above the CSS line box.
+  // Defer actual ink measurement to visible labels only.
+  return (cell: Cell) => {
+    const substitute = space(cell)
+    if (
+      substitute ||
+      !cell.style?.fontFamily ||
+      cell.text.length > 4096 ||
+      cell.numberKind ||
+      richCells.has(cell)
+    )
+      return substitute
+    const { identity, size } = cellFont(cell.style)
+    const em = Math.round(size * 2)
+    if (
+      em >= 8 &&
+      em <= 255 &&
+      localSheetStyles(identity.name, aliases) &&
+      /^[ -~\u00a0-\u00ff\r\n]+$/.test(cell.text)
+    )
+      return cell
   }
 }

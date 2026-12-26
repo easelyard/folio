@@ -1,5 +1,6 @@
 import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
+import { sheetStyles } from '../fonts/deviceData.js'
 import { documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
 import { uiSemilight } from '../fonts/family.js'
 import {
@@ -85,6 +86,16 @@ function fontPitch(selected: FontIdentity, em: number) {
   return gridPitch(em, units(ascent), descent, units(externalLeading))
 }
 
+// Use the worksheet-only device styles for the selected local face.
+// A CSS override or the target of an alias may have different metrics.
+export function localSheetStyles(name: string, aliases?: ReadonlyMap<string, string>) {
+  const key = name.trim().toLowerCase()
+  const variants = sheetStyles.get(key)
+  if (!variants || !aliases || !documentCells(aliases).localFamily(name)) return
+  for (const face of aliases.values()) if (face.trim().toLowerCase() === key) return
+  return variants
+}
+
 // A row can use a format for height without painting any of its text.
 type RowWarning = {
   family: string
@@ -111,6 +122,9 @@ export function rowMetrics(
   if (metrics) return metrics
   const cells = aliases && documentCells(aliases)
   const present = cells?.available(selected.name)
+  const variants = !identity.alias && localSheetStyles(selected.name, aliases)
+  const device = variants && deviceMetrics(selected, em, variants)
+  if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
   // A substitute can supply the actual pitch without authorizing a
   // reduction in a cached row height.
   if (present === false && fallback && cells?.available(fallback)) {
@@ -270,29 +284,34 @@ export function hangHyphens(inline: HTMLElement) {
   }
 }
 
-// Paint only a measured multiline label at its fitted size. The natural
-// measurement box has no explicit height and retains its original pitch.
+// Only auto-sized labels measured at this width may rebalance leading.
+// A natural measurement box has no height and keeps the original pitch.
 export const substituteLabels = new WeakMap<Cell, { width: string; height: number }>()
 
 function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
   const fit = substituteLabels.get(cell)
+  if (!fit) return
+  const font = cellFont(cell.style)
+  const local = sheetStyles.has(font.identity.name.toLowerCase())
+  const padding = local ? parseFloat(cell.style?.paddingBottom ?? '') || 0 : 0
+  const height = parseFloat(box.style.height)
+  const pitch = parseFloat(cell.style?.lineHeight ?? '')
+  const count = fit.height / pitch
+  // A shared row baseline can add bottom padding. The Normal font can
+  // also make a single short line taller than its own cell.
   if (
-    !fit ||
     box.style.width !== fit.width ||
-    parseFloat(box.style.height) !== fit.height ||
+    !(Number.isInteger(count) && count >= (local ? 1 : 2)) ||
+    !(height === fit.height + padding || (local && count === 1 && height > fit.height + padding)) ||
     box.style.alignContent === 'start' ||
     box.style.alignContent === 'end'
   )
     return
-  const pitch = parseFloat(cell.style?.lineHeight ?? ''),
-    count = fit.height / pitch
-  if (!(count >= 2 && Number.isInteger(count))) return
   try {
     const c = (context ??= document.createElement('canvas').getContext('2d'))
     if (!c) return
     c.save()
     try {
-      const font = cellFont(cell.style)
       c.font = font.face
       c.fontKerning = 'none'
       c.letterSpacing = '0px'
@@ -309,24 +328,32 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
         down = bottom.actualBoundingBoxDescent
       // CSS splits leading and floors the space above the baseline.
       const baseline = (p: number) => a + Math.floor((p - a - d) / 2)
-      if (!(up > 0 && down > pitch - baseline(pitch))) return
+      const start = baseline(pitch)
+      if (!(up > 0 && (down > pitch - start || (local && up > start)))) return
       // Reserve both one-pixel cell insets and a pixel for rounding.
-      // Borrow at most a pixel per gap. For hard lines that still spill
+      // Allow half the rounding pixel per edge in a soft wrap.
+      // For hard lines that still spill
       // or whose bold ink already exceeds the pitch, keep lines apart.
       const gaps = count - 1,
         excess = up + down - pitch
-      const reduction = Math.max(0, excess + 3) / gaps
-      const shrink = hard && (excess + 2 > gaps || (excess > 0 && font.identity.bold))
+      const reduction = gaps ? Math.max(0, excess + 3) / gaps : 0
+      // A single label has no interline space to redistribute.
+      const shrink = !local && hard && (excess + 2 > gaps || (excess > 0 && font.identity.bold))
       const line = shrink
         ? pitch + Number(font.identity.bold)
-        : Math.max(font.size, pitch - Math.min(1, reduction))
+        : Math.max(font.size, pitch - Math.min(local && !hard ? 1.5 : 1, reduction))
       const ink = up + down + gaps * line
-      const scale = shrink ? (fit.height - 3) / ink : 1
-      if (!(scale > 0 && scale <= 1 && ink * scale <= fit.height)) return
+      const scale =
+        !gaps && excess > 0 && !font.spacing
+          ? Math.min(1, (height - 0.5) / ink)
+          : shrink
+            ? (fit.height - 3) / ink
+            : 1
+      if (!(scale > 0 && scale <= 1 && (!gaps || ink * scale <= fit.height))) return
       const span = document.createElement('span')
       span.style.lineHeight = line + 'px'
       const dy = (line + up - down) / 2 - baseline(line)
-      span.style.translate = '0 ' + dy * scale + 'px'
+      span.style.translate = '0 ' + (dy * scale + (!gaps ? padding / 2 : 0)) + 'px'
       if (scale < 1) {
         // Scale both axes and restore each hard line's measured advance.
         // Keep the text and its line feeds intact for copy and search.

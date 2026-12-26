@@ -21,14 +21,14 @@ function unpack(profile: string) {
 
 // The caller supplies the selected face and an integral grid em. Private
 // faces use their own Windows bounds and exact VDMX entries only.
-export function deviceMetrics(identity: FontIdentity, em: number) {
+export function deviceMetrics(identity: FontIdentity, em: number, sheet?: readonly number[]) {
   if (!Number.isInteger(em) || em < 8 || em > 255) return
   const { family, name, bold, italic, alias, embedded } = identity
   if (alias && !embedded) return
   // Liberation Serif shares a design cell with Times New Roman, but its
   // device values were not measured. Require the selected name here.
   const face = family && family !== 'Times New Roman' ? family : name.trim()
-  const variants = embedded ? undefined : styles.get(face.toLowerCase())
+  const variants = embedded ? undefined : (sheet ?? styles.get(face.toLowerCase()))
   if (!variants) {
     const cell = windowsCell(identity)
     if (!cell?.unitsPerEm) return
