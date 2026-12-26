@@ -7,6 +7,8 @@ export interface Formula {
   width: number
   above: number
   below: number
+  /** Minimum text cell for a standalone Word display, in logical pixels. */
+  displaySize?: number
   trimRule?(left: boolean, right: boolean): Formula
   fence?: number
   draw(page: PaintContext, x: number, baseline: number): void

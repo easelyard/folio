@@ -1,5 +1,5 @@
 import { get, num } from '../container/package.js'
-import { averageWidthEm } from '../fonts/metrics.js'
+import { averageWidthEm, sourceMetrics } from '../fonts/metrics.js'
 import {
   ascent as cellAscent,
   cellHeight,
@@ -298,9 +298,16 @@ export function finishLine(
       }
     }
   }
-  // Keep both descenders and a tall inline equation within the same
-  // baseline box. Snap the resulting advance to the document line grid.
-  if (above || below) {
+  // A standalone display uses its control cell. The paragraph mark and
+  // character sizes inside its arguments do not set the line minimum.
+  const display = items.length === 1 && items[0].kind === 'formula' && items[0].box.displaySize
+  const math = sourceMetrics['Cambria Math']
+  if (display) {
+    size = display
+    above = Math.max(above, size * math.ascent)
+    below = Math.max(below, size * (math.leading - math.ascent))
+  } else if (above || below) {
+    // Keep text descenders and a tall inline equation in the same box.
     above = Math.max(above, selectionBaseline(size))
     below = Math.max(below, size * 0.2)
   }
@@ -319,12 +326,16 @@ export function finishLine(
   // a different run's size (for instance, an oversized symbol marker).
   const useFont =
     textOnly && ((rule === 'auto' && !grid) || (font.ascent !== undefined && font.size === size))
-  const pitch = useCells ? ascent + descent : useFont ? cellHeight(font, size) : size * 1.2
+  const pitch = useCells
+    ? ascent + descent
+    : useFont
+      ? cellHeight(font, size)
+      : size * (display ? math.leading : 1.2)
   let natural = Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
-  const autoHeight = !grid && (above || below) ? size * 1.2 : natural
+  const autoHeight = !grid && (above || below) ? pitch : natural
   const line =
     rule === 'exact'
       ? twips(spacing, natural)

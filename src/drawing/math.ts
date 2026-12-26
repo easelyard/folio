@@ -57,7 +57,9 @@ function radical(
   ink: string,
   wordDisplay: boolean,
 ) {
-  const gap = em * (wordDisplay ? 0.12 : display ? 0.17 : 0.085)
+  // In a fraction the MATH radical gap shrinks by about 0.09 em.
+  // Account for this before selecting the surd's height variant.
+  const gap = em * (wordDisplay ? (display ? 0.12 : 0.03) : display ? 0.17 : 0.085)
   let above = Math.max(body.above, em * (wordDisplay ? 0.56 : 0.5)) + gap + 2 * rule.above
   const target = above + body.below
   // Keep the base on its original baseline. Word shares the spare
@@ -69,7 +71,8 @@ function radical(
     ? displaySurds.find((h) => h * em >= target + (h < 2 ? rule.above : 0))
     : radicalAdvances.find((h) => h * em >= target)
   const height = advance ? advance * em : target
-  if (wordDisplay) above += (height - target) / 2 - (height > 2 * em ? rule.above : 0)
+  if (wordDisplay)
+    above += (height - target) / 2 - (height > 2 * em ? Math.min(rule.above, gap) : 0)
   const top = above - rule.above
   const below = height - above
   const root = delimiter('√', { ...body, above, below }, em, ink)
@@ -77,7 +80,7 @@ function radical(
   const start = Math.max(0, before + degree.width - em * 0.335)
   const x = start + root.width
   const box = combine(x + rule.width - rule.above, [
-    [degree, before, below - height * 0.55 - degree.below],
+    [degree, before, below - height * (wordDisplay ? 0.65 : 0.55) - degree.below],
     [root, start, 0],
     [body, x, 0],
     [rule, x - rule.above, -top],
@@ -108,7 +111,6 @@ export function formula(
 ): Formula {
   const display = mode !== 'inline'
   const slideDisplay = mode === 'slideDisplay'
-  const paragraphSize = size
   for (const props of node.getElementsByTagNameNS('*', 'rPr')) {
     if (props.parentElement?.localName === 'ctrlPr') continue
     const authored = runSize(props)
@@ -125,6 +127,14 @@ export function formula(
   c.textAlign = 'left'
   const wordDisplay = mode === 'display' && (controlSize !== undefined || !!mathProperties)
   const control = wordDisplay ? (controlSize ?? size) : size
+  let objectSize = 0,
+    textSize = 0
+  function authoredSize(parent: NodeRef) {
+    const value = children(parent, 'rPr').map(runSize).find(Boolean)
+    return value && value * fontScale
+  }
+  // Script and script-script sizes are truncated independently in half-points.
+  const scriptSize = (ratio: number) => Math.max(1, Math.floor(size * 1.5 * ratio)) / 1.5
   const { glyph, mathRun } = symbols(
     c,
     family,
@@ -161,28 +171,33 @@ export function formula(
       },
     }
   }
-  function parse(e: NodeRef, n: number, depth: number, fragment?: string): Formula {
+  function parse(
+    e: NodeRef,
+    n: number,
+    depth: number,
+    inherited = control,
+    fragment?: string,
+  ): Formula {
     if (!e) return empty
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
     const props = get(e, tag + 'Pr')
-    // MS-OI29500 §2.1.1655. Object controls have their own character
-    // properties. Run sizes in the arguments remain independently authored.
-    // Display radicals use the document's math size for the sign and
-    // rule, even when the radical's control properties specify a size.
-    const explicit =
-      props &&
-      !(wordDisplay && tag === 'rad') &&
-      children(get(props, 'ctrlPr'), 'rPr').map(runSize).find(Boolean)
-    const em = ((explicit ? explicit * fontScale : control) * n) / size
-    // Word truncates the first script size to a half-point and rounds
-    // script-script sizes independently from the original run.
-    const halfPoints = n === size ? Math.floor(size * 0.73 * 1.5) : Math.round(size * 0.59 * 1.5)
+    // Word uses the outer object's control em throughout its arguments.
+    // The runs within them retain their own authored character sizes.
+    const outer = wordDisplay && e.parentElement?.localName === 'oMath'
+    const explicit = props && (!wordDisplay || outer) && authoredSize(get(props, 'ctrlPr'))
+    if (outer) {
+      if (explicit) inherited = explicit
+      if (tag === 'r') textSize = Math.max(textSize, authoredSize(e) ?? size)
+      else objectSize = Math.max(objectSize, inherited)
+    }
+    const em = ((explicit || inherited) * n) / size
     const small = wordDisplay
-      ? Math.min(n, Math.max(1, halfPoints) / 1.5)
+      ? Math.min(n, scriptSize(n === size ? 0.73 : 0.6))
       : Math.min(n, Math.max(size * 0.55, n * 0.7))
-    const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1)
-    const items = (key: string) => children(e, key).map((item) => parse(item, n, depth + 1))
+    const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1, inherited)
+    const items = (key: string) =>
+      children(e, key).map((item) => parse(item, n, depth + 1, inherited))
     const axis = -em * axisHeight
     function limits(body: Formula, upper: Formula, lower: Formula, operator = false) {
       const width = Math.max(body.width, upper.width, lower.width)
@@ -202,17 +217,23 @@ export function formula(
       const x = (script: Formula) => (before ? extra - script.width : base.width)
       const parts: Piece[] = [[base, before ? extra : 0, 0]]
       const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
-      // Script shifts use the control em. A tall base can push the
-      // superscript higher to keep its baseline near the top of the ink.
+      // Single glyphs at the control size use the normal script shifts.
+      // Other bases also enforce the MATH baseline drops from their ink.
+      const arg = wordDisplay && tag !== 'nary' && get(e, 'e')
+      const run = arg && arg.childElementCount === 1 && get(arg, 'r')
+      const simple =
+        run &&
+        /^.$/u.test(get(run, 't')?.textContent ?? '') &&
+        (authoredSize(run) ?? size) === inherited
       const rise = Math.max(
         wordDisplay ? (cramped ? 0.3125 : 0.37) * em : 0.36 * n,
-        base.above - (wordDisplay ? em * 0.23 : n * 0.38),
+        simple ? 0 : base.above - (wordDisplay ? em * 0.225 : n * 0.38),
         above.below + 0.2 * em,
       )
       const drop = Math.max(
-        0.21 * (wordDisplay ? em : n),
-        base.below + 0.04 * n,
-        wordDisplay ? below.above - em * 0.36 : 0,
+        wordDisplay ? 0.205 * em : 0.21 * n,
+        simple ? 0 : base.below + (wordDisplay ? em * 0.15625 : n * 0.04),
+        wordDisplay ? below.above - em * 0.37 : 0,
       )
       const clearance =
         above.width && below.width
@@ -301,9 +322,12 @@ export function formula(
         return scripts(child('e'), child('sup', small), child('sub', small), tag === 'sPre')
       case 'rad': {
         const body = child('e')
-        const deg = on(props, 'degHide') ? empty : child('deg', small * 0.8)
+        const deg = on(props, 'degHide')
+          ? empty
+          : child('deg', wordDisplay ? scriptSize(0.6) : small * 0.8)
         const rule = bar(body.width + em * 0.1, em)
-        return radical(body, deg, rule, em, display, ink, wordDisplay)
+        const large = display && !(wordDisplay && e.closest('*|num,*|den'))
+        return radical(body, deg, rule, em, large, ink, wordDisplay)
       }
       case 'nary': {
         const ch = prop(props, 'chr') ?? '∫'
@@ -390,15 +414,19 @@ export function formula(
         if ((budget -= e.childElementCount) < 0) throw Error('Office Math too complex')
         const matrix =
           tag === 'm'
-            ? children(e, 'mr').map((r) => children(r, 'e').map((v) => parse(v, n, depth + 1)))
-            : children(e, 'e').map((arg) => arrayCells(arg, (v, t) => parse(v, n, depth + 2, t)))
+            ? children(e, 'mr').map((r) =>
+                children(r, 'e').map((v) => parse(v, n, depth + 1, inherited)),
+              )
+            : children(e, 'e').map((arg) =>
+                arrayCells(arg, (v, t) => parse(v, n, depth + 2, inherited, t)),
+              )
         return stackRows(matrix, tag === 'm', props, em, axis, wordDisplay)
       }
       default:
         return row(
           children(e)
             .filter((a) => !a.localName.endsWith('Pr'))
-            .map((v) => parse(v, n, depth + 1)),
+            .map((v) => parse(v, n, depth + 1, inherited)),
         )
     }
   }
@@ -406,14 +434,10 @@ export function formula(
     const box = parse(node, size, 0)
     if (!wordDisplay && !slideDisplay) return box
     // Add MathLeading once at the top of a display equation.
-    const above = box.above + control * 0.15
-    const result = { ...box, above }
-    // A standalone display can place the paragraph's text cell inside
-    // its bounds. If most of the formula lies below the axis, move the
-    // host baseline down within the box instead of adding blank ascent.
-    if (wordDisplay && above < paragraphSize && above + box.below >= paragraphSize * 1.2)
-      return combine(box.width, [[result, 0, above - paragraphSize]])
-    return result
+    const above = box.above + (wordDisplay ? (objectSize || control) * 0.1465 : control * 0.15)
+    if (wordDisplay)
+      return { ...box, above, displaySize: Math.max(objectSize, textSize) || control }
+    return { ...box, above }
   } finally {
     c.restore()
   }
