@@ -1,5 +1,6 @@
 import { attr, children, num, px, yes, type NodeRef } from '../container/package.js'
 import { fallbackCalibration } from '../render/advances.js'
+import { documentCells } from '../fonts/fallback.js'
 import type { Formula } from './math.js'
 import {
   kanaKerning,
@@ -369,6 +370,21 @@ export function lineBuilder(
             (token === '。' || token === '、') &&
             !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
             (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
+        }
+        // Japanese line breaking lets a final Latin comma or period hang
+        // after a word that fits. Keep the punctuation's full advance.
+        if (eastHang && japanese && widths && fits && /[A-Za-z0-9][.,]$/.test(token)) {
+          const { identity } = style.font
+          const fonts = frame.theme.fonts
+          if (
+            !identity.alias &&
+            !identity.embedded &&
+            (measured.substituteWidths ||
+              (fonts && documentCells(fonts).localFamily(identity.name)))
+          ) {
+            const word = splitWidth(c, token.slice(0, -1), style, widths)
+            canHang = row.left + row.width + delta + word <= width - right + 1e-9
+          }
         }
         if (row.runs.length && !canHang) {
           const join =

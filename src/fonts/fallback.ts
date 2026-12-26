@@ -318,6 +318,17 @@ class DocumentCells {
     }
   }
 
+  // Liberation Sans is next in the Arial stack and shares its advances.
+  // Rule out a registered CSS subset under either name before using it.
+  localLatin(identity: FontIdentity) {
+    return (
+      this.localFamily(identity.name) ||
+      (identity.family === 'Arial' &&
+        this.missingLatin(identity) &&
+        this.localFamily('Liberation Sans'))
+    )
+  }
+
   officeAvailable(name: string) {
     const present = this.available(name)
     if (!present || !/^Arial Narrow$/i.test(name) || !this.layout.context) return present
@@ -331,6 +342,34 @@ class DocumentCells {
     const cell = measure(this.layout.context, font)
     this.cache.set(key, cell)
     return cell
+  }
+
+  private readonly serifCuts: (boolean | undefined)[] = []
+
+  // Match only the local Noto Serif cuts whose glyph widths differ from
+  // the PowerPoint release. Preserve CSS overrides and other revisions.
+  notoSerifCut(bold: boolean) {
+    const index = Number(bold)
+    const prior = this.serifCuts[index]
+    if (prior !== undefined) return prior
+    this.serifCuts[index] = false
+    if (!this.localFamily('Noto Serif') || !this.layout.context) return false
+    const c = this.layout.context
+    c.save()
+    try {
+      c.letterSpacing = '0px'
+      c.fontKerning = 'none'
+      c.font = primaryFont('Noto Serif', bold, false)
+      const widths = bold ? [1067, 352, 986, 565, 550, 481] : [1047, 320, 945, 559, 474, 451]
+      this.serifCuts[index] = widths.every(
+        (w, i) => Math.round((c.measureText('Wim0?s'[i]).width * 1000) / em) === w,
+      )
+    } catch {
+      // Inconclusive probes leave the browser-selected face intact.
+    } finally {
+      c.restore()
+    }
+    return this.serifCuts[index]
   }
 
   private heavyItalic?: boolean

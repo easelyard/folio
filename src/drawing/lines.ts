@@ -83,6 +83,8 @@ function wrapParagraph(
     japaneseLineRules,
   )
   // Keep mixed-script paragraphs, tabs and math on their existing paths.
+  // The sign may be in its own run. Preserve shaping across the whole
+  // paragraph when a custom face supplies any part of the measurement.
   let degree = false
   const plain =
     advances &&
@@ -170,7 +172,7 @@ function wrapParagraph(
         (!alias &&
           !embedded &&
           frame.theme.fonts &&
-          documentCells(frame.theme.fonts).localFamily(latin.font.identity.name))) &&
+          documentCells(frame.theme.fonts).localLatin(latin.font.identity))) &&
       (!latin.font.spacing ||
         latin.substituteWidths ||
         latin.meiryoLatin ||

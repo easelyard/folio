@@ -733,6 +733,28 @@ const aptosBoldPairs = pairTable([
   [82, "f*"],
 ])
 
+// Noto Serif, upright and bold, measured from isolated characters in
+// PowerPoint at 125 pt. Printable ASCII is followed by the degree sign.
+// prettier-ignore
+const notoSerif = [
+  260, 333, 408, 559, 559, 896, 742, 220, 346, 346, 500, 559, 250, 310, 250, 288,
+  559, 559, 559, 559, 559, 559, 559, 559, 559, 559, 286, 286, 559, 559, 559, 500,
+  921, 705, 654, 614, 727, 623, 590, 714, 793, 367, 357, 700, 623, 938, 763, 742,
+  604, 742, 656, 544, 613, 717, 675, 1047, 660, 625, 592, 360, 288, 360, 559, 459,
+  577, 563, 614, 492, 614, 535, 369, 538, 635, 320, 300, 585, 310, 945, 645, 577,
+  614, 614, 471, 451, 352, 635, 579, 862, 578, 565, 511, 428, 559, 428, 559, 400,
+]
+
+// prettier-ignore
+const notoSerifBold = [
+  260, 382, 508, 559, 559, 906, 801, 290, 400, 400, 502, 559, 294, 310, 294, 288,
+  559, 559, 559, 559, 559, 559, 559, 559, 559, 559, 304, 304, 559, 559, 559, 550,
+  921, 753, 672, 668, 767, 653, 621, 769, 819, 401, 368, 734, 654, 952, 788, 787,
+  638, 787, 707, 586, 653, 747, 698, 1067, 732, 693, 666, 414, 288, 414, 559, 459,
+  577, 599, 649, 527, 649, 571, 407, 560, 667, 352, 345, 636, 352, 986, 667, 613,
+  645, 648, 523, 488, 405, 667, 606, 856, 646, 579, 529, 442, 559, 442, 559, 400,
+]
+
 // Keep rounding and synthetic weight policies with the layout host.
 export function romanMetrics(
   fonts: ReadonlyMap<string, string>,
@@ -752,13 +774,20 @@ export function romanMetrics(
   } else if (family === 'Verdana') {
     widths = bold ? (italic ? verdanaBoldItalic : verdanaBold) : italic ? verdanaItalic : verdana
     if (!bold && !italic) adjustments = verdanaPairs
-  } else if (/^Lucida Sans Unicode$/i.test(name.trim())) widths = lucida
+  } else if (!italic && /^Noto Serif$/i.test(name.trim())) widths = bold ? notoSerifBold : notoSerif
+  else if (/^Lucida Sans Unicode$/i.test(name.trim())) widths = lucida
   else if (!/^Consolas$/i.test(name.trim())) return
   const cells = documentCells(fonts)
+  const serif = widths === notoSerif || widths === notoSerifBold
   if (!cells.missingLatin(identity)) {
-    // Keep browser shaping for explicitly kerned text unless matching
-    // pair metrics are also available for the requested cut.
-    if (kern || widths !== aptosItalic || !cells.aptosHeavyItalic()) return
+    // Only correct verified local variants. The PowerPoint Noto Serif
+    // cuts keep nominal positions even above the kerning threshold.
+    if (
+      serif
+        ? !cells.notoSerifCut(bold)
+        : kern || widths !== aptosItalic || !cells.aptosHeavyItalic()
+    )
+      return
   }
   // The localized spellings can resolve independently in the CSS stack.
   if (family === 'Microsoft YaHei') {
@@ -781,7 +810,10 @@ export function romanMetrics(
         index = 95 + offset
       }
       // Consolas uses a single fixed cell for every supported glyph.
-      return widths ? widths[index] : 1126
+      if (!widths) return 1126
+      // Convert Noto Serif's 1000-unit observations to Office's 2048 grid.
+      const units = widths[index] ?? 0
+      return serif ? Math.round((units * 2048) / 1000) : units
     },
   }
 }

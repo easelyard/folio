@@ -32,17 +32,25 @@ const centuryAscii = [
 function pairs(em: number, groups: [number, ...string[]][]) {
   const map = new Map<string, number>()
   for (const [delta, ...names] of groups) for (const name of names) map.set(name, delta / em)
-  return (left: number, right: number) => map.get(String.fromCharCode(left, right)) ?? 0
+  return {
+    classicPair: (left: number, right: number) => map.get(String.fromCharCode(left, right)) ?? 0,
+    adjustments: () => map,
+  }
 }
 
-const century: LatinWidths = {
+// Share the nominal widths and the same pair map across Word and DrawingML.
+export const century = {
+  units(ch: string) {
+    if (ch.length !== 1) return 0
+    return ch === '°' ? 819 : (centuryAscii[ch.charCodeAt(0) - 32] ?? 0)
+  },
   ascii: centuryAscii,
   yen: 1442,
   em: 2048,
   average: 951, // Truncated OS/2 weighted Latin average.
   simulatedBold: true,
   // prettier-ignore
-  classicPair: pairs(2048, [
+  ...pairs(2048, [
     [-264, 'P,', 'P.', 'V,', 'V.'],
     [-227, 'AV', 'F,', 'F.', 'VA', 'W,', 'W.', 'Y,', 'Y-', 'Y.', 'Ya', 'Ye', 'Yo'],
     [-227, 'Yp', 'Yq', 'Yv', 'v,', 'v.', 'y,', 'y.'],

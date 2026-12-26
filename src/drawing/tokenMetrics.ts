@@ -1,3 +1,5 @@
+import { japaneseFamily } from '../fonts/family.js'
+import { century } from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { documentCells } from '../fonts/fallback.js'
@@ -60,6 +62,31 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     run.kernFace = undefined
     return
   }
+  if (latin && (family === 'Yu Gothic' || family === 'Yu Gothic Bold')) {
+    // The base family's weight selects the table. A named bold family
+    // has its own identity. Check both local spellings before substituting.
+    const names = japaneseFamily(identity.name)
+    if (names?.[0] !== 'Yu Gothic') return
+    const cells = documentCells(fonts)
+    if (cells.localFamily(identity.name) && names.every((name) => cells.localFamily(name))) {
+      // Office leaves Latin pairs unkerned in both base weights.
+      if (run.font.kerning === 'normal') run.font = { ...run.font, kerning: 'none' }
+      return
+    }
+    if (
+      !cells.missingCjk(identity) ||
+      names.some((name) => !cells.missingLatin({ ...identity, name }))
+    )
+      return
+    const regular = japaneseWidths.get(names[0])!
+    const table = bold ? regular.bold! : regular
+    run.substituteWidths = {
+      nominal: (ch) => (ch === '°' ? 1 : (table.ascii[ch.charCodeAt(0) - 32] ?? 0) / table.em),
+      latin: true,
+      steps: new Map(),
+    }
+    return
+  }
   if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') return
   const cells = documentCells(fonts)
   if (cells.available(identity.name)) {
@@ -95,7 +122,13 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
   const fonts = frame.theme.fonts
   if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
   const pairs = run.reduced ? !!run.reduced.pairs : kern
-  const metrics = romanMetrics(fonts, run.font.identity, pairs)
+  const { identity } = run.font
+  if (identity.alias || identity.embedded) return
+  const cells = identity.family === 'Century' && documentCells(fonts)
+  const metrics =
+    cells && (cells.missingLatin(identity) || cells.matchesClassic(identity, century))
+      ? century
+      : romanMetrics(fonts, identity, pairs)
   if (!metrics) return
   const extra = Number(metrics.simulatedBold && run.font.identity.bold)
   run.substituteWidths = {
