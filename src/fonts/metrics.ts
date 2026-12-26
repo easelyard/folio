@@ -85,7 +85,7 @@ export function fontIdentity(
 // uses OS/2 typo metrics. Windows cell bounds exclude any extra leading
 // a host may add, and are independent of the text's visible ink.
 // Keep measured digit advances at design precision until host rounding.
-const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics> => ({
+export const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics> => ({
   ascent: ascent / em,
   leading: (ascent + descent) / em,
 })

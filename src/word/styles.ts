@@ -3,7 +3,7 @@ import { fontSelector } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
-import { wordPitch } from '../fonts/wordMetrics.js'
+import { officeCell, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
@@ -337,6 +337,11 @@ export class WordStyles {
   private missingFace(identity: FontIdentity, east: boolean) {
     const { name, family, alias } = identity
     if (alias || family || name.length > 256 || textCell(identity) || localCjkFallback(name)) return
+    // An Office face can have a known design cell even when the browser
+    // has to paint a substitute. Prefer real local measurements if present.
+    const office = !east && officeCell(identity)
+    if (office && this.fonts && documentCells(this.fonts).officeAvailable(name.trim()) === false)
+      return office
     const key = name.trim().toLowerCase()
     const unlisted = !this.legacy && !this.alternates?.declared.has(key)
     // On import Word assigns Shift JIS to unlisted East Asian names,
@@ -689,7 +694,7 @@ export class WordStyles {
       !identity.alias &&
       /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC'))
     const inferred = !hgp && name === authored && this.missingFace(identity, east)
-    if (inferred) {
+    if (typeof inferred === 'string') {
       name = inferred
       identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     }
@@ -727,7 +732,10 @@ export class WordStyles {
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
     const selected = metricFace(identity)
-    const cell = this.cellMetrics(selected, east, authored)
+    const cell =
+      typeof inferred === 'object'
+        ? (wordPitch(selected, authored, inferred, this.noLeading) ?? inferred)
+        : this.cellMetrics(selected, east, authored)
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'

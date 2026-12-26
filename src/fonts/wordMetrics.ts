@@ -1,4 +1,4 @@
-import type { DesignCell, FontIdentity } from './metrics.js'
+import { cell, type DesignCell, type FontIdentity } from './metrics.js'
 
 // Word retains the line pitch of older releases of these Windows faces.
 // Design units per 2048 em, in regular, italic, bold, bold italic order.
@@ -81,6 +81,45 @@ const headers = new Map<string, Header>([
     ],
   ],
 ])
+
+// Office can download a face that the browser cannot resolve. These
+// verified design bounds are for that case only. Keep Word's historical
+// line gap separate so other hosts can use the bare cell.
+const office = new Map<string, DesignCell>([
+  ['baskerville old face', cell(1805, 531)],
+  ['bell mt', cell(1646, 545)],
+  ['bodoni mt', cell(1878, 578)],
+  ['bradley hand itc', cell(1739, 815)],
+  ['copperplate gothic light', cell(1786, 423)],
+  ['dubai', { ...cell(1129, 559, 1000), unitsPerEm: 1000 }],
+  ['elephant', { ...cell(983, 306, 1000), unitsPerEm: 1000 }],
+  ['garamond', cell(1765, 539)],
+  ['gill sans mt', cell(1903, 472)],
+  ['kristen itc', cell(2105, 680)],
+  ['lato', { ...cell(1974, 426, 2000), unitsPerEm: 2000 }],
+  ['ms reference sans serif', cell(2059, 430)],
+  ['papyrus', cell(2155, 1068)],
+  ['rockwell', cell(1937, 468)],
+])
+const bellBold = cell(1649, 542)
+
+export function officeCell({
+  name,
+  alias,
+  embedded,
+  bold,
+  italic,
+}: FontIdentity): DesignCell | undefined {
+  if (alias || embedded) return
+  const key = name.trim().toLowerCase()
+  const styles = variants.get(key) ?? headers.get(key)?.[3]
+  if (styles) {
+    const [ascent, descent] = styles[Number(bold) * 2 + Number(italic)]
+    return cell(ascent, descent)
+  }
+  if (key === 'bell mt' && bold) return bellBold
+  return office.get(key)
+}
 
 export function wordPitch(
   { name, alias, embedded, bold, italic }: FontIdentity,

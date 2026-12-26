@@ -108,6 +108,35 @@ function primaryFont(name: string, bold = false, italic = false) {
   return (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + faces.join('", "') + '"'
 }
 
+// Windows can resolve Arial Narrow to ordinary Arial even with independent
+// CSS fallbacks. Require Arial's regular digit width and matching bounds
+// and proportional advances before treating the narrow face as absent.
+function substitutedArial(c: CanvasRenderingContext2D) {
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    c.font = primaryFont('Arial Narrow')
+    const zero = c.measureText('0')
+    if (zero.width !== (1139 * em) / 2048) return false
+    const wide = c.measureText('W').width
+    const thin = c.measureText('i').width
+    c.font = primaryFont('Arial')
+    const regular = c.measureText('0')
+    return (
+      wide > thin &&
+      zero.width === regular.width &&
+      zero.fontBoundingBoxAscent === regular.fontBoundingBoxAscent &&
+      zero.fontBoundingBoxDescent === regular.fontBoundingBoxDescent &&
+      wide === c.measureText('W').width &&
+      thin === c.measureText('i').width
+    )
+  } catch {
+    return false
+  } finally {
+    c.restore()
+  }
+}
+
 // CJK fallback glyphs often have identical advances. Require two glyphs
 // whose ink is independent of the fallback, and check that the fallback
 // stacks actually produce different glyphs without the selected face.
@@ -164,6 +193,7 @@ class PresenceProbe {
 
 class DocumentCells {
   private readonly layout = new PresenceProbe()
+  private substitutedNarrow?: boolean
   private diagnostics?: PresenceProbe
   private readonly coverage = new Map<string, boolean | undefined>()
   private readonly cache = new Map<string, BrowserCell | undefined>()
@@ -175,6 +205,12 @@ class DocumentCells {
   available(name: string) {
     if (!validFamily(name)) return
     return this.layout.present(primaryFont(name))
+  }
+
+  officeAvailable(name: string) {
+    const present = this.available(name)
+    if (!present || !/^Arial Narrow$/i.test(name) || !this.layout.context) return present
+    return !(this.substitutedNarrow ??= substitutedArial(this.layout.context))
   }
 
   private read(font: string) {
