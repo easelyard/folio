@@ -1,5 +1,5 @@
 import { bundledMath, mathStack } from '../fonts/family.js'
-import { warningCells } from '../fonts/fallback.js'
+import { documentCells, warningCells } from '../fonts/fallback.js'
 import { fontIdentity } from '../fonts/metrics.js'
 import { delimiter, groupArrow } from './delimiter.js'
 import { children, get, yes, type NodeRef } from '../container/package.js'
@@ -18,7 +18,7 @@ import {
   type Formula,
   type Piece,
 } from './math/boxes.js'
-import { symbols, runSize } from './math/symbols.js'
+import { nativeTracking, symbols, runSize } from './math/symbols.js'
 export type { Formula } from './math/boxes.js'
 
 // Center on the math axis and extend the display operator vertically,
@@ -52,10 +52,14 @@ const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
 // spaced one extender apart. Approximate their heights in control ems.
 const displaySurds = [0.9625, 1.242, 2.23, 3.334, 4.46]
 
+function ruleWeight(em: number, wordDisplay: boolean) {
+  return em * (wordDisplay ? ruleThickness : 0.068)
+}
+
 function radical(
   body: Formula,
   degree: Formula,
-  rule: Formula,
+  bar: (width: number, n: number) => Formula,
   em: number,
   display: boolean,
   ink: string,
@@ -65,7 +69,7 @@ function radical(
   // variable reserves a minimum ascent beneath the overbar in Word.
   const gap = em * (wordDisplay ? (display ? 0.1685 : 0.081) : display ? 0.17 : 0.085)
   const ascent = Math.max(body.above, em * (wordDisplay ? 0.61 : 0.5))
-  const thickness = 2 * rule.above
+  const thickness = ruleWeight(em, wordDisplay)
   let above = ascent + gap + thickness
   const target = above + body.below
   // The variant includes the rule. Center its stem around the operand
@@ -74,11 +78,13 @@ function radical(
   const advance = variants.find((h) => h * em >= target)
   const height = advance ? advance * em : target
   if (wordDisplay) above = Math.max(above, (height + ascent - body.below) / 2 + thickness)
-  const top = above - rule.above
   const below = height - above
   // The small display variant occupies about two thirds of a control
   // em. Larger variants need the full width of the extensible radical.
   const small = wordDisplay && advance === displaySurds[0]
+  // Only the compact overbar ends flush with the operand.
+  const rule = bar(body.width + (small ? thickness / 2 : em * 0.1), em)
+  const top = above - rule.above
   const root = delimiter('√', { ...body, above, below }, small ? (em * 5) / 6 : em, ink)
   const before = degree.width ? em * 0.065 : 0
   const start = Math.max(0, before + degree.width - em * 0.335)
@@ -129,7 +135,7 @@ export function formula(
   const preset = identity.family === 'Cambria Math' && !identity.alias
   let budget = 12000
   c.save()
-  c.letterSpacing = '0px'
+  if (nativeTracking(c)) c.letterSpacing = '0px'
   c.textBaseline = 'alphabetic'
   c.textAlign = 'left'
   const wordDisplay = mode === 'display' && (controlSize !== undefined || !!mathProperties)
@@ -142,6 +148,7 @@ export function formula(
   }
   // Script and script-script sizes are truncated independently in half-points.
   const scriptSize = (ratio: number) => Math.max(1, Math.floor(size * 1.5 * ratio)) / 1.5
+  const fallback = !!(wordDisplay && preset && fonts && documentCells(fonts).missingLatin(identity))
   const { glyph, mathRun } = symbols(
     c,
     family,
@@ -150,10 +157,13 @@ export function formula(
     fontScale,
     slideDisplay,
     wordDisplay ? control : undefined,
+    fallback,
   )
-  // Center rules and symmetric signs on the resolved face's math axis.
+  // Use the nominal display axis for a missing default face. Small
+  // changes to the fraction gaps can accumulate across many rows.
   let axisHeight = 0.258
-  let displayScale = 1.35
+  let displayScale = 1.35,
+    integralScale = 1.35
   if (wordDisplay) {
     // Keep the same probe size as the glyphs. Chromium uses coarser
     // ink bounds for larger fonts, affecting the measured math axis.
@@ -162,14 +172,22 @@ export function formula(
     // face's much smaller inline glyph, retaining relative sign widths.
     const sum = measureBounds(c, '∑', 1 / 256).advance
     if (sum > 0) displayScale = Math.min(2, 4 / 3 / sum)
-    const equal = measureBounds(c, '=', 1 / 256)
-    const middle = ((equal.inkAscent ?? 0) - (equal.inkDescent ?? 0)) / 2
-    if (middle > 0 && middle < 0.5) axisHeight = middle
+    if (fallback) {
+      // Scale single and multi-stem integrals as a family. A single
+      // display integral advances roughly four fifths of a control em.
+      const integral = measureBounds(c, '∫', 1 / 256).advance
+      if (integral > 0) integralScale = Math.min(2, 0.8 / integral)
+      axisHeight = 0.287
+    } else {
+      const equal = measureBounds(c, '=', 1 / 256)
+      const middle = ((equal.inkAscent ?? 0) - (equal.inkDescent ?? 0)) / 2
+      if (middle > 0 && middle < 0.5) axisHeight = middle
+    }
   }
   // Relative OpenType MATH defaults for the fallback face. Keep rules
   // and script offsets in em units through the canvas transformation.
   function bar(width: number, n: number): Formula {
-    const weight = n * (wordDisplay ? ruleThickness : 0.068)
+    const weight = ruleWeight(n, wordDisplay)
     return {
       width,
       above: weight / 2,
@@ -374,16 +392,15 @@ export function formula(
         const deg = on(props, 'degHide')
           ? empty
           : child('deg', wordDisplay ? scriptSize(0.6) : small * 0.8)
-        const rule = bar(body.width + em * 0.1, em)
         const large = display && !(wordDisplay && e.closest('*|num,*|den'))
-        return radical(body, deg, rule, em, large, ink, wordDisplay)
+        return radical(body, deg, bar, em, large, ink, wordDisplay)
       }
       case 'nary': {
         const ch = prop(props, 'chr') ?? '∫'
         const large = display && yes(prop(props, 'grow') ?? '1')
         const integral = /[∫-∳]/u.test(ch)
         const wide = large && wordDisplay && !integral
-        const operator = glyph(ch, em * (wide ? displayScale : large ? 1.35 : 1))
+        const operator = glyph(ch, em * (wide ? displayScale : large ? integralScale : 1))
         const height = wordDisplay ? (integral ? 2.15 : 1.909) : 1.8
         const sign = largeOperator(operator, axis, em * (large ? height : 1))
         const hideTop = on(props, 'supHide'),
@@ -533,7 +550,7 @@ export function drawFormula(
   const c = page.canvas
   c.save()
   try {
-    c.letterSpacing = '0px'
+    if (nativeTracking(c)) c.letterSpacing = '0px'
     c.textAlign = 'left'
     c.textBaseline = 'alphabetic'
     c.translate(x, baseline)

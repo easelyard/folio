@@ -85,9 +85,66 @@ const operators = relations + binary
 const tokensPattern = new RegExp('([' + operators + ']|[a-zA-Zα-ωΑ-Ωϵϑϰϕϱϖ]+)', 'u')
 const displayTokens = new RegExp(tokensPattern.source + '|(:)', 'u')
 
+// Lining figure ascents in em from independent 256px Canvas measurements
+// of Cambria Math. A denominator can set the pitch of an entire array.
+const figureAscents = [0.676, 0.676, 0.676, 0.676, 0.672, 0.699, 0.676, 0.668, 0.676, 0.68]
+
+// Independently measured Cambria Math advances at 256 px, in thousandths
+// of an em. Latin italic, then Greek italic, bold and bold italic.
+// Word display controls use the same advances in joined and split runs.
+// prettier-ignore
+const alphabets: [number, number[]][] = [
+  [0x1d434, [
+    633, 656, 597, 692, 625, 611, 630, 728, 379, 382, 698, 532, 851,
+    732, 676, 620, 676, 637, 529, 595, 689, 625, 950, 645, 603, 592,
+  ]],
+  [0x1d44e, [
+    557, 539, 460, 580, 496, 550, 612, 555, 317, 359, 552, 316, 838,
+    574, 533, 558, 539, 476, 462, 395, 574, 544, 739, 532, 560, 483,
+  ]],
+  [0x1d6fc, [
+    600, 606, 525, 538, 455, 475, 524, 562, 260, 541, 518, 548, 509,
+    482, 533, 593, 564, 432, 585, 458, 506, 677, 581, 704, 726, 556,
+    465, 586, 577, 683, 536, 799,
+  ]],
+  [0x1d6c2, [
+    638, 611, 565, 581, 501, 451, 625, 596, 354, 609, 566, 622, 526,
+    453, 584, 656, 588, 475, 621, 503, 576, 766, 547, 815, 804, 586,
+    486, 631, 573, 776, 581, 868,
+  ]],
+  [0x1d736, [
+    671, 677, 603, 580, 515, 517, 602, 624, 333, 608, 563, 636, 567,
+    516, 577, 686, 621, 479, 630, 510, 571, 756, 657, 777, 800, 608,
+    497, 656, 623, 764, 588, 872,
+  ]],
+]
+
+function variableWidth(display: string) {
+  let total = 0
+  for (const ch of display) {
+    // Unicode encodes italic h separately in Letterlike Symbols.
+    const code = ch === 'ℎ' ? 0x1d455 : ch.codePointAt(0)!
+    let advance = 0
+    for (const [first, widths] of alphabets) {
+      advance = widths[code - first]
+      if (advance) break
+    }
+    if (!advance) return 0
+    total += advance
+  }
+  return total / 1000
+}
+
 function neighbor(node: Element | null) {
   if (!node || node.localName.endsWith('Pr')) return ''
   return node.localName === 'r' ? (get(node, 't')?.textContent ?? '') : '\ufffc'
+}
+
+// Other renderers may have assigned a plain property even when the
+// browser lacks native canvas letter spacing.
+export function nativeTracking(c: CanvasRenderingContext2D) {
+  const prototype = Object.getPrototypeOf(c)
+  return !!prototype && 'letterSpacing' in prototype
 }
 
 export function symbols(
@@ -98,14 +155,49 @@ export function symbols(
   fontScale: number,
   slideDisplay: boolean,
   control?: number,
+  fallback = false,
 ) {
-  function glyph(text: string, n: number, display = text, color = ink, style = ''): Formula {
+  function glyph(
+    text: string,
+    n: number,
+    display = text,
+    color = ink,
+    style = '',
+    math?: { optical: boolean; bold: boolean },
+  ): Formula {
     if (!text) return empty
     const face = style + n + 'px ' + family
     // Measure at a large em to avoid whole-pixel rounding of script bounds.
     // Reserve line height at the row, never at each fragment in a stack.
     c.font = style + '256px ' + family
-    const { advance: width, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
+    const { advance, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
+    const substitute = math && fallback
+    const figures = /^\d+$/.test(text)
+    let width = advance
+    // Measured advances in Word display equations. Keep wider substitutes
+    // and spread consecutive figures without stretching their outlines.
+    if (substitute) {
+      if (figures) width = Math.max(width, text.length * n * (math.bold ? 0.598 : 0.554))
+      else if (/^[+=−<>≤≥±≠≈]$/.test(display)) width = Math.max(width, n * 0.747)
+      else if (display === '/') width = Math.max(width, n * 0.49)
+      else if (/^[()\d]+$/.test(display)) {
+        // Parentheses can share a token with their adjacent number.
+        let em = 0
+        for (const ch of display) em += ch === '(' || ch === ')' ? 0.415 : 0.554
+        width = Math.max(width, n * em)
+      } else {
+        const nominal = variableWidth(display)
+        // Permit a small italic overhang. Preserve wider substitute ink.
+        if (nominal) width = Math.max(advance - n * 0.08, nominal * n)
+      }
+    }
+    const overhang = Math.max(0, advance - width)
+    if (math?.optical) {
+      if (figures) width += (text.length * n) / 36
+      else if (/^[A-Za-zα-ωΑ-Ω]$/.test(text)) width += n / 18
+    }
+    const count = width > advance ? Array.from(display).length : 0
+    const spread = count > 1 ? (width - advance) / count : 0
     // Keep Word's nominal cap height, lining figures and x-height variables
     // across fallback faces. Small differences can change radical variants.
     const top = inkAscent ?? n * 0.82
@@ -113,12 +205,18 @@ export function symbols(
     let above = top,
       below = bottom
     if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
-    else if (control && /^\d+$/.test(text)) {
+    else if (control && figures) {
       above = Math.max(top, n * 0.67)
+      if (substitute && display === text)
+        for (const ch of text) above = Math.max(above, n * figureAscents[Number(ch)])
       below = Math.min(bottom, n * 0.008)
-    } else if (control && /^[a-z]$/.test(text) && top < n / 2) {
+    } else if (substitute && display === '+') {
+      below = Math.min(bottom, n * 0.027)
+    } else if (control && (substitute ? /^[a-z]+$/ : /^[a-z]$/).test(text) && top < n / 2) {
       above = Math.min(top, n * 0.475)
-      below = Math.min(bottom, n * 0.213)
+      // A curved baseline overshoot is much shallower than a descender.
+      const descent = substitute ? (bottom < n * 0.04 ? 0.008 : 0.211) : 0.213
+      below = Math.min(bottom, n * descent)
     }
     return {
       width,
@@ -128,10 +226,27 @@ export function symbols(
         const ctx = page.canvas
         ctx.font = face
         ctx.fillStyle = color
-        paintText(ctx, display, x, y, 1)
+        x -= overhang / 2
+        if (!spread) paintText(ctx, display, x, y, 1)
+        else if (nativeTracking(ctx)) {
+          const previous = ctx.letterSpacing
+          try {
+            ctx.letterSpacing = spread + 'px'
+            paintText(ctx, display, x, y, 1)
+          } finally {
+            ctx.letterSpacing = previous
+          }
+        } else {
+          let pen = x
+          for (const ch of display) {
+            paintText(ctx, ch, pen, y, 1)
+            pen += ctx.measureText(ch).width + spread
+          }
+        }
         // A selection em can cross a fraction rule or the next script in
         // tightly stacked display math. Use the actual vertical ink there.
-        if (control && top + bottom > 0) record(page, text, x, y - top, width, top + bottom)
+        if (control && top + bottom > 0)
+          record(page, text, x, y - top, width + overhang, top + bottom)
         else {
           const ascent = Math.max(above, n * 0.82)
           record(page, text, x, y - ascent, width, ascent + Math.max(below, n * 0.23))
@@ -190,13 +305,15 @@ export function symbols(
               : Array.from(token, (ch) =>
                   variant(ch, script, bold, variable && italic, !!control),
                 ).join('')
-        const box = glyph(token, run, display, color)
-        // Approximate the wider side bearings of optical script glyphs
-        // when the equation's control and character sizes agree.
-        if (control && n < size && authored === inherited && /^[A-Za-z0-9α-ωΑ-Ω]$/.test(token)) {
-          const bearing = run / (/^\d$/.test(token) ? 36 : 18)
-          return { ...box, width: box.width + bearing }
-        }
+        // Optical script bearings apply when the control and run sizes agree.
+        const box = glyph(
+          token,
+          run,
+          display,
+          color,
+          '',
+          math ? { optical: n < size && authored === inherited, bold } : undefined,
+        )
         // A ratio colon takes a thin space on its right only.
         if (
           control &&
