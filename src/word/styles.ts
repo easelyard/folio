@@ -10,7 +10,7 @@ import { fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
-import { officeCell, wordPitch } from '../fonts/wordMetrics.js'
+import { officeCell, substitutePitch, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
@@ -854,8 +854,9 @@ export class WordStyles {
     const authored = request.name
     const resolved = this.resolveFace(authored)
     let name = resolved.name
-    let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
-    const inferred = name === authored && this.missingFace(identity, east)
+    const requested = fontIdentity(name, this.pkg.fonts, bold, italic)
+    const inferred = name === authored && this.missingFace(requested, east)
+    let identity = requested
     // A missing BatangChe has Batang's line cell and fixed Latin
     // advances. Keep the original substitute for painting Latin ink.
     const fixedWidths =
@@ -941,12 +942,22 @@ export class WordStyles {
     const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const bare = this.noLeading || (!this.legacy && widthScale !== 1)
     const selected = metricFace(identity)
+    // Only an inferred Latin substitute can retain the authored pitch.
+    // Leave explicit aliases, alternates and CSS subsets authoritative.
+    const missingPitch =
+      typeof inferred === 'string' &&
+      !east &&
+      !this.legacy &&
+      !alias &&
+      substitutePitch(requested, bare)
     const cell =
       fixedWidths && !alias
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
-          : this.cellMetrics(selected, east, authored, bare)
+          : missingPitch && this.fonts && documentCells(this.fonts).missingLatin(requested)
+            ? missingPitch
+            : this.cellMetrics(selected, east, authored, bare)
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'

@@ -98,6 +98,26 @@ const measuredHeaders = new Map<string, Header>([
   ['mistral', [1543, 505, 0, single(1848, 647, 2495)]],
 ])
 
+// A substitute supplies glyphs and shaping, but a missing family can
+// retain its own text bounds in Word. Keep these out of officeCell.
+const cascadia = cell(1900, 480)
+const substituted = new Map<string, DesignCell>([
+  ['cascadia code', cascadia],
+  ['cascadia mono', cascadia],
+  ['freestyle script', cell(1742, 670)],
+  ['french script mt', cell(1709, 625)],
+  ['segoe ui variable', cell(2210, 514)],
+  ['tempus sans itc', cell(1974, 698)],
+])
+
+export function substitutePitch({ name, bold, italic }: FontIdentity, bare: boolean) {
+  const key = name.trim().toLowerCase()
+  const variant = measuredHeaders.get(key)?.[3]?.[Number(bold) * 2 + Number(italic)]
+  if (!variant) return substituted.get(key)
+  const [ascent, descent, pitch] = variant
+  return cell(bare ? ascent : pitch - descent, descent)
+}
+
 // Office can download a face that the browser cannot resolve. These
 // verified design bounds are for that case only. Keep Word's historical
 // line gap separate so other hosts can use the bare cell.
