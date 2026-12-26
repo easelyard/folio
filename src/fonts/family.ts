@@ -44,8 +44,56 @@ export function eastLanguage(lang?: string, alt?: string) {
   return east.test(lang ?? '') ? lang : east.test(alt ?? '') ? alt : undefined
 }
 
+// Equivalent family names only. UI, proportional and named weights
+// have their own faces. Keep metric-compatible substitutes out of this set.
+const japaneseNames = [
+  ['Yu Gothic', '游ゴシック'],
+  ['Yu Gothic UI', '游ゴシック UI'],
+  ['Yu Gothic Light', '游ゴシック Light'],
+  ['Yu Gothic Medium', '游ゴシック Medium'],
+  ['Yu Gothic Bold', '游ゴシック Bold'],
+  ['Yu Mincho', '游明朝'],
+  ['Yu Mincho Light', '游明朝 Light'],
+  ['Yu Mincho Demibold', '游明朝 Demibold'],
+  ['MS Gothic', 'ＭＳ ゴシック'],
+  ['MS PGothic', 'ＭＳ Ｐゴシック'],
+  ['MS Mincho', 'ＭＳ 明朝'],
+  ['MS PMincho', 'ＭＳ Ｐ明朝'],
+  ['Meiryo', 'メイリオ'],
+  ['Meiryo UI', 'メイリオ UI'],
+] as const
+type JapaneseNames = (typeof japaneseNames)[number]
+const faceKey = (name: string) => name.normalize('NFKC').replace(/\s/g, '').toLowerCase()
+const japanese = new Map<string, JapaneseNames>()
+for (const pair of japaneseNames) for (const name of pair) japanese.set(faceKey(name), pair)
+
+export function japaneseFamily(name: string) {
+  return name.length <= 100 ? japanese.get(faceKey(name)) : undefined
+}
+
+// Index only known equivalents, once per document's completed registration.
+// Keep the original key for both the private CSS face and its metrics.
+const registeredJapanese = new WeakMap<ReadonlyMap<string, string>, Map<JapaneseNames, string>>()
+
+function registeredKey(fonts: ReadonlyMap<string, string>, name: string) {
+  const key = name.trim().toLowerCase()
+  if (fonts.has(key)) return key
+  const pair = japaneseFamily(name)
+  if (!pair) return key
+  let keys = registeredJapanese.get(fonts)
+  if (!keys) {
+    keys = new Map()
+    for (const candidate of fonts.keys()) {
+      const equivalent = japaneseFamily(candidate)
+      if (equivalent && !keys.has(equivalent)) keys.set(equivalent, candidate)
+    }
+    registeredJapanese.set(fonts, keys)
+  }
+  return keys.get(pair) ?? key
+}
+
 export function substitute(fonts: ReadonlyMap<string, string> | undefined, name?: string) {
-  return name ? fonts?.get(name.trim().toLowerCase()) : undefined
+  return name && fonts?.size ? fonts.get(registeredKey(fonts, name)) : undefined
 }
 
 // Local CSS alternatives follow the requested face and its document
@@ -53,15 +101,20 @@ export function substitute(fonts: ReadonlyMap<string, string> | undefined, name?
 export function localCjkFallback(name?: string, first = name) {
   if (!name || name.length > 100) return ''
   const face = name.trim()
+  const pair = japaneseFamily(face)
+  if (pair) {
+    const primary = first?.trim().toLowerCase()
+    const original = face.toLowerCase()
+    let prefix = primary === original ? '' : '"' + face.replace(/["\\\r\n]/g, '') + '", '
+    for (const n of pair) {
+      const key = n.toLowerCase()
+      if (key !== primary && key !== original) prefix += '"' + n + '", '
+    }
+    return prefix
+  }
   const noto = /^Noto (Sans|Serif) (JP|KR|SC|TC|HK)$/i.exec(face)
-  const alternate = noto
-    ? `Noto ${noto[1]} CJK ${noto[2]}`
-    : /^メイリオ[ \u3000]*UI$/i.test(face)
-      ? 'Meiryo UI'
-      : face === 'メイリオ'
-        ? 'Meiryo'
-        : undefined
-  if (!alternate) return ''
+  if (!noto) return ''
+  const alternate = `Noto ${noto[1]} CJK ${noto[2]}`
   return (first === name ? '' : `"${face}", `) + (first === alternate ? '' : `"${alternate}", `)
 }
 
@@ -106,7 +159,7 @@ export function embeddedMetrics(
   bold: boolean,
   italic: boolean,
 ) {
-  const faces = fonts && wordMetrics.get(fonts)?.get(name.trim().toLowerCase())
+  const faces = fonts && wordMetrics.get(fonts)?.get(registeredKey(fonts, name))
   if (!faces) return
   const regular = bold ? ['embedBold', 'embedRegular'] : ['embedRegular', 'embedBold']
   const slanted = bold ? ['embedBoldItalic', 'embedItalic'] : ['embedItalic', 'embedBoldItalic']

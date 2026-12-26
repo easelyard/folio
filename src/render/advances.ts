@@ -86,9 +86,9 @@ export function setTextFont(
 
 // The returned precision scale can be reused until the canvas font changes.
 export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont) {
-  const { family, alias } = font.identity
+  const { family, alias, embedded } = font.identity
   // Bitmap strikes can round MS PGothic even on fractional backends.
-  return setTextFont(c, font.face, font.spacing, !alias && family === 'MS PGothic')
+  return setTextFont(c, font.face, font.spacing, !alias && !embedded && family === 'MS PGothic')
 }
 
 // Supply a CSS prefix ending in a comma, without the fallback stack.
@@ -121,9 +121,9 @@ export function fallbackCalibration(
   kind: Exclude<Calibration, 'fixed'>,
   scale?: number,
 ): Calibration | undefined {
-  const { family, alias } = font.identity
+  const { family, alias, embedded } = font.identity
   const pgothic = family === 'MS PGothic' && kind === 'kana'
-  if (alias || (!pgothic && family !== 'Meiryo' && family !== 'Meiryo UI')) return
+  if (alias || embedded || (!pgothic && family !== 'Meiryo' && family !== 'Meiryo UI')) return
   c.save()
   try {
     if (pgothic) {

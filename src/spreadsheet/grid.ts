@@ -1,38 +1,15 @@
-import { calibriStack, localCjkFallback, substitute } from '../fonts/family.js'
-import { fontIdentity, sourceMetrics } from '../fonts/metrics.js'
+import { calibriStack, japaneseFamily, localCjkFallback, substitute } from '../fonts/family.js'
+import { digitEm, fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance } from '../render/advances.js'
 import { sheetFont } from './typography.js'
-
-const japaneseFaces = [
-  ['Yu Gothic', '游ゴシック'],
-  ['Yu Gothic UI', '游ゴシック UI'],
-  ['Yu Mincho', '游明朝'],
-  ['MS Gothic', 'ＭＳ ゴシック'],
-  ['MS PGothic', 'ＭＳ Ｐゴシック'],
-  ['MS Mincho', 'ＭＳ 明朝'],
-  ['MS PMincho', 'ＭＳ Ｐ明朝'],
-  ['Meiryo', 'メイリオ'],
-  ['Meiryo UI', 'メイリオ UI'],
-]
-const faceKey = (name: string) => name.normalize('NFKC').replace(/\s/g, '').toLowerCase()
-const japaneseNames = new Map(
-  japaneseFaces.flatMap((pair) => pair.map((name) => [faceKey(name), pair] as const)),
-)
-
-// The same face can be stored under its Japanese or English name. An
-// alias for either spelling also applies to the Normal style's digits.
-function aliasKey(name: string, aliases?: ReadonlyMap<string, string>) {
-  if (!aliases?.size || name.length > 100 || substitute(aliases, name)) return name
-  return japaneseNames.get(faceKey(name))?.find((n) => substitute(aliases, n)) ?? name
-}
 
 export function cellFamily(
   name: string,
   aliases?: ReadonlyMap<string, string>,
   tail = 'sans-serif',
 ) {
-  const pair = name.length <= 100 ? japaneseNames.get(faceKey(name)) : undefined
-  const alias = substitute(aliases, aliasKey(name, aliases))
+  const pair = japaneseFamily(name)
+  const alias = substitute(aliases, name)
   if (/^calibri$/i.test(name))
     return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases) + tail
   const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
@@ -44,7 +21,7 @@ export function cellFamily(
   const faces = new Set([alias, name, ...pair])
   // Only the requested face and its equivalent names participate in MDW.
   if (tail) {
-    const serif = pair[0].endsWith('Mincho')
+    const serif = pair[0].includes('Mincho')
     faces.add(serif ? 'MS Mincho' : 'MS Gothic')
     tail = serif
       ? '"Noto Serif CJK JP", "Noto Serif JP", serif'
@@ -58,14 +35,6 @@ export function cellFamily(
   )
 }
 
-// Nominal advances in em for missing faces only. Keep the half-em
-// default for Calibri, Yu Gothic and unrecognized families.
-const digitEm = new Map([
-  ['arial', 0.556],
-  ['verdana', 0.636],
-  ['aptos narrow', 0.506],
-])
-
 // ECMA-376 §18.3.1.13 uses the widest digit of the Normal style at
 // 96 dpi. Different generic tails distinguish a loaded face from fallback.
 export function digitWidth(
@@ -77,12 +46,7 @@ export function digitWidth(
 ) {
   const size = ((points > 0 && points <= 400 ? points : 11) * 4) / 3
   const family = cellFamily(name, aliases, '')
-  const identity = fontIdentity(
-    aliasKey(name.length <= 100 ? name : '', aliases),
-    aliases,
-    bold,
-    italic,
-  )
+  const identity = fontIdentity(name.length <= 100 ? name : '', aliases, bold, italic)
   const c =
     family && typeof document !== 'undefined' && document.createElement('canvas').getContext('2d')
   if (c) {
@@ -98,13 +62,7 @@ export function digitWidth(
     if (Number.isFinite(width) && width > 0 && width === digits('sans-serif'))
       return Math.max(1, Math.round(width))
   }
-  const face = identity.alias ?? name
-  const metric = identity.alias ? fontIdentity(identity.alias).family : identity.family
-  const em =
-    metric === 'Meiryo' || metric === 'Meiryo UI'
-      ? sourceMetrics.Meiryo.digit
-      : (digitEm.get(face.trim().toLowerCase()) ?? 0.5)
-  return Math.max(1, Math.round(size * em))
+  return Math.max(1, Math.round(size * (digitEm(identity) ?? 0.5)))
 }
 
 export function columnPixels(width: number, mdw: number) {

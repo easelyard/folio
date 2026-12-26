@@ -1,4 +1,4 @@
-import { embeddedMetrics, substitute, type LineMetrics } from './family.js'
+import { embeddedMetrics, japaneseFamily, substitute, type LineMetrics } from './family.js'
 
 // Keep the requested name for CSS and document lookups. The canonical
 // family only identifies known metrics, never the browser's fallback.
@@ -22,23 +22,17 @@ export interface MeasuredFont {
 }
 
 function metricFamily(name: string, bold: boolean) {
-  const normalized = name.normalize('NFKC')
-  if (/^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)) return 'MS PGothic'
-  if (/^MS ?(?:Gothic|ゴシック)$/i.test(normalized)) return 'MS Gothic'
-  if (/^MS ?(?:Mincho|明朝)$/i.test(normalized)) return 'MS Mincho'
-  if (/^(Meiryo|メイリオ)$/i.test(name)) return 'Meiryo'
-  if (/^(Meiryo|メイリオ)\s*UI$/i.test(name)) return 'Meiryo UI'
+  const family = japaneseFamily(name)?.[0]
+  if (bold && family === 'Yu Gothic') return 'Yu Gothic Bold'
+  if (bold && family === 'Yu Mincho') return 'Yu Mincho Demibold'
+  if (family) return family
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Aptos(?: Display)?$/i.test(name)) return 'Aptos'
   if (/^(Times New Roman|Liberation Serif)$/i.test(name)) return 'Times New Roman'
-  if (/^(Yu Gothic|游ゴシック)$/i.test(name)) return bold ? 'Yu Gothic Bold' : 'Yu Gothic'
-  if (/^(Yu Gothic|游ゴシック) Light$/i.test(name)) return 'Yu Gothic Light'
-  if (/^(Yu Gothic|游ゴシック) Medium$/i.test(name)) return 'Yu Gothic Medium'
-  if (/^(Yu Gothic|游ゴシック) Bold$/i.test(name)) return 'Yu Gothic Bold'
-  if (/^(Yu Mincho|游明朝)$/i.test(name)) return bold ? 'Yu Mincho Demibold' : 'Yu Mincho'
-  if (/^(Yu Mincho|游明朝) Light$/i.test(name)) return 'Yu Mincho Light'
-  if (/^(Yu Mincho|游明朝) Demibold$/i.test(name)) return 'Yu Mincho Demibold'
+  if (/^Aptos Narrow$/i.test(name)) return 'Aptos Narrow'
+  if (/^Arial$/i.test(name)) return 'Arial'
+  if (/^Verdana$/i.test(name)) return 'Verdana'
 }
 
 export function fontIdentity(
@@ -50,7 +44,7 @@ export function fontIdentity(
   const alias = substitute(fonts, name)
   return {
     name,
-    family: metricFamily(name, bold),
+    family: metricFamily(name.trim(), bold),
     alias,
     bold,
     italic,
@@ -65,6 +59,9 @@ const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
   leading: (ascent + descent) / 2048,
 })
 export const sourceMetrics = {
+  Arial: { digit: 0.556 },
+  Verdana: { digit: 0.636 },
+  'Aptos Narrow': { digit: 0.506 },
   Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048 },
   Aptos: cell(1923, 577),
   'Times New Roman': { leading: 2355 / 2048 },
@@ -78,6 +75,23 @@ export const sourceMetrics = {
   'Yu Mincho Light': cell(2038, 598),
   'Yu Mincho Demibold': cell(2005, 631),
 } as const
+
+// Fallback only. A registered alias supplies the digits ahead of the
+// requested family. Host-specific rounding follows conversion from em.
+export function digitEm(identity: FontIdentity) {
+  if (identity.embedded) return
+  const family = identity.alias
+    ? metricFamily(identity.alias.trim(), identity.bold)
+    : identity.family
+  if (family === 'Meiryo UI') return sourceMetrics.Meiryo.digit
+  if (
+    family === 'Arial' ||
+    family === 'Verdana' ||
+    family === 'Aptos Narrow' ||
+    family === 'Meiryo'
+  )
+    return sourceMetrics[family].digit
+}
 
 // Natural pitch and baseline are independent of canvas ink bounds and
 // of the final paragraph advance. Hosts choose their fallback baseline.
@@ -120,9 +134,10 @@ export function calibratedWidth(
   kind: Calibration,
 ) {
   const { identity, size, spacing, widthScale } = font
-  const { family, alias } = identity
+  if (identity.alias || identity.embedded) return natural
+  const { family } = identity
   const full = natural === (size + spacing) * widthScale
-  if (!alias && (family === 'Meiryo' || family === 'Meiryo UI')) {
+  if (family === 'Meiryo' || family === 'Meiryo UI') {
     if (kind === 'digits' && /^[0-9.:/]+$/.test(text)) {
       let width = 0
       for (const ch of text) {
@@ -142,7 +157,7 @@ export function calibratedWidth(
     }
   }
   let cells = 0
-  if (kind === 'kana' && !alias && family === 'MS PGothic' && full) cells = pgothicCells(text)
+  if (kind === 'kana' && family === 'MS PGothic' && full) cells = pgothicCells(text)
   if (kind === 'fixed' && (family === 'MS Gothic' || family === 'MS Mincho'))
     cells = /^[ -~]+$/.test(text)
       ? text.length / 2

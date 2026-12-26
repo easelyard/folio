@@ -16,7 +16,6 @@ import {
   type LineFont,
   type MeasuredFont,
 } from '../fonts/metrics.js'
-import { fontAvailable } from '../render/advances.js'
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
@@ -110,8 +109,15 @@ function familyCell({ family }: FontIdentity) {
   if (family === 'Meiryo') return meiryo
 }
 
-function latinMetrics({ family, embedded }: FontIdentity, legacy: boolean) {
+function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean) {
+  const { family, embedded, alias } = identity
   if (embedded) return embedded
+  if (east) {
+    // Automatic spacing follows the source cell even when CSS substitutes
+    // the glyphs. An explicit replacement has its own metrics.
+    if (alias || !family) return
+    return yuFamily(family) ? eastAsianCell(sourceMetrics[family]) : familyCell(identity)
+  }
   if (family === 'Calibri' || (!legacy && (family === 'Aptos' || family === 'Times New Roman')))
     return sourceMetrics[family]
 }
@@ -156,7 +162,6 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   private theme: NodeRef
   private eastLanguage?: string
-  private installedYu = new Map<string, boolean>()
   readonly compressPunctuation: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -360,18 +365,6 @@ export class WordStyles {
     return [direct, ...style.map((n) => get(n, 'rPr')), ...inherited]
   }
 
-  private eastMetrics(identity: FontIdentity) {
-    const { family, alias, name } = identity
-    if (alias || !family || !yuFamily(family)) return familyCell(identity)
-    const face = name.toLowerCase()
-    if (!this.installedYu.has(face)) {
-      const c = document.createElement('canvas').getContext('2d')
-      if (!c) return
-      this.installedYu.set(face, fontAvailable(c, '256px "' + face + '", '))
-    }
-    if (this.installedYu.get(face)) return eastAsianCell(sourceMetrics[family])
-  }
-
   font(props: NodeRef[], east: boolean, link = false, reference = false): Font {
     const script = scriptFor(
       setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang'),
@@ -427,14 +420,10 @@ export class WordStyles {
           ? -base * 0.2
           : 0
     const size = reference ? (base * 7) / 12 : shift ? base * 0.67 : base
-    const fixedJapanese = key === 'MS Gothic' || key === 'MS Mincho'
+    const fixedJapanese = !alias && (key === 'MS Gothic' || key === 'MS Mincho')
     const japaneseFace = east && japanese && !this.legacy && !alias
     const pgothic = !alias && key === 'MS PGothic'
     let alternates = ''
-    if (pgothic)
-      alternates = /ゴシック/.test(name.normalize('NFKC'))
-        ? '"MS PGothic", '
-        : '"ＭＳ Ｐゴシック", '
     if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC')))
       alternates = '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
     const face =
@@ -480,7 +469,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...(east ? this.eastMetrics(identity) : latinMetrics(identity, this.legacy)),
+      ...cellMetrics(identity, east, this.legacy),
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),
