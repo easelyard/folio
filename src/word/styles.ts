@@ -193,7 +193,7 @@ function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean, noL
   // WordprocessingML uses the source family's cell for either font slot,
   // including digits and the paragraph mark. Keep binary Word's slot rules.
   if (!alias && family && (east || !legacy)) {
-    if (!legacy && /^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
+    if (/^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
     if (yuFamily(family)) return eastAsianCell(sourceMetrics[family])
     const cell = familyCell(identity)
     if (cell) return cell
