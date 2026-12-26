@@ -423,11 +423,12 @@ export class WordStyles {
         if (measured ?? (!alias && substitute(alternates?.charsets, name)))
           return (resolved = eastAsianCell(cell))
       }
-      resolved = noLeading
-        ? legacy
-          ? cell
-          : browserTextCell(cell, 'intrinsic')
-        : (wordPitch(font.identity, authored, cell) ?? browserTextCell(cell, 'normal'))
+      const historical = wordPitch(font.identity, authored, cell, noLeading)
+      if (historical && fonts && documentCells(fonts).available(authored.trim()))
+        resolved = historical
+      else
+        resolved =
+          legacy && noLeading ? cell : browserTextCell(cell, noLeading ? 'intrinsic' : 'normal')
       return resolved
     }
     return {

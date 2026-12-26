@@ -55,15 +55,59 @@ const variants = new Map<string, Variant[]>([
   ['lucida calligraphy', single(1900, 666, 2788)],
 ])
 
+// Some browsers expose the old hhea bounds for every style in a family.
+// Match all three fields before using the Windows cell for the actual style.
+type Header = [ascent: number, descent: number, gap: number, styles?: Variant[]]
+const headers = new Map<string, Header>([
+  ['century gothic', [2060, 451, 0]],
+  ['bookman old style', [1929, 475, 0]],
+  ['book antiqua', [1891, 578, 0]],
+  ['haettenschweiler', [1802, 246, 137]],
+  ['lucida handwriting', [2098, 727, 0]],
+  ['microsoft uighur', [1400, 648, 166, single(1400, 648, 2048)]],
+  ['pristina', [1536, 915, 0, single(1770, 915, 2685)]],
+  [
+    'arial narrow',
+    [
+      1916,
+      434,
+      0,
+      [
+        [1888, 431, 2319],
+        [1873, 431, 2304],
+        [1910, 431, 2341],
+        [1916, 434, 2350],
+      ],
+    ],
+  ],
+])
+
 export function wordPitch(
   { name, alias, embedded, bold, italic }: FontIdentity,
   authored: string,
   cell: DesignCell,
+  noLeading = false,
 ) {
   if (name !== authored || (alias && !embedded) || cell.windows || cell.eastAsianUnits) return
-  const styles = variants.get(name.trim().toLowerCase())
-  if (!styles) return
-  const [ascent, descent, pitch] = styles[Number(bold) * 2 + Number(italic)]
+  const key = name.trim().toLowerCase()
+  const styles = variants.get(key)
+  const index = Number(bold) * 2 + Number(italic)
+  const header = !embedded && headers.get(key)
+  if (header) {
+    const [a, d, gap, family = styles] = header
+    if (
+      family &&
+      cell.ascent === a / 2048 &&
+      cell.leading === (a + d) / 2048 &&
+      cell.externalLeading === gap / 2048
+    ) {
+      const [ascent, descent, pitch] = family[index]
+      const leading = noLeading ? ascent + descent : pitch
+      return { ascent: (leading - descent) / 2048, leading: leading / 2048 }
+    }
+  }
+  if (!styles || noLeading) return
+  const [ascent, descent, pitch] = styles[index]
   if (cell.ascent !== ascent / 2048 || cell.leading !== (ascent + descent) / 2048) return
   // Only discard a supplied gap for a simulated style that inherited
   // the regular face's historical pitch. Other headers stay authoritative.
