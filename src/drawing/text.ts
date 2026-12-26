@@ -1,18 +1,9 @@
 import { paintAdvance } from '../render/advances.js'
 import { drawFormula } from './math.js'
-import { record, type PaintContext } from '../render/pages.js'
+import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
-import {
-  type TextFrame,
-  type Run,
-  prop,
-  number,
-  percentage,
-  apply,
-  layoutCanvas,
-  prepareText,
-} from './typography.js'
+import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
 function underline(c: Context, r: Run, x: number, y: number) {
   const style = r.underline
@@ -94,7 +85,7 @@ function draw(c: Context, r: Run, x: number, y: number) {
       glyphs,
       r.font,
       -(r.measured?.inkAdvance ?? r.width) / 2,
-      r.size * 0.36,
+      r.font.size * 0.36,
       r.measured,
       factor,
     )
@@ -129,6 +120,12 @@ export function text(
   c.save()
   const vertical = prop(props, 'vert')
   const upright = vertical === 'eaVert' || vertical === 'wordArtVert'
+  const inset = (side: string, def: number) =>
+    px(number(props, cell ? 'mar' + side : side.toLowerCase() + 'Ins', def))
+  let left = inset('L', 91440),
+    top = inset('T', 45720),
+    rightInset = inset('R', 91440),
+    bottom = inset('B', 45720)
   if (vertical === 'vert' || vertical === 'vert270' || upright) {
     const clockwise = vertical !== 'vert270'
     c.translate(clockwise ? w : 0, clockwise ? 0 : h)
@@ -136,14 +133,15 @@ export function text(
     const previousWidth = w
     w = h
     h = previousWidth
+    // bodyPr insets belong to physical rectangle edges (§21.1.2.1.1).
+    // A clockwise line starts at the top and its first column is on the right.
+    if (!cell && vertical !== 'wordArtVert')
+      [left, top, rightInset, bottom] = clockwise
+        ? [top, rightInset, bottom, left]
+        : [bottom, left, top, rightInset]
   }
-  const inset = (side: string, def: number) =>
-    px(number(props, cell ? 'mar' + side : side.toLowerCase() + 'Ins', def))
-  const left = inset('L', 91440),
-    top = inset('T', 45720)
-  const rightInset = inset('R', 91440)
   const width = w - left - rightInset,
-    height = h - top - inset('B', 45720)
+    height = h - top - bottom
   const fit = get(
     props.find((n) => children(n).some((v) => /autofit$/i.test(v.localName))),
     'normAutofit',
@@ -202,9 +200,7 @@ export function text(
   }
   if (measureOnly) {
     c.restore()
-    return upright || vertical === 'vert' || vertical === 'vert270'
-      ? 0
-      : result.y + top + inset('B', 45720)
+    return upright || vertical === 'vert' || vertical === 'vert270' ? 0 : result.y + top + bottom
   }
   // ECMA-376 §21.1.2.1.3: omitted fontScale means 100%. The resolved
   // scale is final for PowerPoint shapes, even when the text overflows.

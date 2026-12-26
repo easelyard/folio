@@ -379,7 +379,7 @@ export function lineBuilder(
         if (i < count) newline()
       }
     }
-    for (const token of tokens(content, slideHorizontal && !!kinsoku)) {
+    for (const token of tokens(content, (slideHorizontal || vertical === 'eaVert') && !!kinsoku)) {
       offset += token.length
       // An internationalized URL may span East Asian tokens and styled runs.
       if (inAddress) inAddress = !/^\s/.test(token)
@@ -388,6 +388,9 @@ export function lineBuilder(
       else if (token === '\t') tabs.insert(row, latin)
       else if (vertical === 'wordArtVert') {
         for (const glyph of token) add(glyph, asian)
+      } else if (vertical === 'eaVert' && latin.upright && !east.test(token)) {
+        // A raised reference can share a column with upright Japanese glyphs.
+        for (const { segment } of graphemes.segment(token)) add(segment, latin, false)
       } else if (east.test(token)) add(token, asian)
       else {
         // PowerPoint keeps slashes and internal dots within Latin paths.

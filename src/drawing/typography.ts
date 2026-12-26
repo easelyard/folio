@@ -1,5 +1,4 @@
 import { applyFont, measureAdvance, type TextAdvance } from '../render/advances.js'
-import type { PaintContext } from '../render/pages.js'
 import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -206,35 +205,6 @@ export function spacing(n: NodeRef, base: number, def = 0) {
   return pct ? base * percentage(pct, 'val', 1) : pt(num(get(n, 'spcPts'), 'val', def * 75))
 }
 
-// One detached, untransformed context per page render. A display canvas
-// can inherit CSS text properties even after its drawing state is reset.
-const measurements = new WeakMap<PaintContext, Context>()
-export function layoutCanvas(page: PaintContext) {
-  const prior = measurements.get(page)
-  if (prior) return prior
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 1
-  const c = canvas.getContext('2d')
-  if (!c) throw Error('Canvas unavailable')
-  c.direction = 'ltr'
-  measurements.set(page, c)
-  return c
-}
-
-export function prepareText(c: Context, baseline: CanvasTextBaseline) {
-  // Set spacing before the first font assignment. Chromium otherwise
-  // retains the element's CSS spacing on the first selected font.
-  c.letterSpacing = '0px'
-  c.wordSpacing = '0px'
-  c.fontKerning = 'auto'
-  c.textRendering = 'auto'
-  c.fontStretch = 'normal'
-  c.fontVariantCaps = 'normal'
-  c.textAlign = 'left'
-  c.textBaseline = baseline
-  c.direction = 'ltr'
-}
-
 export function apply(c: Context, r: Run) {
   // Gradient and pattern coordinates are defined in the current text
   // frame. Keep that transform intact for non-solid brushes.
@@ -353,7 +323,7 @@ export function runFormat(
           ? Math.round(((raw / 100) * pptScale) / 100000) * 100
           : Math.round((raw * scale) / 50) * 50
     const size = Math.min(2048, Math.max(1, pt(scaled)))
-    const shift = (number(rs, 'baseline') / 100000) * size
+    const shift = percentage(first(rs, 'baseline'), 'baseline', 0) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
     const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
@@ -414,7 +384,7 @@ export function runFormat(
       meiryoUI,
       meiryoLatin: meiryoLatin && !shift,
       meiryoDigits: meiryoLatin && !shift && !link,
-      upright: upright && (ea || vertical === 'wordArtVert'),
+      upright: upright && (ea || vertical === 'wordArtVert' || shift !== 0),
       shift,
       underline: underlineStyle(frame, rs, !!link),
       strike: !['noStrike', undefined].includes(prop(rs, 'strike')),

@@ -228,7 +228,13 @@ export function addText(
   const add = parts.add.bind(parts)
   const body = add(shape, 'txBody')
   const anchor = opts.get(135) ?? 0
+  // MS-ODRAW §§2.3.21.9–10, 2.4.5–6. Asian vertical flow keeps
+  // East Asian glyphs upright. A quarter turn rotates the entire line.
+  const flow = [undefined, 'eaVert', 'vert270', 'vert', undefined, 'vert'][opts.get(136) ?? 0]
+  const direction = opts.get(137)
   add(body, 'bodyPr', {
+    vert: flow ?? (direction === 1 ? 'vert' : direction === 3 ? 'vert270' : undefined),
+    rot: direction === 2 ? 10800000 : undefined,
     anchor: ['t', 'ctr', 'b', 't', 'b', 't', 'ctr', 'b'][anchor],
     wrap: opts.get(133) === 2 ? 'none' : 'square',
     lIns: opts.get(129),

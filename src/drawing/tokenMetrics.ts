@@ -249,7 +249,7 @@ export function measureToken(
   const glyphs = displayText ?? token
   const exact = meiryoAdvance(c, glyphs, style)
   const measured = exact ?? advance(c, glyphs, style, widths, asian, approximate)
-  const width = style.upright ? style.size + style.font.spacing : measured.advance
+  const width = style.upright ? style.font.size + style.font.spacing : measured.advance
   return {
     ...style,
     text: token,

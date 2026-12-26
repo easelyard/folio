@@ -9,7 +9,7 @@ import { diagram } from '../drawing/diagram.js'
 import { drawFormula } from '../drawing/math.js'
 import { chartPart, drawChart } from '../charts/chart.js'
 import { get, num, attr, yes, type Parts } from '../container/package.js'
-import { pages, record, type PaintContext } from '../render/pages.js'
+import { pages, prepareText, record, type PaintContext } from '../render/pages.js'
 import { Images } from '../drawing/images.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
@@ -97,9 +97,7 @@ async function draw(
   const c = paint.canvas
   c.fillStyle = '#fff'
   c.fillRect(0, 0, page.size.width, page.size.height)
-  c.textBaseline = 'alphabetic'
-  c.textAlign = 'left'
-  c.direction = 'ltr'
+  prepareText(c, 'alphabetic')
   type ImageItem = Extract<Item, { kind: 'image' }>
   const floating = (item: ImageItem) => !!item.textBox || floatingLayers.has(item.fill)
   const order = (item: ImageItem) =>

@@ -1,5 +1,4 @@
 import { measureAdvance, paintAdvance } from '../render/advances.js'
-import { layoutCanvas, prepareText } from '../drawing/typography.js'
 import { fontIdentity, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
 import {
   calibriStack,
@@ -9,7 +8,7 @@ import {
   scriptFor,
 } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
-import { record, type PaintContext } from '../render/pages.js'
+import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { slideColor } from '../drawing/colors.js'
 import { accent, color, fillNode, paint, stroke, type Theme } from '../drawing/style.js'
 import {

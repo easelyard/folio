@@ -6,6 +6,34 @@ export type PaintContext = {
   inverse: DOMMatrix
 }
 
+// A display canvas can inherit CSS text properties even after reset().
+// Set spacing before the first font assignment so Chromium uses it too.
+export function prepareText(c: CanvasRenderingContext2D, baseline: CanvasTextBaseline) {
+  c.letterSpacing = '0px'
+  c.wordSpacing = '0px'
+  c.fontKerning = 'auto'
+  c.textRendering = 'auto'
+  c.fontStretch = 'normal'
+  c.fontVariantCaps = 'normal'
+  c.textAlign = 'left'
+  c.textBaseline = baseline
+  c.direction = 'ltr'
+}
+
+// One detached, untransformed measurement context per page render.
+const measurements = new WeakMap<PaintContext, CanvasRenderingContext2D>()
+export function layoutCanvas(page: PaintContext) {
+  const prior = measurements.get(page)
+  if (prior) return prior
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const c = canvas.getContext('2d')
+  if (!c) throw Error('Canvas unavailable')
+  prepareText(c, 'alphabetic')
+  measurements.set(page, c)
+  return c
+}
+
 // Record line fragments in logical page space, including nested shape transforms.
 export function record(
   page: PaintContext,

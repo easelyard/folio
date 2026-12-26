@@ -3,11 +3,10 @@ import { hierarchy } from './hierarchy.js'
 import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
 import { geometry, fillPath } from './presets.js'
 import { color, fillNode, matrix, paint, stroke, type Theme } from './style.js'
-import { record, type PaintContext } from '../render/pages.js'
+import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
 import { text } from './text.js'
-import { layoutCanvas, prepareText } from './typography.js'
 import type { Images } from './images.js'
 
 // DiagramDrawing is the producer's persisted layout. Preserve its own part
