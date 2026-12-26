@@ -416,10 +416,10 @@ class DocumentCells {
   missingWordLatin(identity: FontIdentity) {
     return (
       this.missingLatin(identity) ||
-      (identity.family === 'Aptos Narrow' &&
-        identity.bold &&
-        identity.italic &&
-        this.aptosItalicFallback(true))
+      (identity.italic &&
+        (identity.family === 'Aptos Narrow' && identity.bold
+          ? this.aptosItalicFallback(true)
+          : identity.family === 'Aptos' && !identity.bold && this.aptosItalicFallback()))
     )
   }
 
@@ -443,9 +443,17 @@ class DocumentCells {
         // exact match to the Display cut before using Aptos advances.
         const { widths } = identity.bold ? aptosDisplayBold : aptosDisplay
         c.font = font
-        missing = [...'Wim0p'].every(
-          (ch) => c.measureText(ch).width === (widths[ch.charCodeAt(0) - 32] * em) / 2048,
-        )
+        // A browser may synthesize the slant or use Display Italic.
+        // Match a whole cut, using 2048 px canvas advances for Wim0p.
+        const sample = 'Wim0p'
+        const actual = Array.from(sample, (ch) => (c.measureText(ch).width * 2048) / em)
+        missing = actual.every((v, i) => v === widths[sample.charCodeAt(i) - 32])
+        if (!missing && identity.italic) {
+          const italic = identity.bold
+            ? [1885, 492, 1716, 1106, 1111]
+            : [1814, 431, 1627, 1071, 1064]
+          missing = actual.every((v, i) => v === italic[i])
+        }
       } else missing = absent(c, font + ', ')
     } catch {
       // Unavailable diagnostics keep the browser-selected face.
