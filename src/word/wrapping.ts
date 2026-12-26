@@ -225,7 +225,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // A pair crossing the chosen boundary is no longer adjacent. Restore
     // the trailing bearing before resolving the terminal mark on its own.
     if (tail.length && last.kind === 'text' && last.shrink === 0 && trailingMark.test(last.text)) {
-      last.shrink = last.width
+      last.shrink = Math.min(last.width, (last.font.size * last.font.widthScale) / 2)
       last.width += last.shrink
     }
     cursor.x = last.x + last.width
@@ -294,7 +294,32 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? Math.min(length / 2, (font.size * font.widthScale) / 2)
         : 0
     const japaneseClosing = font.japanese && japaneseHang.test(text)
-    const pair = japaneseText && shrink ? pairReduction(prev, text, shrink) : 0
+    // Both marks must meet their own w:kern threshold (§17.3.2.19).
+    // A disabled pair can still tighten when justifying the line.
+    const pair =
+      japaneseText &&
+      shrink &&
+      font.kerning !== 'none' &&
+      prev?.kind === 'text' &&
+      prev.font.kerning !== 'none'
+        ? pairReduction(prev, text, shrink)
+        : 0
+    // The single-weight MS Gothic, MS Mincho and MS PGothic faces
+    // gain 1/256 em per Japanese cell in simulated bold. This advance
+    // is independent of the punctuation's compressible bearings.
+    if (
+      horizontal &&
+      font.japanese &&
+      font.identity.bold &&
+      (font.fixedJapanese || font.pgothic) &&
+      !font.identity.embedded &&
+      length > 0 &&
+      east.test(text)
+    ) {
+      const extra = (original.size * original.widthScale) / 256
+      length += extra
+      font = measurement.withBoldSpacing(font, extra)
+    }
     const mandatory = Math.abs(pair)
     // A run or a slash may split the measured pieces of an address or
     // decimal number. Keep one break opportunity for the Western word,

@@ -50,6 +50,7 @@ export class WordMeasure {
   private kana?: boolean
   private readonly kernPairs = new Map<string, number>()
   private readonly smallFonts = new WeakMap<Font, Font>()
+  private readonly boldFonts = new WeakMap<Font, Font>()
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
 
@@ -69,6 +70,16 @@ export class WordMeasure {
   }
 
   readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
+
+  // Retain the synthetic weight's extra advance when neighbouring cells
+  // are painted as one run. A calibrated substitute may stretch the ink.
+  withBoldSpacing(font: Font, advance: number) {
+    const prior = this.boldFonts.get(font)
+    if (prior) return prior
+    const spaced = { ...font, spacing: font.spacing + advance / font.widthScale }
+    this.boldFonts.set(font, spaced)
+    return spaced
+  }
 
   private smallFont(font: Font) {
     const prior = this.smallFonts.get(font)
