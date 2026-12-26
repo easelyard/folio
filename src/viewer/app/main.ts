@@ -266,7 +266,9 @@ if (embedded) {
     setLanguage(event.data.language)
     setTheme(event.data.theme)
     port.onmessage = receive
-    open(event.data, event.data.options)
+    const options: OpenOptions = { ...event.data.options }
+    if (event.data.warnings) options.onWarning = (warning) => post({ type: 'warning', warning })
+    open(event.data, options)
   }
 } else {
   setLanguage(new URLSearchParams(location.search).get('lang') ?? navigator.language)

@@ -4,6 +4,7 @@ import {
   type Calibration,
   type MeasuredFont,
 } from '../fonts/metrics.js'
+export { fontAvailable, measureBounds, type TextBounds } from '../fonts/probe.js'
 
 export interface AdvanceOptions {
   readonly start?: number
@@ -21,33 +22,6 @@ export interface TextAdvance {
   readonly advance: number
   readonly inkAdvance: number
   readonly inkScale?: number
-}
-
-// Bounds of the selected canvas font, relative to the current baseline.
-// Fixed-size probes supply their own logical units per sample pixel.
-// Keep the pen advance separate from the glyph's visible extent.
-export interface TextBounds {
-  readonly advance: number
-  readonly fontAscent?: number
-  readonly fontDescent?: number
-  readonly inkAscent?: number
-  readonly inkDescent?: number
-  readonly inkLeft?: number
-  readonly inkRight?: number
-}
-
-export function measureBounds(c: CanvasRenderingContext2D, text: string, unit = 1): TextBounds {
-  const m = c.measureText(text)
-  const bound = (v: number) => (Number.isFinite(v) ? v * unit : undefined)
-  return {
-    advance: m.width * unit,
-    fontAscent: bound(m.fontBoundingBoxAscent),
-    fontDescent: bound(m.fontBoundingBoxDescent),
-    inkAscent: bound(m.actualBoundingBoxAscent),
-    inkDescent: bound(m.actualBoundingBoxDescent),
-    inkLeft: bound(m.actualBoundingBoxLeft),
-    inkRight: bound(m.actualBoundingBoxRight),
-  }
 }
 
 // Some canvas backends round each glyph advance to a CSS pixel. Probe
@@ -96,28 +70,6 @@ export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont, force
     font.face,
     font.spacing,
     forceLargeEm || (!alias && !embedded && family === 'MS PGothic'),
-  )
-}
-
-// Supply a CSS prefix ending in a comma, without the fallback stack.
-// Equal kana advances alone cannot distinguish two full-em substitutes.
-export function fontAvailable(c: CanvasRenderingContext2D, primary: string, kana?: string) {
-  const sample = kana ? kana + '0' : 'Wim03'
-  c.save()
-  c.letterSpacing = '0px'
-  c.font = primary + (kana ? 'monospace, "Noto Sans CJK JP"' : 'monospace')
-  const a = measureBounds(c, sample)
-  c.font = primary + (kana ? 'sans-serif, "Noto Serif CJK JP"' : 'serif')
-  const b = measureBounds(c, sample)
-  c.restore()
-  return (
-    a.advance > 0 &&
-    a.advance === b.advance &&
-    (!kana ||
-      (a.inkLeft === b.inkLeft &&
-        a.inkRight === b.inkRight &&
-        a.inkAscent === b.inkAscent &&
-        a.inkDescent === b.inkDescent))
   )
 }
 

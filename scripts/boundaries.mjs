@@ -3,16 +3,17 @@
 const infrastructure = ['container', 'fonts', 'render', 'drawing', 'charts']
 const allowed = {
   'api.ts': [],
+  'warnings.ts': [],
   'index.ts': ['api.ts', ...infrastructure, 'word', 'presentation', 'spreadsheet'],
   container: ['api.ts'],
   render: ['fonts'],
-  fonts: ['container'],
+  fonts: ['container', 'warnings.ts'],
   drawing: ['container', 'fonts', 'render'],
   charts: ['container', 'fonts', 'render', 'drawing'],
   word: infrastructure,
   presentation: infrastructure,
   spreadsheet: infrastructure,
-  viewer: ['index.ts'],
+  viewer: ['index.ts', 'warnings.ts'],
 }
 
 export function checkBoundaries(inputs) {

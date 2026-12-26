@@ -30,7 +30,14 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^(Microsoft JhengHei|微軟正黑體)$/i.test(name)) return 'Microsoft JhengHei'
   if (/^(Malgun Gothic|맑은 고딕)$/i.test(name)) return 'Malgun Gothic'
+  if (/^Noto Sans JP$/i.test(name)) return 'Noto Sans JP'
+  if (/^BIZ UDP(?:Gothic|ゴシック)$/i.test(name)) return 'BIZ UDPGothic'
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
+  if (/^(NSimSun|新宋体)$/i.test(name)) return 'NSimSun'
+  if (/^(SimHei|黑体)$/i.test(name)) return 'SimHei'
+  if (/^(KaiTi|楷体)$/i.test(name)) return 'KaiTi'
+  if (/^(FangSong|仿宋)$/i.test(name)) return 'FangSong'
+  if (/^(DengXian|等线)$/i.test(name)) return 'DengXian'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
   if (/^Cambria Math$/i.test(name)) return 'Cambria Math'
@@ -77,6 +84,10 @@ const aptos = cell(1923, 577)
 // Cambria Math's typo ascender plus line gap (1593 + 353) matches
 // Cambria's Windows ascent for ordinary text.
 const cambria = cell(1946, 455)
+// These traditional Chinese and Japanese faces share a one-em Windows
+// cell. The Chinese group also reports separate external leading.
+const fullEm = cell(220, 36, 256)
+const chinese = { ...fullEm, externalLeading: 36 / 256 }
 export const sourceMetrics = {
   Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048, averageWidth: 904 / 2048 },
   Verdana: { ...cell(2059, 430), digit: 0.636, averageWidth: 1041 / 2048 },
@@ -102,8 +113,22 @@ export const sourceMetrics = {
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
   'Microsoft JhengHei': { ...cell(2203, 521), digit: 1187 / 2048 },
   'Malgun Gothic': { ...cell(2229, 495), digit: 1128 / 2048, boldDigit: 1187 / 2048 },
-  SimSun: { ...cell(220, 36, 256), externalLeading: 36 / 256, digit: 0.5 },
+  // The variable JP face can expose typo bounds instead of the Windows cell.
+  'Noto Sans JP': cell(1160, 288, 1000),
+  SimSun: { ...chinese, digit: 0.5 },
+  NSimSun: chinese,
+  SimHei: chinese,
+  KaiTi: chinese,
+  FangSong: chinese,
+  DengXian: cell(1659, 475),
+  'MS Gothic': fullEm,
+  'MS PGothic': fullEm,
+  'MS Mincho': fullEm,
+  'MS PMincho': fullEm,
+  'BIZ UDPGothic': cell(1802, 246),
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
+  'Meiryo UI': cell(2171, 430),
+  'Yu Gothic UI': cell(2210, 514),
   'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
   'Yu Gothic Light': cell(2026, 610),
   'Yu Gothic Medium': cell(2028, 608),
@@ -125,6 +150,22 @@ export function averageWidthEm({ name, alias, embedded, bold, italic }: FontIden
 
 function hasProfile(name: string): name is keyof typeof sourceMetrics {
   return Object.hasOwn(sourceMetrics, name)
+}
+
+// Caller aliases refer to actual replacement faces. A private embedded
+// face keeps its decoded metrics regardless of its generated CSS name.
+export function metricFace(identity: FontIdentity) {
+  return identity.alias && !identity.embedded
+    ? fontIdentity(identity.alias, undefined, identity.bold, identity.italic)
+    : identity
+}
+
+export function sourceCell({ family, embedded, alias }: FontIdentity) {
+  if (embedded) return embedded
+  if (!alias && family && hasProfile(family)) {
+    const face = sourceMetrics[family]
+    if ('ascent' in face) return face
+  }
 }
 
 // Fallback only. A registered alias supplies the digits ahead of the

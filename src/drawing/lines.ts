@@ -1,6 +1,7 @@
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
-import { sourceMetrics } from '../fonts/metrics.js'
+import { metricFace, sourceCell } from '../fonts/metrics.js'
+import { fallbackCell } from '../fonts/fallback.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, type NodeRef } from '../container/package.js'
@@ -200,7 +201,7 @@ function wrapParagraph(
 // PowerPoint uses the font cell's ascent fraction. Canvas can report
 // different typographic bounds for the same face on different systems.
 function baselineRatio(
-  c: TextFrame['c'],
+  frame: TextFrame,
   line: Row,
   cache: Map<string, number>,
   presentation: boolean,
@@ -211,19 +212,24 @@ function baselineRatio(
     if (!primary || run.size > primary.size) primary = run
   }
   if (!primary) return
-  if (presentation) {
-    const { family, alias, embedded } = primary.font.identity
-    const face =
-      embedded ?? (!alias && family && sourceMetrics[family as keyof typeof sourceMetrics])
-    if (face && 'ascent' in face && face.leading > 0) return face.ascent / face.leading
-  }
-  // An explicit substitute or an unknown face uses its measured bounds.
+  const { identity } = primary.font
+  const known = sourceCell(metricFace(identity))
+  // The font cell sets the baseline fraction, never PowerPoint's pitch.
+  const face = known
+    ? presentation
+      ? known
+      : undefined
+    : fallbackCell(frame.theme.fonts, identity, primary.font.face)
+  if (face) return face.ascent / face.leading
+
+  // Unnamed or unavailable families retain the rendered stack's bounds.
+  const { c } = frame
   const font = primary.font.face.replace(/[\d.]+px/, '1024px')
   const cached = cache.get(font)
   if (cached !== undefined) return cached
   c.save()
   c.font = font
-  const { fontAscent: a, fontDescent: d } = measureBounds(c, primary.text.slice(0, 2))
+  const { fontAscent: a, fontDescent: d } = measureBounds(c, 'Hg')
   c.restore()
   if (a === undefined || d === undefined || a <= 0 || d < 0) return
   const ratio = a / (a + d)
@@ -362,7 +368,7 @@ export function layoutText(frame: TextFrame, scale: number) {
             below = Math.max(below, r.box.below * factor)
           }
       } else if (!frame.vertical || frame.vertical === 'horz') {
-        const ratio = baselineRatio(c, line, metrics, presentation)
+        const ratio = baselineRatio(frame, line, metrics, presentation)
         if (ratio !== undefined) {
           const cell = size * singleSpacing
           const descent = cell * (1 - ratio)

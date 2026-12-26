@@ -149,13 +149,14 @@ export interface LineMetrics {
 // Key by the document's aliases and the source name, so an explicit
 // caller alias cannot acquire the metrics of an unrelated private face.
 export type FaceMetrics = Map<string, LineMetrics | undefined>
-export const wordMetrics = new WeakMap<ReadonlyMap<string, string>, Map<string, FaceMetrics>>()
+export const embeddedFaces = new WeakMap<ReadonlyMap<string, string>, Map<string, FaceMetrics>>()
 
 // Unlike a caller alias, a Word alternate is only considered if the
 // requested family is unavailable. Keep that choice local to the document.
 export interface WordAlternates {
   readonly names: ReadonlyMap<string, string>
   readonly charsets: ReadonlyMap<string, string>
+  readonly roman: ReadonlySet<string>
 }
 export const wordAlternates = new WeakMap<ReadonlyMap<string, string>, WordAlternates>()
 
@@ -167,7 +168,7 @@ export function embeddedMetrics(
   bold: boolean,
   italic: boolean,
 ) {
-  const faces = fonts && wordMetrics.get(fonts)?.get(registeredKey(fonts, name))
+  const faces = fonts && embeddedFaces.get(fonts)?.get(registeredKey(fonts, name))
   if (!faces) return
   const regular = bold ? ['embedBold', 'embedRegular'] : ['embedRegular', 'embedBold']
   const slanted = bold ? ['embedBoldItalic', 'embedItalic'] : ['embedItalic', 'embedBoldItalic']

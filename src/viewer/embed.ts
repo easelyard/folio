@@ -1,6 +1,7 @@
 import type { Command, HandOff, Notice } from './protocol.js'
 import { maxQuery, minZoom, maxZoom } from './protocol.js'
 import type { OpenOptions } from '../api.js'
+import { invokeWarning } from '../warnings.js'
 import type { Viewer, ViewerOptions, ViewerFile } from './types.js'
 
 export type {
@@ -32,6 +33,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
 
   function open(file: ViewerFile, settings?: OpenOptions) {
     destroy()
+    // Functions cannot cross the frame boundary. Keep each listener with its port.
+    const { onWarning, ...openOptions } = settings ?? {}
     const owner = container.ownerDocument
     const origin = owner.activeElement
     const frame = owner.createElement('iframe')
@@ -107,6 +110,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
           case 'change':
             options.onChange?.(data.state)
             break
+          case 'warning':
+            invokeWarning(onWarning, data.warning)
+            break
           case 'error':
             fail(data.reason)
         }
@@ -116,7 +122,8 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
         const payload: HandOff = {
           data: file.data,
           filename: file.filename,
-          options: settings,
+          options: openOptions,
+          warnings: Boolean(onWarning),
           theme,
           language: options.language ?? navigator.language,
           hostSteps: Boolean(options.onStep),

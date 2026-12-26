@@ -1,7 +1,7 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { substitute, themeFace } from '../fonts/family.js'
 import { cellFamily, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
-import { gridEm, rowMetrics, setRowPitch } from './typography.js'
+import { gridEm, indexedLookup, rowMetrics, setRowPitch } from './typography.js'
 import { tint } from './tint.js'
 
 export function styles(
@@ -63,7 +63,17 @@ export function styles(
   const elements = get(theme, 'themeElements')
   const on = (font: NodeRef, key: string) =>
     !!get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
-  function profile(font: NodeRef, defaultName = 'Calibri', defaultSize = 11) {
+  function profile(
+    font: NodeRef,
+    defaultName = 'Calibri',
+    defaultSize = 11,
+  ): {
+    name: string
+    display: string
+    size: number
+    box: ReturnType<typeof rowMetrics>
+    digit?: number
+  } {
     const role = attr(get(font, 'scheme'), 'val')
     const size = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val', defaultSize)))
     const stored = attr(get(font, 'name') ?? get(font, 'rFont'), 'val') || defaultName
@@ -148,16 +158,16 @@ export function styles(
     if (ink) style.color = ink
     // A color or decoration alone keeps the cell's original metrics.
     const inherits = !named && !sized && !style.fontStyle && !style.fontWeight
-    return { style, display, pitch, below, inherits }
+    return { style, display, pitch, below, inherits, estimated: box?.estimated }
   }
-  const formats = children(get(root, 'cellXfs'), 'xf').map((xf) => {
+  const format = indexedLookup(children(get(root, 'cellXfs'), 'xf'), (xf) => {
     const base = bases[num(xf, 'xfId')]
     const index = (name: string) => num(xf, name, num(base, name))
     const font = fonts[index('fontId')]
     const fill = get(fills[index('fillId')], 'patternFill')
     const border = borders[index('borderId')]
     const align = get(xf, 'alignment') ?? get(base, 'alignment')
-    const { style, display, pitch, below } = fontStyle(font)
+    const { style, display, pitch, below, estimated } = fontStyle(font)
     setRowPitch(style, pitch)
     const customInk = !!style.color && !sameInk(get(font, 'color'))
     const bg = color(get(fill, 'fgColor')) ?? color(get(fill, 'bgColor'))
@@ -186,13 +196,14 @@ export function styles(
     if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases)
     const id = index('numFmtId')
     const measurable = !num(align, 'textRotation') && !yes(attr(align, 'shrinkToFit'))
-    return { measurable, style, pitch, below, id, customInk, format: codes.get(id) }
+    return { measurable, style, pitch, below, estimated, id, customInk, format: codes.get(id) }
   })
   return {
-    formats,
+    format,
     fontStyle,
     mdw,
     normalHeight,
+    normalEstimated: normalProfile.box?.estimated,
     normalBelow,
     color,
     codes,

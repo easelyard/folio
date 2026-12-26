@@ -13,6 +13,7 @@ export { PasswordError } from './api.js'
 export type {
   PackageLimits,
   OpenOptions,
+  FontMetricWarning,
   FontOwner,
   Pages,
   SlideFrame,

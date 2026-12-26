@@ -1,5 +1,6 @@
 import {
   displayText,
+  indexedLookup,
   richCells,
   type CellRun,
   rowFloors,
@@ -29,9 +30,24 @@ import {
 
 type Style = Partial<CSSStyleDeclaration>
 type XF = { style: Style; format: number; pitch?: number }
-type Label = { text: string; runs?: CellRun[]; pitch?: number; lastPitch?: number; below?: number }
-type Font = { name: string; size: number; style: Style; pitch?: number; below?: number }
-type RunTable = { fonts: (Font | undefined)[]; remaining: number }
+type Label = {
+  text: string
+  formats?: Uint16Array
+  runs?: CellRun[]
+  pitch?: number
+  lastPitch?: number
+  below?: number
+}
+type Font = {
+  name: string
+  size: number
+  style: Style
+  pitch?: number
+  below?: number
+  estimated?: true
+}
+type RunTable = { remaining: number }
+type FaceAt = (index: number) => Font | undefined
 
 const errors: Record<number, string> = {
   0: '#NULL!',
@@ -138,7 +154,10 @@ class Strings {
     // Keep unformatted text readable after either run budget is exhausted.
     if (runs && runs <= 4096 && runs <= table.remaining) {
       table.remaining -= runs
-      this.formats(result, runs, table.fonts)
+      // A shared string need not occur in any cell. Defer font selection
+      // until the first reference while consuming its records in order.
+      result.formats = new Uint16Array(2 * runs)
+      for (let i = 0; i < result.formats.length; i++) result.formats[i] = this.word()
       runs = 0
     }
     for (let n = 4 * runs + extra; n > 0; ) {
@@ -155,12 +174,14 @@ class Strings {
 
   // MS-XLS §§2.5.129, 2.5.132. Offsets count UTF-16 code units. A
   // leading unformatted range and missing fonts inherit the cell XF.
-  private formats(label: Label, count: number, fonts: RunTable['fonts']) {
+  static formats(label: Label, fonts: FaceAt) {
+    const records = label.formats
+    if (!records) return
+    label.formats = undefined
     const { text } = label
     const runs: CellRun[] = []
     let start = 0,
       font: Font | undefined,
-      invalid = false,
       pitch = 0,
       lastPitch = 0,
       below = 0
@@ -173,23 +194,20 @@ class Strings {
       pitch = Math.max(pitch, font?.pitch ?? 0)
       runs.push({ text: value, style: font?.style ?? {} })
     }
-    for (let i = 0; i < count; i++) {
-      const next = this.word(),
-        index = this.word()
+    for (let i = 0; i < records.length; i += 2) {
+      const next = records[i],
+        index = records[i + 1]
       if (next === text.length) continue
-      // Consume the full array even when only the plain text is safe.
       if (
         next > text.length ||
         (i && next <= start) ||
         (/[\uD800-\uDBFF]/.test(text[next - 1]) && /[\uDC00-\uDFFF]/.test(text[next]))
       )
-        invalid = true
-      if (invalid) continue
+        return
       append(next)
       start = next
       font = xfFont(fonts, index)
     }
-    if (invalid) return
     append(text.length)
     if (
       !runs.length ||
@@ -205,9 +223,9 @@ class Strings {
 }
 
 // BIFF reserves font index 4 without a corresponding FONT record.
-function xfFont<T>(fonts: T[], index: number) {
+function xfFont(fonts: FaceAt, index: number) {
   if (index === 4 || index > 1022) return
-  return fonts[index > 4 ? index - 1 : index]
+  return fonts(index > 4 ? index - 1 : index)
 }
 
 function fontStyle(
@@ -238,12 +256,12 @@ function fontStyle(
   if (ink) style.color = '#' + ink
   const script = font.u16(8)
   if (script === 1 || script === 2) style.verticalAlign = script === 1 ? 'super' : 'sub'
-  return { name, size, style, pitch, below: metrics?.below }
+  return { name, size, style, pitch, below: metrics?.below, estimated: metrics?.estimated }
 }
 
 function xfStyle(
   xf: Binary,
-  fonts: RunTable['fonts'],
+  fonts: FaceAt,
   palette: string[],
   mdw: number,
   aliases?: ReadonlyMap<string, string>,
@@ -373,8 +391,8 @@ export function binaryWorkbook(
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
   // MS-XLS §2.2.6.1.2.2: Normal references the first style XF.
-  const faces = fonts.map((font) => fontStyle(font, palette, aliases))
-  const normal = xfFont(faces, xfs[0]?.u16(0) ?? 0) ?? faces[0]
+  const faces = indexedLookup(fonts, (font) => fontStyle(font, palette, aliases))
+  const normal = xfFont(faces, xfs[0]?.u16(0) ?? 0) ?? faces(0)
   const mdw = normal
     ? digitWidth(
         normal.name,
@@ -384,8 +402,7 @@ export function binaryWorkbook(
         normal.style.fontStyle === 'italic',
       )
     : 7
-  const table: RunTable = { fonts: faces, remaining: 1_000_000 }
-  const styles = xfs.map((xf) => xfStyle(xf, faces, palette, mdw, aliases))
+  const table: RunTable = { remaining: 1_000_000 }
   const strings: Label[] = []
   for (const parts of shared) {
     const count = parts[0].u32(4)
@@ -393,10 +410,15 @@ export function binaryWorkbook(
     const stream = new Strings(parts, 8)
     for (let i = 0; i < count; i++) strings.push(stream.label(table))
   }
-  const automatic = styles[0]?.pitch
   const color = workbookColors(palette, theme)
-  for (const [index, fill] of extendedFills(xfs, check, extensions, color))
-    styles[index].style.backgroundColor = fill
+  const fills = extendedFills(xfs, check, extensions, color)
+  const styleAt = indexedLookup(xfs, (xf, index) => {
+    const resolved = xfStyle(xf, faces, palette, mdw, aliases)
+    const fill = fills.get(index)
+    if (fill) resolved.style.backgroundColor = fill
+    return resolved
+  })
+  const automatic = styleAt(0)?.pitch
   let fillBudget = 10000000
   const picture = pictureStore(drawingData(group))
   const offsets = new Set<number>()
@@ -414,6 +436,8 @@ export function binaryWorkbook(
     let storedHeight = 20,
       defaultHeight = automatic ?? 20,
       defaultWidth = basePixels(8, mdw)
+    const automaticHeight = () =>
+      normal?.estimated ? Math.max(storedHeight, automatic ?? 0) : (automatic ?? storedHeight)
     let showGridLines = true
     let frozen = false,
       splitX = 0,
@@ -429,7 +453,7 @@ export function binaryWorkbook(
       if (--budget < 0) throw Error('Workbook too large')
       if (!validIndex(col, 256) || !validIndex(row, 65536)) return
       if (typeof value === 'number' && !Number.isFinite(value)) value = '#NUM!'
-      const xf = styles[index]
+      const xf = styleAt(index)
       const fmt = xf?.format ?? 0
       const cell: Cell =
         typeof value === 'number'
@@ -470,6 +494,7 @@ export function binaryWorkbook(
           const label =
             type === 0xfd ? strings[p.u32(6)] : new Strings(parts, 6).label(table, type === 0xd6)
           const target = cell(label?.text ?? '')
+          if (target && label?.formats) Strings.formats(label, faces)
           if (target && label?.runs) {
             richCells.set(target, label.runs)
             const xf = xfs[p.u16(4)]
@@ -529,14 +554,14 @@ export function binaryWorkbook(
           const flags = p.u16(12)
           if (flags & 0x40) fixed.add(row)
           const cached = !fixed.has(row) && height === storedHeight
-          const visible = cached && automatic ? automatic : height || defaultHeight
+          const visible = cached && automatic ? automaticHeight() : height || defaultHeight
           heights.set(row, flags & 0x20 ? 0 : visible)
           break
         }
         case 0x225: {
           const flags = p.u16(0)
           storedHeight = rowPixels(p.u16(2) / 20)
-          defaultHeight = flags & 2 ? 0 : flags & 1 ? storedHeight : (automatic ?? storedHeight)
+          defaultHeight = flags & 2 ? 0 : flags & 1 ? storedHeight : automaticHeight()
           break
         }
         case 0x55:
@@ -548,7 +573,7 @@ export function binaryWorkbook(
         case 0x7d:
           for (let i = p.u16(0); i <= Math.min(255, p.u16(2)); i++) {
             if (--budget < 0) throw Error('Excessive column records')
-            const style = styles[p.u16(6)]?.style
+            const style = styleAt(p.u16(6))?.style
             if (style && p.u16(6) !== 0) columnStyles.set(i, style)
             else columnStyles.delete(i)
             widths.set(i, p.u16(8) & 1 ? 0 : columnPixels(p.u16(4) / 256, mdw))
@@ -601,7 +626,7 @@ export function binaryWorkbook(
       if (rowHeight(row) && rowHeight(row) < pitch) heights.set(row, pitch)
     }
     wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
-    const media = sheetPictures(drawing, picture, rowHeight, columnWidth)
+    const media = sheetPictures(drawing, picture, rowHeight, columnWidth, aliases)
     rows = Math.max(rows, media.rows)
     columns = Math.max(columns, media.columns)
     const sheet: Sheet = {

@@ -1,5 +1,12 @@
 import { SheetLinks } from './links.js'
-import { displayText, richCells, rowFloors, rowPixels, type CellRun } from './typography.js'
+import {
+  displayText,
+  indexedLookup,
+  richCells,
+  rowFloors,
+  rowPixels,
+  type CellRun,
+} from './typography.js'
 import { columnPitches, WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, sheetRules, type Value } from './conditional.js'
@@ -56,8 +63,8 @@ function richString(node: NodeRef, book: ReturnType<typeof styles>) {
   for (const [i, part] of parts.entries()) {
     const label = displayText(decode(raw[i]))
     if (!label) continue
-    const { style, pitch, below, inherits } = book.fontStyle(get(part, 'rPr'), true)
-    if ((!pitch && !inherits) || style.verticalAlign) measurable = false
+    const { style, pitch, below, inherits, estimated } = book.fontStyle(get(part, 'rPr'), true)
+    if (((!pitch || estimated) && !inherits) || style.verticalAlign) measurable = false
     runs.push({ style, text: label })
     if (label.includes('\n')) down = 0
     if (pitch) {
@@ -84,10 +91,11 @@ export function workbook(pkg: Package, path: string) {
     pkg.fonts,
     num(get(book, 'workbookPr'), 'defaultThemeVersion'),
   )
-  const strings = children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si').map(
+  const strings = indexedLookup(
+    children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si'),
     (item) => richString(item, bookStyles),
   )
-  const { formats, mdw } = bookStyles
+  const { format, mdw } = bookStyles
   const sheets: Sheet[] = []
   const links = new SheetLinks()
   const wrapped = new WrappedRows(maxCols)
@@ -155,9 +163,12 @@ export function workbook(pkg: Package, path: string) {
     }
     // Mixed faces share a baseline. The largest extents above and below
     // it can come from different cells, including blank styled columns.
-    const normal = bookStyles.normalHeight ?? storedHeight
-    const above = columnPitches(maxCols, normal - bookStyles.normalBelow, columnStyle, formats)
-    const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, formats, true)
+    const normal = Math.max(
+      bookStyles.normalHeight ?? storedHeight,
+      bookStyles.normalEstimated ? storedHeight : 0,
+    )
+    const above = columnPitches(maxCols, normal - bookStyles.normalBelow, columnStyle, format)
+    const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, format, true)
     const automatic = above.height + below.height
     const defaultHeight = yes(attr(defaults, 'customHeight')) ? storedHeight : automatic
     const singleLines = new Map<number, number>()
@@ -214,8 +225,9 @@ export function workbook(pkg: Package, path: string) {
       const active = tables.filter(({ a, b }) => row >= a.row && row <= b.row)
       const rowStyle = attr(line, 's')
       const resize = !fixed.has(row) && rowHeight(row) > 0
-      let canShrink = resize && line.hasAttribute('ht')
-      const rowXF = rowStyle ? formats[Number(rowStyle)] : undefined
+      const rowXF = rowStyle ? format(Number(rowStyle)) : undefined
+      let canShrink =
+        resize && line.hasAttribute('ht') && !(rowXF ? rowXF.estimated : bookStyles.normalEstimated)
       let down = rowStyle ? (rowXF?.below ?? below.height) : 0
       let up = rowStyle ? (rowXF?.pitch ?? automatic) - down : 0
       let hasWrap = false
@@ -231,8 +243,9 @@ export function workbook(pkg: Package, path: string) {
           col = pos.col
         }
         if (!validIndex(col, maxCols)) continue
-        const xf =
-          formats[num(node, 's', rowStyle == null ? columnStyle.get(col) : Number(rowStyle))]
+        const xf = format(
+          num(node, 's', rowStyle == null ? columnStyle.get(col) : Number(rowStyle)),
+        )
         const type = attr(node, 't') ?? 'n'
         const cached = get(node, 'v')
         const raw = cached?.textContent ?? ''
@@ -255,7 +268,7 @@ export function workbook(pkg: Package, path: string) {
             type === 'inlineStr'
               ? richString(get(node, 'is'), bookStyles)
               : /^\d+$/.test(value)
-                ? strings[Number(value)]
+                ? strings(Number(value))
                 : undefined
           cell.text = label?.text ?? ''
           if (label?.runs?.length) {
@@ -281,7 +294,8 @@ export function workbook(pkg: Package, path: string) {
         const index = key(row, col)
         cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
-        const descent = label?.down ?? xf?.below
+        const descent = label?.down ?? xf?.below ?? 0
+        if (xf?.estimated) canShrink = false
         if (xf?.pitch && xf.measurable && !vertical.has(index)) {
           if (!rowStyle) {
             above.replace(col)
@@ -310,7 +324,7 @@ export function workbook(pkg: Package, path: string) {
           const storedText =
             (type === 'str' && cached) ||
             (type === 'inlineStr' && get(node, 'is')) ||
-            (type === 's' && /^\d+$/.test(value) && strings[Number(value)] !== undefined)
+            (type === 's' && label !== undefined)
           if (numeric || storedText || ((type === 'b' || type === 'd') && text)) {
             const scalar = numeric ? +value : type === 'b' ? text === 'TRUE' : text
             values.push({ row, col, cell, raw: scalar })
@@ -427,7 +441,7 @@ export function workbook(pkg: Package, path: string) {
         const cell = cells.get(key(row, col))
         if (cell) return cell
         const index = columnStyle.get(col)
-        const column = index ? formats[index] : undefined
+        const column = index ? format(index) : undefined
         const style = tables
           .find(({ a, b }) => row >= a.row && row <= b.row && col >= a.col && col <= b.col)
           ?.style(row, col)

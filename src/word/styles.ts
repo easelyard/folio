@@ -1,11 +1,10 @@
 import type { Edge } from './model.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { fontAvailable } from '../render/advances.js'
+import { documentCells, fallbackCell } from '../fonts/fallback.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   calibriStack,
-  japaneseFamily,
   localCjkFallback,
   scriptFor,
   substitute,
@@ -16,6 +15,8 @@ import {
 } from '../fonts/family.js'
 import {
   fontIdentity,
+  metricFace,
+  sourceCell,
   sourceMetrics,
   type FontIdentity,
   type LineFont,
@@ -145,7 +146,7 @@ const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
 const jhenghei = eastAsianCell(sourceMetrics['Microsoft JhengHei'])
 const malgun = eastAsianCell(sourceMetrics['Malgun Gothic'])
 const meiryo = eastAsianCell(sourceMetrics.Meiryo)
-const msJapanese = eastAsianCell({ ascent: 220 / 256, leading: 1 }, 256)
+const fullEm = eastAsianCell(sourceMetrics.SimSun, 256)
 const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu ${string}`> =>
   key.startsWith('Yu ') && Object.hasOwn(sourceMetrics, key)
 
@@ -201,7 +202,7 @@ export function markerAscent(font: Font) {
     font.japanese &&
     (family === 'Arial' || family === 'Calibri' || family === 'Times New Roman')
   )
-    return font.size * msJapanese.ascent
+    return font.size * fullEm.ascent
   if (!alias && (family === 'Wingdings' || family === 'Symbol'))
     return font.size * sourceMetrics[family].ascent
 }
@@ -209,8 +210,15 @@ export function markerAscent(font: Font) {
 function asianMetrics(identity: FontIdentity) {
   const { family, alias } = identity
   if (alias || !family) return
-  if (/^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
-  if (yuFamily(family)) return eastAsianCell(sourceMetrics[family])
+  if (family === 'Noto Sans JP') return eastAsianCell(sourceMetrics[family], 1000)
+  if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS P?(Gothic|Mincho))$/.test(family)) return fullEm
+  if (
+    family === 'DengXian' ||
+    family === 'BIZ UDPGothic' ||
+    family === 'Meiryo UI' ||
+    yuFamily(family)
+  )
+    return eastAsianCell(sourceMetrics[family])
   return familyCell(identity)
 }
 
@@ -270,8 +278,6 @@ export class WordStyles {
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
   private readonly alternates?: WordAlternates
-  private readonly installed = new Map<string, boolean>()
-  private probe?: CanvasRenderingContext2D | null
 
   constructor(
     private pkg: Parts,
@@ -339,20 +345,8 @@ export class WordStyles {
     this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
   }
 
-  // Probe only referenced families. A localized spelling is the same
-  // face, whereas a generic CSS fallback must not count.
   private available(name: string) {
-    const pair = japaneseFamily(name)
-    const key = (pair?.[0] ?? name).trim().toLowerCase()
-    const cached = this.installed.get(key)
-    if (cached !== undefined) return cached
-    if (typeof document === 'undefined') return false
-    this.probe ??= document.createElement('canvas').getContext('2d')
-    const faces = pair ?? [name]
-    const present =
-      !!this.probe && fontAvailable(this.probe, '256px "' + faces.join('", "') + '", ')
-    this.installed.set(key, present)
-    return present
+    return this.fonts && documentCells(this.fonts).available(name.trim())
   }
 
   private resolveFace(name: string) {
@@ -393,6 +387,37 @@ export class WordStyles {
         const extra = !this.noLeading && 'externalLeading' in face ? face.externalLeading : 0
         return { ascent: face.ascent + extra, leading: face.leading + extra }
       }
+    }
+  }
+
+  // Both script slots are prepared for a run. Only a slot that actually
+  // contributes a cell should trigger measurement or a diagnostic.
+  private unprofiled(font: Font, east: boolean, authored: string, missing: boolean): Font {
+    const { fonts, noLeading } = this
+    let resolved: LineFont | LineMetrics | undefined
+    function metrics() {
+      if (resolved) return resolved
+      if (missing) {
+        if (fonts) documentCells(fonts).warn(authored, 'font-unavailable', 'preset')
+        return (resolved = font)
+      }
+      const cell = fallbackCell(fonts, font.identity, font.face, authored)
+      if (!cell) return (resolved = font)
+      if (east) return (resolved = eastAsianCell(cell))
+      const gap = noLeading ? 0 : cell.externalLeading
+      return (resolved = { ascent: cell.ascent + gap, leading: cell.leading + gap })
+    }
+    return {
+      ...font,
+      get leading() {
+        return metrics().leading
+      },
+      get ascent() {
+        return metrics().ascent
+      },
+      get eastAsianCell() {
+        return east && metrics() !== font
+      },
     }
   }
 
@@ -570,8 +595,21 @@ export class WordStyles {
             : 'SimSun'
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
+    const authored = name
     name = this.resolveFace(name)
-    const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
+    let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
+    // For a missing Latin face Word uses w:family independently of pitch
+    // or words in the family name.
+    const missing =
+      !east &&
+      !identity.alias &&
+      !identity.family &&
+      !localCjkFallback(name) &&
+      this.available(name) === false
+    if (missing) {
+      name = this.alternates?.roman.has(authored.trim().toLowerCase()) ? 'Cambria' : 'Calibri'
+      identity = fontIdentity(name, this.pkg.fonts, bold, italic)
+    }
     const { alias, family: key } = identity
     // Binary runs may name the same face in different languages. Keep
     // its shared cell separate from the font used for glyph advances.
@@ -622,7 +660,9 @@ export class WordStyles {
       (shd && value(shd) !== 'nil'
         ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
         : undefined)
-    return {
+    const selected = metricFace(identity)
+    const cell = this.cellMetrics(selected, east)
+    const font: Font = {
       identity,
       face,
       size,
@@ -653,12 +693,14 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...this.cellMetrics(identity, east),
+      ...cell,
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       legacyTextCell,
       background,
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,
     }
+    if (!missing && (cell || sourceCell(selected))) return font
+    return this.unprofiled(font, east, authored, missing)
   }
 }

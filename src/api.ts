@@ -20,6 +20,13 @@ export class PasswordError extends Error {
   }
 }
 
+export interface FontMetricWarning {
+  readonly code: 'font-metrics-fallback'
+  readonly family: string
+  readonly reason: 'missing-profile' | 'font-unavailable' | 'metrics-unavailable'
+  readonly provenance: 'browser' | 'preset' | 'estimate'
+}
+
 export interface OpenOptions extends PackageLimits {
   /** Password supplied by the reader to open this document. */
   password?: string
@@ -29,6 +36,8 @@ export interface OpenOptions extends PackageLimits {
   embeddedFonts?: boolean
   /** Fall back to bundled Carlito Latin and STIX Two Math. Defaults to true. */
   bundledFonts?: boolean
+  /** Reports each font metric fallback once per family and reason during layout or rendering. */
+  onWarning?: (warning: FontMetricWarning) => void
 }
 
 export interface FontOwner {

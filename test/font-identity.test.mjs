@@ -7,7 +7,7 @@ test('Japanese aliases and embedded metrics resolve through the same registratio
   const { outputFiles } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
-      contents: `export { wordMetrics } from './family.ts'
+      contents: `export { embeddedFaces } from './family.ts'
                  export { fontIdentity, calibratedWidth, digitEm } from './metrics.ts'`,
     },
     bundle: true,
@@ -16,11 +16,11 @@ test('Japanese aliases and embedded metrics resolve through the same registratio
   })
   const url =
     'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
-  const { wordMetrics, fontIdentity, calibratedWidth, digitEm } = await import(url)
+  const { embeddedFaces, fontIdentity, calibratedWidth, digitEm } = await import(url)
   const registered = 'ＭＳ　ゴシック'.toLowerCase()
   const fonts = new Map([[registered, 'PrivateFace']])
   const metrics = { ascent: 0.8, leading: 1.15 }
-  wordMetrics.set(fonts, new Map([[registered, new Map([['embedRegular', metrics]])]]))
+  embeddedFaces.set(fonts, new Map([[registered, new Map([['embedRegular', metrics]])]]))
 
   const identity = fontIdentity('MS Gothic', fonts)
   assert.equal(identity.alias, 'PrivateFace')

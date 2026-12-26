@@ -76,12 +76,13 @@ export function sheetPictures(
   picture: (index: number) => Uint8Array | undefined,
   rowHeight: (i: number) => number,
   columnWidth: (i: number) => number,
+  fonts?: ReadonlyMap<string, string>,
 ) {
   const pictures: Picture[] = []
   let rows = 0,
     columns = 0,
     budget = 2000000
-  const parts = new LegacyParts()
+  const parts = new LegacyParts(fonts)
   const images = new Images(parts)
   const paint = shapePaint(
     parts,
@@ -225,7 +226,7 @@ export function sheetPictures(
           await sheetShape(
             { canvas: c, inverse: c.getTransform().inverse(), items: textItems, compact: false },
             images,
-            { root: undefined, map: undefined },
+            { root: undefined, map: undefined, fonts },
             node,
             width,
             height,

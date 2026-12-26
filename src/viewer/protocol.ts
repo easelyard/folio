@@ -1,10 +1,11 @@
-import type { OpenOptions } from '../api.js'
+import type { FontMetricWarning, OpenOptions } from '../api.js'
 import type { SlideView, Theme, ViewerFile, ViewerState, WordView } from './types.js'
 
 // Only the initial hand-off uses Window.postMessage. All further messages use
 // the capability transferred to the single, freshly created sandbox.
 export interface HandOff extends ViewerFile {
-  options?: OpenOptions
+  options?: Omit<OpenOptions, 'onWarning'>
+  warnings: boolean
   theme: Theme
   language: string
   hostSteps: boolean
@@ -24,6 +25,7 @@ export type Notice =
   | { type: 'prompt'; waiting: boolean }
   | { type: 'step'; offset: -1 | 1 }
   | { type: 'change'; state: ViewerState }
+  | { type: 'warning'; warning: FontMetricWarning }
   | { type: 'error'; reason: string }
 
 export const minZoom = 0.15

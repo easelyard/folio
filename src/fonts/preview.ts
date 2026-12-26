@@ -108,7 +108,7 @@ function wordFace(data: Uint8Array, key: string) {
   return face
 }
 
-// Only inspect a private Word SFNT after the directory and embedding
+// Only inspect a private SFNT after the directory and embedding
 // permissions have passed allowed(). OpenType OS/2.fsSelection bit 7
 // requests typographic line spacing. Fall back to horizontal header metrics.
 function lineMetrics(data: Uint8Array): LineMetrics | undefined {
@@ -184,5 +184,5 @@ export function previewFace(
   if (!binary) return
   if (!word && gposOnly(binary)) descriptors = { ...descriptors, featureSettings: '"kern" 0' }
   const face = new FontFace(family, binary, descriptors)
-  return { face, metrics: word ? lineMetrics(binary) : undefined }
+  return { face, metrics: lineMetrics(binary) }
 }

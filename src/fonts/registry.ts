@@ -3,11 +3,12 @@ import { attr, children, get, rel, yes, type Package } from '../container/packag
 import {
   bundledFamilies,
   bundledMath,
+  embeddedFaces,
   wordAlternates,
-  wordMetrics,
   type FaceMetrics,
 } from './family.js'
 import { previewFace } from './preview.js'
+import { clearCells, documentCells } from './fallback.js'
 
 const wordAttr = (node: Element, key: string) =>
   Array.from(node.attributes).find((a) => a.localName === key)?.value
@@ -81,7 +82,8 @@ function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, st
     bundledFamilies.delete(aliases)
     bundledMath.delete(aliases)
     wordAlternates.delete(aliases)
-    wordMetrics.delete(aliases)
+    embeddedFaces.delete(aliases)
+    clearCells(aliases)
   }
 }
 
@@ -95,7 +97,9 @@ export async function prepareFonts(
     if (typeof value === 'string' && /^[\p{L}\p{N} ._-]{1,100}$/u.test(value))
       aliases.set(key.trim().toLowerCase(), value)
   }
-  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return
+  if (options.onWarning) documentCells(aliases).listener = options.onWarning
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts)
+    return () => clearCells(aliases)
   const fonts = document.fonts
   const loaded: FontFace[] = []
   if (options.bundledFonts !== false) {
@@ -117,10 +121,11 @@ export async function prepareFonts(
   } catch {
     // Ignore a malformed optional font list.
   }
-  if (!pkg || !source?.list) return bundledCount ? dispose : undefined
+  if (!pkg || !source?.list) return dispose
   const { list, base, word } = source
   const alternates = new Map<string, string>()
   const charsets = new Map<string, string>()
+  const roman = new Set<string>()
   const output = { remaining: MAX_BYTES }
   let bytesLeft = MAX_BYTES,
     attempts = 0
@@ -141,6 +146,8 @@ export async function prepareFonts(
         const charset = get(entry, 'charset')
         const fallback = charset && charsetFaces.get(wordAttr(charset, 'val')?.trim() ?? '')
         if (fallback && !charsets.has(name)) charsets.set(name, fallback)
+        const kind = get(entry, 'family')
+        if (kind && wordAttr(kind, 'val') === 'roman') roman.add(name)
       }
       if (options.embeddedFonts === false) continue
       const family = 'FolioLocal' + ++serial
@@ -153,10 +160,11 @@ export async function prepareFonts(
             : !['regular', 'bold', 'italic', 'boldItalic'].includes(role)
         )
           continue
+        const variant = word ? role : 'embed' + role[0].toUpperCase() + role.slice(1)
         const id = rel(item)
         if (
           !id ||
-          variants.has(role) ||
+          variants.has(variant) ||
           loaded.length - bundledCount >= MAX_FACES ||
           bytesLeft <= 0 ||
           output.remaining < 12 ||
@@ -186,31 +194,29 @@ export async function prepareFonts(
           await face.load()
           fonts.add(face)
           loaded.push(face)
-          variants.set(role, metrics)
+          variants.set(variant, metrics)
         } catch {
           /* A malformed optional face must not prevent other variants loading. */
         }
       }
       if (!variants.size) continue
       aliases.set(name, family)
-      if (word) {
-        const catalog = wordMetrics.get(aliases) ?? new Map<string, FaceMetrics>()
-        catalog.set(name, variants)
-        wordMetrics.set(aliases, catalog)
-      }
+      const catalog = embeddedFaces.get(aliases) ?? new Map<string, FaceMetrics>()
+      catalog.set(name, variants)
+      embeddedFaces.set(aliases, catalog)
     }
-    if (alternates.size || charsets.size) {
+    if (alternates.size || charsets.size || roman.size) {
       // An embedded face can also be requested by its alternate name.
       // Register this fallback only after all primary faces are known.
-      for (const name of wordMetrics.get(aliases)?.keys() ?? []) {
+      for (const name of embeddedFaces.get(aliases)?.keys() ?? []) {
         const alt = alternates.get(name)?.toLowerCase()
         if (alt && !alternates.has(alt)) alternates.set(alt, name)
       }
-      wordAlternates.set(aliases, { names: alternates, charsets })
+      wordAlternates.set(aliases, { names: alternates, charsets, roman })
     }
   } catch (error) {
     dispose()
     throw error
   }
-  if (loaded.length || alternates.size || charsets.size) return dispose
+  return dispose
 }

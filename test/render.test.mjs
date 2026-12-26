@@ -49,6 +49,10 @@ test('offline reader preserves document order, page breaks and stored cell value
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   const requests = []
+  const diagnostics = []
+  page.on('console', (message) => {
+    if (['warning', 'error'].includes(message.type())) diagnostics.push(message.text())
+  })
   page.on('request', (request) => {
     if (!request.url().startsWith('blob:')) requests.push(request.url())
   })
@@ -56,7 +60,8 @@ test('offline reader preserves document order, page breaks and stored cell value
   const word = zipSync({
     'word/document.xml':
       strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
-      <w:body><w:p><w:r><w:t>海湾</w:t><w:br w:type="page"/><w:t>Harbor</w:t></w:r></w:p></w:body>
+      <w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="Absent Harbor Face"/></w:rPr>
+        <w:t>海湾</w:t><w:br w:type="page"/><w:t>Harbor</w:t></w:r></w:p></w:body>
     </w:document>`),
   })
   const book = zipSync({
@@ -93,17 +98,29 @@ test('offline reader preserves document order, page breaks and stored cell value
       const deck = await openPresentation(new Uint8Array(bytes))
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 100
-      const pixel = (pos) => [...canvas.getContext('2d').getImageData(pos, pos, 1, 1).data]
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const pixel = (pos) => [...context.getImageData(pos, pos, 1, 1).data]
       await deck.renderSlide(0, canvas)
       const first = [pixel(0), pixel(4), pixel(50)]
       // A text layer alone cannot establish visibility. Check the ink and
       // underline independently of the exact font and rasterizer.
-      const ink = canvas.getContext('2d').getImageData(7, 0, 70, 42).data
+      const ink = context.getImageData(7, 0, 70, 42).data
       const black = ink.some((r, i) => i % 4 === 0 && r < 64 && ink[i + 1] < 64)
       const green = ink.some((g, i) => i % 4 === 1 && g > 64 && ink[i + 1] < 32)
       await deck.renderSlide(1, canvas)
-      const doc = await openDocument(new Uint8Array(word))
+      const warnings = []
+      const options = {
+        onWarning(warning) {
+          warnings.push([warning.code, warning.family, warning.reason])
+          throw Error('Listener failed')
+        },
+      }
+      const doc = await openDocument(new Uint8Array(word), options)
       const text = await doc.renderPage(1, document.createElement('canvas'), { compact: true })
+      await doc.renderPage(1, document.createElement('canvas'))
+      const reopened = await openDocument(new Uint8Array(word), options)
+      await reopened.renderPage(1, document.createElement('canvas'))
+      reopened.dispose?.()
       const sheet = (await openDocument(new Uint8Array(book))).sheets[0]
       const cell = sheet.cell(0, 0)
       const xls = await openDocument(new Uint8Array(legacy))
@@ -116,6 +133,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         black,
         green,
         wordPages: doc.pageCount,
+        warnings,
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
@@ -134,6 +152,9 @@ test('offline reader preserves document order, page breaks and stored cell value
     },
   )
   assert.equal(result.wordPages, 2)
+  const expected = ['font-metrics-fallback', 'Absent Harbor Face', 'font-unavailable']
+  assert.deepEqual(result.warnings, [expected, expected])
+  assert.deepEqual(diagnostics, [])
   assert.ok(result.black && result.green)
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])

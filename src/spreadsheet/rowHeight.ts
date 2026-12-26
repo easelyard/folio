@@ -8,14 +8,14 @@ export function columnPitches(
   count: number,
   normal: number,
   columns: ReadonlyMap<number, number>,
-  formats: readonly { pitch?: number; below: number }[],
+  format: (index: number) => { pitch?: number; below: number } | undefined,
   below = false,
 ) {
   const counts = new Map<number, number>()
   if (columns.size < count) counts.set(normal, count - columns.size)
   function pitch(col: number) {
     const style = columns.get(col)
-    const xf = style ? formats[style] : undefined
+    const xf = style ? format(style) : undefined
     if (!xf?.pitch) return normal
     return below ? xf.below : xf.pitch - xf.below
   }
@@ -77,14 +77,21 @@ export class WrappedRows {
       !document.createRange
     )
       return
-    // A closed, isolated layout uses the browser's actual advances,
+    // An isolated layout uses the browser's actual advances,
     // fallback glyphs and Unicode line breaks. Batch writes before reads.
     const host = document.createElement('div')
     const range = document.createRange()
-    if (!host.attachShadow || !range.getClientRects) return
+    if (!range.getClientRects) return
     host.style.cssText =
-      'all:initial;position:fixed;inset:0;visibility:hidden;contain:strict;pointer-events:none'
-    const root = host.attachShadow({ mode: 'closed' })
+      'all:initial;position:fixed;inset:0;visibility:hidden;contain:strict;pointer-events:none;opacity:0!important;overflow:hidden;height:0'
+    host.inert = true
+    let root: ShadowRoot | HTMLElement = host
+    try {
+      if (host.attachShadow) root = host.attachShadow({ mode: 'closed' })
+    } catch {
+      // Some embedding policies expose the method but disallow its use.
+      // Reuse the same text-only layout under the inert host.
+    }
     const lang = document.documentElement.lang
     // Siblings can raise a row's floor but never trigger auto-growth.
     // Drop the entire row from shrink consideration on any missed box.
@@ -131,6 +138,11 @@ export class WrappedRows {
       // The host reset clears the locale used for font fallback.
       if (lang) box.lang = lang
       measureBox(box, cell, width)
+      if (root === host) {
+        box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText
+        for (const span of box.getElementsByTagName('span'))
+          span.style.cssText = 'all:unset;' + span.style.cssText
+      }
       root.appendChild(box)
       boxes.push({ row, box, wrap })
       if (wrap) measured.add(row)
@@ -138,10 +150,13 @@ export class WrappedRows {
       budget.runs -= runs
     }
     if (!boxes.length) return
-    document.body.appendChild(host)
     try {
+      document.body.appendChild(host)
       for (const { row, box, wrap } of boxes) {
-        const height = box.getBoundingClientRect().height
+        // The resolved border-box height stays in layout pixels even
+        // when the embedding page scales the document.
+        const style = document.defaultView.getComputedStyle(box)
+        const height = parseFloat(style.height)
         if (!(height > 0 && Number.isFinite(height))) {
           reflow?.delete(row)
           continue
@@ -150,16 +165,22 @@ export class WrappedRows {
         if (floor !== undefined && height > floor) reflow?.set(row, Math.ceil(height * 2) / 2)
         const grow = height > rowHeight(row)
         if (!wrap || (!grow && !guarded?.has(row))) continue
-        // Font boxes on consecutive lines can overlap. Compare their
-        // vertical centers against the line pitch, not the glyph edges.
-        range.selectNodeContents(box.firstElementChild ?? box)
-        const rects = range.getClientRects()
-        if (rects.length < 2) continue
-        const first = rects[0],
-          last = rects[rects.length - 1]
-        const pitch = parseFloat(document.defaultView.getComputedStyle(box).lineHeight)
-        const progression = (last.top + last.bottom - first.top - first.bottom) / 2
-        if (progression <= pitch / 2) continue
+        const pitch = parseFloat(style.lineHeight)
+        if (!box.firstElementChild) {
+          const content = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+          if (Math.round(content / pitch) < 2) continue
+        } else {
+          // A single rich line can exceed the cell pitch. Compare run
+          // centers and pitch in the same transformed coordinates.
+          range.selectNodeContents(box.firstElementChild)
+          const rects = range.getClientRects()
+          if (rects.length < 2) continue
+          const first = rects[0],
+            last = rects[rects.length - 1]
+          const scale = box.getBoundingClientRect().height / height
+          const progression = (last.top + last.bottom - first.top - first.bottom) / 2
+          if (Math.abs(progression) <= (pitch * scale) / 2) continue
+        }
         if (grow) heights.set(row, Math.min(1000, Math.ceil(height * 2) / 2))
         guarded?.delete(row)
       }
@@ -173,6 +194,12 @@ export class WrappedRows {
       }
     } finally {
       host.remove()
+      if (root === host) {
+        // A subtree observer can retain removed boxes until delivery.
+        const text = document.createTreeWalker(host, NodeFilter.SHOW_TEXT)
+        for (let node = text.nextNode(); node; node = text.nextNode()) node.nodeValue = ''
+        host.replaceChildren()
+      }
     }
   }
 }

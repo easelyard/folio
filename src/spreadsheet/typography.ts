@@ -1,6 +1,9 @@
 import type { Cell, Sheet } from '../api.js'
+import { fallbackCell } from '../fonts/fallback.js'
 import {
   fontIdentity,
+  metricFace,
+  sourceCell,
   sourceMetrics,
   type FontIdentity,
   type MeasuredFont,
@@ -9,6 +12,16 @@ import { measureAdvance, setTextFont } from '../render/advances.js'
 
 type Style = Partial<CSSStyleDeclaration>
 const defaultFamily = 'Arial, "Microsoft YaHei", sans-serif'
+
+// Workbooks often retain unused formats and strings. Resolve each entry
+// only on first use so stale fonts need no measurements or diagnostics.
+export function indexedLookup<T, R>(entries: T[], read: (entry: T, index: number) => R) {
+  const cache: R[] = []
+  return (index: number) => {
+    const entry = entries[index]
+    if (entry !== undefined) return (cache[index] ??= read(entry, index))
+  }
+}
 
 // Excel lays out the grid in half pixels. The em is rounded before the
 // advances and the vertical font metrics are converted to grid units.
@@ -28,10 +41,11 @@ export function rowMetrics(
   aliases?: ReadonlyMap<string, string>,
   bold = false,
   italic = false,
-): { pitch: number; below?: number } | undefined {
+): { pitch: number; below?: number; estimated?: true } | undefined {
   if (name.length > 100) return
-  const identity = fontIdentity(name, aliases)
-  const family = identity.alias ? fontIdentity(identity.alias).family : identity.family
+  const identity = fontIdentity(name, aliases, bold, italic)
+  const selected = metricFace(identity)
+  const family = selected.family
   const em = gridEm(points)
   const units = (ratio: number) => Math.round(em * ratio)
   type Bounds = { ascent: number; leading: number }
@@ -41,12 +55,20 @@ export function rowMetrics(
   })
   const bounds = (face: Bounds, gap: number, sides = 1) =>
     measured(face, units(face.ascent) + units(face.leading - face.ascent) + sides * units(gap))
+  if (identity.embedded) return bounds(identity.embedded, 0)
   switch (family) {
     case 'SimSun':
-      return measured(
-        sourceMetrics.SimSun,
-        em + units(sourceMetrics.SimSun.externalLeading) + 2 * units(0.05),
-      )
+    case 'NSimSun':
+    case 'SimHei':
+    case 'FangSong':
+    case 'KaiTi': {
+      // Split external leading evenly after reserving one grid unit.
+      // Each side rounds down to a whole half-pixel.
+      const face = sourceMetrics[family]
+      const descent = units(face.leading - face.ascent)
+      const pad = Math.max(0, Math.floor((units(face.externalLeading) - 1) / 2))
+      return { pitch: (em + descent + 2 * pad + 1) / 2, below: (descent + pad) / 2 }
+    }
     case 'Calibri':
       return bounds(sourceMetrics.Calibri, 1 - sourceMetrics.Calibri.ascent)
     case 'Aptos':
@@ -78,9 +100,14 @@ export function rowMetrics(
       )
     case 'Lucida Sans Typewriter':
       return bounds(sourceMetrics[family], sourceMetrics[family].externalLeading + 0.035)
+    case 'MS PMincho':
+    case 'Microsoft JhengHei': {
+      // Excel reserves the em above the baseline for these faces.
+      const face = sourceMetrics[family]
+      return measured(face, em + units(face.leading - face.ascent))
+    }
     case 'MS Gothic':
     case 'MS PGothic':
-    case 'MS PMincho':
     case 'MS Mincho':
       return { pitch: (units(1.145) + 1) / 2 }
     case 'Meiryo':
@@ -94,6 +121,16 @@ export function rowMetrics(
     case 'Yu Gothic Bold':
       return bounds(sourceMetrics[family], 0.15, 2)
   }
+  const face = sourceCell(selected) ?? fallbackCell(aliases, identity)
+  // The default grid line height still gives an em-relative floor on
+  // hosts without font bounds. An estimate cannot invalidate a saved height.
+  if (!face) return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true }
+  // Estimate the spreadsheet clearance around the em. Allow a full em
+  // above the baseline and mirror any excess ascent below the cell.
+  const gap = 'externalLeading' in face ? Number(face.externalLeading) : 0
+  const above = units(face.ascent + gap)
+  const below = units(face.leading - face.ascent) + Math.max(0, above - em)
+  return { pitch: (Math.max(em, above) + below + 1) / 2, below: below / 2 }
 }
 
 // A subsequent manual auto-fit uses the original single-line floor even
