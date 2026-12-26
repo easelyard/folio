@@ -1,10 +1,10 @@
 import type { Cell, Sheet } from '../api.js'
+import { deviceMetrics } from '../fonts/device.js'
 import { fallbackCell } from '../fonts/fallback.js'
 import {
   fontIdentity,
   metricFace,
   sourceCell,
-  sourceMetrics,
   type FontIdentity,
   type MeasuredFont,
 } from '../fonts/metrics.js'
@@ -32,9 +32,15 @@ export const gridEm = (points: number) => Math.round((points * 8) / 3)
 export const rowPixels = (points: number) =>
   Math.max(0, Math.min(1000, Math.floor((points * 8) / 3) / 2))
 
-// The line pitch includes space above and below the ink and one grid unit.
-// Round Windows ascent and descent separately where available. The extra
-// leading is specific to spreadsheet rows and scales with the font size.
+// Compute in the grid's half-pixel units. Excel reserves a full em above
+// the baseline, mirrors excess ascent below it and splits external leading.
+// A short ascent uses one unit of that leading before the split.
+function gridPitch(em: number, ascent: number, descent: number, external = 0) {
+  const pad =
+    Math.max(0, ascent - em) + Math.max(0, Math.floor((external - (ascent < em ? 1 : 0)) / 2))
+  return { pitch: (em + descent + 2 * pad + 1) / 2, below: (descent + pad) / 2 }
+}
+
 export function rowMetrics(
   name: string,
   points: number,
@@ -48,89 +54,47 @@ export function rowMetrics(
   const family = selected.family
   const em = gridEm(points)
   const units = (ratio: number) => Math.round(em * ratio)
-  type Bounds = { ascent: number; leading: number }
-  const measured = (face: Bounds, height: number, adjustment = 0) => ({
-    pitch: (height + 1) / 2,
-    below: units(face.leading - face.ascent + adjustment) / 2,
-  })
-  const bounds = (face: Bounds, gap: number, sides = 1) =>
-    measured(face, units(face.ascent) + units(face.leading - face.ascent) + sides * units(gap))
-  if (identity.embedded) return bounds(identity.embedded, 0)
-  switch (family) {
-    case 'SimSun':
-    case 'NSimSun':
-    case 'SimHei':
-    case 'FangSong':
-    case 'KaiTi': {
-      // Split external leading evenly after reserving one grid unit.
-      // Each side rounds down to a whole half-pixel.
-      const face = sourceMetrics[family]
-      const descent = units(face.leading - face.ascent)
-      const pad = Math.max(0, Math.floor((units(face.externalLeading) - 1) / 2))
-      return { pitch: (em + descent + 2 * pad + 1) / 2, below: (descent + pad) / 2 }
-    }
-    case 'Calibri':
-      return bounds(sourceMetrics.Calibri, 1 - sourceMetrics.Calibri.ascent)
-    case 'Aptos':
-    case 'Aptos Narrow':
-    case 'Aptos Display':
-      return measured(sourceMetrics.Aptos, units(sourceMetrics.Aptos.leading + 0.05))
-    case 'Arial': {
-      const face = sourceMetrics.Arial
-      // The design bounds are common to all four faces. Approximate
-      // their separately rounded bottom leading from the measured
-      // spreadsheet pitches. One grid unit sits above the shared em.
-      const descent = face.leading - face.ascent
-      const gap = face.externalLeading
-      const below = italic
-        ? bold
-          ? units(descent - gap / 2) + units(gap)
-          : units(descent + 0.75 * gap)
-        : bold
-          ? units(4 * gap) + units(descent / 2)
-          : units(descent + 2 * gap) - units(descent / 4)
-      return { pitch: (em + below + 1) / 2, below: below / 2 }
-    }
-    case 'Verdana':
-      return measured(sourceMetrics[family], units(sourceMetrics[family].leading - 0.015), -0.015)
-    case 'Times New Roman':
-      return measured(
-        sourceMetrics[family],
-        units(sourceMetrics[family].leading + sourceMetrics[family].externalLeading + 0.094),
-      )
-    case 'Lucida Sans Typewriter':
-      return bounds(sourceMetrics[family], sourceMetrics[family].externalLeading + 0.035)
-    case 'MS PMincho':
-    case 'Microsoft JhengHei': {
-      // Excel reserves the em above the baseline for these faces.
-      const face = sourceMetrics[family]
-      return measured(face, em + units(face.leading - face.ascent))
-    }
-    case 'MS Gothic':
-    case 'MS PGothic':
-    case 'MS Mincho':
-      return { pitch: (units(1.145) + 1) / 2 }
-    case 'Meiryo':
-    case 'Meiryo UI':
-      return bounds(sourceMetrics.Meiryo, 0.06)
-    case 'Microsoft YaHei':
-      return bounds(sourceMetrics[family], 0)
-    case 'Yu Gothic':
-    case 'Yu Gothic Light':
-    case 'Yu Gothic Medium':
-    case 'Yu Gothic Bold':
-      return bounds(sourceMetrics[family], 0.15, 2)
+  // A private face supplies its own decoded line metrics.
+  if (identity.embedded) {
+    const { ascent, leading } = identity.embedded
+    const below = units(leading - ascent)
+    return { pitch: (units(ascent) + below + 1) / 2, below: below / 2 }
   }
-  const face = sourceCell(selected) ?? fallbackCell(aliases, identity)
-  // The default grid line height still gives an em-relative floor on
-  // hosts without font bounds. An estimate cannot invalidate a saved height.
-  if (!face) return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true }
-  // Estimate the spreadsheet clearance around the em. Allow a full em
-  // above the baseline and mirror any excess ascent below the cell.
-  const gap = 'externalLeading' in face ? Number(face.externalLeading) : 0
-  const above = units(face.ascent + gap)
-  const below = units(face.leading - face.ascent) + Math.max(0, above - em)
-  return { pitch: (Math.max(em, above) + below + 1) / 2, below: below / 2 }
+  const device = deviceMetrics(selected, em)
+  if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
+  // Aptos advertises typo metrics for text, but Excel uses the Windows cell.
+  if (family === 'Aptos' || family === 'Aptos Narrow' || family === 'Aptos Display')
+    return gridPitch(em, units(2068 / 2048), units(563 / 2048))
+
+  const face: { ascent: number; leading: number; externalLeading?: number } | undefined =
+    sourceCell(selected)
+  if (face) {
+    const { ascent, leading, externalLeading = 0 } = face
+    const descent = units(leading - ascent)
+    // The typewriter face has no verified Windows device profile.
+    if (family === 'Lucida Sans Typewriter')
+      return {
+        pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
+        below: descent / 2,
+      }
+    // Yu Gothic UI has a different cell from the text family.
+    const yuGothic =
+      family === 'Yu Gothic' ||
+      family === 'Yu Gothic Light' ||
+      family === 'Yu Gothic Medium' ||
+      family === 'Yu Gothic Bold'
+    return gridPitch(em, units(ascent), descent, units(yuGothic ? 645 / 2048 : externalLeading))
+  }
+  // CSS normal can include part of the Windows ascender in its gap.
+  // Treat it as part of the measured cell, not a second external margin.
+  const browser = fallbackCell(aliases, identity)
+  if (browser)
+    return gridPitch(
+      em,
+      units(browser.ascent + browser.externalLeading),
+      units(browser.leading - browser.ascent),
+    )
+  return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true }
 }
 
 // A subsequent manual auto-fit uses the original single-line floor even

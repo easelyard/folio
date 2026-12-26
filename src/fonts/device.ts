@@ -1,0 +1,36 @@
+import type { FontIdentity } from './metrics.js'
+import { deltas, digits, profiles, styles } from './deviceData.js'
+
+// Decode each distinct device profile once, only when requested. Deltas
+// advance a packed cell with 16 bits of ascent and 8 each of descent and
+// external leading. The first delta supplies the entire 8 ppem cell.
+const cache: Uint32Array[] = []
+function unpack(profile: string) {
+  const cells = new Uint32Array(256 - 8)
+  let value = 0
+  let extra = cells.length / 2
+  for (let i = 0; i < cells.length; i++) {
+    const pair = digits.indexOf(profile[i >> 1])
+    const code = i & 1 ? pair & 7 : pair >> 3
+    const index = code === 7 ? digits.indexOf(profile[extra++]) : code
+    value += deltas[index]
+    cells[i] = value
+  }
+  return cells
+}
+
+// The caller supplies the selected face and an integral grid em. Never
+// extrapolate rasterizer adjustments to another size or a private face.
+export function deviceMetrics(identity: FontIdentity, em: number) {
+  if (identity.alias || identity.embedded || !Number.isInteger(em) || em < 8 || em > 255) return
+  const { family, name, bold, italic } = identity
+  // Liberation Serif shares a design cell with Times New Roman, but its
+  // device values were not measured. Require the selected name here.
+  const face = family && family !== 'Times New Roman' ? family : name.trim()
+  const variants = styles.get(face.toLowerCase())
+  if (!variants) return
+  const id = variants[Number(bold) * 2 + Number(italic)]
+  const cells = (cache[id] ??= unpack(profiles[id]))
+  const cell = cells[em - 8]
+  return { ascent: cell >>> 16, descent: (cell >>> 8) & 255, externalLeading: cell & 255 }
+}
