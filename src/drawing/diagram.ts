@@ -4,6 +4,8 @@ import { attr, children, get, num, px, rel, yes, type Parts } from '../container
 import { geometry, fillPath } from './presets.js'
 import { color, fillNode, matrix, paint, stroke, type Theme } from './style.js'
 import { record, type PaintContext } from '../render/pages.js'
+import { fontIdentity } from '../fonts/metrics.js'
+import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
 import { text } from './text.js'
 import type { Images } from './images.js'
 
@@ -140,17 +142,25 @@ export async function diagram(
       .filter((e) => e.label)
     const spacing = h / Math.max(1, entries.length)
     const font = Math.max(1, Math.min(20, spacing * 0.65))
-    c.font = font + 'px Arial, sans-serif'
+    const identity = fontIdentity('Arial', theme.fonts)
+    const face = {
+      identity,
+      face: font + 'px "' + (identity.alias ?? 'Arial') + '", sans-serif',
+      size: font,
+      spacing: 0,
+      widthScale: 1,
+    }
+    const scale = applyFont(c, face)
     c.textBaseline = 'middle'
     c.textAlign = 'left'
     for (const [i, entry] of entries.entries()) {
       const x = Math.min(w * 0.4, Math.max(1, entry.depth) * font)
       const y = (i + 0.5) * spacing
-      const width = Math.min(w - x, c.measureText(entry.label).width)
+      const measured = measureAdvance(c, entry.label, face, { maxWidth: w - x }, scale)
       c.fillStyle = color(undefined, theme, '#245482')
       c.fillRect(x - font * 0.7, y - font * 0.15, font * 0.3, font * 0.3)
-      c.fillText(entry.label, x, y, width)
-      record(page, entry.label, x, y - font / 2, width, font)
+      paintAdvance(c, entry.label, face, x, y, measured, scale)
+      record(page, entry.label, x, y - font / 2, measured.advance, font)
     }
   }
   c.restore()

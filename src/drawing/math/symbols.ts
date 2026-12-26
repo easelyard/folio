@@ -1,4 +1,5 @@
 import { attr, children, get, yes } from '../../container/package.js'
+import { measureBounds, paintText } from '../../render/advances.js'
 import { record } from '../../render/pages.js'
 import { combine, empty, on, prop, row, type Formula } from './boxes.js'
 
@@ -101,11 +102,9 @@ export function symbols(
     // Measure at a large em to avoid whole-pixel rounding of script bounds.
     // Reserve line height at the row, never at each fragment in a stack.
     c.font = style + '256px ' + family
-    const m = c.measureText(display)
-    const unit = n / 256
-    const width = m.width * unit
-    const above = Math.max(0, (m.actualBoundingBoxAscent ?? 256 * 0.82) * unit)
-    const below = (m.actualBoundingBoxDescent ?? 256 * 0.23) * unit
+    const { advance: width, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
+    const above = Math.max(0, inkAscent ?? n * 0.82)
+    const below = inkDescent ?? n * 0.23
     return {
       width,
       above,
@@ -114,7 +113,7 @@ export function symbols(
         const ctx = page.canvas
         ctx.font = face
         ctx.fillStyle = color
-        ctx.fillText(display, x, y)
+        paintText(ctx, display, x, y, 1)
         const ascent = Math.max(above, n * 0.82)
         record(page, text, x, y - ascent, width, ascent + Math.max(below, n * 0.23))
       },

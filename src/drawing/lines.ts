@@ -1,8 +1,10 @@
 import { lineBuilder } from './wrapping.js'
+import { measureBounds } from '../render/advances.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import {
+  type GlyphWidths,
   type Run,
   type Row,
   type TextFrame,
@@ -58,7 +60,7 @@ function wrapParagraph(
   scale: number,
   list: ReturnType<typeof listLayout>,
   presentation: boolean,
-  advances?: Map<string, Map<string, number>>,
+  advances?: Map<string, GlyphWidths>,
 ) {
   const { c } = frame
   const defs = ps.map((n) => get(n, 'defRPr'))
@@ -136,12 +138,18 @@ function wrapParagraph(
         if (nextChar) break
       }
     }
-    let widths: Map<string, number> | undefined
-    if (plain && !latin.shift && !latin.tracking && !latin.meiryoLatin && latin.caps !== 'small') {
-      widths = advances.get(latin.font)
+    let widths: GlyphWidths | undefined
+    if (
+      plain &&
+      !latin.shift &&
+      !latin.font.spacing &&
+      !latin.meiryoLatin &&
+      latin.caps !== 'small'
+    ) {
+      widths = advances.get(latin.font.face)
       if (!widths && advances.size < 64) {
         widths = new Map()
-        advances.set(latin.font, widths)
+        advances.set(latin.font.face, widths)
       }
     }
     addText(content, latin, asian, r === lastRun, nextChar, widths)
@@ -170,16 +178,14 @@ function baselineRatio(c: TextFrame['c'], line: Row, cache: Map<string, number>)
     if (!primary || run.size > primary.size) primary = run
   }
   if (!primary) return
-  const font = primary.font.replace(/[\d.]+px/, '1024px')
+  const font = primary.font.face.replace(/[\d.]+px/, '1024px')
   const cached = cache.get(font)
   if (cached !== undefined) return cached
   c.save()
   c.font = font
-  const { fontBoundingBoxAscent: a, fontBoundingBoxDescent: d } = c.measureText(
-    primary.text.slice(0, 2),
-  )
+  const { fontAscent: a, fontDescent: d } = measureBounds(c, primary.text.slice(0, 2))
   c.restore()
-  if (!(a > 0 && d >= 0 && Number.isFinite(a + d))) return
+  if (a === undefined || d === undefined || a <= 0 || d < 0) return
   const ratio = a / (a + d)
   if (cache.size < 128) cache.set(font, ratio)
   return ratio
@@ -219,7 +225,7 @@ export function layoutText(frame: TextFrame, scale: number) {
   // Keep measurements local to this layout and its resolved font aliases.
   const advances =
     presentation && (!frame.vertical || frame.vertical === 'horz')
-      ? new Map<string, Map<string, number>>()
+      ? new Map<string, GlyphWidths>()
       : undefined
   const pptFit = fit && presentation
   const reduction = percentage(fit, 'lnSpcReduction', 0)

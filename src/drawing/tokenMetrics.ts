@@ -1,93 +1,28 @@
-import { apply, numericAdvance, type Row, type Run, type TextFrame } from './typography.js'
-
-// A full-width substitute loses Meiryo UI's proportional kana. Measure
-// the actual CSS stack without tracking before using script averages.
-export function fullWidthKana(c: TextFrame['c'], font: string) {
-  c.save()
-  c.font = font.replace(/[\d.]+px/, '256px')
-  c.letterSpacing = '0px'
-  const full = Array.from('かなカナ').every(
-    (ch) => Math.abs(c.measureText(ch).width - 256) < 1 / 64,
-  )
-  c.restore()
-  return full
-}
-
-// Changing the generic tail must change the primary-only measurement.
-// Only Noto Sans CJK JP has a measured Roman deficit. Verify the resolved
-// stack matches that actual face independently of the generic tail.
-export function narrowFallback(c: TextFrame['c'], font: string, digits: boolean) {
-  const probe = font.replace(/[\d.]+px/, '256px')
-  const primary = probe.split(',', 1)[0]
-  const sample = digits ? '0123456789' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-  c.save()
-  c.letterSpacing = '0px'
-  function measure(face: string) {
-    c.font = face
-    return c.measureText(sample).width
-  }
-  const width = measure(probe)
-  const missing = measure(primary + ', monospace') !== measure(primary + ', sans-serif')
-  const noto = primary.replace(/"[^"]+"$/, '"Noto Sans CJK JP"')
-  const narrow =
-    missing &&
-    (digits
-      ? width < 10 * 256 * 0.621
-      : width === measure(noto + ', monospace') && width === measure(noto + ', sans-serif'))
-  c.restore()
-  return narrow
-}
-
-// The two generic tails distinguish missing families. Check ink as
-// well as advance: even different kana fonts often have full-em cells.
-// A Latin-only alias must not inherit the Japanese fallback's kerning.
-function hasKana(c: TextFrame['c'], primary: string, pair: string) {
-  c.font = primary + 'monospace, "Noto Sans CJK JP"'
-  const a = c.measureText(pair + '0')
-  c.font = primary + 'sans-serif, "Noto Serif CJK JP"'
-  const b = c.measureText(pair + '0')
-  return (
-    a.width === b.width &&
-    a.actualBoundingBoxLeft === b.actualBoundingBoxLeft &&
-    a.actualBoundingBoxRight === b.actualBoundingBoxRight &&
-    a.actualBoundingBoxAscent === b.actualBoundingBoxAscent &&
-    a.actualBoundingBoxDescent === b.actualBoundingBoxDescent
-  )
-}
+import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
+import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
+import { apply, type GlyphWidths, type Row, type Run, type TextFrame } from './typography.js'
 
 // Only use the installed Meiryo family. A missing UI face can fall
 // through to regular Meiryo or another full-width Japanese family.
 export function meiryoWidths(frame: TextFrame, run: Run) {
   const c = frame.c
-  if (run.shift || run.tracking || run.caps === 'small' || !('fontKerning' in c)) return
+  if (run.shift || run.font.spacing || run.caps === 'small' || !('fontKerning' in c)) return
   const fonts = (frame.meiryoWidths ??= new Map())
-  if (fonts.has(run.font)) return fonts.get(run.font) ?? undefined
+  if (fonts.has(run.font.face)) return fonts.get(run.font.face) ?? undefined
   if (fonts.size >= 64) return
-  const primary = run.font.split(',', 1)[0].replace(/[\d.]+px/, '256px')
-  c.save()
-  try {
-    c.letterSpacing = '0px'
-    const face = primary + (run.meiryoUI ? ', "Meiryo UI", ' : ', "Meiryo", ')
-    const widths = hasKana(c, face, 'かなカナ') ? new Map<string, number>() : null
-    fonts.set(run.font, widths)
-    return widths ?? undefined
-  } finally {
-    c.restore()
-  }
+  const primary = run.font.face.split(',', 1)[0].replace(/[\d.]+px/, '256px')
+  const face = primary + (run.meiryoUI ? ', "Meiryo UI", ' : ', "Meiryo", ')
+  const widths: GlyphWidths | null = fontAvailable(c, face, 'かなカナ') ? new Map() : null
+  fonts.set(run.font.face, widths)
+  return widths ?? undefined
 }
 
 // The Japanese Noto faces keep commas and stops inside the line even
 // when kerning is disabled. Verify coverage before changing a line break.
 export function keepStop(c: TextFrame['c'], run: Run) {
   if (!run.stopFace) return false
-  c.save()
-  try {
-    c.letterSpacing = '0px'
-    const primary = run.font.slice(0, run.font.indexOf('px ') + 3) + run.stopFace
-    return hasKana(c, primary, run.text)
-  } finally {
-    c.restore()
-  }
+  const primary = run.font.face.slice(0, run.font.face.indexOf('px ') + 3) + run.stopFace
+  return fontAvailable(c, primary, run.text)
 }
 
 // Isolate actual pair positioning from other shaping. Some canvas
@@ -96,7 +31,7 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   if (
     !left.kernFace ||
     left.kernFace !== right.kernFace ||
-    left.font !== right.font ||
+    left.font.face !== right.font.face ||
     !/^[ぁ-ゖゝゞァ-ヺーヽヾ]$/u.test(left.text) ||
     !/^[ぁ-ゖゝゞァ-ヺーヽヾ、。]$/u.test(right.text)
   )
@@ -104,7 +39,7 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   const c = frame.c
   const cache = (frame.kanaPairs ??= new Map<string, number>())
   const pair = left.text + right.text
-  const key = left.font + pair
+  const key = left.font.face + pair
   const prior = cache.get(key)
   if (prior !== undefined) return prior
   if (cache.size >= 512 || !('fontKerning' in c) || !('textRendering' in c)) return 0
@@ -113,18 +48,18 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
     c.letterSpacing = '0px'
     c.textRendering = 'optimizeLegibility'
     c.fontKerning = 'normal'
-    const font = left.font.replace(/[\d.]+px/, '1024px')
-    c.font = font
-    const together = c.measureText(pair).width
+    const font = left.font.face.replace(/[\d.]+px/, '1024px')
+    const probe = { ...left.font, face: font, size: 1024, spacing: 0 }
+    const together = measureAdvance(c, pair, probe).advance
     c.fontKerning = 'none'
-    const delta = together - c.measureText(pair).width
+    const delta = together - measureAdvance(c, pair, probe).advance
     // PowerPoint rounds the change in advance to eighths of a point.
     const rounded = Math.round((delta * (left.size * 6)) / 1024) / 6
     let adjustment = 0
     if (rounded && Math.abs(rounded) < left.width) {
       c.fontKerning = 'normal'
       const primary = font.slice(0, font.indexOf('px ') + 3) + left.kernFace
-      if (hasKana(c, primary, pair)) adjustment = rounded
+      if (fontAvailable(c, primary, pair)) adjustment = rounded
     }
     cache.set(key, adjustment)
     return adjustment
@@ -133,21 +68,10 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   }
 }
 
-function kanaAdvance(ch: string, size: number) {
-  if (/[ぁ-ゖゝ-ゟ]/u.test(ch)) return size * 0.782
-  if (ch === 'ー') return size * 0.813
-  if (/[ァ-ヺヽ-ヿ]/u.test(ch)) return size * 0.743
-  // Regular and bold Meiryo UI share this advance. Round before tracking.
-  if (ch === '、' || ch === '。') return Math.round((1360 * (size * 6)) / 2048) / 6
-  if (ch === '「' || ch === '」' || ch === '・') return size * 0.5
-}
-
-// Use the conservative end of the measured Roman deficit. Added
-// tracking is optional: never spend space needed by the fitted text.
+// Added tracking is optional. Never spend space needed by the fitted text.
 const romanText = (text: string) => /^[!-~]+$/.test(text) && /[a-z]/.test(text)
-function romanDeficit(text: string, width: number, tracking: number) {
-  if (!romanText(text)) return 0
-  return Math.max(0, width - tracking * text.length) * 0.04
+function romanDeficit(run: Run) {
+  return calibratedWidth(run.font, run.displayText ?? run.text, run.width, 'latin') - run.width
 }
 
 export function recoverTracking(c: TextFrame['c'], row: Row, available: number) {
@@ -156,69 +80,75 @@ export function recoverTracking(c: TextFrame['c'], row: Row, available: number) 
   let wanted = 0
   for (const run of row.runs) {
     if (run.text === '\t') return // Preserve tab stops and aligned fields.
-    if (run.meiryoLatin)
-      wanted += romanDeficit(run.displayText ?? run.text, run.width, run.tracking)
+    if (run.meiryoLatin) wanted += romanDeficit(run)
   }
   if (!wanted) return
   const share = Math.min(1, spare / wanted)
   for (const run of row.runs) {
     if (!run.meiryoLatin) continue
     const text = run.displayText ?? run.text
-    const extra = romanDeficit(text, run.width, run.tracking) * share
+    const extra = romanDeficit(run) * share
     if (!extra) continue
-    const tracking = run.tracking + extra / text.length
-    const scale = apply(c, { ...run, tracking })
-    const width = c.measureText(text).width / scale
-    const delta = width - run.width
+    const font = { ...run.font, spacing: run.font.spacing + extra / text.length }
+    const measured = measureAdvance(c, text, font, undefined, apply(c, { ...run, font }))
+    const delta = measured.advance - run.width
     if (delta > 0 && delta <= spare + 1e-9) {
-      run.tracking = tracking
-      run.width = width
+      run.font = font
+      run.measured = measured
+      run.width = measured.advance
       row.width += delta
       spare -= delta
     }
   }
 }
 
-// Canvas can truncate a fractional em to 1/64 px before measuring.
-// For untracked slide Latin, normalize both isolated and shaped widths
-// from the same large em before rounding. Keep painting at the run size.
-function measurementRatio(c: TextFrame['c'], style: Run, widths?: Map<string, number>) {
-  if (!widths || Number.isInteger(style.size * 64)) return 1 / apply(c, style)
-  c.font = style.font.replace(/[\d.]+px/, '2048px')
-  c.letterSpacing = '0px'
-  return style.size / 2048
-}
-
-// PowerPoint advances simple Latin glyphs in eighths of a point (six
-// steps per CSS pixel). Measure the shaping difference of the intact token.
+// Slide Latin advances are rounded in eighths of a point. Retain the
+// shaping delta from the whole token, never split ligatures into glyphs.
 function roundedAdvance(
   c: TextFrame['c'],
   text: string,
-  ratio: number,
-  widths: Map<string, number>,
+  style: Run,
+  widths: GlyphWidths,
+  isolated = false,
 ) {
+  const { font } = style
+  // Use one design em across canvas backends. Even at integral font
+  // sizes a rounded backend can otherwise change a glyph by an eighth.
+  const probe: MeasuredFont = {
+    ...font,
+    face: font.face.replace(/[\d.]+px/, '2048px'),
+    size: 2048,
+    spacing: 0,
+  }
+  const scale = applyFont(c, probe)
+  const measure = (s: string) => measureAdvance(c, s, probe, undefined, scale).advance
+  const ratio = font.size / probe.size
+  // Multiply by eighths per design unit before rounding. Converting to
+  // fractional CSS pixels first can move an exact half step below the tie.
   const toEighths = ratio * 6
   let units = 0,
     natural = 0
   for (const ch of text) {
-    let width = widths.get(ch)
-    if (width === undefined) {
-      width = c.measureText(ch).width
-      if (widths.size < 256) widths.set(ch, width)
+    let glyph = widths.get(ch)
+    if (!glyph) {
+      const raw = measure(ch)
+      const advance = Math.round(raw * toEighths) / 6
+      glyph = { raw, advance }
+      if (widths.size < 256) widths.set(ch, glyph)
     }
-    units += Math.round(width * toEighths)
-    natural += width
+    units += Math.round(glyph.advance * 6)
+    natural += glyph.raw
   }
-  const shaping = text.length === 1 ? 0 : c.measureText(text).width - natural
-  return { width: units / 6, shaping: shaping * ratio }
+  const shaped = text.length === 1 ? natural : measure(text)
+  if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
+  const advance = units / 6 + (shaped - natural) * ratio
+  return layoutAdvance(text, font, advance, undefined, shaped * ratio)
 }
 
-// Meiryo Latin and proportional UI kana use isolated advances. Keep
-// ligatures and complex clusters on the browser's whole-token path.
+// Only use isolated Meiryo positions for simple, unshaped tokens.
 function meiryoAdvance(c: TextFrame['c'], text: string, style: Run) {
-  const widths = style.meiryoWidths
   if (
-    !widths ||
+    !style.meiryoWidths ||
     !(
       style.eastScript ? /^[ぁ-ヿ、。「」]$/u : /^[\x20-\x7e\p{Script=Latin}\u2010-\u201f\u2026]+$/u
     ).test(text)
@@ -226,36 +156,45 @@ function meiryoAdvance(c: TextFrame['c'], text: string, style: Run) {
     return
   c.save()
   try {
-    c.font = style.font.replace(/[\d.]+px/, '2048px')
-    c.letterSpacing = '0px'
     c.fontKerning = 'none'
-    const { width, shaping } = roundedAdvance(c, text, style.size / 2048, widths)
-    if (!shaping && width > 0 && widths.size < 256) return width
+    return roundedAdvance(c, text, style, style.meiryoWidths, true)
   } finally {
     c.restore()
   }
 }
 
-function advance(c: TextFrame['c'], text: string, ratio: number, widths?: Map<string, number>) {
-  if (!widths) return c.measureText(text).width * ratio
-  const { width, shaping } = roundedAdvance(c, text, ratio, widths)
-  return width + shaping
+function advance(
+  c: TextFrame['c'],
+  text: string,
+  style: Run,
+  widths?: GlyphWidths,
+  asian = false,
+  approximate = false,
+) {
+  if (widths) {
+    const rounded = roundedAdvance(c, text, style, widths)
+    if (rounded) return rounded
+  }
+  return measureAdvance(
+    c,
+    text,
+    style.font,
+    {
+      fullEm: asian,
+      calibration: approximate ? 'kana' : undefined,
+      scaleInk: approximate,
+    },
+    apply(c, style),
+  )
 }
 
 // Only choose a split point once the natural token cannot fit a full
 // line. Use the existing substitute correction without changing the ink.
-export function splitWidth(
-  c: TextFrame['c'],
-  text: string,
-  style: Run,
-  widths?: Map<string, number>,
-) {
+export function splitWidth(c: TextFrame['c'], text: string, style: Run, widths?: GlyphWidths) {
   const glyphs = style.caps === 'all' ? text.toUpperCase() : text
-  const width =
-    meiryoAdvance(c, glyphs, style) ??
-    advance(c, glyphs, measurementRatio(c, style, widths), widths)
+  const width = (meiryoAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
   return style.meiryoLatin && !style.meiryoUI
-    ? width + romanDeficit(glyphs, width, style.tracking)
+    ? calibratedWidth(style.font, glyphs, width, 'latin')
     : width
 }
 
@@ -266,17 +205,15 @@ export function tokenWidth(
   parts: string[],
   style: Run,
   canRecover: boolean,
-  widths?: Map<string, number>,
+  widths?: GlyphWidths,
 ) {
   const recover = canRecover && romanText(token)
   if (!recover && !address(token)) return
-  const ratio = measurementRatio(c, style, widths)
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part
-    const length = meiryoAdvance(c, glyphs, style) ?? advance(c, glyphs, ratio, widths)
-    width += length
-    if (recover) width += romanDeficit(glyphs, length, style.tracking)
+    const length = (meiryoAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
+    width += recover ? calibratedWidth(style.font, glyphs, length, 'latin') : length
   }
   return width
 }
@@ -297,28 +234,34 @@ export function measureToken(
   style: Run,
   asian: boolean,
   approximate: boolean,
-  widths?: Map<string, number>,
+  widths?: GlyphWidths,
 ): Run {
-  if (style.numericAdvance) {
+  if (style.digits) {
+    // Position each tabular digit at its calibrated advance, keeping its
+    // natural ink. Only digits and the numeric separators enter this cache.
     let width = 0
-    for (const ch of token) width += numericAdvance(style, ch)
+    for (const ch of token) {
+      let step = style.digits.get(ch)
+      if (!step) {
+        step = measureAdvance(c, ch, style.font, { calibration: 'digits' }, apply(c, style))
+        style.digits.set(ch, step)
+      }
+      width += step.advance
+    }
     return { ...style, text: token, width }
   }
-  // DrawingML capitalization changes glyphs and advances only. Keep
-  // original text for search, including one-to-many case mappings.
+  // Capitalization affects glyphs only. Keep original text for search.
   const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
-  const exact = meiryoAdvance(c, displayText ?? token, style)
-  if (exact !== undefined) return { ...style, text: token, displayText, width: exact }
-  const factor = measurementRatio(c, style, widths)
-  const measured = style.upright
-    ? style.size + style.tracking
-    : advance(c, displayText ?? token, factor, widths)
-  // Canvas can quantize font sizes to 1/64 px. Restore full-em advances
-  // before accumulating widths, without widening proportional glyphs.
-  const em = style.size + style.tracking
-  const full = asian && Math.abs(measured - em) < 1 / 64
-  const kana = approximate && full ? kanaAdvance(token, style.size) : undefined
-  const glyphLimit = kana === undefined ? undefined : Math.max(0, kana + style.tracking)
-  const len = glyphLimit ?? (full ? em : measured)
-  return { ...style, text: token, displayText, width: len, glyphLimit, meiryoWidths: undefined }
+  const glyphs = displayText ?? token
+  const exact = meiryoAdvance(c, glyphs, style)
+  const measured = exact ?? advance(c, glyphs, style, widths, asian, approximate)
+  const width = style.upright ? style.size + style.font.spacing : measured.advance
+  return {
+    ...style,
+    text: token,
+    displayText,
+    width,
+    measured,
+    meiryoWidths: exact ? style.meiryoWidths : undefined,
+  }
 }

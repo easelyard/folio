@@ -1,17 +1,9 @@
-import { paintText } from '../render/advances.js'
+import { paintAdvance } from '../render/advances.js'
 import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
-import {
-  type TextFrame,
-  type Run,
-  prop,
-  number,
-  percentage,
-  apply,
-  numericAdvance,
-} from './typography.js'
+import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
 function underline(c: Context, r: Run, x: number, y: number) {
   const style = r.underline
@@ -77,21 +69,28 @@ function draw(c: Context, r: Run, x: number, y: number) {
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
-  if (r.numericAdvance || (r.meiryoWidths && glyphs.length > 1)) {
+  const steps = r.digits ?? r.meiryoWidths
+  if (steps && glyphs.length > 1) {
     let cursor = x
     for (const ch of glyphs) {
-      paintText(c, ch, cursor, y, factor)
-      cursor += r.meiryoWidths
-        ? Math.round((r.meiryoWidths.get(ch)! * (r.size * 6)) / 2048) / 6
-        : numericAdvance(r, ch)
+      paintAdvance(c, ch, r.font, cursor, y, undefined, factor)
+      cursor += steps.get(ch)!.advance
     }
   } else if (r.upright) {
     c.save()
     c.translate(x + r.width / 2, y - r.size * 0.36)
     c.rotate(-Math.PI / 2)
-    paintText(c, glyphs, -c.measureText(glyphs).width / (2 * factor), r.size * 0.36, factor)
+    paintAdvance(
+      c,
+      glyphs,
+      r.font,
+      -(r.measured?.inkAdvance ?? r.width) / 2,
+      r.size * 0.36,
+      r.measured,
+      factor,
+    )
     c.restore()
-  } else if (r.text !== '\t') paintText(c, glyphs, x, y, factor, r.glyphLimit)
+  } else if (r.text !== '\t') paintAdvance(c, glyphs, r.font, x, y, r.measured, factor)
   if (r.underline) {
     underline(c, r, x, y + r.size * 0.1)
     c.fillStyle = r.brush ?? r.ink
@@ -232,7 +231,7 @@ export function text(
     let cursor = x
     for (const run of row.runs) {
       if (run.highlight && !run.box && run.text !== '\t') {
-        const size = run.shift ? run.size * 0.65 : run.size
+        const size = run.font.size
         c.fillStyle = run.highlight
         c.fillRect(cursor, selectionTop(size) - run.shift, run.width, size)
       }

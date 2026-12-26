@@ -1,12 +1,11 @@
 import { attr, children, num, px, yes, type NodeRef } from '../container/package.js'
+import { fallbackCalibration } from '../render/advances.js'
 import type { Formula } from './math.js'
 import {
-  fullWidthKana,
   kanaKerning,
   keepStop,
   measureToken,
   meiryoWidths,
-  narrowFallback,
   recoverTracking,
   splitWidth,
   tokenWidth,
@@ -17,6 +16,7 @@ import {
   isDiagramText,
   number,
   prop,
+  type GlyphWidths,
   type Row,
   type Run,
   type TextFrame,
@@ -182,7 +182,8 @@ export function lineBuilder(
   // matching list levels, ignores defPPr and defaults hangingPunct on.
   // Slide table cells have DrawingML txBody elements. Use the same
   // horizontal line rules in both their measurement and paint passes.
-  const slideHorizontal = (presentation || !!frame.cell) && (!vertical || vertical === 'horz')
+  const horizontal = !vertical || vertical === 'horz'
+  const slideHorizontal = (presentation || !!frame.cell) && horizontal
   const japaneseLineRules = slideHorizontal
   const japaneseHang = japaneseLineRules
     ? (prop(
@@ -194,7 +195,7 @@ export function lineBuilder(
   const room = width - right - margin
   // Compare horizontal diagram text in PowerPoint master units (1/576 inch,
   // MS-PPT §1.1). Keep shaped advances and the text rectangle for alignment.
-  const diagram = (!vertical || vertical === 'horz') && isDiagramText(frame)
+  const diagram = horizontal && isDiagramText(frame)
   const wrapUnits = (length: number) => (diagram ? Math.round(length * 6) : length)
   const edge = wrapUnits(width - right)
   const lineLimit = wrapUnits(room)
@@ -258,7 +259,7 @@ export function lineBuilder(
     asian: Run,
     terminal: boolean,
     nextChar?: string,
-    widths?: Map<string, number>,
+    widths?: GlyphWidths,
   ) {
     if (!row.runs.length) inAddress = false
     // A middle dot alone must not enable Japanese breaks in Chinese text.
@@ -268,24 +269,24 @@ export function lineBuilder(
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], east.test(content[0]) ? asian : latin, asian.eastScript)
     if (latin.meiryoLatin) {
-      if (slideHorizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
+      if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
       latin.meiryoLatin =
         !latin.meiryoWidths &&
-        slideHorizontal &&
+        horizontal &&
         latin.caps !== 'all' &&
         /[a-z]/.test(content) &&
-        narrowFallback(c, latin.font, false)
+        !!fallbackCalibration(c, latin.font, 'latin')
       elastic ||= latin.meiryoLatin
     }
     // Meiryo UI punctuation keeps its proportional advance even when
     // the run has no kana and uses another language's line rules.
     let approximate = false
-    if (slideHorizontal && asian.meiryoUI && east.test(content)) {
+    if (horizontal && asian.meiryoUI && east.test(content)) {
       const installed = meiryoWidths(frame, asian)
       if (japanese) asian.meiryoWidths = installed
-      approximate = !installed && !asian.shift && fullWidthKana(c, asian.font)
+      approximate = !installed && !asian.shift && !!fallbackCalibration(c, asian.font, 'kana')
     }
-    if (!slideHorizontal || !japanese || approximate || asian.shift || asian.tracking)
+    if (!slideHorizontal || !japanese || approximate || asian.shift || asian.font.spacing)
       asian.kernFace = undefined
     const kinsoku =
       (japanese || ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
@@ -419,7 +420,7 @@ export function lineBuilder(
         // Classify before splitting on slash so address paths never qualify.
         let style = latin
         if (
-          slideHorizontal &&
+          horizontal &&
           !latin.meiryoWidths &&
           latin.meiryoDigits &&
           /^\d+(?:[.:/]\d+)*$/.test(token) &&
@@ -427,8 +428,8 @@ export function lineBuilder(
           numericBoundary(row.runs.at(-1)?.text.at(-1)) &&
           numericBoundary(content[offset] ?? nextChar)
         ) {
-          numeric ??= narrowFallback(c, latin.font, true)
-            ? { ...latin, numericAdvance: true }
+          numeric ??= fallbackCalibration(c, latin.font, 'digits')
+            ? { ...latin, digits: new Map() }
             : latin
           style = numeric
         }

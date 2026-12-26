@@ -1,5 +1,6 @@
 import type { Binary } from '../../container/binary.js'
 import { explicitSymbol } from '../../fonts/symbols.js'
+import { measureBounds, paintText } from '../../render/advances.js'
 import type { Pair } from './surface.js'
 
 // MS-WMF §2.2.1.2. Keep the logical attributes in the saved DC, never
@@ -104,11 +105,11 @@ export function textOut(
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
   c.direction = flags & 128 || s.align & 256 ? 'rtl' : 'ltr'
-  const metrics = c.measureText('Mg')
-  const ascent = metrics.fontBoundingBoxAscent || 205,
-    descent = metrics.fontBoundingBoxDescent || 51
+  const metrics = measureBounds(c, 'Mg')
+  const ascent = metrics.fontAscent || 205,
+    descent = metrics.fontDescent || 51
   const sy = Math.abs(f.height) / (f.height < 0 ? 256 : ascent + descent)
-  const sx = f.width ? f.width / (c.measureText('abcdefghijklmnopqrstuvwxyz').width / 26) : sy
+  const sx = f.width ? f.width / (measureBounds(c, 'abcdefghijklmnopqrstuvwxyz').advance / 26) : sy
   const matrix = c.getTransform()
   if (!(sx > 0) || Math.max(sx * Math.abs(matrix.a), sy * Math.abs(matrix.d)) * 256 > 8192)
     return false
@@ -131,9 +132,9 @@ export function textOut(
   const advances = spaced
     ? chars.map((_, i) => r.i16(end + i * stride))
     : s.extra
-      ? chars.map((ch) => c.measureText(ch).width * sx + s.extra)
+      ? chars.map((ch) => measureBounds(c, ch, sx).advance + s.extra)
       : undefined
-  const width = advances ? advances.reduce((a, b) => a + b, 0) : c.measureText(text).width * sx
+  const width = advances ? advances.reduce((a, b) => a + b, 0) : measureBounds(c, text, sx).advance
   const left = (s.align & 6) === 6 ? -width / 2 : s.align & 2 ? -width : 0
   const baseline = (s.align & 24) === 24 ? 0 : s.align & 8 ? -descent : ascent
   c.translate(x, y)
@@ -149,11 +150,11 @@ export function textOut(
   if (advances) {
     let dx = 0
     for (const [i, ch] of chars.entries()) {
-      c.fillText(ch, dx / sx, baseline + dy / sy)
+      paintText(c, ch, dx / sx, baseline + dy / sy, 1)
       dx += advances[i]
       if (spaced && stride === 4) dy += r.i16(end + i * stride + 2)
     }
-  } else c.fillText(text, 0, baseline)
+  } else paintText(c, text, 0, baseline, 1)
   if (f.underline) c.fillRect(0, baseline + 20, width / sx, 12)
   if (f.strike) c.fillRect(0, baseline - 72, width / sx, 12)
   if (s.align & 1) {

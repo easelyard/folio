@@ -1,4 +1,5 @@
-import { setTextFont } from '../render/advances.js'
+import { applyFont, measureAdvance, type TextAdvance } from '../render/advances.js'
+import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import {
@@ -13,12 +14,16 @@ import {
 import { type Formula } from './math.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, paint, type Context, type Theme } from './style.js'
+export type GlyphWidths = Map<string, { raw: number; advance: number }>
 export type Run = {
   box?: Formula
   text: string
   caps?: string
   displayText?: string
-  font: string
+  font: MeasuredFont
+  // Layout can add justification or pair spacing without stretching ink.
+  measured?: TextAdvance
+  // The line uses the original em even if a baseline shift reduces font.size.
   size: number
   width: number
   ink: string
@@ -33,13 +38,11 @@ export type Run = {
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
-  meiryoWidths?: Map<string, number>
-  numericAdvance?: boolean
-  glyphLimit?: number
+  meiryoWidths?: GlyphWidths
+  digits?: Map<string, TextAdvance>
   shift: number
   underline?: { kind: string; brush?: Run['brush']; width?: number; dash?: string }
   strike: boolean
-  tracking: number
 }
 export type Row = {
   paragraph?: number
@@ -83,13 +86,7 @@ function japaneseFamily(name?: string) {
   return (alias && name !== alias ? quote(alias) + ', ' : '') + substitutes
 }
 
-function family(
-  styles: NodeRef[],
-  theme: Theme,
-  ea: boolean,
-  major: boolean,
-  languageStyles = styles,
-) {
+function family(styles: NodeRef[], theme: Theme, ea: boolean, major: boolean, runStyles = styles) {
   const key = ea ? 'ea' : 'latin'
   // Some producers store a CJK family in latin alone. Resolve both slots
   // at each inheritance level before falling back to the theme.
@@ -110,8 +107,8 @@ function family(
       break
     }
   }
-  const lang = prop(languageStyles, 'lang')
-  const eastLang = eastLanguage(lang, prop(languageStyles, 'altLang'))
+  const lang = prop(runStyles, 'lang')
+  const eastLang = eastLanguage(lang, prop(runStyles, 'altLang'))
   const language = ea ? eastLang : lang
   let script = scriptFor(language)
   const useMajor = !!face?.startsWith('+mj') || (!face && major)
@@ -128,14 +125,21 @@ function family(
     )
     script = attr(match, 'script') ?? script
   }
-  const alias = substitute(theme.fonts, name)
+  const identity = fontIdentity(
+    name ?? '',
+    theme.fonts,
+    yes(prop(runStyles, 'b')),
+    yes(prop(runStyles, 'i')),
+  )
+  const { alias } = identity
   const prefix = alias ? quote(alias) + ', ' : ''
   // Office leaves Yu Gothic kana unkerned, even on systems where
   // browser shaping enables pair adjustments for the installed face.
   const yuGothic = /^(?:Yu Gothic|游ゴシック)$/i.test(alias ?? name ?? '')
-  const meiryoUI = !alias && /^(Meiryo|メイリオ)\s*UI$/i.test(name ?? '')
-  const meiryoLatin = !ea && !alias && /^(Meiryo|メイリオ)(?:\s*UI)?$/i.test(name ?? '')
+  const meiryoUI = !alias && identity.family === 'Meiryo UI'
+  const meiryoLatin = !ea && !alias && (meiryoUI || identity.family === 'Meiryo')
   return {
+    identity,
     face: prefix + fallbackFamily(name, ea, script, theme.fonts),
     // Only the requested face, its local equivalents, or a document alias
     // may supply pair metrics. The rest of the CSS stack is for display.
@@ -201,28 +205,21 @@ export function spacing(n: NodeRef, base: number, def = 0) {
   return pct ? base * percentage(pct, 'val', 1) : pt(num(get(n, 'spcPts'), 'val', def * 75))
 }
 
-// Meiryo and Meiryo UI share tabular advances. Use the same physical
-// positions for wrapping and painting, without scaling fallback outlines.
-export function numericAdvance(run: Run, ch: string) {
-  const em = ch === '.' ? 0.348 : ch === ':' ? 0.428 : ch === '/' ? 0.453 : 0.621
-  return run.size * em + run.tracking
-}
-
 export function apply(c: Context, r: Run) {
   // Gradient and pattern coordinates are defined in the current text
   // frame. Keep that transform intact for non-solid brushes.
   if (r.brush && typeof r.brush !== 'string') {
-    c.font = r.font
-    c.letterSpacing = r.tracking + 'px'
+    c.font = r.font.face
+    c.letterSpacing = r.font.spacing + 'px'
     return 1
   }
-  return setTextFont(c, r.font, r.tracking)
+  return applyFont(c, r.font)
 }
 
 export interface TextFrame {
   c: Context
   kanaPairs?: Map<string, number>
-  meiryoWidths?: Map<string, Map<string, number> | null>
+  meiryoWidths?: Map<string, GlyphWidths | null>
   theme: Theme
   bodies: NodeRef[]
   slide?: { number: number; standalone: boolean }
@@ -327,7 +324,7 @@ export function runFormat(
     const shift = (number(rs, 'baseline') / 100000) * size
     const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
+    const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
       faces,
       theme,
       ea,
@@ -337,9 +334,9 @@ export function runFormat(
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')
     const font =
-      (yes(prop(rs, 'i')) ? 'italic ' : '') +
+      (identity.italic ? 'italic ' : '') +
       (caps === 'small' ? 'small-caps ' : '') +
-      (yes(prop(rs, 'b')) ? 'bold ' : '') +
+      (identity.bold ? 'bold ' : '') +
       fontSize +
       'px ' +
       face
@@ -360,7 +357,7 @@ export function runFormat(
     return {
       text: '',
       caps,
-      font,
+      font: { identity, face: font, size: fontSize, spacing: pt(number(rs, 'spc')), widthScale: 1 },
       size,
       width: 0,
       highlight:
@@ -387,7 +384,6 @@ export function runFormat(
       meiryoDigits: meiryoLatin && !shift && !link,
       upright: upright && (ea || vertical === 'wordArtVert'),
       shift,
-      tracking: pt(number(rs, 'spc')),
       underline: underlineStyle(frame, rs, !!link),
       strike: !['noStrike', undefined].includes(prop(rs, 'strike')),
     }
@@ -450,13 +446,22 @@ export function listLayout(
 function bulletFamily(theme: Theme, face: string, script: string) {
   const slot = /^\+m[jn]-(ea|lt|cs)$/.exec(face)
   if (!slot) {
-    const primary = substitute(theme.fonts, face) ?? face
-    return quote(primary) + ', ' + localCjkFallback(face, primary) + 'sans-serif'
+    const identity = fontIdentity(face, theme.fonts)
+    const primary = identity.alias ?? face
+    return {
+      identity,
+      face: quote(primary) + ', ' + localCjkFallback(face, primary) + 'sans-serif',
+    }
   }
   const east = slot[1] === 'ea'
   const name = drawingFace(theme.root, face, east, script)
-  const alias = substitute(theme.fonts, name)
-  return (alias ? quote(alias) + ', ' : '') + fallbackFamily(name, east, script, theme.fonts)
+  const identity = fontIdentity(name ?? '', theme.fonts)
+  return {
+    identity,
+    face:
+      (identity.alias ? quote(identity.alias) + ', ' : '') +
+      fallbackFamily(name, east, script, theme.fonts),
+  }
 }
 
 function measureBullet(
@@ -495,26 +500,34 @@ function measureBullet(
   // Bullet font and color may follow the first run. Its direct text
   // decorations belong to that run, not to the paragraph marker.
   const defaults = ps.map((n) => get(n, 'defRPr'))
-  const b = {
+  const marker = glyph === label && typeface ? bulletFamily(theme, typeface, script) : undefined
+  const b: Run & { symbolHeight?: number } = {
     ...base,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
     size,
     text: glyph,
     displayText: undefined,
-    font:
-      glyph !== label || !typeface
-        ? base.font.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px')
-        : size + 'px ' + bulletFamily(theme, typeface, script),
+    font: {
+      ...base.font,
+      identity: marker?.identity ?? base.font.identity,
+      size,
+      face: marker
+        ? size + 'px ' + marker.face
+        : base.font.face.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px'),
+    },
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
     highlight: undefined,
     shadow: textShadow(defaults, theme),
     underline: underlineStyle(frame, defaults, false),
     strike: !['noStrike', undefined].includes(prop(defaults, 'strike')),
   }
-  const scale = apply(c, b)
   // Reserve the Wingdings marker's ink box, independent of a fallback
   // font's often full-em Unicode advance.
-  b.width = triangle ? size * 0.36 : (b.symbolHeight ?? c.measureText(glyph).width / scale)
+  if (b.symbolHeight) b.width = triangle ? size * 0.36 : b.symbolHeight
+  else {
+    b.measured = measureAdvance(c, glyph, b.font)
+    b.width = b.measured.advance
+  }
   return b
 }

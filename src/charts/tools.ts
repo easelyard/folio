@@ -1,11 +1,11 @@
-import { setTextFont, paintText } from '../render/advances.js'
+import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
+import { fontIdentity, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
 import {
   calibriStack,
   drawingFace,
   eastLanguage,
   localCjkFallback,
   scriptFor,
-  substitute,
 } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { record, type PaintContext } from '../render/pages.js'
@@ -23,7 +23,7 @@ import {
 } from './model.js'
 export const tau = Math.PI * 2
 export const pt = 4 / 3
-export const classicLine = 2500 / 2048
+export const classicLine = sourceMetrics.Calibri.leading
 export const circular = (g: Group) => ['pie', 'ofPie', 'doughnut'].includes(g.type)
 export const clamp = (x: number) => Math.max(0, Math.min(1, x))
 export const lineType = (g: Group) => ['line', 'scatter', 'radar'].includes(g.type)
@@ -74,7 +74,7 @@ export function chartContext(
     classic ? slideColor(theme, 'tx1') : '#454545',
   )
   const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
-  const font = (n: number, bold = false, style?: NodeRef) => {
+  const font = (n: number, bold = false, style?: NodeRef): MeasuredFont => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface')
     let resolved = requested
@@ -85,10 +85,12 @@ export function chartContext(
       )
       resolved = drawingFace(theme.root, requested, false, lang ? scriptFor(lang) : 'Latn')
     }
-    const face = substitute(theme.fonts, resolved ?? 'Calibri') ?? resolved
+    const italic = attr(style, 'i') === '1'
+    const identity = fontIdentity(resolved ?? 'Calibri', theme.fonts, bold, italic)
+    const face = identity.alias ?? resolved
     const family = face && /^[\p{L}\p{N} ._-]+$/u.test(face) ? '"' + face + '", ' : ''
-    return (
-      (attr(style, 'i') === '1' ? 'italic ' : '') +
+    const css =
+      (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
       n +
       'px ' +
@@ -96,15 +98,10 @@ export function chartContext(
       localCjkFallback(resolved, face) +
       calibriStack(theme.fonts, resolved) +
       'Arial, "Microsoft YaHei", sans-serif'
-    )
+    return { identity, face: css, size: n, spacing: 0, widthScale: 1 }
   }
-  const baseFont = font(size)
-  c.font = baseFont
   function measure(text: string, n: number, bold = false, style?: NodeRef) {
-    const scale = setTextFont(c, font(n, bold, style), 0)
-    const width = c.measureText(text).width / scale
-    c.font = baseFont
-    return width
+    return measureAdvance(c, text, font(n, bold, style)).advance
   }
   let textBudget = 8000
   function label(
@@ -119,14 +116,15 @@ export function chartContext(
     style?: NodeRef,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    const scale = setTextFont(c, font(n, bold, style), 0)
-    const width = Math.min(limit, c.measureText(text).width / scale)
+    const face = font(n, bold, style)
+    const scale = applyFont(c, face)
+    const measured = measureAdvance(c, text, face, { maxWidth: limit }, scale)
+    const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
     c.fillStyle = fill
-    paintText(c, text, left, y, scale, width)
+    paintAdvance(c, text, face, left, y, measured, scale)
     record(page, text, left, y - n / 2, width, n)
-    c.font = baseFont
   }
   function line(x: number, y: number, x2: number, y2: number, stroke: string, width = 1) {
     c.strokeStyle = stroke
@@ -270,8 +268,6 @@ export function chartContext(
     textSize,
     size,
     ink,
-    font,
-    baseFont,
     measure,
     label,
     line,
