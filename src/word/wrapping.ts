@@ -158,21 +158,25 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     }
     const stop = tabs.find((t) => ahead(twips(value(t, 'pos'))))
     const target = stop ? twips(value(stop, 'pos')) : undefined
-    // A hanging indent acts like a custom stop unless disabled by
-    // compatibility settings. Automatic stops follow all custom stops.
+    const interval = style.defaultTabTwips
+    // A label ending in the margin can advance to the content origin.
+    const multiple = numbering
+      ? at < 0
+        ? 0
+        : Math.max(1, Math.ceil(at / interval))
+      : Math.floor((x * 15) / interval) + 1
+    const next = target ?? (multiple * interval) / 15
+    // Normally the indent competes with explicit stops. With
+    // doNotUseIndentAsNumberingTabStop it competes only with default stops.
+    const custom = !numbering || label?.numberingIndent
     if (
-      numbering &&
-      label?.numberingIndent &&
+      style.hangingTab &&
       first < 0 &&
       ahead(left) &&
-      (target === undefined || left < target)
+      (custom ? target === undefined || left < target : !stop && left < next)
     )
       return { next: left }
-    const interval = style.defaultTabTwips
-    const multiple = numbering
-      ? Math.max(1, Math.ceil(at / interval))
-      : Math.floor((x * 15) / interval) + 1
-    return { stop, next: target ?? (multiple * interval) / 15 }
+    return { stop, next }
   }
 
   function tab(font: Font, numbering = false, pageRef = false) {

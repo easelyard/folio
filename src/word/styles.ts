@@ -276,6 +276,7 @@ export class WordStyles {
   readonly compatibilityMode: number
   readonly defaultTabTwips: number
   readonly normalSize: number
+  readonly hangingTab: boolean
   readonly numberingIndent: boolean
   readonly legacy: boolean
   readonly mathProperties: NodeRef
@@ -309,9 +310,6 @@ export class WordStyles {
     this.noLeading = enabled(get(settings, 'compat', 'noLeading'))
     const tab = number(value(get(settings, 'defaultTabStop')))
     this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
-    this.numberingIndent =
-      !enabled(get(settings, 'compat', 'noTabHangInd')) &&
-      !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
@@ -330,6 +328,11 @@ export class WordStyles {
         value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
     )
     this.compatibilityMode = number(value(mode))
+    // Mode 15 always treats a hanging indent as a tab stop.
+    const modern = !this.legacy && this.compatibilityMode >= 15
+    this.hangingTab = modern || !enabled(get(settings, 'compat', 'noTabHangInd'))
+    this.numberingIndent =
+      modern || !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
     this.defaultKerning = this.legacy ? 'none' : this.compatibilityMode >= 14 ? 'normal' : 'auto'
     // ECMA-376 docDefaults leaves missing defaults to the host. Use the
     // modern Word Normal profile only without a styles part or legacy mode.

@@ -199,6 +199,7 @@ export function paragraphStyle(
     scriptGap,
     legacyWords,
     defaultTabTwips: styles.defaultTabTwips,
+    hangingTab: styles.hangingTab,
     bidi,
     gridFit: gridEnabled && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {
