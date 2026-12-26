@@ -279,6 +279,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   }
   const add = (text: string, font: Font, options: TextOptions = {}) => {
     const { field, split = true, note, next = '', naturalSpace, japaneseRun } = options
+    font = measurement.latinFont(text, font)
     let length = options.length ?? measurement.measure(text, font)
     const original = font
     if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
@@ -328,20 +329,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prev.font.kerning !== 'none'
         ? pairReduction(prev, text, shrink)
         : 0
-    // The single-weight MS Gothic, MS Mincho and MS PGothic faces
-    // gain 1/256 em per glyph in simulated bold. In Japanese runs this
-    // includes Latin words and symbols using those same faces.
     const boldAdvance =
-      horizontal &&
-      font.identity.bold &&
-      (font.fixedJapanese || font.pgothic) &&
-      !font.identity.alias &&
-      !font.identity.embedded &&
-      length > 0 &&
-      ((font.japanese && east.test(text)) ||
-        (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
-        ? (original.size * original.widthScale) / 256
-        : 0
+      horizontal && length > 0 ? measurement.boldAdvance(text, original, !!japaneseRun) : 0
     length += boldAdvance * text.length
     const mandatory = Math.abs(pair)
     // A run or a slash may split the measured pieces of an address or

@@ -1,9 +1,11 @@
 import {
   applyFont,
   fallbackCalibration,
+  fontAvailable,
   layoutAdvance,
   measureAdvance,
 } from '../render/advances.js'
+import { japaneseFamily } from '../fonts/family.js'
 import type { TextItem } from './characters.js'
 import type { CaseSpan, Item } from './model.js'
 import type { Inline } from './runs.js'
@@ -27,6 +29,8 @@ export function displayText(text: string, font: Font) {
 }
 
 const reduced = /[\p{Ll} ]/u
+const latin = /^[\x20-\x7e\p{Script=Latin}]+$/u
+const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS P?(?:Gothic|Mincho))$/
 
 function plainLatin(font: Font) {
   return (
@@ -34,10 +38,8 @@ function plainLatin(font: Font) {
     font.widthScale === 1 &&
     !font.shift &&
     !font.vertical &&
-    !font.fixedJapanese &&
     !font.pgothic &&
-    !font.japanese &&
-    !font.eastAsianCell
+    !font.japanese
   )
 }
 
@@ -49,6 +51,9 @@ export class WordMeasure {
   private precise = false
   private kana?: boolean
   private readonly kernPairs = new Map<string, number>()
+  private readonly present = new Map<string, boolean>()
+  private readonly latinFonts = new WeakMap<Font, Font>()
+  private readonly boldInk = new WeakMap<Font, Font>()
   private readonly smallFonts = new WeakMap<Font, Font>()
   private readonly boldFonts = new WeakMap<Font, Font>()
   private readonly originalFonts = new WeakMap<Font, Font>()
@@ -71,6 +76,66 @@ export class WordMeasure {
   }
 
   readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
+
+  // Apply installed-face rules only to the requested family. A browser
+  // substitute may have its own kerning pairs and a real bold weight.
+  private installed(family: string) {
+    let found = this.present.get(family)
+    if (found === undefined) {
+      found = fontAvailable(this.c, '256px "' + family + '", ')
+      this.present.set(family, found)
+    }
+    return found
+  }
+
+  latinFont(text: string, font: Font) {
+    const { family, name, bold, alias, embedded } = font.identity
+    if (alias || embedded || font.vertical || font.japanese) return font
+    // Word does not use the legacy kern pairs in these Latin slots
+    // even when the run meets the kerning threshold.
+    const unkerned =
+      font.kerning === 'normal' &&
+      (family === 'Microsoft YaHei' ||
+        family === 'Microsoft JhengHei' ||
+        family === 'Malgun Gothic')
+    const simulated = bold && family === 'Yu Mincho Demibold' && font.caps !== 'small'
+    if ((!unkerned && !simulated) || !latin.test(text)) return font
+    const prior = this.latinFonts.get(font)
+    if (prior) return prior
+    // Word simulates bold on Regular for Yu Mincho. Explicit Demibold
+    // uses its own advances. Keep the browser's bold ink for painting.
+    let resolved = font
+    if (unkerned && this.installed(family)) resolved = { ...font, kerning: 'none' }
+    else if (
+      simulated &&
+      japaneseFamily(name)?.[0] === 'Yu Mincho' &&
+      this.installed('Yu Mincho')
+    ) {
+      resolved = { ...font, face: font.face.replace(/^(italic )?bold /, '$1') }
+      this.boldInk.set(resolved, font)
+      this.latinFonts.set(resolved, resolved)
+    }
+    this.latinFonts.set(font, resolved)
+    return resolved
+  }
+
+  // The single-weight faces use one extra design unit per glyph in
+  // simulated bold, including ordinary spaces. Keep the Japanese symbol
+  // and balanced-cell rules when the requested face is substituted.
+  boldAdvance(text: string, font: Font, japaneseRun: boolean) {
+    const { family, bold, alias, embedded } = font.identity
+    if (!bold || alias || embedded || !family || !singleWeight.test(family)) return 0
+    const japanese =
+      (font.fixedJapanese || font.pgothic) &&
+      ((font.japanese && east.test(text)) ||
+        (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
+    if (
+      japanese ||
+      (/^[\x20-\x7e\u3400-\u9fff\uf900-\ufaff]+$/.test(text) && this.installed(family))
+    )
+      return (font.size * font.widthScale) / 256
+    return 0
+  }
 
   // Retain the synthetic weight's extra advance when neighbouring cells
   // are painted as one run. A calibrated substitute may stretch the ink.
@@ -114,6 +179,7 @@ export class WordMeasure {
   }
 
   advance(text: string, font: Font, normalize = false) {
+    font = this.latinFont(text, font)
     if (font.caps === 'small' && reduced.test(text)) return this.smallCaps(text, font)
     return this.glyphWidth(text, font, normalize)
   }
@@ -123,15 +189,24 @@ export class WordMeasure {
     text = displayText(text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
-    // for simple Latin only when kerning is independent of display size.
+    // for simple Latin even when the face has an East Asian line cell.
     const precise =
       (font.kerning === 'normal' || font.kerning === 'none') &&
       !font.identity.alias &&
       plainLatin(font) &&
-      /^[\x20-\x7e\p{Script=Latin}]+$/u.test(text)
+      latin.test(text)
     this.activate(font, precise)
-    return measureAdvance(this.c, text, font, normalize ? fullEm : undefined, this.fontScale)
-      .advance
+    const { advance } = measureAdvance(
+      this.c,
+      text,
+      font,
+      normalize ? fullEm : undefined,
+      this.fontScale,
+    )
+    // Keep the simulated weight's extra design unit out of authored tracking.
+    return this.boldInk.has(font)
+      ? advance + (text.length * font.size * font.widthScale) / 2048
+      : advance
   }
 
   // Spaces and punctuation may be measured separately for wrapping.
@@ -150,7 +225,7 @@ export class WordMeasure {
         font.caps === 'small'
       )
         return 0
-    } else if (!plainLatin(font)) return 0
+    } else if (!plainLatin(font) || font.fixedJapanese || font.eastAsianCell) return 0
     if (font.caps === 'small') {
       if (!/\p{Ll}/u.test(source)) return 0
       font = this.smallFont(font)
@@ -182,8 +257,20 @@ export class WordMeasure {
       if (!aligned) item.width = this.advance(item.text, font)
       item.field = undefined
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
-      return
     }
+    const ink = this.boldInk.get(font)
+    if (ink && item.width > 0) {
+      this.activate(ink)
+      const natural = measureAdvance(
+        this.c,
+        displayText(item.text, ink),
+        ink,
+        undefined,
+        this.fontScale,
+      ).advance
+      if (natural > 0) item.font = { ...ink, widthScale: (ink.widthScale * item.width) / natural }
+    }
+    if (field) return
     if (item.leader && item.leaderCount === undefined) {
       const step = Math.max(1, this.advance(item.leader, font))
       const length = font.vertical ? item.height : item.width
