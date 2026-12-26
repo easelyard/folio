@@ -1,4 +1,7 @@
 import { calibriStack, localCjkFallback, substitute } from '../fonts/family.js'
+import { fontIdentity, sourceMetrics } from '../fonts/metrics.js'
+import { applyFont, measureAdvance } from '../render/advances.js'
+import { sheetFont } from './typography.js'
 
 const japaneseFaces = [
   ['Yu Gothic', '游ゴシック'],
@@ -16,13 +19,20 @@ const japaneseNames = new Map(
   japaneseFaces.flatMap((pair) => pair.map((name) => [faceKey(name), pair] as const)),
 )
 
+// The same face can be stored under its Japanese or English name. An
+// alias for either spelling also applies to the Normal style's digits.
+function aliasKey(name: string, aliases?: ReadonlyMap<string, string>) {
+  if (!aliases?.size || name.length > 100 || substitute(aliases, name)) return name
+  return japaneseNames.get(faceKey(name))?.find((n) => substitute(aliases, n)) ?? name
+}
+
 export function cellFamily(
   name: string,
   aliases?: ReadonlyMap<string, string>,
   tail = 'sans-serif',
 ) {
   const pair = name.length <= 100 ? japaneseNames.get(faceKey(name)) : undefined
-  const alias = substitute(aliases, name) ?? pair?.map((n) => substitute(aliases, n)).find(Boolean)
+  const alias = substitute(aliases, aliasKey(name, aliases))
   if (/^calibri$/i.test(name))
     return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases) + tail
   const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
@@ -65,25 +75,36 @@ export function digitWidth(
   bold = false,
   italic = false,
 ) {
-  const size = points > 0 && points <= 400 ? points : 11
+  const size = ((points > 0 && points <= 400 ? points : 11) * 4) / 3
   const family = cellFamily(name, aliases, '')
+  const identity = fontIdentity(
+    aliasKey(name.length <= 100 ? name : '', aliases),
+    aliases,
+    bold,
+    italic,
+  )
   const c =
     family && typeof document !== 'undefined' && document.createElement('canvas').getContext('2d')
   if (c) {
-    const font = (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + size + 'pt ' + family
     const digits = (tail: string) => {
-      c.font = font + tail
+      const font = sheetFont(identity, family + tail, size)
+      const scale = applyFont(c, font)
       let widest = 0
-      for (const d of '0123456789') widest = Math.max(widest, c.measureText(d).width)
+      for (const d of '0123456789')
+        widest = Math.max(widest, measureAdvance(c, d, font, undefined, scale).advance)
       return widest
     }
     const width = digits('monospace')
     if (Number.isFinite(width) && width > 0 && width === digits('sans-serif'))
       return Math.max(1, Math.round(width))
   }
-  const face = substitute(aliases, name) ?? name
-  const em = digitEm.get(face.trim().toLowerCase()) ?? 0.5
-  return Math.max(1, Math.round(((size * 4) / 3) * em))
+  const face = identity.alias ?? name
+  const metric = identity.alias ? fontIdentity(identity.alias).family : identity.family
+  const em =
+    metric === 'Meiryo' || metric === 'Meiryo UI'
+      ? sourceMetrics.Meiryo.digit
+      : (digitEm.get(face.trim().toLowerCase()) ?? 0.5)
+  return Math.max(1, Math.round(size * em))
 }
 
 export function columnPixels(width: number, mdw: number) {

@@ -1,4 +1,5 @@
 import type { Cell } from '../api.js'
+import { measureBox } from './typography.js'
 
 // Checking siblings must not consume later sheets' wrap measurements.
 const limits = { cells: 8192, characters: 1_000_000 }
@@ -43,7 +44,7 @@ export class WrappedRows {
     const range = document.createRange()
     if (!host.attachShadow || !range.getClientRects) return
     host.style.cssText =
-      'all:initial;position:fixed;inset:0;visibility:hidden;contain:strict;pointer-events:none;font:14px/1.2 Arial,"Microsoft YaHei",sans-serif'
+      'all:initial;position:fixed;inset:0;visibility:hidden;contain:strict;pointer-events:none'
     const root = host.attachShadow({ mode: 'closed' })
     const lang = document.documentElement.lang
     // Siblings can raise a row's floor but never trigger auto-growth.
@@ -83,30 +84,10 @@ export class WrappedRows {
         reflow?.delete(row)
         continue
       }
-      const style = cell.style ?? {}
       const box = document.createElement('div')
       // The host reset clears the locale used for font fallback.
       if (lang) box.lang = lang
-      // The gridline is inset. Only authored borders consume space.
-      box.style.cssText =
-        'display:grid;box-sizing:border-box;padding:1px 2px;overflow-wrap:anywhere'
-      box.style.whiteSpace = style.whiteSpace ?? 'pre'
-      box.style.width = width + 'px'
-      for (const key of [
-        'fontFamily',
-        'fontSize',
-        'fontWeight',
-        'fontStyle',
-        'paddingLeft',
-        'paddingRight',
-        'borderLeft',
-        'borderRight',
-        'borderTop',
-        'borderBottom',
-      ] as const) {
-        if (style[key]) box.style[key] = style[key]
-      }
-      box.textContent = cell.text
+      measureBox(box, cell, width)
       root.appendChild(box)
       boxes.push({ row, box, wrap })
       budget.characters -= cell.text.length

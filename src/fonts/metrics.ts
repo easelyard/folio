@@ -1,0 +1,155 @@
+import { embeddedMetrics, substitute, type LineMetrics } from './family.js'
+
+// Keep the requested name for CSS and document lookups. The canonical
+// family only identifies known metrics, never the browser's fallback.
+export interface FontIdentity {
+  readonly name: string
+  readonly family?: ReturnType<typeof metricFamily>
+  readonly alias?: string
+  readonly bold: boolean
+  readonly italic: boolean
+  readonly embedded?: Readonly<LineMetrics>
+}
+
+// All lengths are logical CSS pixels. The host supplies the resolved
+// CSS stack, tracking and horizontal scale, independent of ink and style.
+export interface MeasuredFont {
+  readonly identity: FontIdentity
+  readonly face: string
+  readonly size: number
+  readonly spacing: number
+  readonly widthScale: number
+}
+
+function metricFamily(name: string, bold: boolean) {
+  const normalized = name.normalize('NFKC')
+  if (/^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)) return 'MS PGothic'
+  if (/^MS ?(?:Gothic|ゴシック)$/i.test(normalized)) return 'MS Gothic'
+  if (/^MS ?(?:Mincho|明朝)$/i.test(normalized)) return 'MS Mincho'
+  if (/^(Meiryo|メイリオ)$/i.test(name)) return 'Meiryo'
+  if (/^(Meiryo|メイリオ)\s*UI$/i.test(name)) return 'Meiryo UI'
+  if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
+  if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
+  if (/^Aptos(?: Display)?$/i.test(name)) return 'Aptos'
+  if (/^(Times New Roman|Liberation Serif)$/i.test(name)) return 'Times New Roman'
+  if (/^(Yu Gothic|游ゴシック)$/i.test(name)) return bold ? 'Yu Gothic Bold' : 'Yu Gothic'
+  if (/^(Yu Gothic|游ゴシック) Light$/i.test(name)) return 'Yu Gothic Light'
+  if (/^(Yu Gothic|游ゴシック) Medium$/i.test(name)) return 'Yu Gothic Medium'
+  if (/^(Yu Gothic|游ゴシック) Bold$/i.test(name)) return 'Yu Gothic Bold'
+  if (/^(Yu Mincho|游明朝)$/i.test(name)) return bold ? 'Yu Mincho Demibold' : 'Yu Mincho'
+  if (/^(Yu Mincho|游明朝) Light$/i.test(name)) return 'Yu Mincho Light'
+  if (/^(Yu Mincho|游明朝) Demibold$/i.test(name)) return 'Yu Mincho Demibold'
+}
+
+export function fontIdentity(
+  name: string,
+  fonts?: ReadonlyMap<string, string>,
+  bold = false,
+  italic = false,
+): FontIdentity {
+  const alias = substitute(fonts, name)
+  return {
+    name,
+    family: metricFamily(name, bold),
+    alias,
+    bold,
+    italic,
+    embedded: alias ? embeddedMetrics(fonts, name, bold, italic) : undefined,
+  }
+}
+
+// Nominal source metrics in em, before a host adds line spacing. Aptos
+// uses OS/2 typo metrics. The East Asian cells use the Windows bounds.
+const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
+  ascent: ascent / 2048,
+  leading: (ascent + descent) / 2048,
+})
+export const sourceMetrics = {
+  Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048 },
+  Aptos: cell(1923, 577),
+  'Times New Roman': { leading: 2355 / 2048 },
+  'Microsoft YaHei': cell(2167, 536),
+  Meiryo: { ...cell(2171, 901), digit: 0.621 },
+  'Yu Gothic': cell(2017, 619),
+  'Yu Gothic Light': cell(2026, 610),
+  'Yu Gothic Medium': cell(2028, 608),
+  'Yu Gothic Bold': cell(2024, 612),
+  'Yu Mincho': cell(2038, 598),
+  'Yu Mincho Light': cell(2038, 598),
+  'Yu Mincho Demibold': cell(2005, 631),
+} as const
+
+// Natural pitch and baseline are independent of canvas ink bounds and
+// of the final paragraph advance. Hosts choose their fallback baseline.
+export interface LineFont {
+  readonly size: number
+  readonly leading: number
+  readonly ascent?: number
+}
+
+export const lineHeight = (font: LineFont, size = font.size) => size * font.leading
+export const lineAscent = (font: LineFont, fallback: number, size = font.size) =>
+  size * (font.ascent ?? fallback)
+
+// A host can request fixed document cells or a verified substitute's
+// missing class advances. Do not estimate arbitrary glyphs from the name.
+export type Calibration = 'fixed' | 'kana' | 'digits' | 'latin'
+
+function pgothicCells(text: string) {
+  if (/^[ぁ-ゖ]$/u.test(text)) return 0.911
+  if (/^[ァ-ヺ]$/u.test(text)) return 0.87
+  if (/^[０-９]$/u.test(text)) return 0.688
+  if (/^[、。　]$/u.test(text)) return 0.672
+  if (/^[（）「」]$/u.test(text)) return 0.5
+  if (text === 'ー') return 0.969
+  return 0
+}
+
+function uiKana(text: string, size: number) {
+  if (/^[ぁ-ゖゝ-ゟ]$/u.test(text)) return size * 0.782
+  if (text === 'ー') return size * 0.813
+  if (/^[ァ-ヺヽ-ヿ]$/u.test(text)) return size * 0.743
+  if (text === '、' || text === '。') return Math.round((1360 * (size * 6)) / 2048) / 6
+  if (text === '「' || text === '」' || text === '・') return size * 0.5
+}
+
+export function calibratedWidth(
+  font: MeasuredFont,
+  text: string,
+  natural: number,
+  kind: Calibration,
+) {
+  const { identity, size, spacing, widthScale } = font
+  const { family, alias } = identity
+  const full = natural === (size + spacing) * widthScale
+  if (!alias && (family === 'Meiryo' || family === 'Meiryo UI')) {
+    if (kind === 'digits' && /^[0-9.:/]+$/.test(text)) {
+      let width = 0
+      for (const ch of text) {
+        const em =
+          ch === '.' ? 0.348 : ch === ':' ? 0.428 : ch === '/' ? 0.453 : sourceMetrics.Meiryo.digit
+        width += size * em + spacing
+      }
+      return width * widthScale
+    }
+    // Only recover the conservative Roman deficit of a verified narrow
+    // substitute. Tracking itself is already in logical pixels.
+    if (kind === 'latin' && /^[!-~]+$/.test(text) && /[a-z]/.test(text))
+      return natural + Math.max(0, natural - spacing * text.length * widthScale) * 0.04
+    if (kind === 'kana' && family === 'Meiryo UI' && full) {
+      const width = uiKana(text, size)
+      if (width !== undefined) return Math.max(0, width + spacing) * widthScale
+    }
+  }
+  let cells = 0
+  if (kind === 'kana' && !alias && family === 'MS PGothic' && full) cells = pgothicCells(text)
+  if (kind === 'fixed' && (family === 'MS Gothic' || family === 'MS Mincho'))
+    cells = /^[ -~]+$/.test(text)
+      ? text.length / 2
+      : /^[\u3000-\u30ff\u3400-\u9fff\uff01-\uff60]$/u.test(text)
+        ? 1
+        : 0
+  if (!cells || natural <= 0) return natural
+  const width = (cells * size + spacing * text.length) * widthScale
+  return width > 0 && Math.abs(natural - width) > 1 / 64 ? width : natural
+}

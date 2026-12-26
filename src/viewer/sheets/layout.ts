@@ -1,4 +1,5 @@
 import type { Cell, Sheet } from '../../api.js'
+import { cellMetrics, displayText, measureBox } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
 export type Axis = 'row' | 'column'
@@ -33,39 +34,16 @@ export function sheetLayout() {
   }
 }
 
-const metrics = document.createElement('canvas').getContext('2d')
 export function contentWidth(cell: Cell, text = cell.text) {
-  if (!metrics) throw Error('Canvas unavailable')
-  const style = cell.style
-  metrics.font = [
-    style?.fontStyle ?? 'normal',
-    style?.fontWeight ?? 'normal',
-    style?.fontSize ?? '14px',
-    style?.fontFamily ?? 'Arial, "Microsoft YaHei", sans-serif',
-  ].join(' ')
-  let width = 0
-  for (const part of text.split(/\r?\n/)) width = Math.max(width, metrics.measureText(part).width)
-  // Match the grid margins, including indent and wide-border adjustments.
-  const pad = Number.parseFloat(style?.paddingLeft ?? '2')
-  const fontSize = Number.parseFloat(style?.fontSize ?? '14')
-  const left = style?.paddingLeft?.endsWith('em')
-    ? pad * fontSize * (style.fontSize?.endsWith('pt') ? 4 / 3 : 1)
-    : pad
-  return (
-    width +
-    left +
-    Number.parseFloat(style?.paddingRight ?? '2') +
-    (parseFloat(style?.borderLeft ?? '') || 0) +
-    (parseFloat(style?.borderRight ?? '') || 0)
-  )
+  const { inset, width } = cellMetrics(cell)
+  return inset + width(text)
 }
 
 // Excel's General format can reduce displayed precision to fit a narrow column.
 // Never trim a significant integer digit or round a nonzero amount down to zero.
-function fitGeneral(cell: Cell, width: number) {
+function fitGeneral(cell: Cell, fits: (label: string) => boolean) {
   const value = Number(cell.text)
   if (!Number.isFinite(value) || !value) return
-  const fits = (label: string) => contentWidth(cell, label) <= width + 0.5
   if (!Number.isInteger(value) && Math.abs(value) < 1e11) {
     const places = cell.text.split('.')[1]?.length ?? 0
     for (let n = Math.min(14, places - 1); n >= 0; n--) {
@@ -83,15 +61,19 @@ function fitGeneral(cell: Cell, width: number) {
 }
 
 export function visibleValue(cell: Cell | undefined, width: number) {
-  if (!cell?.numberKind || !cell.text) return cell?.text ?? ''
-  if (cell.numberKind !== 'invalid-date' && contentWidth(cell) <= width + 0.5) return cell.text
+  if (!cell?.text) return ''
+  if (!cell.numberKind) return displayText(cell.text)
+  const metrics = cellMetrics(cell)
+  const available = width - metrics.inset
+  const fits = (label: string) => metrics.width(label) <= available + 0.5
+  if (cell.numberKind !== 'invalid-date' && fits(cell.text)) return displayText(cell.text)
   if (cell.general) {
-    const compact = fitGeneral(cell, width)
+    const compact = fitGeneral(cell, fits)
     if (compact) return compact
   }
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
-  const hashWidth = contentWidth(cell, '#') - contentWidth(cell, '')
-  return '#'.repeat(Math.min(256, Math.max(1, Math.floor((width - 4) / Math.max(1, hashWidth)))))
+  const hashWidth = metrics.width('#')
+  return '#'.repeat(Math.min(256, Math.max(1, Math.floor(available / Math.max(1, hashWidth)))))
 }
 
 export function autoFit(
@@ -126,11 +108,8 @@ export function autoFit(
       let size
       if (axis === 'column') size = contentWidth(cell) + 3
       else {
-        probe.removeAttribute('style')
-        Object.assign(probe.style, cell.style)
-        probe.style.width = width + 'px'
-        probe.textContent = cell.text
-        size = probe.offsetHeight + 1
+        measureBox(probe, cell, width, visibleValue(cell, width))
+        size = probe.getBoundingClientRect().height
       }
       required = Math.max(required, size - occupied)
     }

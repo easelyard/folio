@@ -89,10 +89,21 @@ export function sheetReader(
       w: number,
       h: number,
       txt: string | number,
+      wrapped = false,
     ) => {
       const el = document.createElement('div')
       el.className = kind
       el.textContent = String(txt)
+      if (wrapped && scale !== 1) {
+        // CSS zoom can round borders and change bitmap strikes. Wrap at
+        // the model's size, then scale around the far edge so shrinking
+        // a cell cannot extend the scrollable area past the last cell.
+        el.style.zoom = String(1 / scale)
+        el.style.transformOrigin = 'right bottom'
+        el.style.transform = 'scale(' + scale + ')'
+        l = (l + w) * scale - w
+        t = (t + h) * scale - h
+      }
       Object.assign(el.style, { width: w + 'px', height: h + 'px', left: l + 'px', top: t + 'px' })
       nodes.append(el)
       return el
@@ -126,6 +137,7 @@ export function sheetReader(
           w,
           h,
           visibleValue(data, w),
+          data?.style?.whiteSpace === 'pre-wrap',
         )
         Object.assign(el.style, data?.style)
         const alignment = data?.style?.verticalAlign

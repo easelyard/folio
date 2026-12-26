@@ -1,3 +1,5 @@
+import { cellPadding } from './typography.js'
+
 // Only fixed local artwork is used in SVG. No workbook text, paths or
 // links are interpolated into the images.
 const red = '#d8483f',
@@ -115,10 +117,7 @@ export function decorate(
     if (!hide) {
       const pad = rtl ? 'paddingRight' : 'paddingLeft'
       // Keep the gutter numeric for grid width and number fitting.
-      // XLSX indents use em, font sizes use pt, and the grid defaults to 14px.
-      const inset = style[pad] ?? '2px'
-      const em = style.fontSize ? (parseFloat(style.fontSize) * 4) / 3 : 14
-      style[pad] = 16 + parseFloat(inset) * (inset.endsWith('em') ? em : 1) + 'px'
+      style[pad] = 16 + cellPadding(style, pad) + 'px'
     }
   }
   if (bar) {

@@ -62,7 +62,7 @@ export function textOverflow(
     cell.colSpan ||
     cell.rowSpan ||
     cell.style?.whiteSpace === 'pre-wrap' ||
-    cell.text.includes('\n')
+    /[\r\n]/.test(cell.text)
   )
     return
   const align = cell.style?.textAlign || 'left'

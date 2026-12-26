@@ -5,7 +5,7 @@ const allowed = {
   'api.ts': [],
   'index.ts': ['api.ts', ...infrastructure, 'word', 'presentation', 'spreadsheet'],
   container: ['api.ts'],
-  render: [],
+  render: ['fonts'],
   fonts: ['container'],
   drawing: ['container', 'fonts', 'render'],
   charts: ['container', 'fonts', 'render', 'drawing'],
@@ -36,7 +36,14 @@ export function checkBoundaries(inputs) {
       )
         continue
       const target = path.split('/')[1]
-      if (!path.startsWith('src/') || (owner !== target && !allowed[owner].includes(target)))
+      // The grid and the workbook share cell sizing. Keep format parsers
+      // behind the public entry point, including in the standalone reader.
+      const cellLayout =
+        file === 'src/viewer/sheets/layout.ts' && path === 'src/spreadsheet/typography.ts'
+      if (
+        !path.startsWith('src/') ||
+        (owner !== target && !allowed[owner].includes(target) && !cellLayout)
+      )
         throw Error('Unexpected dependency from ' + file + ' to ' + path)
       visit(path)
     }
