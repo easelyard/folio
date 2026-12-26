@@ -1,11 +1,11 @@
 import { radarSeriesStroke } from './radar.js'
 import { wrapWords } from './wrapping.js'
 import { attr, children, get, num, px, yes } from '../container/package.js'
-import { color } from '../drawing/style.js'
+import { accent, color } from '../drawing/style.js'
 import { flag, title, val, type Group } from './model.js'
-import { circular, classicLine, lineType, pt, type ChartContext, type Bounds } from './tools.js'
+import { classicLine, lineType, pt, type ChartContext, type Bounds } from './tools.js'
 
-// Classic slide charts keep the outer spacing in chart points. Their
+// Automatic slide charts keep the outer spacing in chart points. Their
 // measured Calibri line cells scale with the effective title/legend em.
 const edge = 6 * pt
 const inset = 11 * pt
@@ -16,7 +16,7 @@ export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
   // Respect the existing margin limits on compact charts.
   const classic =
-    ctx.classic &&
+    (ctx.classic || ctx.standard) &&
     ctx.autoPlot &&
     inset <= Math.min(w, h) / (ctx.pieInset ? 4 : 12) &&
     !groups.some((g) => g.node.localName.endsWith('3DChart')) &&
@@ -60,8 +60,15 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       styles.find((n) => get(n, 'latin') || attr(n, 'i') !== undefined) ?? styles.find(Boolean)
     const fallback = ctx.autoPlot ? size * 1.2 : Math.max(size, Math.min(20, size * 1.4))
     const source = (key: string) => styles.find((p) => attr(p, key) !== undefined)
-    const n = Math.min(h / 4, Math.max(5, num(source('sz'), 'sz', fallback * 75) / 75))
-    const bold = yes(attr(source('b'), 'b') ?? '1')
+    // An unstyled rich title has its own default run size, independent
+    // of the chart's tick and legend size.
+    const plain = classic && !ctx.classic && !!rich
+    const family = plain && !rp ? 'Arial' : undefined
+    const n = Math.min(
+      h / 4,
+      Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
+    )
+    const bold = yes(attr(source('b'), 'b') ?? (plain ? '0' : '1'))
     const body = get(heading, 'tx', 'rich', 'bodyPr')
     const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
     const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
@@ -72,11 +79,11 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       caption,
       automatic ? Math.min(width, w * 0.85) : width,
       wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
-      (s) => ctx.measure(s, n, bold, rp),
+      (s) => ctx.measure(s, n, bold, rp, family),
     )
     const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
     // The classic title has one padded block, irrespective of line count.
-    const pitch = n * (classic ? classicLine : 1.15)
+    const pitch = n * (classic && !family ? classicLine : 1.15)
     const block = pitch * lines.length + (classic ? padding : 0)
     if (classic && edge + block + inset > h / 3) return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
@@ -84,7 +91,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     const center = top + (classic ? (pitch + padding) / 2 : n / 2)
     drawTitle = () => {
       for (const [i, text] of lines.entries())
-        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp)
+        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp, family)
     }
     if (!flag(heading, 'overlay'))
       t = ctx.autoPlot
@@ -134,17 +141,17 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   const pos = val(legend, 'legendPos') ?? 'r'
   const vertical = !['t', 'b'].includes(pos)
   const entries = groups.flatMap((g) => {
-    const groupEntries = circular(g)
+    const points = ctx.pointKeys(g)
+    const groupEntries = points
       ? g.series[0].points.slice(0, 512).map((_, i) => ({
           name: category(i),
+          points,
           g,
           s: g.series[0],
           i,
         }))
-      : g.series.map((s, i) => ({ name: s.name, g, s, i }))
-    const visible = groupEntries.filter(
-      (entry) => !deleted.has(circular(g) ? entry.i : entry.s.ordinal),
-    )
+      : g.series.map((s, i) => ({ name: s.name, g, s, i, points }))
+    const visible = groupEntries.filter((entry) => !deleted.has(points ? entry.i : entry.s.ordinal))
     // Reverse only the entries within a group. Mixed area/column
     // legends retain the area series order and the column stack order.
     const stack =
@@ -230,12 +237,23 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
               y,
               x + key * 0.85,
               y,
-              s.line,
+              g === ctx.variedLine ? ctx.lineColor(s, i) : s.line,
               Math.max(1.5, px(num(get(s.node, 'spPr', 'ln'), 'w', 24000))),
             )
-          marker(s, undefined, x + key * 0.425, y, defaultMarker(g, i), n * 0.4)
+          const varied = g === ctx.variedLine
+          const symbol = defaultMarker(g, g.type === 'line' && !varied ? s.ordinal : i)
+          marker(
+            s,
+            varied ? s.points[i] : undefined,
+            x + key * 0.425,
+            y,
+            symbol,
+            n * 0.4,
+            6,
+            varied ? accent(theme, i) : undefined,
+          )
         } else {
-          ctx.c.fillStyle = ctx.dataFill(g, s, circular(g) ? i : undefined)
+          ctx.c.fillStyle = ctx.dataFill(g, s, entry.points ? i : undefined)
           const side = n * (classic ? 0.55 : 0.7)
           ctx.c.fillRect(x + (classic ? (n - side) / 2 : 0), y - side / 2, side, side)
         }

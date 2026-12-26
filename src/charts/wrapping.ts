@@ -1,6 +1,6 @@
 import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
-import { classicLine, pt, type Bounds, type ChartContext } from './tools.js'
+import { pt, type Bounds, type ChartContext } from './tools.js'
 
 const labelClearance = 0.45 // em at the default label offset
 
@@ -45,14 +45,19 @@ export function tickText(ctx: ChartContext, axis: NodeRef, size: number, classic
 // The label offset scales with the font cell, but part of the box can
 // extend into the fixed outer plot margin. Only debit the remainder.
 export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
-  const cell = size * classicLine
-  const offset = cell * labelOffset(axis)
+  const text = tickText(ctx, axis, size, ctx.classic)
+  const { leading, ascent } = ctx.lineCell(size, text.bold, text.rp)
+  const cell = size * leading
+  // The default vertical clearance is two thirds of the ascent.
+  // Side labels are inset by half the full cell and clearance.
+  const offset = labelOffset(axis)
+  const clearance = (size * ascent * 2) / 3
   const tick = outsideTick(ctx, axis)
-  const gap = Math.max(tick, offset * 0.52)
-  const side = Math.max(tick, offset * 0.76)
+  const gap = Math.max(tick, offset * clearance)
+  const side = Math.max(tick, (offset * (cell + clearance)) / 2)
   const allowance = 4.5 * pt
   return {
-    ...tickText(ctx, axis, size, true),
+    ...text,
     cell,
     gap,
     side,

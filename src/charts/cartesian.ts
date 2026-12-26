@@ -1,5 +1,5 @@
 import { get, num, px } from '../container/package.js'
-import { lineJoin } from '../drawing/style.js'
+import { accent, lineJoin } from '../drawing/style.js'
 import { chartColor, flag, val, type Group, type Point } from './model.js'
 import { tau, clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
@@ -129,6 +129,7 @@ function plotPoints(
           }
         : undefined,
     )
+    const varied = g === ctx.variedLine
     const scatter = val(g.node, 'scatterStyle') ?? 'lineMarker'
     const area = g.type === 'area' || g.type === 'surface'
     const path =
@@ -138,6 +139,11 @@ function plotPoints(
       const segment: { x: number; y: number; p: Point }[] = []
       function flush() {
         if (!segment.length) return
+        if (!area) {
+          const stroke = get(s.node, 'spPr', 'ln')
+          lineJoin(c, [stroke])
+          c.lineWidth = Math.max(0.5, px(num(stroke, 'w', 24000)))
+        }
         c.beginPath()
         c.moveTo(segment[0].x, segment[0].y)
         for (let i = 1; i < segment.length; i++) {
@@ -145,6 +151,13 @@ function plotPoints(
             z = segment[i]
           if (smooth) c.bezierCurveTo((a.x + z.x) / 2, a.y, (a.x + z.x) / 2, z.y, z.x, z.y)
           else c.lineTo(z.x, z.y)
+          // A varied segment takes the color of its destination point.
+          if (varied) {
+            c.strokeStyle = ctx.lineColor(s, z.p.index)
+            c.stroke()
+            c.beginPath()
+            c.moveTo(z.x, z.y)
+          }
         }
         if (area) {
           for (let i = segment.length - 1; i >= 0; i--)
@@ -152,10 +165,8 @@ function plotPoints(
           c.closePath()
           c.fillStyle = ctx.dataFill(g, s)
           c.fill()
-        } else {
-          lineJoin(c, [get(s.node, 'spPr', 'ln')])
+        } else if (!varied) {
           c.strokeStyle = s.line
-          c.lineWidth = Math.max(0.5, px(num(get(s.node, 'spPr', 'ln'), 'w', 24000)))
           c.stroke()
         }
         segment.length = 0
@@ -166,7 +177,7 @@ function plotPoints(
       }
       flush()
     }
-    const symbol = defaultMarker(g, index)
+    const symbol = defaultMarker(g, g.type === 'line' ? s.ordinal : index)
     // Retain one draw pass per series rather than one closure per point.
     symbols.push(() => {
       for (const point of coords)
@@ -194,7 +205,9 @@ function plotPoints(
             c.strokeStyle = s.line
             c.lineWidth = 1
             c.stroke()
-          } else if (!area)
+          } else if (varied)
+            marker(s, p, x, y, defaultMarker(g, p.index), 50, 6, accent(ctx.theme, p.index))
+          else if (!area)
             marker(s, p, x, y, symbol, 50, g.type === 'scatter' && !ctx.presentation ? 9 : 6)
           const pos = val(get(s.node, 'dLbls') ?? get(g.node, 'dLbls'), 'dLblPos')
           dataLabel(

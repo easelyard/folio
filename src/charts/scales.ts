@@ -87,16 +87,20 @@ export function automaticScale(
   const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
   const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
   const maximum = percentage ? maxAutoIntervals : ctx.autoPlot ? 7 : 9
-  const target = preferredLength / (size * pitch)
+  const measure = ctx.classic
+    ? (s: string) => ctx.measure(s, size)
+    : tickText(ctx, axis, size).measure
+  // Horizontal magnitude axes budget a nominal half-em per digit.
+  // Use the selected face for density, then fit the actual tick strings.
+  const unit =
+    bars && ctx.autoPlot && !ctx.classic && !percentage ? measure('0123456789') / 5 || size : size
+  const target = preferredLength / (unit * pitch)
   const intervals = Math.max(
     minimum,
     Math.min(maximum, percentage ? Math.round(target) : Math.floor(target)),
   )
   const domain = plan(intervals)
   const angle = axisAngle(axis) ?? 0
-  const measure = ctx.classic
-    ? (s: string) => ctx.measure(s, size)
-    : tickText(ctx, axis, size).measure
   const longest = Math.max(
     ...domain.ticks.map((n) => measure(formatted(n, domain.format, ctx.epoch))),
     size,

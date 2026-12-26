@@ -64,7 +64,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     c.restore()
   }
   const axisLabels: (() => void)[] = []
-  const axisInk = '#777777'
+  const axisInk = ctx.themeInk ?? '#777777'
   function tick(axis: NodeRef, x: number, y: number, alongX: boolean, sign: number) {
     const kind = val(axis, 'majorTickMark') ?? 'out'
     if (kind === 'none') return
@@ -93,7 +93,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     const labelX = categoryX - catSign * (catTicks?.side ?? catSize * 0.45)
     for (const [axis, domain] of axes) {
       if (flag(axis, 'delete')) continue
-      const opposite = val(axis, 'axPos') === (horizontal ? 't' : 'r')
+      const opposite = plot.oppositeAxis(axis)
       const grid = get(axis, 'majorGridlines')
       const style = chartColor(grid, theme, gridInk, true)
       const gridWidth = Math.max(0.5, px(num(get(grid, 'spPr', 'ln'), 'w', 12700)))

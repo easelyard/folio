@@ -33,6 +33,16 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const catSize = textSize(cat, size)
   const showCat = !flag(cat, 'delete') && val(cat, 'tickLblPos') !== 'none'
   const catTicks = first && classic && showCat ? classicTicks(ctx, cat, catSize) : undefined
+  // Reversing category order swaps the primary crossing edge.
+  // Secondary axes and explicit positions retain their own placement.
+  const reversed =
+    !first?.numeric &&
+    !get(cat, 'crossesAt') &&
+    val(get(cat, 'scaling'), 'orientation') === 'maxMin'
+  const oppositeAxis = (axis: NodeRef) =>
+    reversed && axis === first?.axis
+      ? val(cat, 'crosses') !== 'max'
+      : val(axis, 'axPos') === (horizontal ? 't' : 'r')
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
     if (horizontal) {
@@ -68,7 +78,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const ticks = classic ? classicTicks(ctx, axis, axisSize) : undefined
       const pos = classic ? val(axis, 'tickLblPos') : undefined
       const hidden = pos === 'none'
-      const opposite = val(axis, 'axPos') === (horizontal ? 't' : 'r')
+      const opposite = oppositeAxis(axis)
       const high = pos === 'high' || (pos !== 'low' && opposite)
       const { measure, cell } = ticks ?? tickText(ctx, axis, axisSize)
       const longest = Math.max(
@@ -280,6 +290,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     catSize,
     showCat,
     sideWidth,
+    oppositeAxis,
     xDomain,
     categoryRatio,
     between,

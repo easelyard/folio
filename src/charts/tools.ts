@@ -1,6 +1,12 @@
 import { measureAdvance, paintAdvance } from '../render/advances.js'
 import { fontWarnings } from '../fonts/fallback.js'
-import { fontIdentity, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
+import {
+  fontIdentity,
+  metricFace,
+  sourceMetrics,
+  textCell,
+  type MeasuredFont,
+} from '../fonts/metrics.js'
 import {
   calibriStack,
   drawingFace,
@@ -70,17 +76,21 @@ export function chartContext(
     val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
     val(get(space, 'AlternateContent', 'Choice'), 'style')
   const classic = presentation && (styleId === '2' || styleId === '102')
+  const standard =
+    presentation && groups.length > 0 && groups.every((g) => g.type === 'bar' || g.type === 'line')
+  const foreground = classic || standard ? slideColor(theme, 'tx1') : undefined
+  const themeInk = standard ? foreground : undefined
   const flatPie = groups.length > 0 && groups.every((g) => g.node.localName === 'pieChart')
   const ink = color(
     get(space, 'txPr', 'p', 'pPr', 'defRPr', 'solidFill'),
     theme,
-    classic ? slideColor(theme, 'tx1') : '#454545',
+    foreground ?? '#454545',
   )
   const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
   const report = fontWarnings(theme.fonts)
-  const font = (n: number, bold = false, style?: NodeRef): MeasuredFont => {
+  const font = (n: number, bold = false, style?: NodeRef, fallback?: string): MeasuredFont => {
     const requested =
-      attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface')
+      attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface') ?? fallback
     let resolved = requested
     if (requested?.startsWith('+')) {
       const lang = eastLanguage(
@@ -104,8 +114,13 @@ export function chartContext(
       'Arial, "Microsoft YaHei", sans-serif'
     return { identity, face: css, size: n, spacing: 0, widthScale: 1 }
   }
-  function measure(text: string, n: number, bold = false, style?: NodeRef) {
-    return measureAdvance(layout, text, font(n, bold, style)).advance
+  // Layout can consider labels that never reach paint. Use the selected
+  // face's design cell here and leave fallback reporting to label().
+  function lineCell(n: number, bold: boolean, style?: NodeRef) {
+    return textCell(metricFace(font(n, bold, style).identity)) ?? sourceMetrics.Calibri
+  }
+  function measure(text: string, n: number, bold = false, style?: NodeRef, fallback?: string) {
+    return measureAdvance(layout, text, font(n, bold, style, fallback)).advance
   }
   let textBudget = 8000
   function label(
@@ -118,9 +133,10 @@ export function chartContext(
     fill = ink,
     bold = false,
     style?: NodeRef,
+    fallback?: string,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    const face = font(n, bold, style)
+    const face = font(n, bold, style, fallback)
     // Layout also measures candidate labels that may never be painted.
     if (report && text.trim()) report(face)
     const measured = measureAdvance(layout, text, face, { maxWidth: limit })
@@ -146,9 +162,27 @@ export function chartContext(
       'invertIfNegative',
       flag(s.node, 'invertIfNegative', g.type === 'bar' && !g.stacked),
     )
+  // Only a lone bar or line series can vary by category. A point
+  // override can still require individual keys with variation disabled.
+  const single = groups.length === 1 && groups[0].series.length === 1 ? groups[0] : undefined
+  const vary =
+    single &&
+    (single.type === 'bar' || single.type === 'line') &&
+    flag(single.node, 'varyColors', true)
+  function pointKeys(g: Group) {
+    if (circular(g)) return true
+    if (g !== single) return false
+    return (
+      vary || (g.type === 'bar' && g.series[0].points.some((p) => fillNode(get(p?.node, 'spPr'))))
+    )
+  }
+  const variedLine = vary && single.type === 'line' ? single : undefined
+  const lineColor = (s: Series, i: number) =>
+    chartColor(s.points[i]?.node, theme, chartColor(s.node, theme, accent(theme, i), true), true)
   const pointColor = (g: Group, s: Series, i: number) => {
     const point = s.points[i]
-    const base = flag(g.node, 'varyColors', circular(g)) ? accent(theme, i) : s.color
+    const byPoint = g.type === 'bar' ? vary : flag(g.node, 'varyColors', circular(g))
+    const base = byPoint ? accent(theme, i) : s.color
     const inverted = point && invertNegative(g, s, point)
     const invert = inverted
       ? s.node.getElementsByTagNameNS('*', 'invertSolidFillFmt')[0]
@@ -189,7 +223,7 @@ export function chartContext(
     if (g.type === 'scatter')
       return /marker/i.test(val(g.node, 'scatterStyle') ?? 'lineMarker') ? auto : 'none'
     if (g.type === 'radar') return val(g.node, 'radarStyle') === 'marker' ? auto : 'none'
-    return flag(g.node, 'marker') ? auto : 'none'
+    return flag(g.node, 'marker', g.type === 'line') ? auto : 'none'
   }
   function marker(
     s: Series,
@@ -199,6 +233,7 @@ export function chartContext(
     defaultSymbol: string,
     limit = 50,
     autoSize = 6,
+    ink = s.line === 'transparent' ? s.color : s.line,
   ) {
     const spec = get(p?.node, 'marker') ?? get(s.node, 'marker')
     const explicit = val(spec, 'symbol')
@@ -213,7 +248,7 @@ export function chartContext(
       limit,
       (Math.min(50, Math.max(0, num(get(spec, 'size'), 'val', autoSize))) * 2) / 3,
     )
-    c.fillStyle = chartColor(spec, theme, s.line === 'transparent' ? s.color : s.line)
+    c.fillStyle = chartColor(spec, theme, ink)
     c.strokeStyle = chartColor(spec, theme, c.fillStyle, true)
     c.lineWidth = 1.5
     c.beginPath()
@@ -250,6 +285,8 @@ export function chartContext(
     h,
     presentation,
     classic,
+    standard,
+    themeInk,
     // Keep flat auto pies square. The compact layout uses the unscaled
     // chart type size even when the legend has to shrink to fit.
     pieInset:
@@ -275,15 +312,19 @@ export function chartContext(
     size,
     ink,
     measure,
+    lineCell,
     label,
     line,
     invertNegative,
     pointColor,
+    pointKeys,
+    variedLine,
+    lineColor,
     dataFill,
     sliceOutline,
     category,
     defaultMarker,
     marker,
-    gridInk: presentation ? '#888888' : '#b0b0b0',
+    gridInk: themeInk ?? (presentation ? '#888888' : '#b0b0b0'),
   }
 }
