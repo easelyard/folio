@@ -85,10 +85,18 @@ export function setTextFont(
 }
 
 // The returned precision scale can be reused until the canvas font changes.
-export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont) {
+export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont, forceLargeEm = false) {
   const { family, alias, embedded } = font.identity
+  // Some hosts set their own kerning while probing shaped and isolated
+  // advances. Only override it when the run supplies an explicit mode.
+  if (font.kerning !== undefined) c.fontKerning = font.kerning
   // Bitmap strikes can round MS PGothic even on fractional backends.
-  return setTextFont(c, font.face, font.spacing, !alias && !embedded && family === 'MS PGothic')
+  return setTextFont(
+    c,
+    font.face,
+    font.spacing,
+    forceLargeEm || (!alias && !embedded && family === 'MS PGothic'),
+  )
 }
 
 // Supply a CSS prefix ending in a comma, without the fallback stack.

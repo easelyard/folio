@@ -39,6 +39,8 @@ export type Item = Box &
         leaderCount?: number
         underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         fitted?: boolean
+        /** Automatic Latin/East Asian spacing immediately before this cell. */
+        autoGap?: number
         shrink?: number
         inkOffset?: number
       }

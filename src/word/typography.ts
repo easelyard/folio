@@ -15,19 +15,35 @@ export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
 const fullEm = { fullEm: true }
 
+function plainLatin(font: Font) {
+  return (
+    !font.spacing &&
+    font.widthScale === 1 &&
+    !font.shift &&
+    !font.vertical &&
+    !font.fixedJapanese &&
+    !font.pgothic &&
+    !font.japanese &&
+    !font.eastAsianCell
+  )
+}
+
 // One canvas, font cache and work budget per document layout.
 export class WordMeasure {
   private budget = 1_000_000
   private activeFont?: Font
   private fontScale = 1
+  private precise = false
   private kana?: boolean
+  private readonly spacePairs = new Map<string, number>()
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
 
-  private activate(font: Font) {
-    if (font !== this.activeFont) {
-      this.fontScale = applyFont(this.c, font)
+  private activate(font: Font, precise = false) {
+    if (font !== this.activeFont || precise !== this.precise) {
+      this.fontScale = applyFont(this.c, font, precise)
       this.activeFont = font
+      this.precise = precise
       this.kana = undefined
     }
   }
@@ -42,9 +58,35 @@ export class WordMeasure {
 
   advance(text: string, font: Font, normalize = false) {
     if (--this.budget < 0) throw Error('Document layout too large')
-    this.activate(font)
+    // Chromium can truncate a fractional em to 1/64 px before shaping.
+    // Measure simple Latin at a larger em only with explicit kerning.
+    const precise =
+      !Number.isInteger(font.size * 64) &&
+      (font.kerning === 'normal' || font.kerning === 'none') &&
+      !font.identity.alias &&
+      plainLatin(font) &&
+      /^[\x20-\x7e\p{Script=Latin}]+$/u.test(text)
+    this.activate(font, precise)
     return measureAdvance(this.c, text, font, normalize ? fullEm : undefined, this.fontScale)
       .advance
+  }
+
+  // Word boundaries are measured separately for wrapping, but a space
+  // can kern with either neighbour. Keep shaping within each word intact.
+  spaceKerning(left: string, right: string, font: Font) {
+    if (font.kerning !== 'normal' || !plainLatin(font)) return 0
+    const pair = (left.at(-1) ?? '') + (right[0] ?? '')
+    if (!/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair)) return 0
+    // Only normal, untracked pairs enter this document-local cache.
+    const key = pair + font.face
+    const prior = this.spacePairs.get(key)
+    if (prior !== undefined) return prior
+    const first = this.advance(pair[0], font)
+    const second = this.advance(pair[1], font)
+    const delta = this.advance(pair, font) - (first + second)
+    const adjustment = Math.abs(delta) < Math.min(first, second) ? delta : 0
+    if (this.spacePairs.size < 1024) this.spacePairs.set(key, adjustment)
+    return adjustment
   }
 
   // Resolve page-dependent ink only after pagination. Keep the line's
@@ -71,7 +113,11 @@ export class WordMeasure {
     let end = 0,
       x = 0
     for (const word of item.text.matchAll(/\S+/gu)) {
-      if (word.index > end) x += this.advance(item.text.slice(end, word.index), font)
+      if (word.index > end) {
+        const gap = item.text.slice(end, word.index)
+        x += this.spaceKerning(item.text[end - 1] ?? '', gap, font)
+        x += this.advance(gap, font) + this.spaceKerning(gap, word[0], font)
+      }
       const width = this.advance(word[0], font)
       spans.push([x, width])
       x += width

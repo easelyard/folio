@@ -1,6 +1,16 @@
 import { children, get, type NodeRef } from '../container/package.js'
 import { cellHeight, sideInset, sameBorder } from './characters.js'
-import { finishLine, fitInterwordSpaces, middleDot, wordStart } from './lines.js'
+import {
+  japaneseHang,
+  leadingMark,
+  middleDot,
+  pairReduction,
+  fitsGroup,
+  interwordSpace,
+  trailingMark,
+  trimMark,
+} from './japanese.js'
+import { finishLine, fitInterwordSpaces, wordStart } from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -10,8 +20,6 @@ const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛�
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
 const hangable = /^[、。，．]$/u
-// MS-OI29500 §2.1.52, Japanese full-width hanging punctuation.
-const japaneseHang = /^[、。，．）」』】］｝]$/u
 const leaders = new Map([
   ['dot', '.'],
   ['hyphen', '-'],
@@ -47,13 +55,48 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   let numberStart = -1
   let breakHint = false
   let capacity = 0,
-    middleSpace = 0
-  function reserve(item: Item) {
+    middleSpace = 0,
+    scripts = 0,
+    stretch = 0
+  let japanese = false
+  let group: { index: number; room: number; stretch: number } | undefined
+  const noBreak = (before: string, after: string, japaneseClosing: boolean) =>
+    kinsoku &&
+    (opening.test(before) ||
+      closing.test(after) ||
+      japaneseClosing ||
+      (strictBreaks && strictClosing.test(after)))
+
+  function resetSpacing() {
+    scripts = stretch = middleSpace = capacity = 0
+    japanese = false
+    group = undefined
+    numberStart = -1
+  }
+  function reserve(item: Item, previous?: Item) {
     if (item.kind !== 'text') return
-    if (item.text === '\t') middleSpace = capacity = 0
-    else if (!item.shrink) return
-    else if (middleDot.test(item.text)) middleSpace += item.shrink
-    else capacity += item.shrink
+    if (item.text === '\t') return resetSpacing()
+    if (style.wrapping.punctuationSpacing && item.font.japanese) japanese = true
+    // Carrying a group can place its opening character at the line start.
+    // A closing mark added next must stay with the carried text.
+    if (!previous && japanese) group = { index: 0, room: end - item.x, stretch: 0 }
+    if (
+      compress &&
+      previous?.kind === 'text' &&
+      previous.text !== '\t' &&
+      (item.font.japanese || previous.font.japanese)
+    ) {
+      // Computed in CSS pixels. One ordinary gap contributes 1/64 em
+      // of stretch, and automatic DE/DN gaps can double or halve.
+      scripts += item.autoGap ?? 0
+      stretch += item.autoGap || item.font.size / 64
+    }
+    if (!compress || !item.shrink) return
+    if (middleDot.test(item.text)) middleSpace += item.shrink
+    else {
+      capacity += item.shrink
+      if (item.text === ' ') stretch += item.width / 2
+    }
   }
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
@@ -84,9 +127,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     cursor.top += line.height
     breakHint = false
     savedAt = -1
-    numberStart = -1
-    capacity = 0
-    middleSpace = 0
+    resetSpacing()
     cursor.items = []
     cursor.x = left
   }
@@ -132,7 +173,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (!numbering) {
       if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
       // Shrinking punctuation before a tab cannot free space after it.
-      if (compress) middleSpace = capacity = 0
+      resetSpacing()
       cursor.items.push({
         kind: 'text',
         text: '\t',
@@ -167,15 +208,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // wraps. A stale marker inside a short line adds no whitespace.
     const tail = cursor.items.splice(boundary)
     const last = cursor.items.at(-1)!
+    // A pair crossing the chosen boundary is no longer adjacent. Restore
+    // the trailing bearing before resolving the terminal mark on its own.
+    if (tail.length && last.kind === 'text' && last.shrink === 0 && trailingMark.test(last.text)) {
+      last.shrink = last.width
+      last.width += last.shrink
+    }
     cursor.x = last.x + last.width
     const fromHint = savedAt > 0
     finish()
     breakHint = fromHint
     if (tail.length) {
       const delta = cursor.x - tail[0].x
+      let previous: Item | undefined
       for (const item of tail) {
         item.x += delta
-        reserve(item)
+        if (!previous && item.kind === 'text') item.autoGap = undefined
+        reserve(item, previous)
+        previous = item
       }
       cursor.items = tail
       cursor.x = tail.at(-1)!.x + tail.at(-1)!.width
@@ -211,39 +261,59 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prior && text && !note && !font.shift && prev?.kind === 'text' && prev.font !== label?.font
         ? scriptGap(prior, text[0], prev.font, font)
         : 0
+    const horizontal = !field && !note && !vertical && !pad && !font.shift
+    const unspaced = horizontal && !font.spacing && !style.bidi
+    const kern =
+      unspaced &&
+      !japanese &&
+      prev?.kind === 'text' &&
+      !prev.field &&
+      prev.font === font &&
+      (prior === ' ' || text === ' ')
+        ? measurement.spaceKerning(prior, text, font)
+        : 0
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
-    const centered =
-      compress &&
-      font.japanese &&
-      !vertical &&
-      !pad &&
-      !field &&
-      !note &&
-      !font.spacing &&
-      middleDot.test(text)
+    const japaneseText = style.wrapping.punctuationSpacing && unspaced && font.japanese
     const shrink =
-      compress &&
+      (compress || japaneseText) &&
       (!style.wrapping.legacy || font.japanese) &&
       !(font.pgothic && font !== original) &&
       length > 0 &&
       !font.shift &&
-      (centered || /^[、。，．）」』】〕〉》］｝]$/u.test(text)) &&
+      (trailingMark.test(text) ||
+        (japaneseText && (middleDot.test(text) || leadingMark.test(text)))) &&
       Math.abs(length - (font.size + font.spacing) * font.widthScale) < 1 / 64
         ? Math.min(length / 2, (font.size * font.widthScale) / 2)
         : 0
     const japaneseClosing = font.japanese && japaneseHang.test(text)
+    const pair = japaneseText && shrink ? pairReduction(prev, text, shrink) : 0
+    const mandatory = Math.abs(pair)
+    const western = japanese && !font.japanese && /^[a-z0-9]+$/i.test(text)
+    const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
+    const space = compress && plainJapanese && western ? interwordSpace(cursor.items) : 0
+    // Before an opening mark the previous closing mark cannot hang.
+    // Recheck its group without any overhang before saving a new boundary.
+    const hangingBeforeOpen =
+      plainJapanese &&
+      hangClosing &&
+      pair > 0 &&
+      leadingMark.test(text) &&
+      japaneseHang.test(prior) &&
+      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2)
+    // Save the last legal boundary. If a punctuation group later crosses
+    // the margin, evaluate the entire group against the same shorter line.
+    if (!plainJapanese) group = undefined
+    else if (!group || (!noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen))
+      group = { index: cursor.items.length, room: end - cursor.x + space, stretch }
+
     // A number following a Japanese middle dot uses the Latin font slot.
     // Keep its starting position across runs with the same advance metrics.
     if (
       middleSpace &&
       split &&
       !tabField &&
-      !field &&
-      !note &&
-      !vertical &&
-      !pad &&
-      !font.shift &&
+      horizontal &&
       !font.spacing &&
       prev?.kind === 'text' &&
       !prev.fitted &&
@@ -254,15 +324,31 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       else if (prev.font.face !== font.face || prev.font.widthScale !== font.widthScale)
         numberStart = -1
     } else numberStart = -1
-    const available = () => {
+    const exceedsWidth = () => {
+      const adjustment = kern && cursor.items.at(-1) === prev ? kern : 0
+      const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
+      if (need <= 0.01) return false
+      if (plainJapanese) {
+        const hang = hangClosing && japaneseClosing && cursor.items.length ? shrink : 0
+        const automatic = scripts + gap
+        // A terminal Western word can use the last eighth em of tracking
+        // after ordinary script spaces and punctuation have been exhausted.
+        const tracking =
+          western && (gap || space || middleDot.test(prior) || trailingMark.test(prior))
+            ? font.size / 8
+            : 0
+        const allowance = compress
+          ? capacity + middleSpace + shrink + automatic / 2 + space / 4 + tracking
+          : mandatory
+        return !fitsGroup(group, need - mandatory, allowance + hang - mandatory)
+      }
       // Complete a character straddling the margin. A long run of dots
       // must not keep pulling ordinary characters from beyond that edge.
-      const room = end + capacity
       const hang =
         hangClosing && cursor.items.length && (!font.japanese || japaneseClosing) ? shrink : 0
       const adjust =
         numberStart >= 0 || (font.japanese && (cursor.x + gap < end || hang)) ? middleSpace : 0
-      return room + adjust + shrink + hang + 0.01
+      return need > capacity + adjust + (compress ? shrink : 0) + hang + 0.01
     }
     const hanging =
       !compress &&
@@ -270,20 +356,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.items.length > 0 &&
       cursor.x <= end &&
       (font.japanese ? japaneseClosing : hangable.test(text))
-    const exceeds =
-      cursor.x + gap + length + (joined ? 0 : 2 * pad) > available() &&
-      !hanging &&
-      !/^\s+$/.test(text)
-    const plain =
-      exceeds &&
-      split &&
-      !field &&
-      !note &&
-      !vertical &&
-      !pad &&
-      !font.shift &&
-      !tabField &&
-      savedAt < 0
+    const exceeds = (hangingBeforeOpen || exceedsWidth()) && !hanging && !/^\s+$/.test(text)
+    const plain = exceeds && split && horizontal && !tabField && savedAt < 0
     const ordinary = plain && wrapWords
     // On legacy grid lines, fit only a detached closing mark after a
     // Latin word. Keep whole-word wrapping on its existing path.
@@ -299,7 +373,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const fit =
       align === 'both' &&
       (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior)))) &&
-      fitInterwordSpaces(cursor.items, text, cursor.x + length - end)
+      fitInterwordSpaces(cursor.items, text, cursor.x + length + kern - end)
     if (exceeds && !fit) {
       gap = 0
       if (
@@ -324,18 +398,20 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         cursor.x + length - cursor.items[numberStart].x <= end - left + 0.01
       )
         boundary = numberStart
+      if (boundary < 0 && group) boundary = group.index
       if (boundary > 0 && boundary <= cursor.items.length && !tabField) carryFrom(boundary)
-      if (cursor.items.length && cursor.x + length + (joined ? 0 : 2 * pad) > available()) {
+      if (cursor.items.length && exceedsWidth()) {
         const last = cursor.items.at(-1)!
+        // The Japanese path has already tried the whole unbreakable
+        // group. If it alone exceeds the column, break between cells.
         if (
+          !plainJapanese &&
           cursor.items.length > 1 &&
           last.kind === 'text' &&
-          (note ||
-            (kinsoku &&
-              (opening.test(last.text) ||
-                closing.test(text) ||
-                japaneseClosing ||
-                (strictBreaks && strictClosing.test(text)))))
+          (note || noBreak(last.text, text, !!japaneseClosing)) &&
+          // A wide Western token can fill a narrow column on its own.
+          // Moving an opening mark with it must not overflow the new line.
+          (!last.font.japanese || last.width + length <= end - left + 0.01)
         ) {
           cursor.items.pop()
           cursor.x = last.x
@@ -347,7 +423,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         } else finish()
       }
     }
-    cursor.x += gap + (joined && cursor.items.at(-1) === prev ? -pad : pad)
+    const retained = cursor.items.at(-1) === prev
+    // The adjustment belongs to the first glyph's advance. Commit it
+    // only if the two neighbours stayed on this line.
+    if (retained && kern && prev?.kind === 'text') {
+      prev.width += kern
+      cursor.x += kern
+    }
+    if (retained && space && prev?.kind === 'text') {
+      prev.shrink = space / 4
+      capacity += prev.shrink
+      stretch += space / 2
+    }
+    if (retained && pair > 0 && prev?.kind === 'text') {
+      trimMark(prev, pair)
+      if (compress) capacity -= pair
+      cursor.x -= pair
+    }
+    cursor.x += gap + (joined && retained ? -pad : pad)
     if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
       const separator = text.indexOf('.')
       if (separator >= 0)
@@ -359,20 +452,25 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       font,
       field,
       note,
+      autoGap:
+        compress && gap && (font.japanese || (prev?.kind === 'text' && prev.font.japanese))
+          ? gap
+          : undefined,
       shrink: shrink || undefined,
       x: cursor.x,
       y: 0,
       width: length,
       height: itemHeight,
     }
+    if (retained && pair < 0) trimMark(item, shrink)
     cursor.items.push(item)
-    if (shrink) reserve(item)
-    cursor.x += length + pad
+    reserve(item, retained ? prev : undefined)
+    cursor.x += item.width + pad
   }
 
   if (label) {
     const { text: marker, font } = label
-    if (font.legacyCell && !font.eastAsianCell && !font.shift) markerFont = font
+    markerFont = font
     const markerWidth = measurement.advance(marker, font)
     const { justification, suffix } = label
     const shift =

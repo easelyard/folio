@@ -109,6 +109,15 @@ function familyCell({ family }: FontIdentity) {
   if (family === 'Meiryo') return meiryo
 }
 
+// A symbol bullet may be painted with a Unicode substitute. Its top
+// clearance still comes from the numbering font, independent of the glyph.
+export function markerAscent(font: Font) {
+  if (font.ascent !== undefined) return font.size * font.ascent
+  const { family, alias } = font.identity
+  if (!alias && (family === 'Wingdings' || family === 'Symbol'))
+    return font.size * sourceMetrics[family].ascent
+}
+
 function cellMetrics(identity: FontIdentity, east: boolean, noLeading: boolean) {
   const { family, embedded, alias } = identity
   if (embedded) return embedded
@@ -178,6 +187,7 @@ export class WordStyles {
   private theme: NodeRef
   private eastLanguage?: string
   private readonly noLeading: boolean
+  private readonly defaultKerning: CanvasFontKerning
   readonly compressPunctuation: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -239,6 +249,7 @@ export class WordStyles {
         value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
     )
     this.compatibilityMode = number(value(mode))
+    this.defaultKerning = this.legacy ? 'none' : this.compatibilityMode >= 14 ? 'normal' : 'auto'
     // ECMA-376 docDefaults leaves missing defaults to the host. Use the
     // modern Word Normal profile only without a styles part or legacy mode.
     if (!this.legacy && !stylePart && !styles && (!mode || this.compatibilityMode >= 15)) {
@@ -428,7 +439,14 @@ export class WordStyles {
       italic = enabled(property(props, 'i'))
     const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const { alias, family: key } = identity
-    const base = Math.max(1, Math.min(600, (number(setting(props, 'sz'), 22) * 2) / 3))
+    const halfPoints = number(setting(props, 'sz'), 22)
+    const base = Math.max(1, Math.min(600, (halfPoints * 2) / 3))
+    // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
+    // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
+    const kern = number(setting(props, 'kern'), -1)
+    let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
+    if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
+      kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'
     const vertical = setting(props, 'vertAlign')
     const shift =
       reference || vertical === 'superscript'
@@ -462,6 +480,7 @@ export class WordStyles {
       identity,
       face,
       size,
+      kerning,
       shift: shift + (number(setting(props, 'position')) * 2) / 3,
       ink: hex(setting(props, 'color')) ?? (link ? '#0563c1' : '#000000'),
       strike: enabled(property(props, 'strike')),

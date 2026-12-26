@@ -319,6 +319,9 @@ export class DocProperties {
     }
     const size = props.get(0x4a43)?.u16(0)
     if (size) add(node, 'sz', { val: size })
+    // MS-DOC §2.6.1 sprmCHpsKern, including an explicit zero override.
+    const kern = props.get(0x484b)?.i16(0)
+    if (kern !== undefined && kern >= 0 && kern <= 3276) add(node, 'kern', { val: kern })
     const family = (op: number) => this.fonts[props.get(op)?.u16(0) ?? -1]
     const ascii = family(0x4a4f),
       eastAsia = family(0x4a50),

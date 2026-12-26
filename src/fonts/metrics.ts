@@ -19,6 +19,7 @@ export interface MeasuredFont {
   readonly size: number
   readonly spacing: number
   readonly widthScale: number
+  readonly kerning?: CanvasFontKerning
 }
 
 function metricFamily(name: string, bold: boolean) {
@@ -27,6 +28,7 @@ function metricFamily(name: string, bold: boolean) {
   if (bold && family === 'Yu Mincho') return 'Yu Mincho Demibold'
   if (family) return family
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
+  if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
   if (/^Courier New$/i.test(name)) return 'Courier New'
@@ -37,6 +39,8 @@ function metricFamily(name: string, bold: boolean) {
   if (/^Arial$/i.test(name)) return 'Arial'
   if (/^Verdana$/i.test(name)) return 'Verdana'
   if (/^Lucida Sans Typewriter$/i.test(name)) return 'Lucida Sans Typewriter'
+  if (/^Wingdings$/i.test(name)) return 'Wingdings'
+  if (/^Symbol$/i.test(name)) return 'Symbol'
 }
 
 export function fontIdentity(
@@ -60,15 +64,17 @@ export function fontIdentity(
 // uses OS/2 typo metrics. Windows cell bounds exclude any extra leading
 // a host may add, and are independent of the text's visible ink.
 // Keep measured digit advances at design precision until host rounding.
-const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
-  ascent: ascent / 2048,
-  leading: (ascent + descent) / 2048,
+const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics> => ({
+  ascent: ascent / em,
+  leading: (ascent + descent) / em,
 })
 const aptos = cell(1923, 577)
 export const sourceMetrics = {
   Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048 },
   Verdana: { ...cell(2059, 430), digit: 0.636 },
   'Lucida Sans Typewriter': { ...cell(1900, 420), externalLeading: 86 / 2048 },
+  Wingdings: cell(1841, 432),
+  Symbol: cell(2059, 450),
   'Aptos Narrow': { digit: 0.506 },
   Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048, digit: 1038 / 2048 },
   Cambria: cell(1946, 455),
@@ -77,6 +83,7 @@ export const sourceMetrics = {
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },
   'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048 },
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
+  SimSun: { ...cell(220, 36, 256), externalLeading: 36 / 256, digit: 0.5 },
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
   'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
   'Yu Gothic Light': cell(2026, 610),

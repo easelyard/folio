@@ -7,11 +7,9 @@ import {
   selectionBaseline,
   verticalInset,
 } from './characters.js'
+import { adjustJapaneseLine } from './japanese.js'
 import type { Item, Line } from './model.js'
-import { twips, number, type Font } from './styles.js'
-
-// JLREQ cl-05, full-width forms. These have a quarter em on each side.
-export const middleDot = /^[・：；]$/u
+import { markerAscent, twips, number, type Font } from './styles.js'
 
 interface LineMetrics {
   base: Font
@@ -21,6 +19,7 @@ interface LineMetrics {
   end: number
   align: string | undefined
   hangClosing: boolean
+  compress: boolean
 }
 
 function plainText(item: Item): item is Extract<Item, { kind: 'text' }> {
@@ -124,6 +123,8 @@ export function finishLine(
   // localized name. Its larger CHPX size needs separate top clearance.
   const raisedMarker =
     marker?.legacyCell &&
+    !marker.eastAsianCell &&
+    !marker.shift &&
     items.some(
       (item) =>
         item.kind === 'text' &&
@@ -132,6 +133,25 @@ export function finishLine(
         marker.size > item.font.size &&
         item.text.trim(),
     )
+  // Keep the marker's em out of the automatic body pitch. The marker
+  // shares the first baseline and can require additional room above it.
+  const labelTop =
+    marker &&
+    !marker.shift &&
+    rule === 'auto' &&
+    !grid &&
+    items.length > 1 &&
+    items[0].kind === 'text' &&
+    items[0].font === marker &&
+    items.every(
+      (item) =>
+        item.kind === 'text' &&
+        !item.font.vertical &&
+        !item.font.eastAsianCell &&
+        !item.font.japanese,
+    )
+      ? markerAscent(marker)
+      : undefined
   let dominant: Font | undefined
   let hasEastAsianCell = false
   // Only the field after the last typed tab can absorb spacing adjustments.
@@ -141,6 +161,7 @@ export function finishLine(
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     if (item.kind === 'text') {
+      if (i === 0 && labelTop !== undefined) continue
       if (item.text === '\t') start = i + 1
       size = Math.max(size, item.font.size + Math.abs(item.font.shift))
       if (item.text.trim()) {
@@ -226,12 +247,15 @@ export function finishLine(
   const pictureBottom = snapPicture ? (height + pictureAbove - pictureBelow) / 2 : height
   if (snapPicture)
     baseline = Math.max(above, Math.min(pictureBottom, height - Math.max(descent, below)))
-  // Apply automatic line spacing to the body only. Move its baseline
-  // and bottom together, retaining room for the marker's actual descent.
-  if (useCells && raisedMarker && marker?.legacyCell) {
-    const extra = Math.max(0, marker.size * marker.legacyCell.ascent - baseline)
+  // Move the baseline and bottom together after spacing the body. Legacy
+  // East Asian markers also reserve room for the actual marker descent.
+  const legacyCell = useCells && raisedMarker ? marker?.legacyCell : undefined
+  const top = legacyCell && marker ? marker.size * legacyCell.ascent : labelTop
+  if (top !== undefined) {
+    const extra = Math.max(0, top - baseline)
     baseline += extra
-    height = Math.max(height + extra, baseline + marker.size * marker.legacyCell.descent)
+    height += extra
+    if (legacyCell && marker) height = Math.max(height, baseline + marker.size * legacyCell.descent)
   }
   if (rule !== 'exact' && (runAbove || runBelow)) {
     baseline = Math.max(baseline, runAbove)
@@ -245,52 +269,44 @@ export function finishLine(
     used -= item.width
     visible--
   }
-  // Resolve only the excess actually needed. A closing mark at the
-  // justified edge sheds its trailing side bearing before distribution.
-  if (used > end && visible > start) {
-    const tail = items[visible - 1]
-    const terminal = tail.kind === 'text' && !middleDot.test(tail.text) ? (tail.shrink ?? 0) : 0
-    let capacity = 0,
-      centered = 0
-    for (let i = start; i < visible; i++) {
-      const item = items[i]
-      if (item.kind !== 'text' || !item.shrink) continue
-      if (middleDot.test(item.text)) centered += item.shrink
-      else if (item !== tail) capacity += item.shrink
-    }
-    // When the terminal mark must hang, fit the preceding content
-    // to the margin independently. Its half-cell remains in the text box.
-    const excess = used - end - terminal
-    const hang =
-      metrics.hangClosing && visible > 1 && excess > capacity + centered + 0.01 ? terminal : 0
-    // JLREQ §3.8. Reduce middle-dot side bearings proportionally before
-    // tightening interior closing marks. Glyphs retain their original size.
-    const need = Math.max(0, excess - hang)
-    const middle = centered ? Math.min(1, need / centered) : 0
-    const fraction = capacity ? Math.min(1, Math.max(0, need - centered) / capacity) : 0
-    let shift = 0
-    for (let i = start; i < items.length; i++) {
-      const item = items[i]
-      item.x -= shift
-      if (item.kind === 'text' && item.shrink) {
-        const symmetric = middleDot.test(item.text)
-        const removed = item.shrink * (symmetric ? middle : item === tail ? 1 : fraction)
-        if (symmetric) item.inkOffset = -removed / 2
-        item.width -= removed
-        shift += removed
-      }
-    }
-    used -= shift
-  }
-  const extra = Math.max(0, end - used)
-  let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
   // Stretching a field after it was aligned would move its tab anchor.
   const justify =
     !alignedTab &&
     (align === 'distribute' || (!last && align === 'both')) &&
     !items.some((item) => item.kind === 'text' && item.fitted)
+  const japanese =
+    metrics.compress &&
+    visible > start &&
+    items.some((item, i) => i >= start && i < visible && item.kind === 'text' && item.font.japanese)
+  let extra = Math.max(0, end - used)
+  if (japanese && (used > end || (extra && justify))) {
+    extra = adjustJapaneseLine(items, start, visible, used - end, metrics.hangClosing, justify)
+  } else if (used > end && visible > start && (align === 'both' || align === 'distribute')) {
+    // Latin interword spacing and non-Japanese punctuation.
+    const tail = items[visible - 1]
+    const terminal = tail.kind === 'text' ? (tail.shrink ?? 0) : 0
+    let capacity = 0
+    for (let i = start; i < visible - 1; i++) {
+      const item = items[i]
+      if (item.kind === 'text') capacity += item.shrink ?? 0
+    }
+    const excess = used - end - terminal
+    const hang = metrics.hangClosing && visible > 1 && excess > capacity + 0.01 ? terminal : 0
+    const fraction = capacity ? Math.min(1, Math.max(0, excess - hang) / capacity) : 0
+    let shift = 0
+    for (let i = start; i < items.length; i++) {
+      const item = items[i]
+      item.x -= shift
+      if (item.kind !== 'text' || !item.shrink) continue
+      const removed = item.shrink * (item === tail ? 1 : fraction)
+      item.width -= removed
+      shift += removed
+    }
+    extra = Math.max(0, end - used + shift)
+  }
+  let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
   let gaps = 0
-  if (justify) {
+  if (justify && !japanese) {
     for (let i = start; i < visible; i++) {
       const item = items[i]
       if (item.kind === 'text' && /^\s+$/.test(item.text)) gaps++
@@ -307,7 +323,7 @@ export function finishLine(
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale
           : pictureBottom - item.height
-    if (justify && i >= start) {
+    if (justify && i >= start && (!japanese || i + 1 < visible)) {
       if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
     }
@@ -315,15 +331,23 @@ export function finishLine(
   // Coalesce contiguous fragments with identical typography. Preserve real
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []
+  let previousAdjusted = false
   for (const item of items) {
-    if (item.kind === 'text' && item.shrink && !item.inkOffset && middleDot.test(item.text))
+    // Only a cell whose advance actually changed needs to stay separate.
+    // Discard temporary spacing budgets before retaining the painted line.
+    const adjusted = item.kind === 'text' && item.shrink === 0
+    if (item.kind === 'text' && (item.font.japanese || japanese)) {
+      item.autoGap = undefined
       item.shrink = undefined
+    }
     const prev = compact.at(-1)
     if (
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
       !item.font.vertical &&
+      !adjusted &&
+      !previousAdjusted &&
       !item.shrink &&
       !prev.shrink &&
       !item.fitted &&
@@ -339,6 +363,7 @@ export function finishLine(
       prev.text += item.text
       prev.width += item.width
     } else compact.push(item)
+    previousAdjusted = adjusted
   }
 
   if (decorated) characterBorders(compact)
