@@ -57,6 +57,10 @@ function paragraphContent(
   return { runs, runText, lastRun, mathOnly }
 }
 
+function slideLevel(p: NodeRef, skip: NodeRef) {
+  return p?.localName !== 'defPPr' && p?.parentElement !== skip
+}
+
 function wrapParagraph(
   frame: TextFrame,
   para: Element,
@@ -125,12 +129,9 @@ function wrapParagraph(
     // kerning, never defPPr. A present style without a threshold leaves
     // kerning off. A missing XML style implies a 12 pt threshold.
     const [master, defaults] = frame.styles
-    const ordinary = frame.slide?.ordinary
+    const ordinary = frame.slide?.textStyle === 'defaultTextStyle'
     const style = ordinary ? defaults : master
-    const sources = defs.filter((_, i) => {
-      const p = ps[i]
-      return p?.localName !== 'defPPr' && (ordinary || p?.parentElement !== defaults)
-    })
+    const sources = defs.filter((_, i) => slideLevel(ps[i], ordinary ? undefined : defaults))
     inheritedKern = number(sources, 'kern', para.namespaceURI && !style ? 1200 : 0)
   }
   let equationAlign: string | undefined
@@ -402,14 +403,27 @@ export function layoutText(frame: TextFrame, scale: number) {
     // PowerPoint measures percentage gaps from the adjacent line's scaled
     // single spacing, before line spacing overrides or autofit reduction.
     const gapBase = (line: Row) => (line.height || base.size) * (presentation ? singleSpacing : 1)
-    if (rows.length) y += after + spacing(child(ps, 'spcBef'), gapBase(lines[0]))
-    const lineSpacing = child(ps, 'lnSpc')
-    // PowerPoint treats omitted line spacing as 100% for normAutofit.
+    // Title and body placeholders use master spacing. Ordinary shapes
+    // and footers use presentation defaults. Only matching levels apply.
+    const kind = para.namespaceURI && frame.slide?.textStyle
+    const master = kind === 'titleStyle' || kind === 'bodyStyle'
+    const levels = kind ? ps.filter((p) => slideLevel(p, master ? styles[1] : styles[0])) : ps
+    const missingMaster = master && !styles[0]
+    if (rows.length) {
+      // The implicit body style adds 10 pt before level one and 5 pt
+      // before deeper levels, independent of the previous paragraph.
+      const before = missingMaster && kind === 'bodyStyle' ? (level === 0 ? 10 : 5) / 0.75 : 0
+      y += after + spacing(child(levels, 'spcBef'), gapBase(lines[0]), before)
+    }
+    // Missing styles start at 90% for body levels and first-level
+    // titles. An explicit empty style retains normal single spacing.
+    const lineSpacing = child(levels, 'lnSpc')
+    const compact = missingMaster && !lineSpacing && (kind === 'bodyStyle' || level === 0)
     // Subtract percentage points from relative spacing only (ISO 29500
     // §21.1.2.1.3). Point spacing and paragraph gaps remain independent.
     const relative =
-      pptFit && reduction && !get(lineSpacing, 'spcPts')
-        ? Math.max(0, percentage(get(lineSpacing, 'spcPct'), 'val', 1) - reduction)
+      (compact || (pptFit && reduction)) && !get(lineSpacing, 'spcPts')
+        ? Math.max(0, percentage(get(lineSpacing, 'spcPct'), 'val', compact ? 0.9 : 1) - reduction)
         : undefined
     for (const line of lines) {
       const size = line.height || base.size
@@ -473,7 +487,7 @@ export function layoutText(frame: TextFrame, scale: number) {
       line.paragraph = paragraph
       rows.push(line)
     }
-    after = spacing(child(ps, 'spcAft'), gapBase(lines.at(-1)!))
+    after = spacing(child(levels, 'spcAft'), gapBase(lines.at(-1)!))
   }
   // Only the final line affects the block anchor. Intermediate lines
   // always consume their full authored pitch.
