@@ -1,3 +1,4 @@
+import type { FeatureHost } from './features.js'
 import { legacyTokens } from './legacy/breaks.js'
 import { east, fitRuns, placeFit, tokens, WordMeasure } from './typography.js'
 import { inlineDrawing } from './drawings.js'
@@ -65,11 +66,12 @@ export class Layout {
     readonly styles: WordStyles,
     private notes = new WeakMap<Element, Note>(),
     private splitMark = false,
+    host?: FeatureHost,
   ) {
     const c = document.createElement('canvas').getContext('2d')
     if (!c) throw Error('Canvas unavailable')
     this.c = c
-    this.measurement = new WordMeasure(c)
+    this.measurement = new WordMeasure(c, host)
   }
 
   paragraph(p: Element, width: number, grid = 0, table: NodeRef[] = []): Paragraph {

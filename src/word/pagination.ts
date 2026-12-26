@@ -1,3 +1,4 @@
+import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
@@ -190,20 +191,34 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   // A wrapped field can consume body space. Allow a corrected pass and
   // one further pass if the new page count changes the field width again.
   for (let pass = 0; ; pass++) {
-    const result = paginateBody(pkg, path, body, counts)
-    if (!result.retry || pass === 2) return result.output
-    counts = result.retry
+    const host = new FeatureHost(),
+      notes = new FeatureHost()
+    try {
+      const result = paginateBody(pkg, path, body, host, notes, counts)
+      if (!result.retry || pass === 2) return result.output
+      counts = result.retry
+    } finally {
+      host.close()
+      notes.close()
+    }
   }
 }
 
-function paginateBody(pkg: Parts, path: string, body: Element, counts?: Counts) {
+function paginateBody(
+  pkg: Parts,
+  path: string,
+  body: Element,
+  host: FeatureHost,
+  notes: FeatureHost,
+  counts?: Counts,
+) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
   const { markers, separators, continuationNotice } = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
-  const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
+  const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
   const gridInTables = enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
-  const noteLayout = new Layout(new WordStyles(pkg, path), markers)
+  const noteLayout = new Layout(new WordStyles(pkg, path), markers, false, notes)
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
   type Story = ReturnType<typeof decoration>

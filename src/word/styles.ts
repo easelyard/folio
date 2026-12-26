@@ -108,6 +108,8 @@ export interface Font extends MeasuredFont, LineFont {
   fixedJapanese?: boolean
   pgothic?: boolean
   noLigatures?: boolean
+  features?: string
+  modernKerning?: boolean
   unscaledKern?: boolean
   strike: boolean
   background?: string
@@ -719,15 +721,27 @@ export class WordStyles {
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'
     const spacing = twips(setting(props, 'spacing'))
     let noLigatures: boolean | undefined
+    let features: string | undefined
     const shapeLatin = !east && (!alias || !!identity.embedded)
+    const modern = shapeLatin && !this.legacy && this.compatibilityMode >= 15
     if (shapeLatin) {
-      // Word 2013 enables standard ligatures by default. Character
-      // spacing and older layout modes also use legacy kern pairs.
-      const modern = !this.legacy && this.compatibilityMode >= 15
-      const ligatures = setting(props, 'ligatures')
-      noLigatures = ligatures
-        ? !(ligatures.startsWith('standard') || ligatures === 'all')
-        : !modern && (this.legacy || this.compatibilityMode >= 12)
+      if (modern) {
+        // w14:cntxtAlts is independent of contextual ligatures. Only
+        // standard ligatures are enabled when both settings are absent.
+        const ligatures = setting(props, 'ligatures')?.toLowerCase() ?? 'standard'
+        // Tracking suppresses optional ligatures even when explicitly
+        // requested. Contextual alternates still follow their own switch.
+        const has = (key: string) => !spacing && (ligatures === 'all' || ligatures.includes(key))
+        const standard = has('standard')
+        const contextual = enabled(property(props, 'cntxtAlts'))
+        const clig = has('contextual')
+        const dlig = has('discretional')
+        const hlig = has('historical')
+        noLigatures = !standard
+        if (standard || contextual || clig || dlig || hlig)
+          features = `"liga" ${+standard}, "clig" ${+clig}, "dlig" ${+dlig}, "hlig" ${+hlig}, "calt" ${+contextual}`
+      } else noLigatures = this.legacy || this.compatibilityMode >= 12
+      // Faces with only classic kern pairs need tracking or legacy shaping.
       if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
@@ -775,6 +789,8 @@ export class WordStyles {
       size,
       kerning,
       noLigatures,
+      features,
+      modernKerning: modern && !identity.embedded?.legacyKern,
       unscaledKern:
         shapeLatin &&
         widthScale !== 1 &&

@@ -1,3 +1,4 @@
+import { latin, type FeatureHost } from './features.js'
 import {
   applyFont,
   fallbackCalibration,
@@ -36,13 +37,11 @@ export function displayText(text: string, font: Font) {
 }
 
 const reduced = /[\p{Ll} ]/u
-const latin = /^[\x20-\x7e\p{Script=Latin}]+$/u
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
 
-function plainLatin(font: Font) {
+function plainLatin(font: Font, allowSpacing = false) {
   return (
-    !font.spacing &&
-    font.widthScale === 1 &&
+    (allowSpacing || (!font.spacing && font.widthScale === 1)) &&
     !font.shift &&
     !font.vertical &&
     !font.pgothic &&
@@ -50,7 +49,7 @@ function plainLatin(font: Font) {
   )
 }
 
-// One canvas, font cache and work budget per document layout.
+// One font cache and work budget per document layout.
 export class WordMeasure {
   private budget = 1_000_000
   private activeFont?: Font
@@ -62,23 +61,33 @@ export class WordMeasure {
   private readonly kernPairs = new Map<string, number>()
   private readonly present = new Map<string, boolean>()
   private readonly synthesized = new Map<string, boolean>()
+  private readonly classicScale = new WeakMap<Font, number>()
   private readonly latinFonts = new WeakMap<Font, Font>()
   private readonly boldInk = new WeakMap<Font, { font: Font; advance: number }>()
   private readonly smallFonts = new WeakMap<Font, Font>()
   private readonly boldFonts = new WeakMap<Font, Font>()
   private readonly originalFonts = new WeakMap<Font, Font>()
 
-  constructor(private readonly c: CanvasRenderingContext2D) {}
+  private c: CanvasRenderingContext2D
+  constructor(
+    private readonly standard: CanvasRenderingContext2D,
+    private readonly host?: FeatureHost,
+  ) {
+    this.c = standard
+  }
 
-  private activate(font: Font, precise = false) {
-    if (font !== this.activeFont || precise !== this.precise) {
+  private activate(font: Font, precise = false, simple = false) {
+    const next = (simple && font.features && this.host?.context(font.features)) || this.standard
+    if (font !== this.activeFont || precise !== this.precise || next !== this.c) {
+      this.c = next
       // Canvas can suppress optional ligatures independently of pair
       // kerning. Restore normal shaping before measuring the next face.
-      if (!!font.noLigatures !== !!this.activeFont?.noLigatures)
+      if (this.c === this.standard)
         this.c.textRendering = font.noLigatures ? 'optimizeSpeed' : 'auto'
       this.fontScale = applyFont(this.c, font, precise)
       this.fractionalEm = 0
-      if (font.face !== this.activeFont?.face) this.glyphUnits.clear()
+      if (font.face !== this.activeFont?.face || font.features !== this.activeFont?.features)
+        this.glyphUnits.clear()
       if (precise && plainLatin(font)) {
         const { embedded, family, name } = font.identity
         const em = textCell(font.identity)?.unitsPerEm
@@ -117,7 +126,7 @@ export class WordMeasure {
     family = family.toLowerCase()
     let found = this.present.get(family)
     if (found === undefined) {
-      found = fontAvailable(this.c, '256px "' + family + '", ')
+      found = fontAvailable(this.standard, '256px "' + family + '", ')
       this.present.set(family, found)
     }
     return found
@@ -139,7 +148,7 @@ export class WordMeasure {
     let found = this.synthesized.get(primary)
     if (found === undefined) {
       if (this.synthesized.size >= 256) return false
-      found = syntheticBold(this.c, primary)
+      found = syntheticBold(this.standard, primary)
       this.synthesized.set(primary, found)
     }
     return found && !font.eastAsianCell
@@ -152,7 +161,7 @@ export class WordMeasure {
       if (!/^[\x20-\x7e]+$/.test(text)) return font
       const prior = this.latinFonts.get(font)
       if (prior) return prior
-      const selected = narrowFace(this.c, bold, font.identity.italic)
+      const selected = narrowFace(this.standard, bold, font.identity.italic)
       if (selected) {
         // This cut has only classic kern pairs. As for supplied faces,
         // Word uses them with character spacing or legacy shaping.
@@ -162,10 +171,12 @@ export class WordMeasure {
           ...font,
           face: font.face.replace(/"\s*Arial Narrow\s*"/i, '"' + selected.name + '"'),
           kerning,
+          modernKerning: false,
           unscaledKern: font.widthScale !== 1 && kerning === 'normal',
           spacing: font.spacing / selected.scale,
           widthScale,
         }
+        if (kerning === 'normal') this.classicScale.set(resolved, selected.scale)
         this.latinFonts.set(font, resolved)
         this.latinFonts.set(resolved, resolved)
         return resolved
@@ -283,13 +294,14 @@ export class WordMeasure {
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
     // for simple Latin even when the face has an East Asian line cell.
+    const simple = latin.test(text)
     const precise =
       (font.kerning === 'normal' || font.kerning === 'none') &&
       (font.identity.embedded || font.unscaledKern
         ? !font.vertical && !font.japanese
         : !font.identity.alias && plainLatin(font)) &&
-      latin.test(text)
-    this.activate(font, precise)
+      simple
+    this.activate(font, precise, simple)
     let { advance } = measureAdvance(
       this.c,
       text,
@@ -304,7 +316,11 @@ export class WordMeasure {
       const plain = this.c.measureText(text).width / this.fontScale
       this.c.fontKerning = 'normal'
       const delta = advance / font.widthScale - plain
-      advance = Math.max(0, advance + delta * (1 - font.widthScale))
+      // A calibrated substitute must still apply its intrinsic compression.
+      advance = Math.max(
+        0,
+        advance + delta * ((this.classicScale.get(font) ?? 1) - font.widthScale),
+      )
     }
     // Keep the simulated weight's extra design unit out of authored tracking.
     const simulation = this.boldInk.get(font)
@@ -344,6 +360,7 @@ export class WordMeasure {
       // the space glyph. Like other classic pairs these follow scaling.
       return (spaces.get(displayText(source, font)) ?? 0) * font.size
     }
+    const classic = this.classicScale.get(font)
     const punctuation = /^[a-z][.,/-]$/i.test(source)
     if (punctuation) {
       // Proportional East Asian faces also kern Latin punctuation.
@@ -355,7 +372,12 @@ export class WordMeasure {
         font.caps === 'small'
       )
         return 0
-    } else if (!plainLatin(font) || font.fixedJapanese || font.eastAsianCell) return 0
+    } else {
+      // Word 2013+ retains space kerning with tracking and horizontal scaling.
+      const space =
+        (classic !== undefined || font.modernKerning) && !font.caps && source.includes(' ')
+      if (!plainLatin(font, space) || font.fixedJapanese || font.eastAsianCell) return 0
+    }
     if (font.caps === 'small') {
       if (!/\p{Ll}/u.test(source)) return 0
       font = this.smallFont(font)
@@ -364,25 +386,39 @@ export class WordMeasure {
     const letters = /^[a-z]{2}$/i.test(pair)
     if (!letters && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
       return 0
-    // Only normal, untracked pairs enter this document-local cache.
-    const key = (font.noLigatures ? '-' : '') + pair + font.face
+    // Cache the untracked adjustment. Modern shaping stretches it with
+    // the glyphs, while classic Word adds it after horizontal scaling.
+    const scale = classic ?? (font.unscaledKern ? 1 : font.widthScale)
+    // An unbroken pair avoids the canvas word boundary for classic kern
+    // tables. Only measure it here, leaving the document's space untouched.
+    const sample = classic === 1 ? pair.replace(' ', '\u00a0') : pair
+    const key = (font.features ?? (font.noLigatures ? '-' : '')) + sample + font.face
     const prior = this.kernPairs.get(key)
-    if (prior !== undefined) return prior
+    if (prior !== undefined) return prior * scale
+    if (font.spacing || font.widthScale !== 1) {
+      font = { ...font, spacing: 0, widthScale: 1, unscaledKern: false }
+      // This face was resolved before wrapping. Do not apply a substitute's
+      // intrinsic scale to its advances a second time during the probe.
+      if (classic) this.latinFonts.set(font, font)
+    }
     const first = this.advance(pair[0], font)
     const second = this.advance(pair[1], font)
     // Across differently painted runs, preserve kerning but do not
     // borrow the width of a ligature which cannot be painted together.
-    const unkerned = letters ? this.advance(pair, { ...font, kerning: 'none' }) : first + second
-    const delta = this.advance(pair, font) - unkerned
+    const unkerned =
+      letters || sample !== pair
+        ? this.advance(sample, { ...font, kerning: 'none' })
+        : first + second
+    const delta = this.advance(sample, font) - unkerned
     const adjustment = Math.abs(delta) < Math.min(first, second) ? delta : 0
     if (this.kernPairs.size < 1024) this.kernPairs.set(key, adjustment)
-    return adjustment
+    return adjustment * scale
   }
 
   // Match small-size ink to the resolved advance, including fractional
   // ems and browser-dependent synthetic bold expansion.
   private fittedInk(text: string, font: Font, width: number) {
-    this.activate(font)
+    this.activate(font, false, true)
     const natural = measureAdvance(this.c, displayText(text, font), font, undefined, this.fontScale)
     return natural.advance > 0 && natural.advance !== width
       ? { ...font, widthScale: (font.widthScale * width) / natural.advance }
@@ -393,10 +429,11 @@ export class WordMeasure {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small' || !latin.test(text)) return
     const ink = this.boldInk.get(font)?.font ?? font
-    if (ink === font && !font.identity.embedded && !font.unscaledKern) return
+    const classic = this.classicScale.get(font) === 1
+    if (ink === font && !font.identity.embedded && !font.unscaledKern && !classic) return
     // Preserve one searchable run but place the ink on either side of
     // adjusted spaces separately. Stretching the whole line moves letters.
-    if (font.identity.embedded?.spacePairs && font.kerning === 'normal') {
+    if ((classic || font.identity.embedded?.spacePairs) && font.kerning === 'normal') {
       let start = 0,
         x = 0
       const spans: CaseSpan[] = []

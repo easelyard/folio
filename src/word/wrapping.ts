@@ -374,18 +374,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       horizontal &&
       !style.bidi &&
       (prior === ' ' || text === ' ') &&
-      !!font.identity.embedded?.spacePairs
+      (!!font.identity.embedded?.spacePairs || priorFont === font)
     const kernPair = japanese
       ? continuation && plainJapanese && /^[.,]/.test(text)
       : spacePair ||
         (unspaced &&
-          ((priorFont === font && (prior === ' ' || text === ' ')) ||
-            (wrapWords &&
-              split &&
-              !tabField &&
-              !font.caps &&
-              /^[a-z ]$/i.test(prior) &&
-              /^[a-z .,/-]/i.test(text))))
+          wrapWords &&
+          split &&
+          !tabField &&
+          !font.caps &&
+          /^[a-z ]$/i.test(prior) &&
+          /^[a-z .,/-]/i.test(text))
     const kern =
       kernPair &&
       prev?.kind === 'text' &&

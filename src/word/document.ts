@@ -1,5 +1,6 @@
+import { FeatureHost } from './features.js'
 import { paintShape } from '../drawing/shape.js'
-import { applyFont, paintAdvance, paintText } from '../render/advances.js'
+import { applyFont, paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
 import { ascent, cellHeight, runCell, selectionBaseline, type TextItem } from './characters.js'
 import type { Font } from './styles.js'
@@ -45,7 +46,7 @@ function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number
   c.restore()
 }
 
-function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
+function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHost) {
   const { canvas: c } = paint
   const { font, text, width } = item
   const offset = selectionBaseline(font.size)
@@ -74,20 +75,21 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
     const inkX = x + (item.inkOffset ?? 0)
-    if (font.noLigatures) {
-      c.save()
-      c.textRendering = 'optimizeSpeed'
+    if (font.noLigatures) c.save()
+    try {
+      if (font.noLigatures) c.textRendering = 'optimizeSpeed'
+      if (text === '\t') {
+        if (item.leader && item.leaderCount)
+          paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
+      } else if (item.caseSpans) {
+        for (const span of item.caseSpans) {
+          const glyphs = displayText(text.slice(span.start, span.end), span.font)
+          host.paint(c, glyphs, span.font, inkX + span.x, y + offset)
+        }
+      } else host.paint(c, displayText(text, font), font, inkX, y + offset)
+    } finally {
+      if (font.noLigatures) c.restore()
     }
-    if (text === '\t') {
-      if (item.leader && item.leaderCount)
-        paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
-    } else if (item.caseSpans) {
-      for (const span of item.caseSpans) {
-        const glyphs = displayText(text.slice(span.start, span.end), span.font)
-        paintAdvance(c, glyphs, span.font, inkX + span.x, y + offset)
-      }
-    } else paintAdvance(c, displayText(text, font), font, inkX, y + offset)
-    if (font.noLigatures) c.restore()
     if (item.underlineSpans) {
       for (const [start, length] of item.underlineSpans)
         underline(c, font, x + start, y + height * 0.98, length)
@@ -171,19 +173,27 @@ async function draw(
     for (const item of items) {
       if (item.kind === 'image' && item.behind && !floating(item)) await image(item)
     }
-    for (const item of items) {
-      const { x, y, width, height } = item
-      if (item.kind === 'image') {
-        if (!item.behind && !floating(item)) await image(item)
-      } else if (item.kind === 'formula') {
-        drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
-      } else if (item.kind === 'rect') {
-        if (item.fill) {
-          c.fillStyle = item.fill
-          c.fillRect(x, y, width, height)
-        }
-        drawBorders(c, item)
-      } else drawRun(paint, item)
+    const host = new FeatureHost()
+    try {
+      for (const item of items) {
+        const { x, y, width, height } = item
+        if (item.kind === 'image') {
+          if (!item.behind && !floating(item)) {
+            host.close()
+            await image(item)
+          }
+        } else if (item.kind === 'formula') {
+          drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
+        } else if (item.kind === 'rect') {
+          if (item.fill) {
+            c.fillStyle = item.fill
+            c.fillRect(x, y, width, height)
+          }
+          drawBorders(c, item)
+        } else drawRun(paint, item, host)
+      }
+    } finally {
+      host.close()
     }
     for (const item of layers) if (!item.behind) await image(item)
   }
