@@ -71,13 +71,7 @@ function wrapParagraph(
     list,
     presentation,
   )
-  // Standalone slide shapes use their local sizes and presentation
-  // defaults, then Office's 18pt fallback (MS-OI29500 §2.1.1399).
-  // Keep the full style chain for ink, font selection and paragraph layout.
-  const sizeDefs = frame.slide?.standalone
-    ? defs.filter((_, i) => ps[i]?.parentElement?.localName !== 'otherStyle')
-    : defs
-  const runStyle = runFormat(frame, defs, scale, sizeDefs, presentation)
+  const runStyle = runFormat(frame, defs, scale, presentation)
   const { runs, runText, lastRun, mathOnly } = paragraphContent(
     para,
     frame,
@@ -163,7 +157,7 @@ function wrapParagraph(
   // A formatted paragraph mark contributes to the last line after a manual
   // break. Never promote a populated line using the renderer's fallback size.
   const endSize =
-    endMark && prop([endMark, ...sizeDefs], 'sz') && runs.some((r) => r.localName === 'br')
+    endMark && prop([endMark, ...defs], 'sz') && runs.some((r) => r.localName === 'br')
       ? endStyle.size
       : 0
   return { lines, base, right, endSize, equationAlign }
@@ -212,7 +206,13 @@ function alignLine(line: Row, align: string, width: number, last: boolean) {
 }
 
 export function isSlideShape(frame: TextFrame) {
-  return !frame.cell && !!frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
+  const body = frame.bodies[0]
+  if (!body || frame.cell) return false
+  // The binary reader builds unnamespaced slide parts. Use the part
+  // root so table measurement and painting resolve the same slide rules.
+  return body.namespaceURI
+    ? body.namespaceURI.includes('/presentationml/')
+    : ['sld', 'sldMaster'].includes(body.ownerDocument.documentElement.localName)
 }
 
 const singleSpacing = 1.2

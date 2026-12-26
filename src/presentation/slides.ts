@@ -37,47 +37,26 @@ const placeholder = (shape: NodeRef) =>
 const off = (e: NodeRef, key: string) => ['0', 'false'].includes(attr(e, key) ?? '')
 const titleType = (type: string) => type === 'title' || type === 'ctrTitle'
 
-// Measure the complete group transform in slide units, excluding canvas fit.
-// In the transformed text frame the x axis sets the baseline direction.
-// Remove scale and shear around its centre, preserving rotation and flips.
-function textFrame(
-  page: PaintContext,
-  width: number,
-  height: number,
-  scale: number,
-  reflow: 'legacy' | 'drawing' | undefined,
-) {
-  const ctx = page.canvas
-  let sx = scale,
-    sy = scale,
-    shear = 0
-  if (reflow) {
-    const { a, b, c, d } = page.inverse.multiply(ctx.getTransform())
-    const horizontal = Math.hypot(a, b)
-    const vertical = Math.abs(a * d - b * c) / horizontal
-    // OfficeArtChildAnchor uses the parent FSPGR's arbitrary coordinates,
-    // whereas MS-PPT TextCFException.fontSize is always in points. Even a
-    // very small child-to-slide ratio must be removed from legacy text.
-    const ordinary =
-      horizontal >= 1 / 16 && horizontal <= 16 && vertical >= 1 / 16 && vertical <= 16
-    if (ordinary || reflow === 'legacy') {
-      const skew = (a * c + b * d) / (horizontal * horizontal)
-      if (
-        horizontal > 0 &&
-        vertical > 0 &&
-        Number.isFinite(width * horizontal + height * vertical + Math.abs(skew / vertical))
-      ) {
-        sx = horizontal
-        sy = vertical
-        shear = skew
-      }
-    }
-  }
-  const w = width * sx,
-    h = height * sy
-  ctx.transform(1 / sx, 0, -shear / sy, 1 / sy, 0, 0)
-  ctx.translate(-w / 2, -h / 2)
-  return { w, h }
+// Group extents describe a change of coordinates (MS-OI29500 §§2.1.1278–82).
+// Factor the child axes into an orthonormal frame for point-sized text and
+// an upper triangular map for geometry. Composing in logical space keeps
+// both the canvas fit and arbitrarily small child units out of layout.
+// Keep chOff in source units to subtract it before converting to pixels.
+const slideSpace = { x: 1, y: 1, shear: 0, left: 0, top: 0, halfHeight: 0 }
+
+function axes(space: typeof slideSpace, angle: number) {
+  // Keep the unrotated factors in double precision. Canvas and DOMMatrix
+  // scale operations can round an exactly fitting line below its width.
+  if (!angle) return { x: space.x, y: space.y, skew: space.shear, u: 1, v: 0 }
+  const { a, b, c, d } = new DOMMatrix([space.x, 0, space.shear, space.y, 0, 0]).rotateSelf(angle)
+  const x = Math.hypot(a, b)
+  if (!x) return
+  const u = a / x,
+    v = b / x
+  // Rotation preserves area, so the new perpendicular extent is det / x.
+  const y = (space.x * space.y) / x
+  const skew = u * c + v * d
+  return { x, y, skew, u, v }
 }
 
 async function render(
@@ -131,10 +110,11 @@ async function render(
     inherited: boolean,
     depth = 0,
     groupFill: NodeRef = fillNode(get(parent, 'grpSpPr')),
-    groupScale = 1,
+    space = slideSpace,
   ) {
     if (depth > 48) throw Error('Excessive group nesting')
-    const tableLayout = parent && tableBounds(parent, page, theme, groupScale)
+    if (!(space.x > 0 && space.y > 0)) return
+    const tableLayout = parent && tableBounds(parent, page, theme, space.x, space.y)
     for (const shape of children(parent)) {
       if (shape.localName === 'AlternateContent') {
         const choice = get(shape, 'Choice')
@@ -145,7 +125,7 @@ async function render(
           inherited,
           depth + 1,
           groupFill,
-          groupScale,
+          space,
         )
         continue
       }
@@ -171,40 +151,50 @@ async function render(
       const origin = get(xf, 'off'),
         extent = get(xf, 'ext')
       const cell = tableLayout?.get(shape)
-      const w = Math.max(0, px(num(extent, 'cx'))),
-        h = cell?.height ?? Math.max(0, px(num(extent, 'cy')))
+      const rawW = Math.max(0, px(num(extent, 'cx'))),
+        rawH = cell?.height ?? Math.max(0, px(num(extent, 'cy')))
+      const localX = px(num(origin, 'x') - space.left) + rawW / 2
+      const localY = (cell ? cell.y - px(space.top) : px(num(origin, 'y') - space.top)) + rawH / 2
+      const cx = localX * space.x + (localY - space.halfHeight) * space.shear
+      const cy = localY * space.y
+      const unit = axes(space, num(xf, 'rot') / 60000)
+      if (!unit) continue
+      const { x, y, skew, u, v } = unit
+      const w = rawW * x,
+        h = rawH * y
+      if (!(y > 0) || !Number.isFinite(w + h + Math.abs(cx) + Math.abs(cy) + Math.abs(skew)))
+        continue
+      const flipX = yes(attr(xf, 'flipH')) ? -1 : 1,
+        flipY = yes(attr(xf, 'flipV')) ? -1 : 1
       c.save()
-      c.translate(px(num(origin, 'x')) + w / 2, (cell?.y ?? px(num(origin, 'y'))) + h / 2)
-      c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
+      c.transform(u, v, -v, u, cx, cy)
       project(c, props[0])
       c.save()
-      c.scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+      c.scale(flipX, flipY)
       c.translate(-w / 2, -h / 2)
       const pr = props.find((n) => get(n, 'prstGeom') || get(n, 'custGeom'))
       let textBounds: TextRect = [0, 0, w, h]
+      const shear = skew * flipX * flipY
       if (shape.localName === 'grpSp') {
         const size = get(xf, 'chExt'),
           pos = get(xf, 'chOff')
         const cw = px(num(size, 'cx')),
           ch = px(num(size, 'cy'))
-        const sx = cw ? w / cw : 1,
-          sy = ch ? h / ch : 1
-        c.scale(sx, sy)
-        // Retain the uniform stroke and legacy-table compensation. Text in
-        // native slide groups resolves both axes once at its final frame.
-        const ratio = groupScale * Math.sqrt(sx * sy)
-        const nextScale =
-          Math.abs(sx - sy) <= 0.05 * Math.max(sx, sy) && ratio >= 1 / 16 && ratio <= 16
-            ? ratio
-            : groupScale
-        c.translate(-px(num(pos, 'x')), -px(num(pos, 'y')))
+        const child = {
+          x: cw ? w / cw : x,
+          y: ch ? h / ch : y,
+          shear: ch ? (shear * rawH) / ch : shear,
+          left: num(pos, 'x'),
+          top: num(pos, 'y'),
+          halfHeight: (ch || rawH) / 2,
+        }
         const own = fillNode(get(shape, 'grpSpPr'))
         await layer(
           shape,
           inherited,
           depth + 1,
           !own || own.localName === 'grpFill' ? groupFill : own,
-          nextScale,
+          child,
         )
       } else if (shape.localName === 'graphicFrame') {
         const data = get(shape, 'graphic', 'graphicData')
@@ -219,16 +209,16 @@ async function render(
         if (preview) await images.draw(c, preview, w, h, theme)
         const tbl = get(data, 'tbl')
         if (tbl) {
-          c.scale(1 / groupScale, 1 / groupScale)
           table(
             page,
             c,
             theme,
             tbl,
-            w * groupScale,
-            h * groupScale,
+            w,
+            h,
             pkg.xml(pkg.link(pkg.paths.get(pres.ownerDocument)!, 'tableStyles')),
-            groupScale,
+            x,
+            y,
           )
         }
       } else {
@@ -238,7 +228,7 @@ async function render(
           pr,
           props,
           groupFill,
-          groupScale,
+          units: x === 1 && y === 1 && !shear ? undefined : { x, y, shear },
           w,
           h,
         })
@@ -246,40 +236,30 @@ async function render(
       c.restore()
       if (get(shape, 'txBody')) {
         const [dx, dy, tw, th] = textBounds
-        c.translate(dx + (tw - w) / 2, dy + (th - h) / 2)
-        const frame = textFrame(
-          page,
-          tw,
-          th,
-          groupScale,
-          depth === 0 || get(props[0], 'scene3d')
-            ? undefined
-            : pkg instanceof LegacyParts
-              ? 'legacy'
-              : 'drawing',
-        )
+        // Map the centre of a custom text rectangle, keeping the text
+        // upright under the shape's own flips and free of inherited shear.
+        c.translate(dx - w / 2 + ((dy + (th - h) / 2) * skew) / y, dy - h / 2)
+        // Slide-authored shapes, including group children, use presentation
+        // defaults. Keep the master cascade for placeholders and template art.
+        const ordinary =
+          !inherited && !ph && shape.localName === 'sp' && !(pkg instanceof LegacyParts)
         const key = title ? 'titleStyle' : ph && masterType === 'body' ? 'bodyStyle' : 'otherStyle'
         text(
           page,
           c,
           theme,
           chain.map((n) => get(n, 'txBody')),
-          [get(master, 'txStyles', key), get(pres, 'defaultTextStyle')],
+          [ordinary ? undefined : get(master, 'txStyles', key), get(pres, 'defaultTextStyle')],
           chain.map((n) => get(n, 'style', 'fontRef')).find(Boolean),
-          frame.w,
-          frame.h,
+          tw,
+          th,
           title,
           undefined,
           false,
           hidden && id ? hiddenParagraphs(hidden, id) : undefined,
           {
             number: slideNumber,
-            standalone:
-              !inherited &&
-              !ph &&
-              shape.localName === 'sp' &&
-              !(pkg instanceof LegacyParts) &&
-              !shape.closest('*|grpSp'),
+            standalone: ordinary && !shape.closest('*|grpSp'),
           },
         )
       }

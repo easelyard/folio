@@ -241,6 +241,8 @@ export function binarySlides(
           textType,
           slideNumber,
           numberPlaceholder,
+          // An OutlineTextRefAtom leaves the ruler on the shape (§2.9.76).
+          box,
         ) &&
         index !== undefined
       )

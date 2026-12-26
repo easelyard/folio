@@ -16,7 +16,12 @@ interface ParagraphStyle {
   align?: string
   margin?: number
   indent?: number
+  tabSize?: number
+  tabs?: { data: Binary; start: number; count: number; origin: number }
   bullet?: boolean
+  hasFont?: boolean
+  hasColor?: boolean
+  hasSize?: boolean
   glyph?: string
   face?: number
   bulletSize?: number
@@ -61,12 +66,26 @@ class StyleReader {
     return n
   }
 
+  // MS-PPT §2.9.24. Only a margin in the same TextPFException
+  // shifts these stops. Ruler stops are already absolute.
+  tabs(origin = 0) {
+    const count = this.word()
+    const start = this.at
+    this.at += count * 4
+    if (this.at > this.data.length) throw new RangeError('Truncated tab stops')
+    // Defer expansion until a paragraph actually contains a tab.
+    return { data: this.data, start, count, origin }
+  }
+
   paragraph(): ParagraphStyle {
     const p: ParagraphStyle = {}
     const mask = this.long()
     if (mask & 15) {
       const flags = this.word()
       if (mask & 1) p.bullet = !!(flags & 1)
+      if (mask & 2) p.hasFont = !!(flags & 2)
+      if (mask & 4) p.hasColor = !!(flags & 4)
+      if (mask & 8) p.hasSize = !!(flags & 8)
     }
     if (mask & 0x80) p.glyph = String.fromCharCode(this.word())
     if (mask & 0x10) p.face = this.word()
@@ -78,11 +97,8 @@ class StyleReader {
     if (mask & 0x4000) p.after = this.signed()
     if (mask & 0x100) p.margin = this.signed()
     if (mask & 0x400) p.indent = this.signed()
-    if (mask & 0x8000) this.word()
-    if (mask & 0x100000) {
-      const count = this.word()
-      this.at += count * 4
-    }
+    if (mask & 0x8000) p.tabSize = this.signed()
+    if (mask & 0x100000) p.tabs = this.tabs(p.margin)
     if (mask & 0x10000) this.word()
     if (mask & 0xe0000) this.word()
     if (mask & 0x200000) this.word()
@@ -105,6 +121,29 @@ class StyleReader {
     if (mask & 0x40000) c.color = this.long()
     if (mask & 0x80000) c.baseline = this.signed()
     return c
+  }
+}
+
+// MS-PPT §2.9.30. A shape's ruler overrides individual level defaults.
+// The flags group margins and indents, but the values alternate by level.
+function textRuler(data?: Binary): ParagraphStyle[] {
+  if (!data) return []
+  const reader = new StyleReader(data)
+  try {
+    const mask = reader.long()
+    if (mask & 2) reader.word() // cLevels
+    const common: ParagraphStyle = {}
+    if (mask & 1) common.tabSize = reader.signed()
+    if (mask & 4) common.tabs = reader.tabs()
+    return Array.from({ length: 5 }, (_, level) => {
+      const p = { ...common }
+      if (mask & (8 << level)) p.margin = reader.signed()
+      if (mask & (0x100 << level)) p.indent = reader.signed()
+      return p
+    })
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return []
   }
 }
 
@@ -209,12 +248,14 @@ export function addText(
   fallback: number,
   slideNumber?: number,
   numberPlaceholder = false,
+  textBox = block,
 ) {
   const text = find(block, 4000)?.utf16() ?? find(block, 4008)?.compressed()
   if (!text) return false
   if (text.length > 1000000) throw Error('PowerPoint text box too large')
   const type = find(block, 3999)?.u32(0) ?? fallback
   const levels = textLevels(masters, type, fallback)
+  const positions = textRuler(find(textBox, 4006))
   // SlideNumberMCAtom positions are UTF-16 offsets into the original text.
   // Expand only after splitting styled runs, so multi-digit numbers do not
   // displace subsequent character formatting.
@@ -250,7 +291,7 @@ export function addText(
     const direct = paragraphs[pi]?.value
     const level = direct?.level ?? 0
     const base = levels[level] ?? levels.at(-1)
-    const p = { ...base?.paragraph, ...direct }
+    const p = { ...base?.paragraph, ...positions[level], ...direct }
     const node = add(body, 'p')
     const margin = p.margin ?? 0
     const pp = add(node, 'pPr', {
@@ -258,14 +299,26 @@ export function addText(
       algn: p.align,
       marL: emu(margin),
       indent: emu((p.indent ?? margin) - margin),
+      defTabSz: p.tabSize != null && p.tabSize > 0 ? emu(p.tabSize) : undefined,
     })
+    if (p.tabs?.count && para.includes('\t')) {
+      const { data, start, count, origin } = p.tabs
+      const list = add(pp, 'tabLst')
+      for (let i = 0; i < Math.min(count, 128); i++) {
+        const at = start + 4 * i
+        add(list, 'tab', {
+          pos: emu(origin + data.i16(at)),
+          algn: ['l', 'ctr', 'r', 'dec'][data.u16(at + 2)] ?? 'l',
+        })
+      }
+    }
     if (p.bullet) {
-      if (p.face != null) add(pp, 'buFont', { typeface: fonts[p.face] })
-      if (p.bulletSize)
+      if (p.hasFont && p.face != null) add(pp, 'buFont', { typeface: fonts[p.face] })
+      if (p.hasSize && p.bulletSize)
         add(pp, p.bulletSize > 0 ? 'buSzPct' : 'buSzPts', {
           val: p.bulletSize > 0 ? p.bulletSize * 1000 : -p.bulletSize * 100,
         })
-      if (p.bulletColor != null)
+      if (p.hasColor && p.bulletColor != null)
         add(add(pp, 'buClr'), 'srgbClr', { val: resolveColor(p.bulletColor, scheme) })
       add(pp, 'buChar', { char: p.glyph ?? '•' })
     } else add(pp, 'buNone')
@@ -287,12 +340,16 @@ export function addText(
         value = value.replace(/\*/g, (star, offset: number) =>
           fields.has(pos + offset) ? String(slideNumber) : star,
         )
-      for (const [i, t] of value.split('\v').entries()) {
-        if (i) add(node, 'br')
+      const sz = Math.min(style.size || ([0, 6].includes(type) ? 32 : 18), 1000) * 100
+      const pieces = value.split('\v')
+      for (const [i, t] of pieces.entries()) {
+        if (i) add(add(node, 'br'), 'rPr', { sz })
+        // A break can be a run of its own. Its empty fragments are
+        // not paragraph marks and must not size the following text.
+        if (!t && (stop < end || i < pieces.length - 1)) continue
         const run = t ? add(node, 'r') : node
-        const size = style.size || ([0, 6].includes(type) ? 32 : 18)
         const rp = add(run, t ? 'rPr' : 'endParaRPr', {
-          sz: Math.min(size, 1000) * 100,
+          sz,
           b: style.bold ? 1 : 0,
           i: style.italic ? 1 : 0,
           u: style.underline ? 'sng' : 'none',

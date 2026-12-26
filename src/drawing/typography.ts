@@ -1,4 +1,4 @@
-import { applyFont, measureAdvance, type TextAdvance } from '../render/advances.js'
+import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -288,13 +288,7 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
   }
 }
 
-export function runFormat(
-  frame: TextFrame,
-  defs: NodeRef[],
-  scale: number,
-  sizeDefs: NodeRef[],
-  presentation: boolean,
-) {
+export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, presentation: boolean) {
   const { cell, ref, title, theme, output, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -312,7 +306,7 @@ export function runFormat(
   const role = attr(ref, 'idx')
   // Use Office’s thousandths of a percent to avoid floating-point drift at ties.
   const pptScale = presentation && frame.fit && scale < 1 ? Math.round(scale * 100000) : undefined
-  const inheritedSize = number(cell ? [...sizeDefs, ref] : sizeDefs, 'sz', title ? 3200 : 1800)
+  const inheritedSize = number(cell ? [...defs, ref] : defs, 'sz', title ? 3200 : 1800)
   return (rp: NodeRef, ea: boolean): Run => {
     const rs = cell ? [rp, ...defs, ref] : [rp, ...defs]
     const raw = num(rp, 'sz', inheritedSize)
@@ -444,9 +438,12 @@ export function listLayout(
       const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
       row.width += span - overhang
       offset = overhang - b.width
-    } else if (character && indent >= 0) {
-      row.left += indent + b.width
-      offset = -b.width
+    } else if (character) {
+      // A hanging indent makes room for the marker. A wider glyph
+      // pushes only the first line forward, never the continuation.
+      const hanging = Math.max(0, -indent)
+      row.left += Math.max(0, b.width - hanging)
+      offset = -Math.max(hanging, b.width)
     }
     row.bullet = { ...b, offset, rtl }
   }
@@ -505,19 +502,31 @@ function measureBullet(
   const size = pt(
     num(child(ps, 'buSzPts'), 'val', 75 * base.size * percentage(child(ps, 'buSzPct'), 'val', 1)),
   )
-  const triangle = glyph === '▶' && /^[\uf000-\uf0ff]$/.test(label)
-  const square = glyph !== label && /^[■●□○]$/.test(glyph)
+  // Keep the searchable Unicode equivalent. A real symbol face can
+  // paint and measure the original code, including private-use glyphs.
+  const family = typeface ? bulletFamily(theme, typeface, script) : undefined
+  const primary = family?.identity.alias ?? family?.identity.name
+  const symbol =
+    num(bulletFont, 'charset') === 2 ||
+    /^(?:symbol|wingdings(?:\s*[23])?|webdings)$/i.test(family?.identity.name ?? '')
+  const original =
+    symbol &&
+    primary &&
+    glyph !== label &&
+    fontAvailable(c, '256px ' + quote(primary) + ', ', label)
+  const marker = glyph === label || original ? family : undefined
+  const triangle = !original && glyph === '▶' && /^[\uf000-\uf0ff]$/.test(label)
+  const square = !original && glyph !== label && /^[■●□○]$/.test(glyph)
   // Bullet font and color may follow the first run. Its direct text
   // decorations belong to that run, not to the paragraph marker.
   const defaults = ps.map((n) => get(n, 'defRPr'))
-  const marker = glyph === label && typeface ? bulletFamily(theme, typeface, script) : undefined
   const b: Run & { symbolHeight?: number } = {
     ...base,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
     size,
     text: glyph,
-    displayText: undefined,
+    displayText: original ? label : undefined,
     font: {
       ...base.font,
       identity: marker?.identity ?? base.font.identity,
@@ -536,7 +545,7 @@ function measureBullet(
   // font's often full-em Unicode advance.
   if (b.symbolHeight) b.width = triangle ? size * 0.36 : b.symbolHeight
   else {
-    b.measured = measureAdvance(c, glyph, b.font)
+    b.measured = measureAdvance(c, b.displayText ?? glyph, b.font)
     b.width = b.measured.advance
   }
   return b

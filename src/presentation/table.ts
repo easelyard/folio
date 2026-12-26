@@ -37,7 +37,8 @@ export function table(
   w: number,
   h: number,
   styles: NodeRef,
-  groupScale = 1,
+  scaleX = 1,
+  scaleY = scaleX,
 ) {
   const options = get(tbl, 'tblPr')
   const { style, builtIn, lastTop, cellTheme, textStyle } = resolveTableStyle(tbl, styles, theme)
@@ -51,9 +52,9 @@ export function table(
   // frame can retain an older extent after editing. Use it only to supply
   // missing dimensions, never to rescale an otherwise complete grid.
   const rows = children(tbl, 'tr')
-  const cols = children(get(tbl, 'tblGrid'), 'gridCol').map((n) => px(num(n, 'w')) * groupScale)
+  const cols = children(get(tbl, 'tblGrid'), 'gridCol').map((n) => px(num(n, 'w')) * scaleX)
   // An explicit zero is a content-sized minimum, not unallocated frame space.
-  const heights = rows.map((n) => (attr(n, 'h')?.trim() ? px(num(n, 'h', NaN)) * groupScale : NaN))
+  const heights = rows.map((n) => (attr(n, 'h')?.trim() ? px(num(n, 'h', NaN)) * scaleY : NaN))
   let columns = cols.length
   for (const row of rows) columns = Math.max(columns, children(row, 'tc').length)
   while (cols.length < columns) cols.push(0)

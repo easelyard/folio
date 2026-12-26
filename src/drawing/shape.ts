@@ -4,6 +4,7 @@ import { fillOverlay, relief, reflect } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
+import type { ShapePath } from './geometry.js'
 import { Images } from './images.js'
 
 interface ShapeFrame {
@@ -12,10 +13,45 @@ interface ShapeFrame {
   chain: NodeRef[]
   pr: NodeRef
   groupFill: NodeRef
-  groupScale: number
+  groupScale?: number
+  units?: { x: number; y: number; shear: number }
   w: number
   h: number
 }
+
+// Evaluate guides and absolute path coordinates in their authored units,
+// then transform the path itself so pen widths and dashes stay in points.
+function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean) {
+  const { pr, w, h, units } = frame
+  if (!units) return geometry(pr, w, h, connector, compound)
+  const { x, y, shear } = units
+  const sourceHeight = h / y
+  const result = geometry(pr, w / x, sourceHeight, connector, compound)
+  const shift = (v: number) => (v - sourceHeight / 2) * shear
+  const map = new DOMMatrix([x, 0, shear, y, shift(0), 0])
+  for (const part of result.paths) {
+    const path = new Path2D()
+    path.addPath(part.path, map)
+    part.path = path
+    if (part.segment) {
+      const [a, b, c, d] = part.segment
+      part.segment = [x * a + shift(b), y * b, x * c + shift(d), y * d]
+    }
+    const bounds = part.bounds
+    if (bounds) {
+      const a = shift(bounds.top),
+        b = shift(bounds.bottom)
+      bounds.left = bounds.left * x + Math.min(a, b)
+      bounds.right = bounds.right * x + Math.max(a, b)
+      bounds.top *= y
+      bounds.bottom *= y
+    }
+  }
+  const [left, top, width, height] = result.rect
+  result.rect = [left * x, top * y, width * x, height * y]
+  return result
+}
+
 export async function paintShape(
   c: Context,
   theme: Theme,
@@ -101,39 +137,46 @@ export async function paintShape(
     c.shadowOffsetX = dist * Math.cos(angle)
     c.shadowOffsetY = dist * Math.sin(angle)
   }
-  const { paths, rect } = geometry(pr, w, h, connector, typeof outline === 'string')
+  const { paths, rect } = shapeGeometry(frame, connector, typeof outline === 'string')
+  const slope = frame.units ? frame.units.shear / frame.units.y : 0
+  const shift = (slope * h) / 2
+  // With a rotated child under nonuniform scales, the image or brush
+  // follows the skewed path while the outline keeps a circular pen.
+  function fillPart(ctx: Context, part: ShapePath) {
+    if (!part.fill) return
+    if (brush) {
+      if (!slope || typeof brush === 'string') return fillPath(ctx, part, brush)
+      const path = new Path2D()
+      path.addPath(part.path, new DOMMatrix([1, 0, -slope, 1, shift, 0]))
+      ctx.save()
+      ctx.transform(1, 0, slope, 1, -shift, 0)
+      fillPath(ctx, { ...part, path }, brush)
+      ctx.restore()
+    } else if (bitmap) {
+      ctx.save()
+      ctx.clip(part.path)
+      if (slope) ctx.transform(1, 0, slope, 1, -shift, 0)
+      return images.draw(ctx, bitmap, w, h, theme).finally(() => ctx.restore())
+    }
+  }
   const reflection = get(effectList, 'reflection')
   if (reflection)
     await reflect(c, reflection, w, h, async (ctx) => {
-      for (const part of paths)
-        if (part.fill) {
-          if (brush) fillPath(ctx, part, brush)
-          else if (bitmap) {
-            ctx.save()
-            ctx.clip(part.path)
-            await images.draw(ctx, bitmap, w, h, theme)
-            ctx.restore()
-          }
-        }
+      for (const part of paths) await fillPart(ctx, part)
     })
   for (const part of paths) {
     if (part.fill && brush) relief(c, props[0], part.path, false)
-    if (brush) fillPath(c, part, brush)
-    else if (part.fill && bitmap) {
-      c.save()
-      c.clip(part.path)
-      await images.draw(c, bitmap, w, h, theme)
-      c.restore()
-    }
+    const pending = fillPart(c, part)
+    if (pending) await pending
     if (part.fill && brush) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
     if (part.stroke && outline) outlinePath(c, part, outline)
   }
   if (outline && paths.some((p) => p.stroke)) {
-    const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w)
-    const tail = /Connector[24]$/.test(kind) ? Math.PI / 2 : angle
-    arrow(c, get(line, 'headEnd'), 0, 0, angle + Math.PI)
-    arrow(c, get(line, 'tailEnd'), w, h, tail)
+    const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
+    const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
+    arrow(c, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
+    arrow(c, get(line, 'tailEnd'), w + shift, h, tail)
   }
   return rect
 }

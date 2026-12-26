@@ -18,7 +18,13 @@ export function registerTable(group: Element, data: Binary) {
 // at adjacent anchors. One PowerPoint master unit is 1/576 inch.
 const units = (emu: number) => Math.round(px(emu) * 6)
 
-export function tableBounds(group: Element, page: PaintContext, theme: Theme, scale: number) {
+export function tableBounds(
+  group: Element,
+  page: PaintContext,
+  theme: Theme,
+  scaleX: number,
+  scaleY: number,
+) {
   const minima = tables.get(group)
   if (!minima) return
   const shapes = []
@@ -63,13 +69,13 @@ export function tableBounds(group: Element, page: PaintContext, theme: Theme, sc
         [body],
         [],
         undefined,
-        width * scale,
-        ((bottom - top) * scale) / 6,
+        width * scaleX,
+        ((bottom - top) * scaleY) / 6,
         false,
         undefined,
         true,
       ) ?? 0
-    spans[end].push({ start, height: measured / scale })
+    spans[end].push({ start, height: measured / scaleY })
   }
 
   // Each bottom edge must clear the text in every cell ending there,
