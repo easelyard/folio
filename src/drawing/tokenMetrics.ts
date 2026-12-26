@@ -1,6 +1,6 @@
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
-import { apply, type GlyphWidths, type Row, type Run, type TextFrame } from './typography.js'
+import type { GlyphWidths, Row, Run, TextFrame } from './typography.js'
 
 // Only use the installed Meiryo family. A missing UI face can fall
 // through to regular Meiryo or another full-width Japanese family.
@@ -90,7 +90,7 @@ export function recoverTracking(c: TextFrame['c'], row: Row, available: number) 
     const extra = romanDeficit(run) * share
     if (!extra) continue
     const font = { ...run.font, spacing: run.font.spacing + extra / text.length }
-    const measured = measureAdvance(c, text, font, undefined, apply(c, { ...run, font }))
+    const measured = measureAdvance(c, text, font)
     const delta = measured.advance - run.width
     if (delta > 0 && delta <= spare + 1e-9) {
       run.font = font
@@ -175,17 +175,11 @@ function advance(
     const rounded = roundedAdvance(c, text, style, widths)
     if (rounded) return rounded
   }
-  return measureAdvance(
-    c,
-    text,
-    style.font,
-    {
-      fullEm: asian,
-      calibration: approximate ? 'kana' : undefined,
-      scaleInk: approximate,
-    },
-    apply(c, style),
-  )
+  return measureAdvance(c, text, style.font, {
+    fullEm: asian,
+    calibration: approximate ? 'kana' : undefined,
+    scaleInk: approximate,
+  })
 }
 
 // Only choose a split point once the natural token cannot fit a full
@@ -243,7 +237,7 @@ export function measureToken(
     for (const ch of token) {
       let step = style.digits.get(ch)
       if (!step) {
-        step = measureAdvance(c, ch, style.font, { calibration: 'digits' }, apply(c, style))
+        step = measureAdvance(c, ch, style.font, { calibration: 'digits' })
         style.digits.set(ch, step)
       }
       width += step.advance

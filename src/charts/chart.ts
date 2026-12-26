@@ -35,10 +35,6 @@ export async function drawChart(
   c.beginPath()
   c.rect(0, 0, w, h)
   c.clip()
-  c.textBaseline = 'middle'
-  c.textAlign = 'left'
-  c.direction = 'ltr'
-  c.letterSpacing = '0px'
   try {
     const ctx = chartContext(page, space, chart, theme, w, h, host, lookup)
     function frame(

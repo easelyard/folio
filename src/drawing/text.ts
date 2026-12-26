@@ -3,7 +3,16 @@ import { drawFormula } from './math.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
-import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
+import {
+  type TextFrame,
+  type Run,
+  prop,
+  number,
+  percentage,
+  apply,
+  layoutCanvas,
+  prepareText,
+} from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
 function underline(c: Context, r: Run, x: number, y: number) {
   const style = r.underline
@@ -143,7 +152,8 @@ export function text(
   const wrap = prop(props, 'wrap') !== 'none' && width > 0
 
   const frame = {
-    c,
+    c: layoutCanvas(page),
+    output: measureOnly ? undefined : c,
     theme,
     bodies,
     slide,
@@ -212,6 +222,7 @@ export function text(
     }
     if (best.y < result.y) result = best
   }
+  prepareText(c, 'alphabetic')
   const { rows, y } = result
   const anchor = prop(props, 'anchor')
   const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0

@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
 test('one click replaces the visible object and its searchable text together', async (t) => {
+  const first = 'River Station 川の駅 on the ferry route'
   const shape = (id, label) => `<p:sp>
     <p:nvSpPr><p:cNvPr id="${id}" name="Card"/></p:nvSpPr>
     <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2800000" cy="720000"/></a:xfrm></p:spPr>
@@ -26,7 +27,7 @@ test('one click replaces the visible object and its searchable text together', a
       <Relationship Id="s" Type="${rel}/slide" Target="slides/a.xml"/></Relationships>`),
     'ppt/slides/a.xml':
       strToU8(`<p:sld xmlns:p="${ns}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-      <p:cSld><p:spTree>${shape(2, 'First')}${shape(3, 'Second')}</p:spTree></p:cSld>
+      <p:cSld><p:spTree>${shape(2, first)}${shape(3, 'Second')}</p:spTree></p:cSld>
       <p:timing><p:tnLst><p:seq><p:cTn id="1" nodeType="mainSeq"><p:childTnLst>
         ${effect(2, 'clickEffect', 'hidden')}${effect(3, 'withEffect', 'visible')}
       </p:childTnLst></p:cTn></p:seq></p:tnLst></p:timing></p:sld>`),
@@ -43,10 +44,27 @@ test('one click replaces the visible object and its searchable text together', a
       const doc = await api.openDocument(new Uint8Array(bytes))
       const view = doc.storyboard()
       const canvas = document.createElement('canvas')
-      const read = async (d, i) => (await d.renderPage(i, canvas)).map((v) => v.text).join('')
-      const text = [await read(view, 0), await read(view, 1), await read(doc, 0)]
+      const read = (items) => items.map((v) => v.text).join('')
+      const small = await view.renderPage(0, canvas)
+      const text = [
+        read(small),
+        read(await view.renderPage(1, canvas)),
+        read(await doc.renderPage(0, canvas)),
+      ]
+      canvas.width = 1091
+      canvas.height = 370
+      canvas.style.letterSpacing = '8px'
+      document.body.append(canvas)
+      const large = await view.renderPage(0, canvas)
       doc.dispose?.()
-      return { count: doc.pageCount, steps: view.frames, text, registered: document.fonts.size }
+      return {
+        count: doc.pageCount,
+        steps: view.frames,
+        text,
+        registered: document.fonts.size,
+        small,
+        large,
+      }
     },
     { code, bytes: [...data] },
   )
@@ -55,6 +73,19 @@ test('one click replaces the visible object and its searchable text together', a
     { slideIndex: 0, stepIndex: 0 },
     { slideIndex: 0, stepIndex: 1 },
   ])
-  assert.deepEqual(result.text, ['First', 'Second', 'FirstSecond'])
+  assert.deepEqual(result.text, [first, 'Second', first + 'Second'])
+  await t.test(
+    'wrapped slide text keeps its logical positions across target sizes and CSS spacing',
+    () => {
+      assert.ok(result.small.length > 1)
+      assert.deepEqual(
+        result.large.map((item) => item.text),
+        result.small.map((item) => item.text),
+      )
+      for (const [i, item] of result.small.entries())
+        for (const key of ['x', 'y', 'width', 'height'])
+          assert.ok(Math.abs(item[key] - result.large[i][key]) < 0.001, `line ${i} ${key}`)
+    },
+  )
   assert.equal(result.registered, 0)
 })

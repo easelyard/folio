@@ -7,6 +7,7 @@ import { record, type PaintContext } from '../render/pages.js'
 import { fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
 import { text } from './text.js'
+import { layoutCanvas, prepareText } from './typography.js'
 import type { Images } from './images.js'
 
 // DiagramDrawing is the producer's persisted layout. Preserve its own part
@@ -150,13 +151,14 @@ export async function diagram(
       spacing: 0,
       widthScale: 1,
     }
+    const layout = layoutCanvas(page)
+    const measureScale = applyFont(layout, face)
+    prepareText(c, 'middle')
     const scale = applyFont(c, face)
-    c.textBaseline = 'middle'
-    c.textAlign = 'left'
     for (const [i, entry] of entries.entries()) {
       const x = Math.min(w * 0.4, Math.max(1, entry.depth) * font)
       const y = (i + 0.5) * spacing
-      const measured = measureAdvance(c, entry.label, face, { maxWidth: w - x }, scale)
+      const measured = measureAdvance(layout, entry.label, face, { maxWidth: w - x }, measureScale)
       c.fillStyle = color(undefined, theme, '#245482')
       c.fillRect(x - font * 0.7, y - font * 0.15, font * 0.3, font * 0.3)
       paintAdvance(c, entry.label, face, x, y, measured, scale)

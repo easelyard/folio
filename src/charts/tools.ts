@@ -1,4 +1,5 @@
-import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
+import { measureAdvance, paintAdvance } from '../render/advances.js'
+import { layoutCanvas, prepareText } from '../drawing/typography.js'
 import { fontIdentity, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
 import {
   calibriStack,
@@ -57,6 +58,8 @@ export function chartContext(
     lookup,
   )
   const c = page.canvas
+  const layout = layoutCanvas(page)
+  prepareText(c, 'middle')
   const textSize = (node: NodeRef, fallback: number) => {
     const rp = get(node, 'txPr', 'p', 'pPr', 'defRPr') ?? get(node, 'txPr', 'p', 'endParaRPr')
     return Math.max(5, Math.min(120, num(rp, 'sz', fallback * 75) / 75))
@@ -101,7 +104,7 @@ export function chartContext(
     return { identity, face: css, size: n, spacing: 0, widthScale: 1 }
   }
   function measure(text: string, n: number, bold = false, style?: NodeRef) {
-    return measureAdvance(c, text, font(n, bold, style)).advance
+    return measureAdvance(layout, text, font(n, bold, style)).advance
   }
   let textBudget = 8000
   function label(
@@ -117,13 +120,12 @@ export function chartContext(
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
     const face = font(n, bold, style)
-    const scale = applyFont(c, face)
-    const measured = measureAdvance(c, text, face, { maxWidth: limit }, scale)
+    const measured = measureAdvance(layout, text, face, { maxWidth: limit })
     const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
     c.fillStyle = fill
-    paintAdvance(c, text, face, left, y, measured, scale)
+    paintAdvance(c, text, face, left, y, measured)
     record(page, text, left, y - n / 2, width, n)
   }
   function line(x: number, y: number, x2: number, y2: number, stroke: string, width = 1) {

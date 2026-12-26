@@ -1,4 +1,5 @@
 import { applyFont, measureAdvance, type TextAdvance } from '../render/advances.js'
+import type { PaintContext } from '../render/pages.js'
 import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -205,6 +206,35 @@ export function spacing(n: NodeRef, base: number, def = 0) {
   return pct ? base * percentage(pct, 'val', 1) : pt(num(get(n, 'spcPts'), 'val', def * 75))
 }
 
+// One detached, untransformed context per page render. A display canvas
+// can inherit CSS text properties even after its drawing state is reset.
+const measurements = new WeakMap<PaintContext, Context>()
+export function layoutCanvas(page: PaintContext) {
+  const prior = measurements.get(page)
+  if (prior) return prior
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const c = canvas.getContext('2d')
+  if (!c) throw Error('Canvas unavailable')
+  c.direction = 'ltr'
+  measurements.set(page, c)
+  return c
+}
+
+export function prepareText(c: Context, baseline: CanvasTextBaseline) {
+  // Set spacing before the first font assignment. Chromium otherwise
+  // retains the element's CSS spacing on the first selected font.
+  c.letterSpacing = '0px'
+  c.wordSpacing = '0px'
+  c.fontKerning = 'auto'
+  c.textRendering = 'auto'
+  c.fontStretch = 'normal'
+  c.fontVariantCaps = 'normal'
+  c.textAlign = 'left'
+  c.textBaseline = baseline
+  c.direction = 'ltr'
+}
+
 export function apply(c: Context, r: Run) {
   // Gradient and pattern coordinates are defined in the current text
   // frame. Keep that transform intact for non-solid brushes.
@@ -217,7 +247,9 @@ export function apply(c: Context, r: Run) {
 }
 
 export interface TextFrame {
+  // Layout uses c exclusively. Brush creation needs the output transform.
   c: Context
+  output?: Context
   kanaPairs?: Map<string, number>
   meiryoWidths?: Map<string, GlyphWidths | null>
   theme: Theme
@@ -264,7 +296,7 @@ function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['
   if (fill?.localName === 'noFill') return
   const width = num(line, 'w')
   const dash = attr(get(line, 'prstDash'), 'val') ?? underlineDashes.get(kind.replace(/Heavy$/, ''))
-  const brush = fill && paint(frame.c, frame.theme, fill, frame.w, frame.h)
+  const brush = fill && frame.output && paint(frame.output, frame.theme, fill, frame.w, frame.h)
   // ST_LineWidth is bounded to 1584 points in EMUs.
   return { kind, brush, dash, width: width > 0 && width <= 20116800 ? px(width) : undefined }
 }
@@ -291,7 +323,7 @@ export function runFormat(
   sizeDefs: NodeRef[],
   presentation: boolean,
 ) {
-  const { cell, ref, title, theme, c, w, h, upright, vertical } = frame
+  const { cell, ref, title, theme, output, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
   // Keep size, weight and emphasis inherited even when fontRef sets ink.
@@ -369,8 +401,8 @@ export function runFormat(
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
       brush:
-        !useLink && fill && ['pattFill', 'gradFill'].includes(fill.localName)
-          ? paint(c, theme, fill, w, h)
+        output && !useLink && fill && ['pattFill', 'gradFill'].includes(fill.localName)
+          ? paint(output, theme, fill, w, h)
           : undefined,
       eastScript: ea ? script : undefined,
       stopFace: keepStop ? kernFace : undefined,
