@@ -163,7 +163,7 @@ export class WordMeasure {
           face: font.face.replace(/"\s*Arial Narrow\s*"/i, '"' + selected.name + '"'),
           kerning,
           unscaledKern: font.widthScale !== 1 && kerning === 'normal',
-          spacing: font.spacing / widthScale,
+          spacing: font.spacing / selected.scale,
           widthScale,
         }
         this.latinFonts.set(font, resolved)

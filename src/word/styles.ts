@@ -811,7 +811,9 @@ export class WordStyles {
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       legacyTextCell,
       background,
-      spacing,
+      // Word adds tracking after scaling the glyphs. Canvas applies
+      // letter spacing inside the horizontal transform.
+      spacing: spacing / widthScale,
       widthScale,
     }
     if (measure) return this.unprofiled(font, east, authored, false, ink?.shift)
