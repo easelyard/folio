@@ -6,6 +6,7 @@ import {
   measureAdvance,
 } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
+import { narrowFace } from '../fonts/fallback.js'
 import { asianDesignCells, averageWidthEm, textCell } from '../fonts/metrics.js'
 import { syntheticBold } from '../fonts/probe.js'
 import type { TextItem } from './characters.js'
@@ -147,6 +148,29 @@ export class WordMeasure {
   latinFont(text: string, font: Font) {
     const { family, name, bold, alias, embedded } = font.identity
     if ((alias && !embedded) || font.vertical || font.japanese) return font
+    if (!alias && !embedded && /^Arial Narrow$/i.test(name.trim())) {
+      if (!/^[\x20-\x7e]+$/.test(text)) return font
+      const prior = this.latinFonts.get(font)
+      if (prior) return prior
+      const selected = narrowFace(this.c, bold, font.identity.italic)
+      if (selected) {
+        // This cut has only classic kern pairs. As for supplied faces,
+        // Word uses them with character spacing or legacy shaping.
+        const kerning = font.spacing || font.noLigatures ? font.kerning : 'none'
+        const widthScale = font.widthScale * selected.scale
+        const resolved: Font = {
+          ...font,
+          face: font.face.replace(/"\s*Arial Narrow\s*"/i, '"' + selected.name + '"'),
+          kerning,
+          unscaledKern: font.widthScale !== 1 && kerning === 'normal',
+          spacing: font.spacing / widthScale,
+          widthScale,
+        }
+        this.latinFonts.set(font, resolved)
+        this.latinFonts.set(resolved, resolved)
+        return resolved
+      }
+    }
     // Word does not use the legacy kern pairs in these Latin slots
     // even when the run meets the kerning threshold.
     const unkerned =
@@ -468,7 +492,7 @@ export interface FittedRun {
 // the resulting graphemes as one inline interval, even across styles.
 export function* fitRuns(
   runs: Iterable<Inline>,
-  measure: (text: string, font: Font) => number,
+  measurement: WordMeasure,
 ): Generator<Inline | FittedRun> {
   let fitted: Grapheme[] = []
   let fitId: string | undefined,
@@ -487,8 +511,9 @@ export function* fitRuns(
       }
       if (run.text && target > 0 && target <= 31680 / 15) {
         for (const { segment } of graphemes.segment(run.text)) {
-          const font = run.slot?.(segment) ?? (east.test(segment) ? run.asian : run.latin)
-          fitted.push({ text: segment, font, width: measure(segment, font) })
+          const slot = run.slot?.(segment) ?? (east.test(segment) ? run.asian : run.latin)
+          const font = measurement.latinFont(segment, slot)
+          fitted.push({ text: segment, font, width: measurement.measure(segment, font) })
         }
         continue
       }

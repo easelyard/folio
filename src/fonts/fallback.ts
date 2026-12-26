@@ -108,6 +108,16 @@ function primaryFont(name: string, bold = false, italic = false) {
   return (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + faces.join('", "') + '"'
 }
 
+function arialWidths(c: CanvasRenderingContext2D, bold: boolean) {
+  const zero = c.measureText('0')
+  if (
+    zero.width === (1139 * em) / 2048 &&
+    c.measureText('W').width === (1933 * em) / 2048 &&
+    c.measureText('i').width === ((bold ? 569 : 455) * em) / 2048
+  )
+    return zero
+}
+
 // Windows can resolve Arial Narrow to ordinary Arial even with independent
 // CSS fallbacks. Require Arial's regular digit width and matching bounds
 // and proportional advances before treating the narrow face as absent.
@@ -116,25 +126,61 @@ function substitutedArial(c: CanvasRenderingContext2D) {
   try {
     c.letterSpacing = '0px'
     c.font = primaryFont('Arial Narrow')
-    const zero = c.measureText('0')
-    if (zero.width !== (1139 * em) / 2048) return false
-    const wide = c.measureText('W').width
-    const thin = c.measureText('i').width
+    const zero = arialWidths(c, false)
+    if (!zero) return false
     c.font = primaryFont('Arial')
-    const regular = c.measureText('0')
+    const regular = arialWidths(c, false)
     return (
-      wide > thin &&
-      zero.width === regular.width &&
+      !!regular &&
       zero.fontBoundingBoxAscent === regular.fontBoundingBoxAscent &&
-      zero.fontBoundingBoxDescent === regular.fontBoundingBoxDescent &&
-      wide === c.measureText('W').width &&
-      thin === c.measureText('i').width
+      zero.fontBoundingBoxDescent === regular.fontBoundingBoxDescent
     )
   } catch {
     return false
   } finally {
     c.restore()
   }
+}
+
+// Arial Narrow has the same ASCII advances in italic as in upright.
+// Arial and Liberation Sans share the wider design. Check each requested
+// weight before using either face for a missing narrow variant.
+type NarrowFace = { name: string; scale: number }
+const narrowFaces = new WeakMap<CanvasRenderingContext2D, (NarrowFace | null)[]>()
+export function narrowFace(c: CanvasRenderingContext2D, bold: boolean, italic: boolean) {
+  const index = Number(bold) * 2 + Number(italic)
+  let faces = narrowFaces.get(c)
+  if (!faces) narrowFaces.set(c, (faces = []))
+  if (faces[index] !== undefined) return faces[index]
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    c.fontKerning = 'none'
+    const width = (ch: string) => (c.measureText(ch).width * 2048) / em
+    for (const name of ['Arial Narrow', 'Arial', 'Liberation Sans']) {
+      const primary = primaryFont(name, bold, italic)
+      if (!fontAvailable(c, primary + ', ')) continue
+      c.font = primary
+      if (
+        name === 'Arial Narrow' &&
+        width('0') === 934 &&
+        width('W') === 1585 &&
+        width('i') === (bold ? 467 : 373) &&
+        width('m') === (bold ? 1493 : 1399) &&
+        width(' ') === 467
+      )
+        return (faces[index] = { name, scale: 1 })
+      if (arialWidths(c, bold) && width('m') === (bold ? 1821 : 1706) && width(' ') === 569)
+        return (faces[index] = { name, scale: 0.82 })
+      // Preserve an actual local face with different metrics.
+      if (name === 'Arial Narrow') break
+    }
+  } catch {
+    // Keep the authored stack when measurements are unavailable.
+  } finally {
+    c.restore()
+  }
+  return (faces[index] = null)
 }
 
 // CJK fallback glyphs often have identical advances. Require two glyphs

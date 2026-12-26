@@ -98,6 +98,8 @@ const office = new Map<string, DesignCell>([
   ['kristen itc', cell(2105, 680)],
   ['lato', { ...cell(1974, 426, 2000), unitsPerEm: 2000 }],
   ['ms reference sans serif', cell(2059, 430)],
+  // USE_TYPO_METRICS keeps the line gap even with noLeading.
+  ['nirmala text', cell(1589 + 1766, 459)],
   ['papyrus', cell(2155, 1068)],
   ['rockwell', cell(1937, 468)],
 ])
