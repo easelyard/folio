@@ -417,7 +417,13 @@ export class WordStyles {
       const asian = asianMetrics(identity)
       if (asian) return east || !this.legacy ? asian : undefined
       if (east || family === 'Wingdings' || family === 'Symbol') return
-      if ((family === 'Cambria Math' || family === 'Georgia') && !this.available(family)) return
+      // A missing Cambria Math face uses the same WordprocessingML
+      // line cell as a standalone display, including in ordinary runs.
+      if (
+        (family === 'Georgia' || (this.legacy && family === 'Cambria Math')) &&
+        !this.available(family)
+      )
+        return
     }
     const face = textCell(identity)
     if (!face) return
