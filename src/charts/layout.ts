@@ -1,5 +1,5 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
-import { axisAngle, categoryLayout, classicTicks } from './wrapping.js'
+import { axisAngle, categoryLayout, classicTicks, tickText } from './wrapping.js'
 import { get, num, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
@@ -7,12 +7,14 @@ import { circular, pt, type ChartContext, type Bounds } from './tools.js'
 
 export type Plot = NonNullable<ReturnType<typeof layoutPlot>>
 export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
-  const { groups, size, textSize, c, categories, measure, w, h, epoch, chart, theme, count } = ctx
+  const { groups, size, textSize, c, categories, w, h, epoch, chart, theme, count } = ctx
   let { l, r, t, b } = bounds
   const { classic } = bounds
   const cartesian = groups.filter((g) => !circular(g) && g.type !== 'radar')
   const horizontal = cartesian[0]?.horizontal
-  const { axes, refit } = valueAxes(ctx, cartesian, horizontal, r - l, b - t)
+  // Compact charts can fall back from a classic style to standard spacing.
+  const scaleContext = ctx.classic && !classic ? { ...ctx, classic: false } : ctx
+  const { axes, refit } = valueAxes(scaleContext, cartesian, horizontal, r - l, b - t)
   const first = cartesian[0]
   const cat = first?.category
   let base = first ? axisCrossing(first.axis, axes.get(first.axis)!) : 0
@@ -38,10 +40,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         const names = catTicks
           ? Array.from({ length: Math.min(count, 1000) }, (_, i) => ctx.category(i))
           : categories.slice(0, 1000)
-        const widest = names.reduce(
-          (m, v) => Math.max(m, catTicks ? catTicks.measure(v) : measure(v, catSize)),
-          catTicks ? 0 : size * 2,
-        )
+        const { measure } = catTicks ?? tickText(ctx, cat, catSize)
+        const widest = names.reduce((m, v) => Math.max(m, measure(v)), catTicks ? 0 : size * 2)
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
         const required = Math.max(
@@ -70,22 +70,20 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const hidden = pos === 'none'
       const opposite = val(axis, 'axPos') === (horizontal ? 't' : 'r')
       const high = pos === 'high' || (pos !== 'low' && opposite)
+      const { measure, cell } = ticks ?? tickText(ctx, axis, axisSize)
       const longest = Math.max(
         ticks ? 0 : ctx.autoPlot && !horizontal ? axisSize / 2 : size,
-        ...domain.ticks.map((n) => {
-          const label = formatted(n, domain.format, epoch)
-          return ticks ? ticks.measure(label) : measure(label, axisSize)
-        }),
+        ...domain.ticks.map((n) => measure(formatted(n, domain.format, epoch))),
       )
       const sin = Math.abs(Math.sin(angle)),
         cos = Math.abs(Math.cos(angle))
-      const projected = cos * longest + sin * (ticks?.cell ?? axisSize)
+      const projected = cos * longest + sin * cell
       const gap = ticks?.sideSpace ?? (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7)
       const span = hidden ? 0 : Math.max(0, Math.min(w * 0.22, projected + gap))
       sideWidth.set(axis, span)
       if (horizontal) {
-        const height = sin * longest + cos * (ticks?.cell ?? axisSize)
-        const depth = hidden ? 0 : (ticks?.depth(height) ?? (angle ? height : size) + size * 0.5)
+        const height = sin * longest + cos * cell
+        const depth = hidden ? 0 : (ticks?.depth(height) ?? height + axisSize * 0.5)
         if (high) t += depth + extra
         else b -= depth + extra
       } else if (high) r -= span + extra
@@ -204,7 +202,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const preferred = ctx.autoPlot ? Math.min(width, Math.sqrt(width * height)) : width
       const domain =
         !bubble && x.length && automaticAxis(g.category)
-          ? automaticScale(ctx, g.category, x, width, {
+          ? automaticScale(scaleContext, g.category, x, width, {
               direction: 'x',
               preferredLength: preferred,
             })

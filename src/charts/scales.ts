@@ -1,7 +1,7 @@
 import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { formatted, percentFormat, scale, val, type Group, maxAutoIntervals } from './model.js'
 import { clamp, type ChartContext } from './tools.js'
-import { axisAngle } from './wrapping.js'
+import { axisAngle, tickText } from './wrapping.js'
 
 // Normalized stacks show shares rather than the series' source units.
 // Otherwise honor an explicit link only for an unambiguous numeric format.
@@ -94,8 +94,11 @@ export function automaticScale(
   )
   const domain = plan(intervals)
   const angle = axisAngle(axis) ?? 0
+  const measure = ctx.classic
+    ? (s: string) => ctx.measure(s, size)
+    : tickText(ctx, axis, size).measure
   const longest = Math.max(
-    ...domain.ticks.map((n) => ctx.measure(formatted(n, domain.format, ctx.epoch), size)),
+    ...domain.ticks.map((n) => measure(formatted(n, domain.format, ctx.epoch))),
     size,
   )
   const sin = Math.abs(Math.sin(angle)),

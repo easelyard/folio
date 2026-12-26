@@ -271,6 +271,7 @@ export function chartContext(
     count,
     blanks,
     textSize,
+    defaults,
     size,
     ink,
     measure,

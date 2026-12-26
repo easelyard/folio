@@ -22,12 +22,24 @@ export function labelGap(ctx: ChartContext, axis: NodeRef, size: number) {
   return size * labelClearance * labelOffset(axis) + outsideTick(ctx, axis)
 }
 
-function tickText(ctx: ChartContext, axis: NodeRef, size: number) {
+// The font belongs to the axis. Only the spacing and the classic
+// weight default depend on the chart layout.
+export function tickText(ctx: ChartContext, axis: NodeRef, size: number, classic = false) {
   const props = get(axis, 'txPr')
   const rp = get(props, 'p', 'pPr', 'defRPr') ?? get(props, 'p', 'endParaRPr')
-  const bold = yes(attr(rp, 'b'))
+  const defaults = classic ? undefined : ctx.defaults
+  const bold = yes(attr(rp, 'b') ?? attr(defaults, 'b'))
   const ink = color(get(rp, 'solidFill'), ctx.theme, ctx.ink)
-  return { rp, bold, ink, measure: (s: string) => ctx.measure(s, size, bold, rp) }
+  const hidden = !!get(rp, 'noFill') || (!get(rp, 'solidFill') && !!get(defaults, 'noFill'))
+  return {
+    rp,
+    bold,
+    ink,
+    hidden,
+    size,
+    cell: size,
+    measure: (s: string) => ctx.measure(s, size, bold, rp),
+  }
 }
 
 // The label offset scales with the font cell, but part of the box can
@@ -40,7 +52,7 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
   const side = Math.max(tick, offset * 0.76)
   const allowance = 4.5 * pt
   return {
-    ...tickText(ctx, axis, size),
+    ...tickText(ctx, axis, size, true),
     cell,
     gap,
     side,
@@ -97,7 +109,7 @@ export function categoryLayout(
   const cell = classic?.cell ?? size
   // The normal plot margin already accommodates the default label gap.
   const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * labelClearance : 0
-  const { rp, bold, ink, measure } = classic ?? tickText(ctx, axis, size)
+  const { rp, bold, ink, hidden, measure } = classic ?? tickText(ctx, axis, size)
   const rotation = axisAngle(axis)
   const manual = Math.max(0, Math.min(count, Math.floor(num(get(axis, 'tickLblSkip'), 'val'))))
   const slots = Math.max(1, between ? count : count - 1)
@@ -207,6 +219,7 @@ export function categoryLayout(
     return Math.max(0, (extent * cos + cell * sin) / 2 - offset * spacing)
   }
   function draw(i: number, x: number, y: number, sign: number) {
+    if (hidden) return
     const text = category(i)
     if (horizontal && !angle) {
       label(text, x, y, limit, sign === 1 ? 'right' : 'left', size, ink, bold, rp)
