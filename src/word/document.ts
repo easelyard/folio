@@ -83,6 +83,8 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHos
       if (text === '\t') {
         if (item.leader && item.leaderCount)
           paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
+      } else if (item.latinSpans) {
+        host.paintLetters(c, displayText(text, font), font, item.latinSpans, inkX, y + offset)
       } else if (item.caseSpans) {
         for (const span of item.caseSpans) {
           const glyphs = displayText(text.slice(span.start, span.end), span.font)

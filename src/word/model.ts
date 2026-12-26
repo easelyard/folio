@@ -46,6 +46,8 @@ export type Item = Box &
         leaderCount?: number
         underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         caseSpans?: readonly CaseSpan[]
+        /** One fitted glyph per printable ASCII source character. */
+        latinSpans?: readonly CaseSpan[]
         fitted?: boolean
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number

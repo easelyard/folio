@@ -1,5 +1,6 @@
 import { applyFont, paintAdvance } from '../render/advances.js'
 import { prepareText } from '../render/pages.js'
+import type { CaseSpan } from './model.js'
 import type { Font } from './styles.js'
 
 export const latin = /^[\x20-\x7e\p{Script=Latin}]+$/u
@@ -11,6 +12,8 @@ export class FeatureHost {
   private host?: HTMLElement
   private root?: ShadowRoot
   private blocked = false
+  private letterFont?: Font
+  private readonly verified = new Set<string>()
   private remaining = 4_194_304
   private readonly contexts = new Map<string, CanvasRenderingContext2D | undefined>()
 
@@ -54,8 +57,45 @@ export class FeatureHost {
     this.host?.remove()
     this.remaining = 4_194_304
     this.contexts.clear()
+    this.letterFont = undefined
+    this.verified.clear()
     this.host = undefined
     this.root = undefined
+  }
+
+  // Each fitted Latin span changes only the horizontal scale. Select
+  // the face once and keep each glyph at the origin assigned by layout.
+  paintLetters(
+    c: CanvasRenderingContext2D,
+    text: string,
+    font: Font,
+    spans: readonly CaseSpan[],
+    x: number,
+    y: number,
+  ) {
+    const scale = applyFont(c, font)
+    const src = font.features && this.context(font.features)
+    if (src) {
+      applyFont(src, font)
+      // Check each glyph once for the current font. An isolated digit
+      // can still change shape under the document's number settings.
+      if (this.letterFont !== font) {
+        this.letterFont = font
+        this.verified.clear()
+      }
+    }
+    for (const span of spans) {
+      const ch = text[span.start]
+      const left = x + span.x
+      if (src && !this.verified.has(ch) && latin.test(ch)) {
+        if (!sameInk(c.measureText(ch), src.measureText(ch))) {
+          this.paint(c, ch, span.font, left, y)
+          continue
+        }
+        this.verified.add(ch)
+      }
+      paintAdvance(c, ch, span.font, left, y, undefined, scale)
+    }
   }
 
   paint(c: CanvasRenderingContext2D, text: string, font: Font, x: number, y: number) {

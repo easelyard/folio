@@ -805,7 +805,8 @@ export class WordMeasure {
           })
           x += length
         }
-        item.caseSpans = spans
+        if (profile.letters) item.latinSpans = spans
+        else item.caseSpans = spans
         return
       }
       // Bearing removal and kerning change the following origin.
