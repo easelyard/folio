@@ -115,8 +115,7 @@ export class Layout {
             cursor.items.some((item) => item.kind === 'text' && item.text.trim())
           )
             finish()
-          for (const part of run.parts)
-            add(part.text, part.font, undefined, true, undefined, part.width)
+          for (const part of run.parts) add(part.text, part.font, { length: part.width })
           break
         }
         case 'fit': {
@@ -174,17 +173,17 @@ export class Layout {
               if (width && natural > 0) {
                 // Keep the adjusted space separate from adjacent shaped words.
                 spaceFont ??= { ...run.latin, kerning: 'none' }
-                add(text, spaceFont, undefined, true, undefined, width, after, natural)
+                add(text, spaceFont, { length: width, next: after, naturalSpace: natural })
                 continue
               }
             }
-            addToken(text, east.test(text) ? asian : run.latin, after)
+            addToken(text, east.test(text) ? asian : run.latin, after, asian.japanese)
           }
           break
         }
         case 'text': {
           const text = run.field ? (this.decoration?.values?.[run.field] ?? run.text) : run.text
-          add(text, run.font, run.field, run.split, run.note)
+          add(text, run.font, run)
           break
         }
         case 'hint':

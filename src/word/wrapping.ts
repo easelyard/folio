@@ -62,7 +62,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     scripts = 0,
     stretch = 0
   let japanese = false
-  let group: { index: number; room: number; stretch: number; tracking?: boolean } | undefined
+  let trailing: { x: number; stretch: number } | undefined
+  let group:
+    | { index: number; room: number; stretch: number; tracking?: boolean; afterSpace?: boolean }
+    | undefined
   const noBreak = (before: string, after: string, japaneseClosing: boolean) =>
     kinsoku &&
     (opening.test(before) ||
@@ -73,6 +76,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   function resetSpacing() {
     scripts = stretch = middleSpace = capacity = 0
     japanese = false
+    trailing = undefined
     group = undefined
     numberStart = -1
   }
@@ -80,6 +84,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (item.kind !== 'text') return
     if (item.text === '\t') return resetSpacing()
     if ((punctuationSpacing || adjustJapanese) && item.font.japanese) japanese = true
+    // A break after spaces leaves them on the line, but their advances
+    // and stretch disappear from the measure of the shorter alternative.
+    if (
+      compressJapanese &&
+      japanese &&
+      (item.text === ' ' || item.text === '\u3000') &&
+      !item.fitted &&
+      !item.field &&
+      !item.font.vertical &&
+      !item.font.border
+    ) {
+      if (
+        !trailing ||
+        previous?.kind !== 'text' ||
+        (previous.text !== ' ' && previous.text !== '\u3000')
+      )
+        trailing = { x: item.x, stretch }
+    } else trailing = undefined
     // Preserve the leading bearing at the start of a line or tab field.
     // A centered mark still has its trailing quarter-em available.
     if (item.shrink && (!previous || (previous.kind === 'text' && previous.text === '\t'))) {
@@ -246,16 +268,18 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     }
   }
 
-  const add = (
-    text: string,
-    font: Font,
-    field?: string,
-    split = true,
-    note?: Note,
-    length = measurement.measure(text, font),
-    next = '',
-    naturalSpace?: number,
-  ) => {
+  type TextOptions = {
+    field?: string
+    split?: boolean
+    note?: Note
+    length?: number
+    next?: string
+    naturalSpace?: number
+    japaneseRun?: boolean
+  }
+  const add = (text: string, font: Font, options: TextOptions = {}) => {
+    const { field, split = true, note, next = '', naturalSpace, japaneseRun } = options
+    let length = options.length ?? measurement.measure(text, font)
     const original = font
     if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
       ({ font, length } = balancedAdvance(text, font, length))
@@ -305,21 +329,20 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? pairReduction(prev, text, shrink)
         : 0
     // The single-weight MS Gothic, MS Mincho and MS PGothic faces
-    // gain 1/256 em per Japanese cell in simulated bold. This advance
-    // is independent of the punctuation's compressible bearings.
-    if (
+    // gain 1/256 em per glyph in simulated bold. In Japanese runs this
+    // includes Latin words and symbols using those same faces.
+    const boldAdvance =
       horizontal &&
-      font.japanese &&
       font.identity.bold &&
       (font.fixedJapanese || font.pgothic) &&
+      !font.identity.alias &&
       !font.identity.embedded &&
       length > 0 &&
-      east.test(text)
-    ) {
-      const extra = (original.size * original.widthScale) / 256
-      length += extra
-      font = measurement.withBoldSpacing(font, extra)
-    }
+      ((font.japanese && east.test(text)) ||
+        (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
+        ? (original.size * original.widthScale) / 256
+        : 0
+    length += boldAdvance * text.length
     const mandatory = Math.abs(pair)
     // A run or a slash may split the measured pieces of an address or
     // decimal number. Keep one break opportunity for the Western word,
@@ -331,10 +354,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
     // Run color and decoration do not change the metrics of a pair.
+    const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     const kernPair = japanese
       ? continuation && plainJapanese && /^[.,]/.test(text)
       : unspaced &&
-        ((prev?.kind === 'text' && prev.font === font && (prior === ' ' || text === ' ')) ||
+        ((priorFont === font && (prior === ' ' || text === ' ')) ||
           (wrapWords &&
             split &&
             !tabField &&
@@ -345,7 +369,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       kernPair &&
       prev?.kind === 'text' &&
       !prev.field &&
-      !prev.font.spacing &&
+      !priorFont?.spacing &&
       !prev.font.border &&
       !prev.font.vertical &&
       prev.font.face === font.face &&
@@ -392,6 +416,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, classicJapanese)
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
+    const spaces = japaneseText && (prior === ' ' || prior === '\u3000') ? trailing : undefined
     if (!plainJapanese) group = undefined
     else if (
       !group ||
@@ -399,15 +424,18 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     )
       group = {
         index: cursor.items.length,
+        afterSpace: !!spaces,
         // In older Word versions, the break before an opening mark accounts for the
         // adjacent closing mark's removed trailing bearing.
         room:
           end -
-          cursor.x +
+          (spaces?.x ?? cursor.x) +
           space +
           (classicJapanese && pair > 0 && leadingMark.test(text) ? pair : 0),
         // The shorter line drops its trailing word space.
-        stretch: stretch - (space && prev?.kind === 'text' ? (prev.spaceStretch ?? 0) : 0),
+        stretch:
+          spaces?.stretch ??
+          stretch - (space && prev?.kind === 'text' ? (prev.spaceStretch ?? 0) : 0),
         tracking:
           western &&
           (!!gap || !!space || middleDot.test(prior) || trailingMark.test(prior) || prior === '-'),
@@ -435,10 +463,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
       if (need <= 0.01) return false
       if (plainJapanese) {
-        // In older Word versions only commas and periods can hang. The visible advance
-        // excludes any trailing white space that can already be reduced.
+        // Older DOCX also permits a terminal closing mark to hang before
+        // trailing spaces. Binary Word only hangs commas and periods.
         const canHang =
-          (japaneseClosing && (!classicJapanese || hangable.test(text))) ||
+          (japaneseClosing &&
+            (!classicJapanese || hangable.test(text) || (!legacy && /^[ \u3000]$/.test(next)))) ||
           (continuation && /^[.,]$/.test(text))
         const hang = hangClosing && canHang && cursor.items.length ? length - shrink : 0
         const automatic = scripts + gap
@@ -462,8 +491,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           kinsoku &&
           group &&
           group.index < cursor.items.length &&
-          (japaneseClosing || middleDot.test(text))
+          (japaneseClosing || middleDot.test(text) || group.afterSpace)
         const shorter = attached ? undefined : group
+        // In Word 97–2010 a break at an ideographic space uses the
+        // midpoint of one cell. The whole group still has to fit.
+        if (classicJapanese && spaces && shorter && prev?.kind === 'text') {
+          const minimum = prior === '\u3000' ? prev.width / 2 : 0
+          return shorter.room + 0.01 < minimum || need > allowance + hang + 0.01
+        }
         // At a Western-to-Japanese boundary, older Word can tighten the first
         // ideograph by a quarter cell plus half its automatic script gap.
         if (
@@ -547,7 +582,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         !field &&
         !note
       ) {
-        for (const ch of text) add(ch, original, undefined, false)
+        for (const ch of text) add(ch, original, { split: false, japaneseRun })
         return
       }
       let boundary = savedAt
@@ -610,7 +645,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const item: Item = {
       kind: 'text',
       text,
-      font,
+      font: boldAdvance ? measurement.withBoldSpacing(font, boldAdvance) : font,
       field,
       note,
       autoGap:
@@ -663,7 +698,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
 
   // Keep Western words shaped together. Isolate a terminal period or
   // comma so it can hang by its own advance on a Japanese line.
-  function addToken(text: string, font: Font, next = '') {
+  function addToken(text: string, font: Font, next = '', japaneseRun = false) {
     if (
       japanese &&
       hangClosing &&
@@ -675,9 +710,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       /[a-z0-9][.,]$/i.test(text) &&
       !/[a-z0-9]/i.test(next)
     ) {
-      add(text.slice(0, -1), font)
-      add(text.at(-1)!, font)
-    } else add(text, font, undefined, true, undefined, undefined, next)
+      add(text.slice(0, -1), font, { japaneseRun })
+      add(text.at(-1)!, font, { japaneseRun })
+    } else add(text, font, { next, japaneseRun })
   }
   return { cursor, lines, add, addToken, finish, tab, hint }
 }

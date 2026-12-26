@@ -27,7 +27,11 @@ export function pairReduction(left: Item | undefined, right: string, bearing: nu
     (trailingMark.test(right) || leadingMark.test(right) || middleDot.test(right))
   )
     return left.shrink
-  return leadingMark.test(left.text) && leadingMark.test(right) ? -bearing : 0
+  // Both an opening mark and a centered mark consume the leading
+  // bearing of a following opening mark.
+  return (leadingMark.test(left.text) || middleDot.test(left.text)) && leadingMark.test(right)
+    ? -bearing
+    : 0
 }
 
 // A genuine word space may shrink by a quarter or grow by half.

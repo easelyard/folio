@@ -51,6 +51,7 @@ export class WordMeasure {
   private readonly kernPairs = new Map<string, number>()
   private readonly smallFonts = new WeakMap<Font, Font>()
   private readonly boldFonts = new WeakMap<Font, Font>()
+  private readonly originalFonts = new WeakMap<Font, Font>()
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
 
@@ -78,7 +79,13 @@ export class WordMeasure {
     if (prior) return prior
     const spaced = { ...font, spacing: font.spacing + advance / font.widthScale }
     this.boldFonts.set(font, spaced)
+    this.originalFonts.set(spaced, font)
     return spaced
+  }
+
+  // Kerning eligibility uses the run's authored letter spacing.
+  authoredFont(font: Font) {
+    return this.originalFonts.get(font) ?? font
   }
 
   private smallFont(font: Font) {
