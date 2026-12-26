@@ -22,8 +22,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
   let theme = options.theme ?? 'system'
 
   function destroy() {
-    active?.close()
+    const current = active
     active = undefined
+    current?.close()
   }
   function send(command: Command) {
     active?.port.postMessage(command)
@@ -31,7 +32,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
 
   function open(file: ViewerFile, settings?: OpenOptions) {
     destroy()
-    const frame = document.createElement('iframe')
+    const owner = container.ownerDocument
+    const origin = owner.activeElement
+    const frame = owner.createElement('iframe')
     frame.title = file.filename
     if (options.tabIndex != null) frame.tabIndex = options.tabIndex
     frame.sandbox.add('allow-scripts')
@@ -42,11 +45,16 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     return new Promise<void>((resolve, reject) => {
       const deadline = () => setTimeout(() => fail('Preview timed out'), 30000)
       let timer = deadline()
+      let restore: HTMLElement | undefined
       function close() {
         clearTimeout(timer)
         frame.onload = port1.onmessage = null
         port1.close()
         port2.close()
+        if (owner.activeElement === frame) {
+          frame.blur()
+          if (owner.hasFocus() && restore?.isConnected) restore.focus({ preventScroll: true })
+        }
         frame.remove()
         reject(new DOMException('Viewer closed', 'AbortError'))
       }
@@ -63,11 +71,27 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
             // Human input is outside the document loading timeout.
             clearTimeout(timer)
             if (!data.waiting) timer = deadline()
+            // An opaque frame cannot focus itself. Respect edits and any focus change since open.
+            else if (
+              !restore &&
+              owner.hasFocus() &&
+              owner.activeElement === origin &&
+              origin instanceof HTMLElement &&
+              !origin.isContentEditable &&
+              (origin === owner.body || origin === container || origin.matches('button, a[href]'))
+            ) {
+              restore = origin
+              frame.focus({ preventScroll: true })
+            }
             break
           case 'cancel':
-            destroy()
+            // Let Chromium finish dispatching the key or click before detaching its target.
+            timer = setTimeout(() => {
+              if (active?.port === port1) destroy()
+            }, 50)
             break
           case 'ready':
+            restore = undefined
             clearTimeout(timer)
             resolve()
             break
