@@ -1,4 +1,5 @@
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
+import { romanMetrics } from '../fonts/romanAdvances.js'
 import { documentCells } from '../fonts/fallback.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
@@ -10,7 +11,7 @@ import {
   layoutAdvance,
   measureAdvance,
 } from '../render/advances.js'
-import type { GlyphWidths, Row, Run, TextFrame } from './typography.js'
+import { east, type GlyphWidths, type Row, type Run, type TextFrame } from './typography.js'
 
 // PowerPoint rounds the nominal advances before adding tracking and
 // pair adjustments. Prefer measured advances if the face is available.
@@ -19,7 +20,18 @@ export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
   const { identity, kerning } = run.font
   const { family, alias, embedded, bold, italic } = identity
   const fonts = frame.theme.fonts
-  if (!fonts || alias || embedded || run.shift || run.upright || run.caps === 'small') return
+  if (run.reduced) {
+    run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
+    run.kernFace = undefined
+  }
+  if (
+    !fonts ||
+    alias ||
+    embedded ||
+    run.upright ||
+    (!run.reduced && (run.shift || run.caps === 'small'))
+  )
+    return
   if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') return
   const cells = documentCells(fonts)
   if (cells.available(identity.name)) {
@@ -29,11 +41,16 @@ export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
     const regular = japaneseWidths.get(family)!
     let table = (bold && regular.bold) || regular
     const metrics =
-      family !== 'MS PGothic' ? meiryoMetrics(bold, italic, kerning === 'normal') : undefined
+      family !== 'MS PGothic'
+        ? meiryoMetrics(bold, italic, kerning === 'normal' || !!run.reduced?.pairs)
+        : undefined
     if (metrics?.ascii) table = { ...table, ascii: metrics.ascii }
+    const extra = Number(bold && !regular.bold)
     run.substituteWidths = {
-      table,
-      extra: Number(bold && !regular.bold),
+      nominal(ch) {
+        const units = japaneseAdvance(ch, table)
+        return units && (units + extra) / 256
+      },
       steps: new Map(),
       pairs: metrics?.adjustments,
     }
@@ -44,26 +61,57 @@ export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
   run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
 }
 
+// Use the same per-glyph fitting and paint steps as the Japanese profiles.
+// PowerPoint adds one native design unit when it simulates bold.
+export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
+  const fonts = frame.theme.fonts
+  if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
+  const metrics = romanMetrics(fonts, run.font.identity)
+  if (!metrics) return
+  const extra = Number(metrics.simulatedBold && run.font.identity.bold)
+  const pairs = run.reduced ? !!run.reduced.pairs : kern
+  run.substituteWidths = {
+    latin: true,
+    nominal(ch) {
+      const units = metrics.units(ch)
+      return units && (units + extra) / metrics.em
+    },
+    steps: new Map(),
+    pairs: pairs ? metrics.adjustments?.() : undefined,
+  }
+}
+
+function substituteGlyph(
+  c: TextFrame['c'],
+  ch: string,
+  font: MeasuredFont,
+  profile: NonNullable<Run['substituteWidths']>,
+) {
+  const em = profile.nominal(ch)
+  if (!em) return
+  const nominal = Math.round(em * (font.size * 6)) / 6
+  const advance = (nominal + font.spacing) * font.widthScale
+  if (advance <= 0) return
+  const measured = measureAdvance(c, ch, font, { maxWidth: advance })
+  return { ...measured, advance, end: advance }
+}
+
 // DrawingML places each glyph on an eighth-point grid. Tracking follows
 // the rounding. Keep complex clusters on the original shaping path.
 function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
   const { substituteWidths: profile, font } = style
-  if (!profile || (text.length !== 1 && !/^[\x20-\x7e]+$/.test(text))) return
-  const { table, extra, steps } = profile
+  if (!profile || (!profile.latin && text.length !== 1 && !/^[\x20-\x7e]+$/.test(text))) return
+  const { steps } = profile
   let width = 0
   let previous = ''
   const kern = profile.pairs
   for (const ch of text) {
     let step = steps.get(ch)
     if (!step) {
-      const units = japaneseAdvance(ch, table)
-      if (!units) return
-      const nominal = Math.round(((units + extra) * (font.size * 6)) / 256) / 6
-      const advance = (nominal + font.spacing) * font.widthScale
-      if (advance <= 0) return
-      const measured = measureAdvance(c, ch, font, { maxWidth: advance })
-      step = { ...measured, advance, end: advance }
-      if (ch.charCodeAt(0) <= 126) steps.set(ch, step)
+      step = substituteGlyph(c, ch, font, profile)
+      if (!step) return
+      // Cache only the fixed Latin repertoire or ASCII in Japanese runs.
+      if (profile.latin || ch.charCodeAt(0) <= 126) steps.set(ch, step)
     }
     if (text.length === 1) return step
     if (kern && previous) width += (kern.get(previous + ch) ?? 0) * font.size
@@ -266,8 +314,85 @@ function roundedAdvance(
   return layoutAdvance(text, font, advance, undefined, shaped * ratio + font.spacing * text.length)
 }
 
+// A pair uses the size of the leading glyph, which may be a small capital.
+// Cache only printable ASCII pairs and share them between layout and paint.
+export function reducedPair(c: TextFrame['c'], run: Run, a: string, b: string) {
+  const reduced = run.reduced
+  const pairs = reduced?.pairs
+  if (!pairs || !reduced) return 0
+  const key = a + b
+  const previous = pairs.get(key)
+  if (previous !== undefined) return previous
+  if (pairs.size >= 512) return 0
+  const left = reduced.steps.get(a),
+    right = reduced.steps.get(b)
+  if (!left || !right) return 0
+  const pair = left.text + right.text
+  const profile = run.substituteWidths
+  let adjustment = profile?.pairs?.get(pair) ?? 0
+  if (!profile && !simulation(c, reduced.regular)) {
+    c.save()
+    try {
+      c.textRendering = 'optimizeSpeed'
+      const probe = { ...designFont(reduced.regular), kerning: 'normal' as const }
+      adjustment = (measureAdvance(c, pair, probe).advance - left.raw - right.raw) / probe.size
+    } finally {
+      c.restore()
+    }
+  }
+  const delta = Math.round(adjustment * left.font.size * 150) / 150
+  pairs.set(key, delta)
+  return delta
+}
+
+// Only lowercase Latin letters shrink in small caps. Keep the original text
+// for searches and preserve browser shaping for unsupported clusters.
+function reducedAdvance(c: TextFrame['c'], text: string, run: Run) {
+  const reduced = run.reduced!
+  if (text.length === 1 && east.test(text) && !/\p{M}/u.test(text)) {
+    return (
+      substituteAdvance(c, text, run) ?? roundedAdvance(c, text, run, run.slideWidths ?? new Map())
+    )
+  }
+  if (!/^[\x20-\x7e]+$/.test(text)) return
+  const { regular, steps } = reduced
+  const profile = run.substituteWidths
+  let previous = ''
+  let width = 0
+  for (const ch of text) {
+    let step = steps.get(ch)
+    if (!step) {
+      // Shifted small capitals share the script em with uppercase letters.
+      const glyph = run.caps === 'small' ? ch.toUpperCase() : ch
+      const small = !run.shift && glyph !== ch
+      if (small && !reduced.small) {
+        const size = Math.round(regular.size * 120) / 150
+        reduced.small = {
+          ...regular,
+          size,
+          spacing: Math.round(regular.spacing * 120) / 150,
+          face: regular.face.replace(/[\d.]+px/, size + 'px'),
+        }
+      }
+      const font = small ? reduced.small! : regular
+      const glyphs: GlyphWidths = new Map()
+      const measured =
+        (profile && substituteGlyph(c, glyph, font, profile)) ??
+        roundedAdvance(c, glyph, { ...run, font }, glyphs)
+      if (!measured) return
+      step = { text: glyph, font, measured, raw: glyphs.get(glyph)?.raw ?? 0 }
+      steps.set(ch, step)
+    }
+    if (previous && reduced.pairs) width += reducedPair(c, run, previous, ch)
+    previous = ch
+    width += step.measured.advance
+  }
+  return layoutAdvance(text, regular, width)
+}
+
 // Retain the browser's full shaping path for unsupported clusters.
 function designAdvance(c: TextFrame['c'], text: string, style: Run) {
+  if (style.reduced) return reducedAdvance(c, text, style)
   if (style.substituteWidths) return substituteAdvance(c, text, style)
   // Mixed runs have no Latin kerning override. Keep their ASCII glyphs
   // isolated so the browser's automatic pairs cannot move a line break.
@@ -396,7 +521,8 @@ export function measureToken(
     displayText,
     width,
     measured,
+    reduced: exact && !asian ? style.reduced : undefined,
     substituteWidths: exact ? style.substituteWidths : undefined,
-    meiryoWidths: exact ? (style.meiryoWidths ?? style.slideWidths) : undefined,
+    meiryoWidths: exact && !style.reduced ? (style.meiryoWidths ?? style.slideWidths) : undefined,
   }
 }

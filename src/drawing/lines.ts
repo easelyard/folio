@@ -1,3 +1,4 @@
+import { prepareRomanWidths } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import { metricFace, sourceCell, textCell } from '../fonts/metrics.js'
@@ -90,7 +91,7 @@ function wrapParagraph(
         : ['pPr', 'br', 'endParaRPr'].includes(r.localName),
     )
   let inheritedKern = 0
-  if (plain) {
+  if (advances) {
     // MS-OI29500 §2.1.1399. A matching master text level ends the
     // kerning cascade. Without a threshold there, Office leaves kerning
     // off, even if the presentation enables it for ordinary shapes.
@@ -149,11 +150,17 @@ function wrapParagraph(
         if (nextChar) break
       }
     }
+    // An explicit zero switches off inherited kerning.
+    const threshold = num(rp, 'kern', inheritedKern)
+    const kern = threshold > 0 && Math.round(latin.size * 75) >= threshold
+    if (advances && /[\x20-\x7e\p{Script=Latin}\u00a0°–—‘’“”•…]/u.test(content))
+      prepareRomanWidths(frame, latin, kern)
     let widths: GlyphWidths | undefined
     if (
       plain &&
       !latin.shift &&
       (!latin.font.spacing ||
+        latin.substituteWidths ||
         latin.meiryoLatin ||
         (latin.font.identity.family === 'MS PGothic' &&
           !latin.font.identity.alias &&
@@ -167,12 +174,7 @@ function wrapParagraph(
       }
     }
     if (widths) {
-      // An explicit zero switches off inherited kerning.
-      const threshold = num(rp, 'kern', inheritedKern)
-      latin.font = {
-        ...latin.font,
-        kerning: threshold > 0 && Math.round(latin.size * 75) >= threshold ? 'normal' : 'none',
-      }
+      latin.font = { ...latin.font, kerning: kern ? 'normal' : 'none' }
       // Suppress optional Latin ligatures independently of pair kerning.
       c.save()
       c.textRendering = 'optimizeSpeed'
@@ -210,10 +212,18 @@ function baselineRatio(
   presentation: boolean,
 ) {
   let primary: Run | undefined
+  let shifted: Run | undefined
   for (const run of line.runs) {
-    if (run.shift || run.upright || !run.text.trim()) continue
-    if (!primary || run.size > primary.size) primary = run
+    if (run.upright || !run.text.trim()) continue
+    if (run.shift) {
+      const { alias, embedded } = run.font.identity
+      if (presentation && !alias && !embedded && (!shifted || run.size > shifted.size))
+        shifted = run
+    } else if (!primary || run.size > primary.size) primary = run
   }
+  // A line consisting of raised or lowered glyphs still uses its face's
+  // ascent fraction. Mixed lines take their baseline from regular text.
+  primary ??= shifted
   if (!primary) return
   const { identity } = primary.font
   const selected = metricFace(identity)

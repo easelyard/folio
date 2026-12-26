@@ -8,6 +8,7 @@ import {
   measureToken,
   meiryoWidths,
   prepareJapaneseWidths,
+  reducedPair,
   recoverTracking,
   splitWidth,
   tokenWidth,
@@ -32,7 +33,9 @@ function numericBoundary(ch?: string) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const opening = /^[「『【〔（〈《［｛]$/u
 const continuation = /^[\p{Grapheme_Extend}\p{M}]/u
-const numericPath = /^\d+(?:\/\d+)+$/
+const numericPath = /^\d+(?:\/\d+)+[.,;:!?)]*$/
+const numericField = /^\d+(?:[.:/]\d+)*$/
+const latinPath = /[\p{Script=Latin}\d]\/[\p{Script=Latin}\d]/u
 const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u
 
 // Keep the usual Latin spans, but attach combining marks and variation
@@ -88,10 +91,13 @@ function carryRuns(
       }
     }
     const closer = closing.test(slide ? token[0] : token) || (slide && token[0] === '・')
+    // A closing mark can carry a complete number, time or path with it.
     const connected =
       paren ||
       opening.test(slide ? last.text[0] : last.text) ||
-      (closer && (east.test(last.text) || (slide && numericPath.test(last.text)))) ||
+      (closer &&
+        (east.test(last.text) ||
+          (slide && (numericField.test(last.text) || latinPath.test(last.text))))) ||
       (slide && continuation.test(token))
     if (!connected) break
     if (!base) return
@@ -318,11 +324,18 @@ export function lineBuilder(
       const len = measured.width
       const previous = row.runs.at(-1)
       const delta =
-        previous && widths && measured.font.kerning === 'normal'
-          ? latinKerning(frame, previous, measured, widths)
-          : previous && measured.kernFace
-            ? kanaKerning(frame, previous, measured)
-            : 0
+        previous && measured.reduced?.pairs && previous.reduced === measured.reduced
+          ? reducedPair(
+              c,
+              measured,
+              (previous.displayText ?? previous.text).at(-1)!,
+              (measured.displayText ?? token)[0],
+            )
+          : previous && widths && measured.font.kerning === 'normal'
+            ? latinKerning(frame, previous, measured, widths)
+            : previous && measured.kernFace
+              ? kanaKerning(frame, previous, measured)
+              : 0
       // Fit the complete Latin span in whole PowerPoint master units.
       // Keep fractional pair spacing for layout and ink after the break.
       const span = row.width + len + delta
@@ -366,8 +379,8 @@ export function lineBuilder(
       row.width += len
       row.height = Math.max(row.height, style.size)
     }
-    // A space or a real hyphen takes precedence over splitting a long
-    // path. If no glyph fits, resolve any Japanese opener before fitting.
+    // Prefer a space, dash or East Asian boundary to a forced split in a
+    // long path. Keep an existing internationalized URL continuous.
     function splitPath(text: string) {
       const ends = /[^ -~]/.test(text)
         ? Array.from(graphemes.segment(text), (p) => p.index + p.segment.length)
@@ -379,7 +392,11 @@ export function lineBuilder(
       if (last) {
         const first = text.slice(0, end(1))
         const len = measure(first)
-        if (/[ \u3000-]$/u.test(last.text) || row.left + row.width + len > width - right + 1e-9)
+        if (
+          /[ \u3000–—-]$/u.test(last.text) ||
+          (!inAddress && east.test(last.text)) ||
+          row.left + row.width + len > width - right + 1e-9
+        )
           breakBefore(first, len, !!kinsoku)
       }
       // Grow each candidate geometrically, then bisect. Measuring only
@@ -422,16 +439,23 @@ export function lineBuilder(
         for (const { segment } of graphemes.segment(token)) add(segment, latin, false)
       } else if (east.test(token)) add(token, asian)
       else {
-        // PowerPoint keeps slashes and internal dots within Latin paths.
-        // Dates and numeric fractions also stay together on a Japanese line.
+        // PowerPoint keeps slash-separated paths, dates and fractions
+        // together. An email address also retains its internal dots.
         const path =
           slideHorizontal &&
           wrap &&
           !splitLatin &&
           (inAddress ||
-            (token.includes('/') &&
-              (/\p{Script=Latin}/u.test(token) || (japanese && numericPath.test(token)))))
-        const parts = token.split(path ? /(?<=-)(?!\p{M})/u : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)
+            (token.includes('/') && (/\p{Script=Latin}/u.test(token) || numericPath.test(token))) ||
+            (token.indexOf('@') > 0 && token.lastIndexOf('.') > token.indexOf('@') + 1))
+        // A range may break after its dash, including between numbers.
+        const parts = token.split(
+          path
+            ? /(?<=[-–—])(?!\p{M})/u
+            : slideHorizontal
+              ? /(?<=[-/;!?–—])(?!\p{M})|(?<=[.,:])(?=\p{L})/u
+              : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u,
+        )
         if ((presentation || path) && wrap && row.runs.length) {
           const last = row.runs.at(-1)!
           const afterSpace = /^[^\S\t]$/u.test(last.text)

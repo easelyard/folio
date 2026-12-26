@@ -73,7 +73,17 @@ function draw(c: Context, r: Run, x: number, y: number) {
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
   const steps = r.substituteWidths?.steps ?? r.digits ?? r.meiryoWidths
-  if (steps && glyphs.length > 1) {
+  if (r.reduced && r.text !== '\t') {
+    let cursor = x
+    let previous = ''
+    for (const ch of glyphs) {
+      const step = r.reduced.steps.get(ch)!
+      if (previous) cursor += r.reduced.pairs?.get(previous + ch) ?? 0
+      previous = ch
+      paintAdvance(c, step.text, step.font, cursor, y, step.measured)
+      cursor += step.measured.advance
+    }
+  } else if (steps && glyphs.length > 1) {
     let cursor = x
     let previous = ''
     const kern = r.substituteWidths?.pairs

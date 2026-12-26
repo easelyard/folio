@@ -1,4 +1,3 @@
-import type { JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
@@ -24,7 +23,7 @@ export type Run = {
   font: MeasuredFont
   // Layout can add justification or pair spacing without stretching ink.
   measured?: TextAdvance
-  // The line uses the original em even if a baseline shift reduces font.size.
+  // Line em, independent of any rounding of a reduced glyph size.
   size: number
   width: number
   ink: string
@@ -43,10 +42,16 @@ export type Run = {
   meiryoWidths?: GlyphWidths
   digits?: Map<string, TextAdvance>
   substituteWidths?: {
-    table: JapaneseWidths
-    extra: number
+    nominal: (ch: string) => number
+    latin?: boolean
     steps: Map<string, TextAdvance>
     pairs?: ReadonlyMap<string, number>
+  }
+  reduced?: {
+    regular: MeasuredFont
+    small?: MeasuredFont
+    steps: Map<string, { text: string; font: MeasuredFont; measured: TextAdvance; raw: number }>
+    pairs?: Map<string, number>
   }
   shift: number
   underline?: { kind: string; brush?: Run['brush']; width?: number; dash?: string }
@@ -325,7 +330,6 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
           : Math.round((raw * scale) / 50) * 50
     const size = Math.min(2048, Math.max(1, pt(scaled)))
     const shift = percentage(first(rs, 'baseline'), 'baseline', 0) * size
-    const fontSize = shift ? size * 0.65 : size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
     const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
       faces,
@@ -336,6 +340,17 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
     )
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')
+    // Presentation baseline shifts use two thirds of the authored size.
+    // Round the scaled em and tracking to 1/200 pt (150 units per px).
+    const reduced =
+      presentation &&
+      (!vertical || vertical === 'horz') &&
+      !identity.alias &&
+      !identity.embedded &&
+      (!!shift || caps === 'small')
+    const fontSize = shift ? (reduced ? Math.round(size * 100) / 150 : size * 0.65) : size
+    const tracking = number(rs, 'spc')
+    const spacing = reduced && shift ? Math.round((tracking * 4) / 3) / 150 : pt(tracking)
     const font =
       (identity.italic ? 'italic ' : '') +
       (caps === 'small' ? 'small-caps ' : '') +
@@ -343,6 +358,8 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       fontSize +
       'px ' +
       face
+    const metrics = { identity, face: font, size: fontSize, spacing, widthScale: 1 }
+    const threshold = reduced && !ea ? number(rs, 'kern') : 0
     const ink = fillNode(rp) ? rp : inheritedInk
     const link = get(rp, 'hlinkClick')
     const fill = fillNode(ink)
@@ -360,8 +377,16 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
     return {
       text: '',
       caps,
-      font: { identity, face: font, size: fontSize, spacing: pt(number(rs, 'spc')), widthScale: 1 },
-      size,
+      font: metrics,
+      reduced: reduced
+        ? {
+            regular:
+              caps === 'small' ? { ...metrics, face: font.replace('small-caps ', '') } : metrics,
+            steps: new Map(),
+            pairs: threshold > 0 && scaled >= threshold ? new Map() : undefined,
+          }
+        : undefined,
+      size: reduced && shift ? (size * 2) / 3 : size,
       width: 0,
       highlight:
         cell || frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
@@ -531,6 +556,10 @@ function measureBullet(
   const defaults = ps.map((n) => get(n, 'defRPr'))
   const b: Run & { symbolHeight?: number } = {
     ...base,
+    // A marker has its own font, size and whole-label measurement.
+    // It cannot use glyph positions cached for the following text.
+    substituteWidths: undefined,
+    reduced: undefined,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
     size,
