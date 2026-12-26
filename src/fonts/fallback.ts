@@ -12,6 +12,25 @@ const cells = new WeakMap<Fonts, DocumentCells>()
 const em = 4096
 const limit = 512
 
+// CSS normal combines external leading and the intrinsic USE_TYPO_METRICS
+// gap. For a bare cell no larger than an em, keep a gap that restores a
+// full em or whose removal would discard at least a third of the line.
+// Charts instead require the normal line to reach their 1.15 em pitch.
+export function browserTextCell(
+  cell: BrowserCell,
+  policy: 'normal' | 'intrinsic' | 'chart',
+): LineMetrics {
+  const { ascent, leading, externalLeading } = cell
+  const height = leading + externalLeading
+  const intrinsic =
+    policy === 'chart'
+      ? height >= 1.15
+      : (leading < 1 && height >= 1) || externalLeading >= leading / 2
+  return policy === 'normal' || (leading <= 1 && intrinsic)
+    ? { ascent: ascent + externalLeading, leading: height }
+    : cell
+}
+
 // 1lh measures the normal line including external leading. The three empty
 // inline blocks expose the parent font's bounds without measuring glyph ink.
 // Local offsets ignore transforms and their differences ignore generated content.

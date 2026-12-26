@@ -1,7 +1,7 @@
 import type { Edge } from './model.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { documentCells, fallbackCell } from '../fonts/fallback.js'
+import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   calibriStack,
@@ -418,8 +418,9 @@ export class WordStyles {
         if (measured ?? (!alias && substitute(alternates?.charsets, name)))
           return (resolved = eastAsianCell(cell))
       }
-      const gap = noLeading ? 0 : cell.externalLeading
-      return (resolved = { ascent: cell.ascent + gap, leading: cell.leading + gap })
+      resolved =
+        legacy && noLeading ? cell : browserTextCell(cell, noLeading ? 'intrinsic' : 'normal')
+      return resolved
     }
     return {
       ...font,

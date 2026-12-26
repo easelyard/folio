@@ -1,5 +1,5 @@
 import { measureAdvance, paintAdvance } from '../render/advances.js'
-import { fallbackCell, fontWarnings } from '../fonts/fallback.js'
+import { browserTextCell, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import {
   fontIdentity,
   metricFace,
@@ -126,14 +126,7 @@ export function chartContext(
       presets?.set(style ?? space, face)
       return sourceMetrics.Calibri
     }
-    // Canvas can expose just the em box for typographic metrics. If the
-    // CSS line reaches the usual 1.15 em chart pitch, include its gap
-    // above the baseline. Smaller external gaps stay outside the cell.
-    const { ascent, leading, externalLeading } = cell
-    const height = leading + externalLeading
-    return leading <= 1 && height >= 1.15
-      ? { ascent: ascent + externalLeading, leading: height }
-      : cell
+    return browserTextCell(cell, 'chart')
   }
   function measure(text: string, n: number, bold = false, style?: NodeRef, fallback?: string) {
     return measureAdvance(layout, text, font(n, bold, style, fallback)).advance
