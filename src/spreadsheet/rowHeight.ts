@@ -55,8 +55,10 @@ export class WrappedRows {
   constructor(
     private stride: number,
     mdw: number,
+    aliases?: ReadonlyMap<string, string>,
   ) {
-    this.spacing = wrapSpacing(mdw)
+    // Give generated spacing runs their own budget, independent of authored runs.
+    this.spacing = wrapSpacing(mdw, aliases, limits.runs)
   }
 
   consider(index: number) {

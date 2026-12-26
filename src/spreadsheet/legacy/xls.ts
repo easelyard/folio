@@ -426,7 +426,7 @@ export function binaryWorkbook(
   let fillBudget = 10000000
   const picture = pictureStore(drawingData(group))
   const offsets = new Set<number>()
-  const wrapped = new WrappedRows(256, mdw)
+  const wrapped = new WrappedRows(256, mdw, aliases)
   const sheets: Sheet[] = tabs.map(({ name, offset }) => {
     if (offsets.has(offset) || book.u16(offset) !== 0x809) throw Error('Invalid worksheet offset')
     offsets.add(offset)

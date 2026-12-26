@@ -1,11 +1,78 @@
 import type { Cell } from '../api.js'
+import { embeddedFaces } from '../fonts/family.js'
 import type { MeasuredFont } from '../fonts/metrics.js'
 import { fontAvailable } from '../render/advances.js'
-import { cellFont, wrapScale, wrapTrack } from './typography.js'
+import {
+  cellFont,
+  displayText,
+  richCells,
+  wrapScale,
+  wrapTrack,
+  type CellRun,
+} from './typography.js'
+
+// Cell styles already contain the resolved CSS family. Match it only against
+// this workbook's loaded faces and the final upright weight of the cell.
+function deviceGrid(
+  c: CanvasRenderingContext2D,
+  font: MeasuredFont,
+  em: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const faces = aliases && embeddedFaces.get(aliases)
+  if (!faces) return
+  for (const [key, variants] of faces) {
+    if (aliases.get(key) !== font.identity.name) continue
+    const advance = variants.get(font.identity.bold ? 'embedBold' : 'embedRegular')?.deviceAdvance
+    if (!advance) return
+    const digits = Array.from('0123456789', (ch) => advance(em, ch) ?? 0)
+    if (digits.some((width) => !width)) return
+    const margin = Math.ceil(Math.max(...digits) / 4)
+    const offsets = new Map<string, number>()
+    const offset = (ch: string) => {
+      const saved = offsets.get(ch)
+      if (saved !== undefined) return saved
+      const width = advance(em, ch)
+      if (!width) return
+      c.font = font.face
+      const natural = c.measureText(ch).width
+      if (!(natural > 0 && Number.isFinite(natural))) return
+      const delta = width / 2 - natural
+      offsets.set(ch, delta)
+      return delta
+    }
+    return { margin, offset }
+  }
+}
+
+// Preserve each word's advance and intervening spaces independently. CSS
+// still owns the breaks, including after a resize. Require complete coverage.
+function deviceRuns(text: string, offset: (ch: string) => number | undefined, budget: number) {
+  const runs: CellRun[] = []
+  for (const [label] of text.matchAll(/ +|\n|[^ \n]+/g)) {
+    if (runs.length >= budget) return
+    let delta = 0
+    if (label !== '\n') {
+      for (const ch of label) {
+        const d = offset(ch)
+        if (d === undefined) return
+        delta += d
+      }
+    }
+    runs.push({ text: label, style: { letterSpacing: delta / label.length + 'px' } })
+  }
+  return runs
+}
 
 // Use design advances at a large em, independent of the display size.
 // Windows snaps each unkerned advance to the half-pixel worksheet grid.
-function gridFont(c: CanvasRenderingContext2D, font: MeasuredFont, primary: string, mdw: number) {
+function gridFont(
+  c: CanvasRenderingContext2D,
+  font: MeasuredFont,
+  primary: string,
+  mdw: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
   const { name, family, bold } = font.identity
   // A face can provide reliable advances without a Windows height profile.
   // Probe the selected CSS face, including weight, without its fallback stack.
@@ -62,12 +129,16 @@ function gridFont(c: CanvasRenderingContext2D, font: MeasuredFont, primary: stri
     return value
   }
   const margin = Math.ceil(Math.max(...Array.from('0123456789', advance)) / 4)
-  return { margin, advance }
+  return { margin, advance, device: deviceGrid(c, font, em, aliases) }
 }
 
 // Called within the workbook's bounded plain-text row fitting pass.
 // Preserve the original strings and let CSS choose the line breaks.
-export function wrapSpacing(mdw: number) {
+export function wrapSpacing(
+  mdw: number,
+  aliases: ReadonlyMap<string, string> | undefined,
+  budget: number,
+) {
   const track = wrapTrack(mdw)
   const cache = new Map<string, ReturnType<typeof gridFont>>()
   let canvas: CanvasRenderingContext2D | null | undefined
@@ -93,26 +164,41 @@ export function wrapSpacing(mdw: number) {
     const supported = fixed ? /^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff]+$/ : /^[ -~\u00a0]+$/
     if (!text.trim() || !supported.test(text)) return
 
-    let margin, natural
-    let target = 0
+    let margin, spacing
     try {
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
       if (!canvas || !('letterSpacing' in canvas)) return
       canvas.fontKerning = 'none'
       const primary = font.face.split(',', 1)[0]
       if (!cache.has(primary) && cache.size < 128)
-        cache.set(primary, gridFont(canvas, font, primary, mdw))
+        cache.set(primary, gridFont(canvas, font, primary, mdw, aliases))
       const metrics = cache.get(primary)
       if (!metrics) return
-      margin = metrics.margin
-      for (const ch of text) {
-        const units = metrics.advance(ch)
-        if (!(units > 0 && Number.isFinite(units))) return
-        target += units
+      const device = metrics.device
+      const runs =
+        device && deviceRuns(displayText(cell.text), device.offset, Math.min(4096, budget))
+      if (device && runs) {
+        margin = device.margin
+        const first = runs[0].style.letterSpacing
+        if (runs.every((run) => run.style.letterSpacing === first)) spacing = first
+        else {
+          budget -= runs.length
+          richCells.set(cell, runs)
+          spacing = '0px'
+        }
+      } else {
+        margin = metrics.margin
+        let target = 0
+        for (const ch of text) {
+          const units = metrics.advance(ch)
+          if (!(units > 0 && Number.isFinite(units))) return
+          target += units
+        }
+        canvas.font = font.face
+        const natural = canvas.measureText(text).width
+        if (!(natural > 0 && Number.isFinite(natural))) return
+        spacing = (target / 2 - natural) / text.length + 'px'
       }
-      canvas.font = font.face
-      natural = canvas.measureText(text).width
-      if (!(natural > 0 && Number.isFinite(natural))) return
     } catch {
       // Some browser policies permit DOM layout but block text metrics.
       canvas = null
@@ -127,7 +213,7 @@ export function wrapSpacing(mdw: number) {
       gridTemplateColumns: track(cell),
       justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
       fontKerning: 'none',
-      letterSpacing: (target / 2 - natural) / text.length + 'px',
+      letterSpacing: spacing,
       paddingLeft: margin / 2 + 'px',
       paddingRight: margin / 2 + 'px',
     }
