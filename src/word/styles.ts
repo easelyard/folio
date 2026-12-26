@@ -109,7 +109,7 @@ function familyCell({ family }: FontIdentity) {
   if (family === 'Meiryo') return meiryo
 }
 
-function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean) {
+function cellMetrics(identity: FontIdentity, east: boolean, noLeading: boolean) {
   const { family, embedded, alias } = identity
   if (embedded) return embedded
   if (east) {
@@ -118,11 +118,23 @@ function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean) {
     if (alias || !family) return
     return yuFamily(family) ? eastAsianCell(sourceMetrics[family]) : familyCell(identity)
   }
-  if (family === 'Calibri' || (!legacy && (family === 'Aptos' || family === 'Aptos Display'))) {
-    const { ascent, leading } = sourceMetrics[family]
-    return { ascent, leading }
+  switch (family) {
+    case 'Arial':
+    case 'Aptos':
+    case 'Aptos Display':
+    case 'Calibri':
+    case 'Cambria':
+    case 'Courier New':
+    case 'Lucida Sans Typewriter':
+    case 'Times New Roman':
+    case 'Verdana': {
+      // Word adds external leading above the baseline before applying the
+      // paragraph's spacing multiplier. The cell itself stays host-neutral.
+      const face = sourceMetrics[family]
+      const extra = !noLeading && 'externalLeading' in face ? face.externalLeading : 0
+      return { ascent: face.ascent + extra, leading: face.leading + extra }
+    }
   }
-  if (!legacy && family === 'Times New Roman') return sourceMetrics[family]
 }
 
 function family(
@@ -165,6 +177,7 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   private theme: NodeRef
   private eastLanguage?: string
+  private readonly noLeading: boolean
   readonly compressPunctuation: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -202,6 +215,7 @@ export class WordStyles {
       this.abstracts.set(value(n, 'abstractNumId') ?? '', n)
     this.theme = get(pkg.xml(pkg.link(main, 'theme')), 'themeElements')
     const settings = pkg.xml(pkg.link(main, 'settings'))
+    this.noLeading = enabled(get(settings, 'compat', 'noLeading'))
     const tab = number(value(get(settings, 'defaultTabStop')))
     this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
     this.numberingIndent =
@@ -472,7 +486,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...cellMetrics(identity, east, this.legacy),
+      ...cellMetrics(identity, east, this.noLeading),
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),

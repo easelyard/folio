@@ -28,12 +28,15 @@ function metricFamily(name: string, bold: boolean) {
   if (family) return family
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
+  if (/^Cambria$/i.test(name)) return 'Cambria'
+  if (/^Courier New$/i.test(name)) return 'Courier New'
   if (/^Aptos$/i.test(name)) return 'Aptos'
   if (/^Aptos Display$/i.test(name)) return 'Aptos Display'
   if (/^(Times New Roman|Liberation Serif)$/i.test(name)) return 'Times New Roman'
   if (/^Aptos Narrow$/i.test(name)) return 'Aptos Narrow'
   if (/^Arial$/i.test(name)) return 'Arial'
   if (/^Verdana$/i.test(name)) return 'Verdana'
+  if (/^Lucida Sans Typewriter$/i.test(name)) return 'Lucida Sans Typewriter'
 }
 
 export function fontIdentity(
@@ -54,7 +57,8 @@ export function fontIdentity(
 }
 
 // Nominal source metrics in em, before a host adds line spacing. Aptos
-// uses OS/2 typo metrics. The East Asian cells use the Windows bounds.
+// uses OS/2 typo metrics. Windows cell bounds exclude any extra leading
+// a host may add, and are independent of the text's visible ink.
 // Keep measured digit advances at design precision until host rounding.
 const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
   ascent: ascent / 2048,
@@ -62,13 +66,16 @@ const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
 })
 const aptos = cell(1923, 577)
 export const sourceMetrics = {
-  Arial: { digit: 0.556 },
-  Verdana: { digit: 0.636 },
+  Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048 },
+  Verdana: { ...cell(2059, 430), digit: 0.636 },
+  'Lucida Sans Typewriter': { ...cell(1900, 420), externalLeading: 86 / 2048 },
   'Aptos Narrow': { digit: 0.506 },
   Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048, digit: 1038 / 2048 },
+  Cambria: cell(1946, 455),
+  'Courier New': cell(1705, 615),
   Aptos: { ...aptos, digit: 1094 / 2048 },
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },
-  'Times New Roman': { leading: 2355 / 2048 },
+  'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048 },
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
   'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },

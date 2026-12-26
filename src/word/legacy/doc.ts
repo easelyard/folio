@@ -168,6 +168,9 @@ export function binaryWord(
     }
     const compat = add(settings, 'compat')
     if (dop.u16(8) & 1) add(compat, 'noTabHangInd')
+    // MS-DOC §§2.7.3, 2.7.12: Dop95 appends Copts80 after DopBase.
+    // fNoExtLeading is bit 19, following the embedded Copts60.
+    if (dop.length >= 88 && dop.u32(84) & (1 << 19)) add(compat, 'noLeading')
     // Copts D has inverse polarity. A missing Dop2000 has no such flag.
     if (dop.length >= 544 && !(compatFlags & (1 << 3))) add(compat, 'adjustLineHeightInTable')
     if (compatFlags & (1 << 14)) add(compat, 'doNotWrapTextWithPunct')
