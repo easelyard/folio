@@ -579,13 +579,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     markerFont = font
     const markerWidth = measurement.advance(marker, font)
     const { justification, suffix } = label
+    // Word aligns the suffix space with the marker. Across marker faces
+    // its advance matches an Arial space (569/2048 em) at the marker size.
+    const width = markerWidth + (suffix === 'space' ? (font.size * 569) / 2048 : 0)
     const shift =
       justification === 'center'
-        ? markerWidth / 2
+        ? width / 2
         : justification === 'right' || justification === 'end'
-          ? markerWidth
+          ? width
           : 0
-    const start = Math.max(0, left + first) - shift
+    // Hanging indents can place the label in the page margin.
+    const start = left + first - shift
     cursor.items.push({
       kind: 'text',
       text: marker,
@@ -596,9 +600,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       height: font.size,
     })
     // Suffix advances affect the cursor only, never the searchable text.
-    cursor.x = start + markerWidth
-    if (suffix === 'space') cursor.x += measurement.advance(' ', font)
-    else if (suffix !== 'nothing') tab(font, true)
+    cursor.x = start + width
+    if (suffix !== 'space' && suffix !== 'nothing') tab(font, true)
   }
 
   // Keep Western words shaped together. Isolate a terminal period or
