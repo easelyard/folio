@@ -31,13 +31,14 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(Microsoft JhengHei|微軟正黑體)$/i.test(name)) return 'Microsoft JhengHei'
   if (/^(Malgun Gothic|맑은 고딕)$/i.test(name)) return 'Malgun Gothic'
   if (/^Noto Sans JP$/i.test(name)) return 'Noto Sans JP'
-  if (/^BIZ UDP(?:Gothic|ゴシック)$/i.test(name)) return 'BIZ UDPGothic'
+  if (/^MS UI Gothic$/i.test(name)) return 'MS UI Gothic'
+  if (/^BIZ UDPゴシック$/i.test(name)) return 'BIZ UDPGothic'
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
   if (/^(NSimSun|新宋体)$/i.test(name)) return 'NSimSun'
   if (/^(SimHei|黑体)$/i.test(name)) return 'SimHei'
   if (/^(KaiTi|楷体)$/i.test(name)) return 'KaiTi'
   if (/^(FangSong|仿宋)$/i.test(name)) return 'FangSong'
-  if (/^(DengXian|等线)$/i.test(name)) return 'DengXian'
+  if (name === '等线') return 'DengXian'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
   if (/^Cambria Math$/i.test(name)) return 'Cambria Math'
@@ -53,6 +54,7 @@ function metricFamily(name: string, bold: boolean) {
   if (/^Lucida Sans Typewriter$/i.test(name)) return 'Lucida Sans Typewriter'
   if (/^Wingdings$/i.test(name)) return 'Wingdings'
   if (/^Symbol$/i.test(name)) return 'Symbol'
+  return asianNames.get(name.toLowerCase())
 }
 
 export function fontIdentity(
@@ -90,7 +92,52 @@ const cambria = cell(1946, 455)
 // cell. The Chinese group also reports separate external leading.
 const fullEm = cell(220, 36, 256)
 const chinese = { ...fullEm, externalLeading: 36 / 256 }
+const biz = cell(1802, 246)
+const kyokasho = cell(1802, 567)
+const dengXian = cell(1659, 475)
+const jhengHei = cell(2203, 521)
+const chineseUI = cell(2080, 521)
+
+// These East Asian cells use 2048 design units. Keep named weights and
+// UI families distinct for device selection even when their cells coincide.
+export const asianDesignCells = {
+  'BIZ UDGothic': biz,
+  'BIZ UDPGothic': biz,
+  'BIZ UDMincho Medium': biz,
+  'BIZ UDPMincho Medium': biz,
+  'UD Digi Kyokasho N': kyokasho,
+  'UD Digi Kyokasho NK': kyokasho,
+  'UD Digi Kyokasho NP': kyokasho,
+  'Meiryo UI': cell(2171, 430),
+  'Yu Gothic UI': segoeUI,
+  'Yu Gothic UI Light': segoeUI,
+  'Yu Gothic UI Semibold': segoeUI,
+  'Yu Gothic UI Semilight': segoeUI,
+  'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
+  'Yu Gothic Light': cell(2026, 610),
+  'Yu Gothic Medium': cell(2028, 608),
+  'Yu Gothic Bold': cell(2024, 612),
+  'Yu Mincho': cell(2038, 598),
+  'Yu Mincho Light': cell(2038, 598),
+  'Yu Mincho Demibold': cell(2005, 631),
+  DengXian: dengXian,
+  'DengXian Light': dengXian,
+  'Microsoft JhengHei Light': jhengHei,
+  'Microsoft JhengHei UI': chineseUI,
+  'Microsoft JhengHei UI Light': chineseUI,
+  'Microsoft YaHei UI': chineseUI,
+  'Microsoft YaHei Light': { ...cell(2080, 536), externalLeading: 108 / 2048 },
+  'Microsoft YaHei UI Light': cell(2167, 521),
+} as const
+const asianNames = new Map(
+  (Object.keys(asianDesignCells) as (keyof typeof asianDesignCells)[]).map((name) => [
+    name.toLowerCase(),
+    name,
+  ]),
+)
+
 export const sourceMetrics = {
+  ...asianDesignCells,
   Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048, averageWidth: 904 / 2048 },
   Verdana: { ...cell(2059, 430), digit: 0.636, averageWidth: 1041 / 2048 },
   Tahoma: { averageWidth: 910 / 2048 },
@@ -112,7 +159,7 @@ export const sourceMetrics = {
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },
   'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048, averageWidth: 821 / 2048 },
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
-  'Microsoft JhengHei': { ...cell(2203, 521), digit: 1187 / 2048 },
+  'Microsoft JhengHei': { ...jhengHei, digit: 1187 / 2048 },
   'Malgun Gothic': { ...cell(2229, 495), digit: 1128 / 2048, boldDigit: 1187 / 2048 },
   // The variable JP face can expose typo bounds instead of the Windows cell.
   'Noto Sans JP': cell(1160, 288, 1000),
@@ -121,22 +168,12 @@ export const sourceMetrics = {
   SimHei: chinese,
   KaiTi: chinese,
   FangSong: chinese,
-  DengXian: cell(1659, 475),
   'MS Gothic': fullEm,
+  'MS UI Gothic': fullEm,
   'MS PGothic': fullEm,
   'MS Mincho': fullEm,
   'MS PMincho': fullEm,
-  'BIZ UDPGothic': cell(1802, 246),
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
-  'Meiryo UI': cell(2171, 430),
-  'Yu Gothic UI': segoeUI,
-  'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
-  'Yu Gothic Light': cell(2026, 610),
-  'Yu Gothic Medium': cell(2028, 608),
-  'Yu Gothic Bold': cell(2024, 612),
-  'Yu Mincho': cell(2038, 598),
-  'Yu Mincho Light': cell(2038, 598),
-  'Yu Mincho Demibold': cell(2005, 631),
 } as const
 
 // These regular-face averages belong to the exact family. Faces with
@@ -178,12 +215,16 @@ const designCells = new Map<string, DesignCell>([
   ['arial black', cell(2254, 634)],
   ['bahnschrift', cell(1626 + 410, 422)],
   ['candara', calibri],
+  ['candara light', calibri],
   ['comic sans ms', cell(2257, 597)],
   ['consolas', cell(1884, 514)],
   ['constantia', calibri],
   ['corbel', calibri],
+  ['corbel light', calibri],
   ['franklin gothic medium', cell(1877, 445)],
+  ['gabriola', cell(2800 + 2867, 1296, 4096)],
   ['impact', cell(2066, 432)],
+  ['ink free', cell(910, 328, 1000)],
   ['lucida console', cell(1616, 432)],
   ['lucida sans unicode', cell(2246, 901)],
   ['microsoft sans serif', cell(1888, 430)],
@@ -202,8 +243,8 @@ const designCells = new Map<string, DesignCell>([
 ])
 
 // USE_TYPO_METRICS incorporates the line gap above the baseline.
-// For Bahnschrift this also matches the Windows cell. Sitka Text uses
-// a 2250-unit em and has distinct text and grid metrics.
+// For Bahnschrift this also matches the Windows cell. Gabriola and
+// Sitka Text have distinct text and grid metrics.
 const sitkaText = cell(1703 + 563, 547, 2250)
 const scriptBold = { ...segoeScript, externalLeading: 45 / 2048 }
 const semiboldItalic = { ...segoeUI, externalLeading: 9 / 2048 }
@@ -224,6 +265,7 @@ const windowsCells = new Map<string, DesignCell>([
   ['aptos', aptosWindows],
   ['aptos display', aptosWindows],
   ['aptos narrow', aptosWindows],
+  ['gabriola', cell(4880, 2660, 4096)],
   ['sitka text', cell(2580, 670, 2250)],
 ])
 for (const family of [

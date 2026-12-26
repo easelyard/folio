@@ -61,6 +61,9 @@ const japaneseNames = [
   ['MS PMincho', 'ＭＳ Ｐ明朝'],
   ['Meiryo', 'メイリオ'],
   ['Meiryo UI', 'メイリオ UI'],
+  ['UD Digi Kyokasho N', 'UD デジタル 教科書体 N'],
+  ['UD Digi Kyokasho NK', 'UD デジタル 教科書体 NK'],
+  ['UD Digi Kyokasho NP', 'UD デジタル 教科書体 NP'],
 ] as const
 type JapaneseNames = (typeof japaneseNames)[number]
 const faceKey = (name: string) => name.normalize('NFKC').replace(/\s/g, '').toLowerCase()

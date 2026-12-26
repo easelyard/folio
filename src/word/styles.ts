@@ -14,6 +14,7 @@ import {
   type WordAlternates,
 } from '../fonts/family.js'
 import {
+  asianDesignCells,
   fontIdentity,
   metricFace,
   sourceCell,
@@ -148,8 +149,9 @@ const jhenghei = eastAsianCell(sourceMetrics['Microsoft JhengHei'])
 const malgun = eastAsianCell(sourceMetrics['Malgun Gothic'])
 const meiryo = eastAsianCell(sourceMetrics.Meiryo)
 const fullEm = eastAsianCell(sourceMetrics.SimSun, 256)
-const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu ${string}`> =>
-  key.startsWith('Yu ') && Object.hasOwn(sourceMetrics, key)
+const asianCells = new Map(
+  Object.entries(asianDesignCells).map(([name, cell]) => [name, eastAsianCell(cell)]),
+)
 
 function familyCell({ family }: FontIdentity) {
   if (family === 'Microsoft YaHei') return yahei
@@ -212,15 +214,9 @@ function asianMetrics(identity: FontIdentity) {
   const { family, alias } = identity
   if (alias || !family) return
   if (family === 'Noto Sans JP') return eastAsianCell(sourceMetrics[family], 1000)
-  if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS P?(Gothic|Mincho))$/.test(family)) return fullEm
-  if (
-    family === 'DengXian' ||
-    family === 'BIZ UDPGothic' ||
-    family === 'Meiryo UI' ||
-    yuFamily(family)
-  )
-    return eastAsianCell(sourceMetrics[family])
-  return familyCell(identity)
+  if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/.test(family))
+    return fullEm
+  return asianCells.get(family) ?? familyCell(identity)
 }
 
 function family(
