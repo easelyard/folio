@@ -82,24 +82,28 @@ export function automaticScale(
     }
     return padded
   }
-  // Horizontal magnitude axes favor fewer, wider intervals than XY
-  // coordinates. Percentage ticks must fit the full rounded domain.
-  const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
-  const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
-  const maximum = percentage ? maxAutoIntervals : ctx.autoPlot ? 7 : 9
   const measure = ctx.classic
     ? (s: string) => ctx.measure(s, size)
     : tickText(ctx, axis, size).measure
-  // Budget two zeros for horizontal magnitude labels and reserve half
-  // that width for the endpoint. Fit the actual tick strings below.
-  const digit = bars && ctx.autoPlot && !ctx.classic && !percentage ? measure('0') : 0
-  const unit = 2 * digit || size
-  const target = (preferredLength - digit) / (unit * pitch)
-  const intervals = Math.max(
-    minimum,
-    Math.min(maximum, percentage ? Math.round(target) : Math.floor(target)),
-  )
-  const domain = plan(intervals)
+  const magnitude = bars && ctx.autoPlot && !ctx.classic && !percentage
+  let intervals: number
+  if (magnitude) {
+    // Budget 7.5 digits per rounded interval before reserving category
+    // labels. Round the wider advance to 1/200 pt (1/150 CSS px).
+    const digit = Math.round(Math.max(measure('0'), measure('8')) * 150) / 150
+    const target = preferredLength / (7.5 * digit || size * 4.5)
+    intervals = Math.max(2, Math.min(maxAutoIntervals, Math.floor(target + 1e-10)))
+  } else {
+    const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
+    const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
+    const maximum = percentage ? maxAutoIntervals : ctx.autoPlot ? 7 : 9
+    const target = (bars ? length : preferredLength) / (size * pitch)
+    intervals = Math.max(
+      minimum,
+      Math.min(maximum, percentage ? Math.round(target) : Math.floor(target)),
+    )
+  }
+  const domain = plan(intervals, magnitude ? intervals : undefined)
   const angle = axisAngle(axis) ?? 0
   const longest = Math.max(
     ...domain.ticks.map((n) => measure(formatted(n, domain.format, ctx.epoch))),
@@ -108,7 +112,7 @@ export function automaticScale(
   const sin = Math.abs(Math.sin(angle)),
     cos = Math.abs(Math.cos(angle))
   const extent = alongX ? longest * cos + size * sin : longest * sin + size * cos
-  const gap = ctx.autoPlot && !alongX ? 0.2 : 0.6
+  const gap = ctx.autoPlot && (!alongX || magnitude) ? 0.2 : 0.6
   const capacity = Math.max(2, Math.floor(length / (extent + size * gap)) - (ctx.autoPlot ? 0 : 1))
   if (domain.ticks.length - 1 <= capacity) return domain
   return ctx.autoPlot
@@ -140,11 +144,14 @@ export function valueAxes(
     const format = valueFormat(group.axis, related)
     const zero = related.some((g) => ['bar', 'area'].includes(g.type) || g.stacked)
     if (automatic && (ctx.autoPlot || related.every((g) => g.type === 'scatter'))) {
+      // Magnitude bars reserve headroom over the full span from zero.
+      if (horizontal && ctx.autoPlot && !ctx.classic && zero && !percent && !percentFormat(format))
+        values.push(0)
       const plan = (available: number) =>
         automaticScale(ctx, group.axis, values, available, {
           // Prefer the density before labels rotate. Enforce collision
           // limits against the actual final plot length.
-          preferredLength: horizontal ? available : length,
+          preferredLength: length,
           format,
           direction: horizontal ? 'bar' : 'y',
           zero,
