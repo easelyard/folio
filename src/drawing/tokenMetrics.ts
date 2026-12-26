@@ -1,3 +1,6 @@
+import { meiryoMetrics } from '../fonts/meiryoPairs.js'
+import { documentCells } from '../fonts/fallback.js'
+import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
 import {
   applyFont,
@@ -8,6 +11,67 @@ import {
   measureAdvance,
 } from '../render/advances.js'
 import type { GlyphWidths, Row, Run, TextFrame } from './typography.js'
+
+// PowerPoint rounds the nominal advances before adding tracking and
+// pair adjustments. Prefer measured advances if the face is available.
+// Only use a shared design profile after verifying both scripts are absent.
+export function prepareJapaneseWidths(frame: TextFrame, run: Run) {
+  const { identity, kerning } = run.font
+  const { family, alias, embedded, bold, italic } = identity
+  const fonts = frame.theme.fonts
+  if (!fonts || alias || embedded || run.shift || run.upright || run.caps === 'small') return
+  if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') return
+  const cells = documentCells(fonts)
+  if (cells.available(identity.name)) {
+    run.slideWidths = new Map()
+  } else {
+    if (!cells.missingCjk(identity)) return
+    const regular = japaneseWidths.get(family)!
+    let table = (bold && regular.bold) || regular
+    const metrics =
+      family !== 'MS PGothic' ? meiryoMetrics(bold, italic, kerning === 'normal') : undefined
+    if (metrics?.ascii) table = { ...table, ascii: metrics.ascii }
+    run.substituteWidths = {
+      table,
+      extra: Number(bold && !regular.bold),
+      steps: new Map(),
+      pairs: metrics?.adjustments,
+    }
+    // The substitute face cannot supply the requested kana pair spacing.
+    run.kernFace = undefined
+  }
+  // Both paths supersede the approximate Meiryo class advances.
+  run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
+}
+
+// DrawingML places each glyph on an eighth-point grid. Tracking follows
+// the rounding. Keep complex clusters on the original shaping path.
+function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
+  const { substituteWidths: profile, font } = style
+  if (!profile || (text.length !== 1 && !/^[\x20-\x7e]+$/.test(text))) return
+  const { table, extra, steps } = profile
+  let width = 0
+  let previous = ''
+  const kern = profile.pairs
+  for (const ch of text) {
+    let step = steps.get(ch)
+    if (!step) {
+      const units = japaneseAdvance(ch, table)
+      if (!units) return
+      const nominal = Math.round(((units + extra) * (font.size * 6)) / 256) / 6
+      const advance = (nominal + font.spacing) * font.widthScale
+      if (advance <= 0) return
+      const measured = measureAdvance(c, ch, font, { maxWidth: advance })
+      step = { ...measured, advance, end: advance }
+      if (ch.charCodeAt(0) <= 126) steps.set(ch, step)
+    }
+    if (text.length === 1) return step
+    if (kern && previous) width += (kern.get(previous + ch) ?? 0) * font.size
+    previous = ch
+    width += step.advance
+  }
+  return layoutAdvance(text, font, width)
+}
 
 // Only use the installed Meiryo family. A missing UI face can fall
 // through to regular Meiryo or another full-width Japanese family.
@@ -127,6 +191,8 @@ export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: Gl
     return 0
   const a = (left.displayText ?? left.text).at(-1)!
   const b = (right.displayText ?? right.text)[0]
+  if (right.substituteWidths)
+    return (right.substituteWidths.pairs?.get(a + b) ?? 0) * right.font.size
   const first = widths.get(a),
     second = widths.get(b)
   if (!first || !second) return 0
@@ -191,14 +257,22 @@ function roundedAdvance(
   }
   // The simulated face uses isolated positions even above the authored
   // kerning threshold. Preserve the requested glyphs for painting.
-  const shaped = mode || text.length === 1 || font.kerning === 'none' ? natural : measure(text)
+  const shaped =
+    mode || (isolated && style.slideWidths) || text.length === 1 || font.kerning === 'none'
+      ? natural
+      : measure(text)
   if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
-  const advance = units / 6 + (shaped - natural) * ratio
-  return layoutAdvance(text, font, advance, undefined, shaped * ratio)
+  const advance = units / 6 + (shaped - natural) * ratio + font.spacing * text.length
+  return layoutAdvance(text, font, advance, undefined, shaped * ratio + font.spacing * text.length)
 }
 
-// Only use isolated Meiryo positions for simple, unshaped tokens.
-function meiryoAdvance(c: TextFrame['c'], text: string, style: Run) {
+// Retain the browser's full shaping path for unsupported clusters.
+function designAdvance(c: TextFrame['c'], text: string, style: Run) {
+  if (style.substituteWidths) return substituteAdvance(c, text, style)
+  // Mixed runs have no Latin kerning override. Keep their ASCII glyphs
+  // isolated so the browser's automatic pairs cannot move a line break.
+  if (style.slideWidths && !style.font.kerning && /^[\x20-\x7e]+$/.test(text))
+    return roundedAdvance(c, text, style, style.slideWidths, true)
   if (
     !style.meiryoWidths ||
     !(
@@ -235,6 +309,8 @@ function advance(
     widths = simulatedWidths.get(font)
     if (!widths) simulatedWidths.set(font, (widths = new Map()))
   }
+  if (style.slideWidths && text.length === 1 && asian && !/\p{M}/u.test(text))
+    widths ??= style.slideWidths
   if (widths) {
     const rounded = roundedAdvance(c, text, style, widths)
     if (rounded) return rounded
@@ -250,7 +326,7 @@ function advance(
 // line. Use the existing substitute correction without changing the ink.
 export function splitWidth(c: TextFrame['c'], text: string, style: Run, widths?: GlyphWidths) {
   const glyphs = style.caps === 'all' ? text.toUpperCase() : text
-  const width = (meiryoAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
+  const width = (designAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
   return style.meiryoLatin && !style.meiryoUI
     ? calibratedWidth(style.font, glyphs, width, 'latin')
     : width
@@ -270,7 +346,7 @@ export function tokenWidth(
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part
-    const length = (meiryoAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
+    const length = (designAdvance(c, glyphs, style) ?? advance(c, glyphs, style, widths)).advance
     width += recover ? calibratedWidth(style.font, glyphs, length, 'latin') : length
   }
   return width
@@ -311,7 +387,7 @@ export function measureToken(
   // Capitalization affects glyphs only. Keep original text for search.
   const displayText = style.caps === 'all' ? token.toUpperCase() : undefined
   const glyphs = displayText ?? token
-  const exact = meiryoAdvance(c, glyphs, style)
+  const exact = designAdvance(c, glyphs, style)
   const measured = exact ?? advance(c, glyphs, style, widths, asian, approximate)
   const width = style.upright ? style.font.size + style.font.spacing : measured.advance
   return {
@@ -320,6 +396,7 @@ export function measureToken(
     displayText,
     width,
     measured,
-    meiryoWidths: exact ? style.meiryoWidths : undefined,
+    substituteWidths: exact ? style.substituteWidths : undefined,
+    meiryoWidths: exact ? (style.meiryoWidths ?? style.slideWidths) : undefined,
   }
 }

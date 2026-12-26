@@ -72,12 +72,16 @@ function draw(c: Context, r: Run, x: number, y: number) {
   const factor = apply(c, r)
   c.fillStyle = r.brush ?? r.ink
   y -= r.shift
-  const steps = r.digits ?? r.meiryoWidths
+  const steps = r.substituteWidths?.steps ?? r.digits ?? r.meiryoWidths
   if (steps && glyphs.length > 1) {
     let cursor = x
+    let previous = ''
+    const kern = r.substituteWidths?.pairs
     for (const ch of glyphs) {
-      paintAdvance(c, ch, r.font, cursor, y, undefined, factor)
-      cursor += steps.get(ch)!.advance
+      if (kern && previous) cursor += (kern.get(previous + ch) ?? 0) * r.font.size
+      previous = ch
+      paintAdvance(c, ch, r.font, cursor, y, r.substituteWidths?.steps.get(ch), factor)
+      cursor += steps.get(ch)!.advance + (r.slideWidths ? r.font.spacing : 0)
     }
   } else if (r.upright) {
     c.save()

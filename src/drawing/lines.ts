@@ -153,8 +153,11 @@ function wrapParagraph(
     if (
       plain &&
       !latin.shift &&
-      !latin.font.spacing &&
-      !latin.meiryoLatin &&
+      (!latin.font.spacing ||
+        latin.meiryoLatin ||
+        (latin.font.identity.family === 'MS PGothic' &&
+          !latin.font.identity.alias &&
+          !latin.font.identity.embedded)) &&
       latin.caps !== 'small'
     ) {
       widths = advances.get(latin.font.face)

@@ -7,6 +7,7 @@ import {
   keepStop,
   measureToken,
   meiryoWidths,
+  prepareJapaneseWidths,
   recoverTracking,
   splitWidth,
   tokenWidth,
@@ -31,6 +32,7 @@ function numericBoundary(ch?: string) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const opening = /^[「『【〔（〈《［｛]$/u
 const continuation = /^[\p{Grapheme_Extend}\p{M}]/u
+const numericPath = /^\d+(?:\/\d+)+$/
 const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ]$/u
 
 // Keep the usual Latin spans, but attach combining marks and variation
@@ -89,7 +91,7 @@ function carryRuns(
     const connected =
       paren ||
       opening.test(slide ? last.text[0] : last.text) ||
-      (closer && east.test(last.text)) ||
+      (closer && (east.test(last.text) || (slide && numericPath.test(last.text)))) ||
       (slide && continuation.test(token))
     if (!connected) break
     if (!base) return
@@ -271,6 +273,10 @@ export function lineBuilder(
       presentation && horizontal && (asian.eastScript === 'Hans' || asian.eastScript === 'Hant')
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], latin, asian, content[0])
+    if (slideHorizontal) {
+      if (/[ -~]/.test(content)) prepareJapaneseWidths(frame, latin)
+      if (east.test(content)) prepareJapaneseWidths(frame, asian)
+    }
     if (latin.meiryoLatin) {
       if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
       latin.meiryoLatin =
@@ -417,12 +423,14 @@ export function lineBuilder(
       } else if (east.test(token)) add(token, asian)
       else {
         // PowerPoint keeps slashes and internal dots within Latin paths.
-        // Preserve the ordinary punctuation and numeric rules elsewhere.
+        // Dates and numeric fractions also stay together on a Japanese line.
         const path =
           slideHorizontal &&
           wrap &&
           !splitLatin &&
-          (inAddress || (token.includes('/') && /\p{Script=Latin}/u.test(token)))
+          (inAddress ||
+            (token.includes('/') &&
+              (/\p{Script=Latin}/u.test(token) || (japanese && numericPath.test(token)))))
         const parts = token.split(path ? /(?<=-)(?!\p{M})/u : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u)
         if ((presentation || path) && wrap && row.runs.length) {
           const last = row.runs.at(-1)!

@@ -1,3 +1,4 @@
+import type { JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
@@ -38,8 +39,15 @@ export type Run = {
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
+  slideWidths?: GlyphWidths
   meiryoWidths?: GlyphWidths
   digits?: Map<string, TextAdvance>
+  substituteWidths?: {
+    table: JapaneseWidths
+    extra: number
+    steps: Map<string, TextAdvance>
+    pairs?: ReadonlyMap<string, number>
+  }
   shift: number
   underline?: { kind: string; brush?: Run['brush']; width?: number; dash?: string }
   strike: boolean
