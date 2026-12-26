@@ -102,7 +102,16 @@ export function paragraphStyle(
   const gridEnabled = grid && defaultOn('snapToGrid')
   const punctuationSpacing =
     styles.compressPunctuation && !(gridEnabled && styles.noGridCompression)
-  const compress = punctuationSpacing && (align === 'both' || align === 'distribute')
+  const justified = align === 'both' || align === 'distribute'
+  const compress = punctuationSpacing && justified
+  // Word 97–2010 can tighten Japanese text even on ragged lines.
+  // Word 2013+ justifies automatic DE/DN spaces independently of
+  // whether punctuation compression is enabled.
+  const classicJapanese =
+    styles.legacy || (styles.compatibilityMode >= 11 && styles.compatibilityMode < 15)
+  const adjustJapanese = classicJapanese
+    ? punctuationSpacing
+    : justified && (punctuationSpacing || styles.compatibilityMode >= 15)
   // A table cell keeps punctuation inside its text area even when the
   // paragraph requests hanging punctuation (w:overflowPunct).
   const allowHang = !(gridEnabled && styles.noGridHanging) && !p.closest('*|tc')
@@ -133,7 +142,7 @@ export function paragraphStyle(
     end,
     align,
     hangClosing,
-    compress,
+    compress: adjustJapanese,
   }
   // List-level CHPX overrides the mark one property at a time
   // (MS-DOC §2.4.6.3). Keep the body run cascade separate.
@@ -177,6 +186,7 @@ export function paragraphStyle(
     wrapping: {
       compress,
       punctuationSpacing,
+      classicJapanese,
       legacy: styles.legacy,
       kinsoku,
       overflow,

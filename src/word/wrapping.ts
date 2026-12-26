@@ -46,9 +46,11 @@ function tabStops(props: NodeRef[]) {
 
 export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measurement: WordMeasure) {
   const { left, first, label, metrics, scriptGap } = style
-  const { end, align, hangClosing } = metrics
+  const { end, align, hangClosing, compress: adjustJapanese } = metrics
   const { compress, overflow, wrapWords, kinsoku, strictBreaks, balanceWidths, legacy } =
     style.wrapping
+  const { classicJapanese, punctuationSpacing } = style.wrapping
+  const compressJapanese = adjustJapanese && punctuationSpacing
   const tabs = tabStops(style.props)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0 }
@@ -77,7 +79,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   function reserve(item: Item, previous?: Item) {
     if (item.kind !== 'text') return
     if (item.text === '\t') return resetSpacing()
-    if (style.wrapping.punctuationSpacing && item.font.japanese) japanese = true
+    if ((punctuationSpacing || adjustJapanese) && item.font.japanese) japanese = true
     // An opening mark at the start of a line keeps its leading bearing.
     // Keep it eligible for pair spacing with a following opening mark.
     if (
@@ -90,7 +92,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // A closing mark added next must stay with the carried text.
     if (!previous && japanese) group = { index: 0, room: end - item.x, stretch: 0 }
     if (
-      compress &&
+      adjustJapanese &&
       previous?.kind === 'text' &&
       previous.text !== '\t' &&
       (item.font.japanese || previous.font.japanese)
@@ -100,7 +102,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       scripts += item.autoGap ?? 0
       stretch += item.autoGap || item.font.size / 64
     }
-    if (!compress || !item.shrink) return
+    if (!compressJapanese || !item.shrink) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
     else {
       capacity += item.shrink
@@ -275,9 +277,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const unspaced = horizontal && !font.spacing && !style.bidi
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
-    const japaneseText = style.wrapping.punctuationSpacing && unspaced && font.japanese
+    const japaneseText = (punctuationSpacing || adjustJapanese) && unspaced && font.japanese
     const shrink =
-      (compress || japaneseText) &&
+      (compress || (punctuationSpacing && japaneseText)) &&
       (!legacy || font.japanese) &&
       !(font.pgothic && font !== original) &&
       length > 0 &&
@@ -323,17 +325,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prev.font.caps === font.caps
         ? measurement.pairKerning(prior, text, font)
         : 0
-    const space = compress && plainJapanese && western ? interwordSpace(cursor.items) : 0
+    const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
     // Modern Word rechecks a hanging mark before an opening mark.
-    // In DOC the comma or period can remain outside the shorter line.
+    // In older Word versions the comma or period can remain outside the shorter line.
     const hangingBeforeOpen =
       plainJapanese &&
-      !legacy &&
+      !classicJapanese &&
       hangClosing &&
       pair > 0 &&
       leadingMark.test(text) &&
       japaneseHang.test(prior) &&
-      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, legacy)
+      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, classicJapanese)
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
     if (!plainJapanese) group = undefined
@@ -343,9 +345,13 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     )
       group = {
         index: cursor.items.length,
-        // In DOC, the break before an opening mark accounts for the
+        // In older Word versions, the break before an opening mark accounts for the
         // adjacent closing mark's removed trailing bearing.
-        room: end - cursor.x + space + (legacy && pair > 0 && leadingMark.test(text) ? pair : 0),
+        room:
+          end -
+          cursor.x +
+          space +
+          (classicJapanese && pair > 0 && leadingMark.test(text) ? pair : 0),
         stretch,
         tracking:
           western &&
@@ -374,10 +380,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
       if (need <= 0.01) return false
       if (plainJapanese) {
-        // In DOC only commas and periods can hang. The visible advance
+        // In older Word versions only commas and periods can hang. The visible advance
         // excludes any trailing white space that can already be reduced.
         const canHang =
-          (japaneseClosing && (!legacy || hangable.test(text))) ||
+          (japaneseClosing && (!classicJapanese || hangable.test(text))) ||
           (continuation && /^[.,]$/.test(text))
         const hang = hangClosing && canHang && cursor.items.length ? length - shrink : 0
         const automatic = scripts + gap
@@ -386,27 +392,27 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         const canTrack = western
           ? group?.tracking && /[a-z0-9]$/i.test(text)
           : gap && scriptGap(text, next, font, font)
-        const tracking = !legacy && canTrack ? font.size / 8 : 0
-        // A centered mark in DOC only contributes compression once
+        const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
+        // A centered mark in older Word versions only contributes compression once
         // another character follows it onto the same line.
-        const bearing = legacy && middleDot.test(text) ? 0 : shrink
-        const allowance = compress
+        const bearing = classicJapanese && middleDot.test(text) ? 0 : shrink
+        const allowance = compressJapanese
           ? capacity + middleSpace + bearing + automatic / 2 + space / 4 + tracking
-          : mandatory
-        // Once the preceding character has won its place, DOC fits
+          : mandatory + (adjustJapanese ? automatic / 2 : 0)
+        // Once the preceding character has won its place, Word fits
         // attached closing marks against the remaining space. Repeating
         // the midpoint test would move the whole group back one line.
         const attached =
-          legacy &&
+          classicJapanese &&
           kinsoku &&
           group &&
           group.index < cursor.items.length &&
           (japaneseClosing || middleDot.test(text))
         const shorter = attached ? undefined : group
-        // At a Western-to-Japanese boundary, DOC can tighten the first
+        // At a Western-to-Japanese boundary, older Word can tighten the first
         // ideograph by a quarter cell plus half its automatic script gap.
         if (
-          legacy &&
+          classicJapanese &&
           japaneseText &&
           shorter &&
           /^[a-z0-9]$/i.test(prior) &&
@@ -414,7 +420,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           need > length / 4 + gap / 2 + 0.01
         )
           return true
-        return !fitsGroup(shorter, need - mandatory, allowance + hang - mandatory, legacy)
+        return !fitsGroup(shorter, need - mandatory, allowance + hang - mandatory, classicJapanese)
       }
       // Complete a character straddling the margin. A long run of dots
       // must not keep pulling ordinary characters from beyond that edge.
@@ -542,7 +548,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     }
     if (retained && pair > 0 && prev?.kind === 'text') {
       trimMark(prev, pair)
-      if (compress) capacity -= pair
+      if (compressJapanese) capacity -= pair
       cursor.x -= pair
     }
     cursor.x += gap + (joined && retained ? -pad : pad)
@@ -558,7 +564,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       field,
       note,
       autoGap:
-        compress && gap && (font.japanese || (prev?.kind === 'text' && prev.font.japanese))
+        adjustJapanese && gap && (font.japanese || (prev?.kind === 'text' && prev.font.japanese))
           ? gap
           : undefined,
       shrink: shrink || undefined,

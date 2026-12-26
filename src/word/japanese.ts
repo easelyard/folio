@@ -46,15 +46,15 @@ export function fitsGroup(
   group: { index: number; room: number; stretch: number } | undefined,
   need: number,
   budget: number,
-  legacy = false,
+  classicJapanese = false,
 ) {
   if (need <= 0.01) return true
   if (need > budget + 0.01) return false
   if (!group?.index || group.stretch <= 0) return true
   if (group.room <= 0) return false
-  // Binary Word chooses the closer legal break once the line can fit.
+  // Word 97–2010 chooses the closer legal break once the line can fit.
   // Additional punctuation increases capacity without moving the midpoint.
-  if (legacy) return need <= group.room + 0.01
+  if (classicJapanese) return need <= group.room + 0.01
   return Math.floor((1000 * need) / budget) <= Math.floor((1000 * group.room) / group.stretch)
 }
 
