@@ -70,6 +70,7 @@ export class WordMeasure {
   private readonly present = new Map<string, boolean>()
   private readonly compatibleCalibri = new Map<string, boolean>()
   private readonly synthesized = new Map<string, boolean>()
+  private readonly pairFonts = new WeakMap<Font, Font>()
   private readonly classicScale = new WeakMap<Font, number>()
   private readonly latinFonts = new WeakMap<Font, Font>()
   private readonly boldInk = new WeakMap<Font, { font: Font; advance: number }>()
@@ -163,7 +164,7 @@ export class WordMeasure {
     return found && !font.eastAsianCell
   }
 
-  latinFont(text: string, font: Font) {
+  latinFont(text: string, font: Font): Font {
     const { family, name, bold, alias, embedded } = font.identity
     if ((alias && !embedded) || font.vertical || font.japanese) return font
     if (!alias && !embedded && /^Arial Narrow$/i.test(name.trim())) {
@@ -200,6 +201,24 @@ export class WordMeasure {
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
     const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
+    if (
+      embedded?.classicPair &&
+      font.kerning === 'normal' &&
+      !font.caps &&
+      !font.shift &&
+      !font.eastAsianCell &&
+      !font.pgothic &&
+      !font.fixedJapanese &&
+      /^[\x20-\x7e]+$/.test(text)
+    ) {
+      const known = this.pairFonts.get(font)
+      if (known) return known
+      // Do not add the browser's GPOS kerning to the classic adjustments.
+      const plain: Font = { ...font, kerning: 'none', classicPair: embedded.classicPair }
+      const selected = this.latinFont(text, plain)
+      this.pairFonts.set(font, selected)
+      return selected
+    }
     if ((!unkerned && !canSimulate) || !latin.test(text)) return font
     const prior = this.latinFonts.get(font)
     if (prior) return prior
@@ -459,7 +478,14 @@ export class WordMeasure {
     if (scale) return this.scaledAdvance(text, font, scale, advance)
     // Classic Word scales the glyphs before applying the pair adjustment.
     // Read the same run without kerning to isolate the unscaled delta.
-    if (font.unscaledKern && precise && text.length > 1 && font.kerning === 'normal') {
+    const pair = font.classicPair
+    if (pair) {
+      if ((this.budget -= text.length >>> 5) < 0) throw Error('Document layout too large')
+      let delta = 0
+      for (let i = 1; i < text.length; i++)
+        delta += pair(text.charCodeAt(i - 1), text.charCodeAt(i))
+      advance = Math.max(0, advance + delta * font.size)
+    } else if (font.unscaledKern && precise && text.length > 1 && font.kerning === 'normal') {
       this.c.fontKerning = 'none'
       const plain = this.c.measureText(text).width / this.fontScale
       this.c.fontKerning = 'normal'
@@ -500,6 +526,8 @@ export class WordMeasure {
   // Spaces and punctuation may be measured separately for wrapping.
   // Preserve the pair advance across a boundary between shaped pieces.
   pairKerning(left: string, right: string, font: Font) {
+    if (font.classicPair)
+      return font.classicPair(left.charCodeAt(left.length - 1), right.charCodeAt(0)) * font.size
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
     if (this.cellProfile(font, source)?.substitute) return 0
@@ -602,23 +630,30 @@ export class WordMeasure {
     }
     if (!latin.test(text)) return
     const ink = this.boldInk.get(font)?.font ?? font
+    const exact = font.classicPair
     const classic = this.classicScale.get(font) === 1
     if (ink === font && !font.identity.embedded && !font.unscaledKern && !classic) return
     // Preserve one searchable run but place the ink on either side of
-    // adjusted spaces separately. Stretching the whole line moves letters.
-    if ((classic || font.identity.embedded?.spacePairs) && font.kerning === 'normal') {
+    // adjusted pairs separately. Stretching the whole line moves letters.
+    if (exact || ((classic || font.identity.embedded?.spacePairs) && font.kerning === 'normal')) {
       let start = 0,
         x = 0
       const spans: CaseSpan[] = []
-      for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
-        const before = i ? this.pairKerning(text[i - 1], ' ', font) : 0
-        const after = i + 1 < text.length ? this.pairKerning(' ', text[i + 1], font) : 0
-        if (!before && !after) continue
+      for (let i = 0; i < text.length; i++) {
+        let delta = 0
+        if (exact) {
+          if (i + 1 < text.length)
+            delta = exact(text.charCodeAt(i), text.charCodeAt(i + 1)) * font.size
+        } else if (text[i] === ' ') {
+          if (i) delta += this.pairKerning(text[i - 1], ' ', font)
+          if (i + 1 < text.length) delta += this.pairKerning(' ', text[i + 1], font)
+        }
+        if (!delta) continue
         const part = text.slice(start, i + 1)
         const length = this.advance(part, font)
         spans.push({ start, end: i + 1, x, font: this.fittedInk(part, ink, length) })
         start = i + 1
-        x += length + before + after
+        x += length + delta
       }
       if (start < text.length) {
         // A pair across a colour change contributes to the previous

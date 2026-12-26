@@ -1,4 +1,5 @@
 import type { Edge } from './model.js'
+import { wordMode } from '../fonts/registry.js'
 import { fontSelector } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -111,6 +112,7 @@ export interface Font extends MeasuredFont, LineFont {
   pgothic?: boolean
   noLigatures?: boolean
   features?: string
+  classicPair?: DesignCell['classicPair']
   modernKerning?: boolean
   unscaledKern?: boolean
   strike: boolean
@@ -301,12 +303,8 @@ export class WordStyles {
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
     this.balanceWidths = enabled(get(settings, 'compat', 'balanceSingleByteDoubleByteWidth'))
     this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
-    const mode = children(get(settings, 'compat'), 'compatSetting').find(
-      (n) =>
-        value(n, 'name') === 'compatibilityMode' &&
-        value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
-    )
-    this.compatibilityMode = number(value(mode))
+    const mode = wordMode(settings)
+    this.compatibilityMode = mode ?? 0
     // Mode 15 keeps external leading and treats hanging indents as tab stops.
     const modern = !this.legacy && this.compatibilityMode >= 15
     this.noLeading = !modern && enabled(get(settings, 'compat', 'noLeading'))
@@ -316,7 +314,12 @@ export class WordStyles {
     this.defaultKerning = this.legacy ? 'none' : this.compatibilityMode >= 14 ? 'normal' : 'auto'
     // ECMA-376 docDefaults leaves missing defaults to the host. Use the
     // modern Word Normal profile only without a styles part or legacy mode.
-    if (!this.legacy && !stylePart && !styles && (!mode || this.compatibilityMode >= 15)) {
+    if (
+      !this.legacy &&
+      !stylePart &&
+      !styles &&
+      (mode === undefined || this.compatibilityMode >= 15)
+    ) {
       this.defaults = new DOMParser().parseFromString(
         '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos" ' +
           'asciiTheme="minorAscii" hAnsiTheme="minorHAnsi"/><sz val="24"/></rPr></rPrDefault>' +

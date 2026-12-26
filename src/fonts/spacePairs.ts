@@ -25,24 +25,92 @@ function unicodeMap(cmap: DataView) {
   return bmp
 }
 
-// A single horizontal format-0 subtable. Only retain nonzero pairs
-// involving the mapped space glyph while resolving their other side.
+// One horizontal format-0 subtable. Some large tables wrap their
+// uint16 length. The SFNT directory and full pair count must agree.
+function visitPairs(
+  kern: DataView,
+  glyphs: number,
+  visit: (a: number, b: number, value: number) => void,
+  wrapped = false,
+) {
+  if (
+    kern.byteLength < 18 ||
+    kern.getUint32(0) !== 1 ||
+    kern.getUint16(4) ||
+    kern.getUint16(8) !== 1
+  )
+    return false
+  const count = kern.getUint16(10)
+  const size = 14 + 6 * count
+  if (
+    count > 32768 ||
+    size + 4 !== kern.byteLength ||
+    kern.getUint16(6) !== (wrapped ? size & 0xffff : size)
+  )
+    return false
+  let previous = -1
+  for (let i = 18; i < kern.byteLength; i += 6) {
+    const key = kern.getUint32(i)
+    const a = key >>> 16,
+      b = key & 0xffff
+    if (key <= previous || a >= glyphs || b >= glyphs) return false
+    previous = key
+    const value = kern.getInt16(i + 4)
+    if (value) visit(a, b, value)
+  }
+  return true
+}
+
 function adjustments(kern: DataView, space: number, glyphs: number, em: number) {
   const before = new Map<number, number>()
   const after = new Map<number, number>()
-  let previous = -1
-  for (let i = 18; i < kern.byteLength; i += 6) {
-    const left = kern.getUint16(i)
-    const right = kern.getUint16(i + 2)
-    const key = kern.getUint32(i)
-    if (left >= glyphs || right >= glyphs || key <= previous) return
-    previous = key
-    const value = kern.getInt16(i + 4) / em
-    if (!value || left === right) continue
-    if (right === space) before.set(left, value)
-    if (left === space) after.set(right, value)
-  }
-  if (before.size || after.size) return { before, after }
+  const valid = visitPairs(kern, glyphs, (left, right, value) => {
+    if (left === right) return
+    if (right === space) before.set(left, value / em)
+    if (left === space) after.set(right, value / em)
+  })
+  if (valid && (before.size || after.size)) return { before, after }
+}
+
+// Word 2007 and 2010 use classic kerning even when the face has GPOS.
+// Only retain a small lookup for a fully covered printable ASCII range.
+export function classicPairs(
+  kern: DataView | undefined,
+  cmap: DataView | undefined,
+  maxp: DataView | undefined,
+  em: number | undefined,
+) {
+  if (!cmap || !maxp || maxp.byteLength < 6 || !em) return
+  const glyphs = maxp.getUint16(4)
+  const ascii = new Map<number, number>()
+  const valid = visitGlyphs(cmap, glyphs, 126, (code, glyph) => {
+    ascii.set(glyph, code - SPACE)
+    return true
+  })
+  if (!valid || ascii.size !== 95) return
+  if (!kern) return () => 0
+  const pairs = new Int16Array(95 * 95)
+  let unsafe = false
+  const complete = visitPairs(
+    kern,
+    glyphs,
+    (a, b, delta) => {
+      const left = ascii.get(a)
+      if (left === undefined) return
+      const right = ascii.get(b)
+      if (right === undefined) return
+      if (Math.abs(delta) > em / 2) unsafe = true
+      pairs[left * 95 + right] = delta
+    },
+    true,
+  )
+  if (complete && !unsafe) return lookup(pairs, em)
+}
+
+function lookup(pairs: Int16Array, em: number) {
+  // A field's final text can differ from its measured placeholder.
+  return (a: number, b: number) =>
+    a >= SPACE && a <= 126 && b >= SPACE && b <= 126 ? pairs[(a - SPACE) * 95 + b - SPACE] / em : 0
 }
 
 // Walk ascending Unicode ranges once. The first relevant scalar is the
@@ -50,14 +118,6 @@ function adjustments(kern: DataView, space: number, glyphs: number, em: number) 
 export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?: number) {
   if (!cmap || !maxp || maxp.byteLength < 6 || !em || kern.byteLength < 18) return
   const glyphs = maxp.getUint16(4)
-  if (
-    kern.getUint32(0) !== 1 || // version 0, one subtable
-    kern.getUint16(4) !== 0 ||
-    kern.getUint16(6) + 4 !== kern.byteLength ||
-    kern.getUint16(8) !== 1 || // format 0, horizontal only
-    18 + kern.getUint16(10) * 6 !== kern.byteLength
-  )
-    return
   const pairs = new Map<string, number>()
   let values: ReturnType<typeof adjustments>
   const valid = visitGlyphs(cmap, glyphs, 0x10ffff, (code, glyph) => {
@@ -75,7 +135,7 @@ export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?
   if (valid && pairs.size) return pairs
 }
 
-// Visit mapped scalars from U+0020 in order. Both callers discard any
+// Visit mapped scalars from U+0020 in order. Callers discard any
 // partial result if the cmap is malformed or the visitor stops early.
 export function visitGlyphs(
   cmap: DataView,

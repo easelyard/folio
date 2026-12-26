@@ -1,5 +1,5 @@
 import type { OpenOptions } from '../api.js'
-import { attr, children, get, rel, yes, type Package } from '../container/package.js'
+import { attr, children, get, rel, yes, type NodeRef, type Package } from '../container/package.js'
 import {
   bundledFamilies,
   bundledMath,
@@ -16,6 +16,18 @@ import { clearCells, documentCells } from './fallback.js'
 
 const wordAttr = (node: Element, key: string) =>
   Array.from(node.attributes).find((a) => a.localName === key)?.value
+
+export function wordMode(settings: NodeRef) {
+  const setting = children(get(settings, 'compat'), 'compatSetting').find(
+    (n) =>
+      wordAttr(n, 'name') === 'compatibilityMode' &&
+      wordAttr(n, 'uri') === 'http://schemas.microsoft.com/office/word',
+  )
+  if (!setting) return
+  const mode = Number(wordAttr(setting, 'val'))
+  return Number.isFinite(mode) ? mode : 0
+}
+
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_SUPPLIED_TOTAL = 96 * 1024 * 1024
 const MAX_FACES = 32
@@ -160,8 +172,9 @@ async function supplied(
   fonts: FontFaceSet,
   loaded: FontFace[],
   entries: readonly SuppliedFace[],
+  mode?: number,
 ) {
-  const budget = { remaining: MAX_SUPPLIED_TOTAL }
+  const budget = { remaining: MAX_SUPPLIED_TOTAL, classic: mode === 12 || mode === 14 }
   const start = loaded.length
   // Keep higher-priority families intact. Combine only caller variants,
   // including equivalent localized names, without inspecting shadowed data.
@@ -254,7 +267,13 @@ export async function prepareFonts(
   try {
     if (pkg && source?.list && options.embeddedFonts !== false)
       await embedded(aliases, fonts, loaded, pkg, source)
-    if (options.fontFaces?.length) await supplied(aliases, fonts, loaded, options.fontFaces)
+    if (options.fontFaces?.length) {
+      const mode =
+        pkg && main && pkg.xml(main)?.localName === 'document'
+          ? wordMode(pkg.xml(pkg.link(main, 'settings')))
+          : undefined
+      await supplied(aliases, fonts, loaded, options.fontFaces, mode)
+    }
     if (metadata?.declared.size) {
       // Register alternate names only after all primary faces are known.
       for (const name of embeddedFaces.get(aliases)?.keys() ?? []) {

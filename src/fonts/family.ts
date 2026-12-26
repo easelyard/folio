@@ -212,6 +212,8 @@ export interface DesignCell extends FontBounds {
   readonly syntheticBold?: true
   /** Supplied face with a legacy kern table and no GPOS table. */
   readonly legacyKern?: true
+  /** Classic horizontal pair adjustments in em for covered ASCII. */
+  readonly classicPair?: (left: number, right: number) => number
   /** Signed adjustments in em, keyed by a character and U+0020 in either order. */
   readonly spacePairs?: ReadonlyMap<string, number>
   /** Exact hdmx pixel advance for a supported character at this recorded size. */

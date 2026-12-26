@@ -379,6 +379,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
     // Run color and decoration do not change the metrics of a pair.
     const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
+    const samePairs = font.classicPair && font.classicPair === priorFont?.classicPair
     const spacePair =
       horizontal &&
       !style.bidi &&
@@ -386,7 +387,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       (!!font.identity.embedded?.spacePairs || priorFont === font)
     const kernPair = japanese
       ? continuation && plainJapanese && /^[.,]/.test(text)
-      : spacePair ||
+      : (samePairs && horizontal && !style.bidi && split && !tabField) ||
+        spacePair ||
         (unspaced &&
           wrapWords &&
           split &&
@@ -398,7 +400,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       kernPair &&
       prev?.kind === 'text' &&
       !prev.field &&
-      (!priorFont?.spacing || spacePair) &&
+      (!priorFont?.spacing || spacePair || samePairs) &&
+      priorFont?.classicPair === font.classicPair &&
       !prev.font.border &&
       !prev.font.vertical &&
       prev.font.face === font.face &&

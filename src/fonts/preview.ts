@@ -1,7 +1,7 @@
 import type { DesignCell } from './family.js'
 import { normalizeCmap } from './cmap.js'
 import { deviceAdvances } from './hdmx.js'
-import { spacePairs } from './spacePairs.js'
+import { classicPairs, spacePairs } from './spacePairs.js'
 import { decompressMtx } from 'mtx-decompressor'
 
 const MAX_FACE_BYTES = 8 * 1024 * 1024
@@ -9,6 +9,7 @@ const MAX_FACE_BYTES = 8 * 1024 * 1024
 const MAX_SUPPLIED_BYTES = 32 * 1024 * 1024
 export interface PreviewBudget {
   remaining: number
+  classic?: boolean
 }
 
 // OpenType OS/2.fsType: installable, editable or preview/print. Require
@@ -202,6 +203,19 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
   return win ?? header
 }
 
+// Only trust a unique, sorted directory on a static face. In particular
+// a duplicate kern entry cannot be treated as a missing table.
+function staticDirectory(data: Uint8Array) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  let previous = -1
+  for (let i = 12; i < 12 + 16 * view.getUint16(4); i += 16) {
+    const tag = view.getUint32(i)
+    if (tag <= previous || tag === 0x66766172) return false
+    previous = tag
+  }
+  return true
+}
+
 // Only used after allowed() has checked all the table bounds.
 function table(data: Uint8Array, tag: number) {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
@@ -320,9 +334,15 @@ export function previewFace(
   let metrics = lineMetrics(binary)
   const legacy = source === 'supplied' && !gpos && kern
   const hdmx = table(binary, 0x68646d78)
-  if (metrics && (legacy || hdmx)) {
+  const classic =
+    source === 'supplied' && budget.classic && (gpos || kern) && staticDirectory(binary)
+  if (metrics && (legacy || hdmx || classic)) {
     const cmap = table(binary, 0x636d6170)
     const maxp = table(binary, 0x6d617870)
+    if (classic) {
+      const classicPair = classicPairs(kern || undefined, cmap, maxp, metrics.unitsPerEm)
+      if (classicPair) metrics = { ...metrics, classicPair }
+    }
     if (legacy) {
       const pairs = spacePairs(legacy, cmap, maxp, metrics.unitsPerEm)
       metrics = { ...metrics, legacyKern: true, spacePairs: pairs }
