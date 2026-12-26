@@ -241,13 +241,14 @@ function fontStyle(
   const {
     display,
     family,
+    weight,
     box: metrics,
   } = cellProfile({ name, size, bold, italic, charset: font.u8(12) }, aliases)
   const pitch = metrics?.pitch
   const style: Style = {
     fontFamily: family,
     fontSize: size + 'pt',
-    fontWeight: bold ? 'bold' : 'normal',
+    fontWeight: weight ?? (bold ? 'bold' : 'normal'),
     fontStyle: italic ? 'italic' : 'normal',
     lineHeight: pitch ? pitch + 'px' : '1.2',
   }

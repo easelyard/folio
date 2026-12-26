@@ -1,4 +1,10 @@
-import { calibriStack, japaneseFamily, localCjkFallback, substitute } from '../fonts/family.js'
+import {
+  calibriStack,
+  japaneseFamily,
+  localCjkFallback,
+  substitute,
+  uiSemilight,
+} from '../fonts/family.js'
 import { digitEm, fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance } from '../render/advances.js'
 import { gridEm, rowMetrics, sheetFont } from './typography.js'
@@ -14,11 +20,13 @@ export function cellFamily(
 ) {
   const pair = japaneseFamily(name)
   const alias = substitute(aliases, name)
+  const face = alias ?? name
+  const light = uiSemilight(face)
+  if (light) return light.stack + tail
   if (/^calibri$/i.test(name))
     return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases) + tail
   const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
   if (!pair) {
-    const face = alias ?? name
     if (valid(face)) return '"' + face + '", ' + (tail ? localCjkFallback(name, face) : '') + tail
     return
   }
@@ -57,7 +65,7 @@ export function cellProfile(
   if (name === display && !substitute(aliases, name)) {
     if (charset === 0 && shiftJisOnly(name)) {
       name = display = 'Arial'
-      tail = '"MS Gothic", "Noto Sans CJK JP", sans-serif'
+      tail = '"Microsoft YaHei", "Noto Sans CJK JP", sans-serif'
     } else if (!localCjkFallback(name)) {
       if (charset === 0) fallback = 'Arial'
       if (charset === 128) fallback = 'MS PGothic'
@@ -69,7 +77,8 @@ export function cellProfile(
     name = display = box.fallback
     family = cellFamily(display, undefined, tail)
   }
-  return { name, display, size, family, box }
+  const weight = bold ? undefined : uiSemilight(substitute(aliases, display) ?? display)?.weight
+  return { name, display, size, family, weight, box }
 }
 
 // The workbook grid has two units per CSS pixel, independent of the
@@ -130,7 +139,13 @@ export function wrapCell(
   style.paddingTop = style.paddingBottom = '0px'
   // The observed Japanese wrap em is slightly wider, in proportion
   // to the Normal grid unit. CSS shapes and breaks the adjusted face.
-  if (style.fontSize && japaneseFamily(name) && !shiftJisOnly(name) && !substitute(aliases, name)) {
+  if (
+    style.fontSize &&
+    japaneseFamily(name) &&
+    !shiftJisOnly(name) &&
+    !uiSemilight(name) &&
+    !substitute(aliases, name)
+  ) {
     style.fontSize = parseFloat(style.fontSize) * (1 + 1 / (8 * mdw)) + 'pt'
     style.fontKerning = 'none'
   }

@@ -1,6 +1,7 @@
 import type { Cell, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
 import { documentCells, fallbackCell } from '../fonts/fallback.js'
+import { uiSemilight } from '../fonts/family.js'
 import {
   fontIdentity,
   metricFace,
@@ -122,8 +123,9 @@ export function setRowPitch(style: Style, pitch?: number) {
 }
 
 export function sheetFont(identity: FontIdentity, family: string, size: number): MeasuredFont {
+  const weight = identity.bold ? 'bold' : uiSemilight(identity.alias ?? identity.name)?.weight
   const face =
-    (identity.italic ? 'italic ' : '') + (identity.bold ? 'bold ' : '') + size + 'px ' + family
+    (identity.italic ? 'italic ' : '') + (weight ? weight + ' ' : '') + size + 'px ' + family
   return { identity, face, size, spacing: 0, widthScale: 1 }
 }
 

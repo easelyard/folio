@@ -72,6 +72,7 @@ export function styles(
     name: string
     display: string
     family?: string
+    weight?: string
     size: number
     box: ReturnType<typeof rowMetrics>
     digit?: number
@@ -143,11 +144,16 @@ export function styles(
     if (on(font, 'u') || on(font, 'strike'))
       style.textDecoration =
         (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
-    const { display, size, box, family } = profile(font, normalProfile.name, normalProfile.size)
+    const { display, size, box, family, weight } = profile(
+      font,
+      normalProfile.name,
+      normalProfile.size,
+    )
     const pitch = named && sized ? box?.pitch : undefined
     // With no verified baseline, compare whole pitches only.
     const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
     if (named && family) style.fontFamily = family
+    if (named && weight) style.fontWeight = weight
     if (sized) style.fontSize = size + 'pt'
     if (run && (named || sized)) style.lineHeight = pitch ? pitch + 'px' : '1.2'
     if (run) {
