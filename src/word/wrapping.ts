@@ -351,14 +351,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? Math.min(length / 2, (font.size * font.widthScale) / 2)
         : 0
     const japaneseClosing = font.japanese && japaneseHang.test(text)
+    const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     // Both marks must meet their own w:kern threshold (§17.3.2.19).
     // A disabled pair can still tighten when justifying the line.
     const pair =
-      japaneseText &&
-      shrink &&
-      font.kerning !== 'none' &&
-      prev?.kind === 'text' &&
-      prev.font.kerning !== 'none'
+      japaneseText && shrink && font.kerning !== 'none' && priorFont && priorFont.kerning !== 'none'
         ? pairReduction(prev, text, shrink)
         : 0
     const boldAdvance =
@@ -377,7 +374,6 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
     // Run color and decoration do not change the metrics of a pair.
-    const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     const samePairs = font.classicPair && font.classicPair === priorFont?.classicPair
     const spacePair =
       horizontal &&

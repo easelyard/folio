@@ -1,3 +1,4 @@
+import { leadingMark, middleDot, trailingMark } from './japanese.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
@@ -38,6 +39,8 @@ type CellProfile = {
   ink: Font
   substitute: boolean
   table?: JapaneseWidths
+  extra: number
+  ligatures?: ReadonlyMap<string, number>
   em: number
 }
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
@@ -295,14 +298,18 @@ export class WordMeasure {
       cell = (2 * scaledAverage(Math.round(average * em), widthScale)) / em
     } else if (identity.bold || widthScale !== 1) {
       const profile = this.cellProfile(font)
-      if (profile)
-        cell = Math.round((profile.em + Number(identity.bold)) * profile.scale) / profile.em
+      if (profile) cell = this.scaledCell(profile.em, profile) / profile.em
     }
     return Math.max(0, size * cell + spacing * widthScale) / 4
   }
 
-  // Fixed faces have a half-em average. Proportional faces use
-  // the truncated legacy weighted Latin average.
+  // Only older faces round scaled advances in design units. Newer
+  // faces retain fractional scaling, including the automatic script gap.
+  private scaledCell(units: number, { scale, extra, table }: CellProfile) {
+    const scaled = (units + extra) * scale
+    return table?.fractional ? scaled : Math.round(scaled)
+  }
+
   cellProfile(font: Font, text?: string) {
     const { family, name, alias, embedded } = font.identity
     if (!family || alias || embedded) return
@@ -310,18 +317,27 @@ export class WordMeasure {
     if (korean && (!text || !/^[\uac00-\ud7a3]+$/u.test(text))) return
     let profile = this.cells.get(font)
     if (profile === undefined) {
-      const widths = japaneseWidths.get(family)
-      if (!widths && !korean && !singleWeight.test(family)) return
+      // FontIdentity selects the line cell of the named weight. Only
+      // apply the base family's bold profile to a request for that base.
+      const base =
+        family === 'Yu Gothic Bold' || family === 'Yu Mincho Demibold'
+          ? (japaneseFamily(name)?.[0] ?? family)
+          : family
+      const regular = japaneseWidths.get(base)
+      if (!regular && !korean && !singleWeight.test(family)) return
+      const bold = font.identity.bold ? regular?.bold : undefined
+      const widths = bold ?? regular
       const em = korean ? (family === 'Batang' ? 1024 : 2048) : (widths?.em ?? 256)
       const average = widths?.average ?? em / 2
       const local =
         this.installed(name.trim()) ||
         (korean && this.installed(family === 'Batang' ? '바탕' : '맑은 고딕')) ||
-        japaneseFamily(family)?.some((n) => this.installed(n))
+        japaneseFamily(base)?.some((n) => this.installed(n)) ||
+        (base !== family && japaneseFamily(family)?.some((n) => this.installed(n)))
       // An installed single-weight face still needs the simulated
       // weight's extra design unit before scaling.
       profile = null
-      if (!local || em === 256 || (!korean && font.identity.bold)) {
+      if (!local || em === 256 || (!korean && !widths?.fractional && font.identity.bold)) {
         // Separate calibrated runs from complex scripts and punctuation
         // when the line coalesces adjacent searchable fragments.
         const ink = local
@@ -330,7 +346,11 @@ export class WordMeasure {
             : { ...font }
           : { ...font, kerning: 'none' as const }
         profile = {
-          scale: scaledAverage(average, font.widthScale) / average,
+          scale: widths?.fractional
+            ? font.widthScale
+            : scaledAverage(average, font.widthScale) / average,
+          extra: Number(font.identity.bold && !bold && family !== 'Malgun Gothic'),
+          ligatures: !local && !font.noLigatures && !font.spacing ? widths?.ligatures : undefined,
           ink,
           substitute: !local,
           table: local ? undefined : widths,
@@ -359,23 +379,42 @@ export class WordMeasure {
     return profile
   }
 
-  private substituteWidth(ch: string, font: Font, { table, scale, em }: CellProfile) {
-    const units = table
-      ? (japaneseAdvance(ch, table) * em) / 256
-      : ch.charCodeAt(0) < 128
-        ? em / 2
-        : em
-    const scaled = Math.round(
-      (units + Number(font.identity.bold && font.identity.family !== 'Malgun Gothic')) * scale,
-    )
-    return Math.max(0, (scaled * font.size) / em + font.spacing * font.widthScale)
+  private substituteWidth(text: string, font: Font, profile: CellProfile) {
+    const { table, em, ligatures } = profile
+    const glyph = text.startsWith('f') && text.length > 1 ? ligatures?.get(text) : undefined
+    const units =
+      glyph ??
+      (table
+        ? (japaneseAdvance(text[0], table) * em) / 256
+        : text.charCodeAt(0) < 128
+          ? em / 2
+          : em)
+    const width =
+      (this.scaledCell(units, profile) * font.size) / em + font.spacing * font.widthScale
+    return Math.max(0, width) * (glyph === undefined ? text.length : 1)
+  }
+
+  // Use the same glyph groups for measurement and paint. Contiguous Han
+  // stay together and each standard ligature receives a single advance.
+  private substitutePieces(text: string, { table, ligatures }: CellProfile) {
+    const pieces =
+      ligatures && text.includes('f')
+        ? /[\u3400-\u9fff\uf900-\ufaff]+|ff[il]|f[fil]|./gu
+        : table
+          ? /[\u3400-\u9fff\uf900-\ufaff]+|./gu
+          : /./gu
+    return text.matchAll(pieces)
   }
 
   // Round each installed glyph in its native design units before
   // applying the run's tracking. Keep the browser's shaped advance.
-  private scaledAdvance(text: string, font: Font, { scale, em }: CellProfile, natural: number) {
+  private scaledAdvance(
+    text: string,
+    font: Font,
+    { scale, em, extra }: CellProfile,
+    natural: number,
+  ) {
     const { widthScale, size, spacing } = font
-    const extra = Number(font.identity.bold)
     let design = 0,
       units = 0
     for (const ch of text) {
@@ -400,10 +439,9 @@ export class WordMeasure {
   cellInk(text: string, font: Font, width: number) {
     const profile = this.cellProfile(font, text)
     if (width > 0 && profile) {
-      const ink =
-        font.identity.bold && font.identity.family !== 'Malgun Gothic'
-          ? this.withBoldSpacing(font, (font.size * font.widthScale) / profile.em)
-          : font
+      const ink = profile.extra
+        ? this.withBoldSpacing(font, (font.size * font.widthScale) / profile.em)
+        : font
       return this.fittedInk(text, ink, width)
     }
     return font
@@ -466,7 +504,10 @@ export class WordMeasure {
     const profile = this.cellProfile(font, text)
     if (profile?.substitute) {
       let width = 0
-      for (const ch of text) width += this.substituteWidth(ch, font, profile)
+      if (profile.ligatures && text.length > 1 && text.includes('f')) {
+        for (const part of this.substitutePieces(text, profile))
+          width += this.substituteWidth(part[0], font, profile)
+      } else for (const ch of text) width += this.substituteWidth(ch, font, profile)
       return width
     }
     // At small sizes a fractional CSS em can accumulate rounding
@@ -629,9 +670,8 @@ export class WordMeasure {
         if (this.budget < 0) throw Error('Document layout too large')
         const spans: CaseSpan[] = []
         let x = 0
-        const pieces = profile.table ? /[\u3400-\u9fff\uf900-\ufaff]+|./gu : /./gu
-        for (const part of text.matchAll(pieces)) {
-          const length = this.substituteWidth(part[0][0], font, profile) * part[0].length
+        for (const part of this.substitutePieces(text, profile)) {
+          const length = this.substituteWidth(part[0], font, profile)
           spans.push({
             start: part.index,
             end: part.index + part[0].length,
@@ -643,7 +683,16 @@ export class WordMeasure {
         item.caseSpans = spans
         return
       }
-      const fitted = profile ? this.cellInk(text, font, width) : font
+      // Punctuation compression removes a bearing. Keep the original
+      // outline width and let the item's ink offset place the mark.
+      const mark =
+        profile?.substitute &&
+        font.japanese &&
+        text.length === 1 &&
+        (leadingMark.test(text) || trailingMark.test(text) || middleDot.test(text))
+      const fitted = profile
+        ? this.cellInk(text, font, mark ? this.substituteWidth(text, font, profile) : width)
+        : font
       if (fitted !== font) {
         item.font = fitted
         return
