@@ -328,13 +328,17 @@ export class WordStyles {
     return this.fonts && documentCells(this.fonts).available(name.trim())
   }
 
-  private resolveFace(name: string) {
-    if (!this.alternates) return name
+  private resolveFace(name: string): { name: string; charset?: string } {
+    if (!this.alternates) return { name }
     const alt = substitute(this.alternates.names, name)
     const fallback = substitute(this.alternates.charsets, name)
-    if ((!alt && !fallback) || substitute(this.fonts, name) || this.available(name)) return name
-    if (alt && (substitute(this.fonts, alt) || this.available(alt))) return alt
-    return fallback ?? name
+    if ((!alt && !fallback) || substitute(this.fonts, name) || this.available(name)) return { name }
+    if (alt && (substitute(this.fonts, alt) || this.available(alt))) return { name: alt }
+    // The charset suggests a script. A known East Asian face still
+    // supplies its own grid pitch and advances when CSS substitutes ink.
+    // Retain the FFN choice for the existing availability diagnostic.
+    if (fallback && asianMetrics(fontIdentity(name))) return { name, charset: fallback }
+    return { name: fallback ?? name }
   }
 
   private missingFace(identity: FontIdentity, east: boolean) {
@@ -532,7 +536,7 @@ export class WordStyles {
       if (format === 'bullet') {
         const family = get(markerStyle, 'rFonts')
         const name = value(family, 'ascii') ?? value(family, 'hAnsi') ?? value(family, 'eastAsia')
-        marker = bulletGlyph(label, name && this.resolveFace(name))
+        marker = bulletGlyph(label, name && this.resolveFace(name).name)
       } else if (format !== 'none')
         marker = label.replace(/%([1-9])/g, (_, index) =>
           sequence(counts[index - 1] ?? 1, value(get(level(index - 1), 'numFmt')) ?? 'decimal'),
@@ -641,7 +645,7 @@ export class WordStyles {
     let ansi: Font | undefined = same ? latin : undefined
     const highAnsi = () => {
       if (!ansi) {
-        if (this.alternates && this.resolveFace(ascii) === this.resolveFace(high))
+        if (this.alternates && this.resolveFace(ascii).name === this.resolveFace(high).name)
           return (ansi = latin)
         const { ink, underline, underlineColor, border } = latin
         ansi = Object.assign(make(high), { ink, underline, underlineColor, border })
@@ -688,7 +692,8 @@ export class WordStyles {
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
     const authored = name
-    name = this.resolveFace(name)
+    const resolved = this.resolveFace(name)
+    name = resolved.name
     let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const hgp =
       east &&
@@ -837,7 +842,12 @@ export class WordStyles {
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.
     const missing =
-      inferred || (this.legacy && name !== authored && !alias && this.available(authored) === false)
+      inferred ||
+      (this.legacy &&
+        (resolved.charset ?? name) !== authored &&
+        !alias &&
+        !substitute(this.fonts, resolved.charset) &&
+        this.available(authored) === false)
     return missing ? this.unprofiled(font, east, authored, true) : font
   }
 }
