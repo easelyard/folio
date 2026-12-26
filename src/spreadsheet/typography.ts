@@ -273,6 +273,9 @@ export function hangHyphens(inline: HTMLElement) {
 // A single grid item keeps adjacent runs in the same inline formatting
 // context. Suppress the parent font strut so small lines can shrink.
 export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: string) {
+  // Keep the full punctuation advance at a boundary. A trailing
+  // ideographic space can still hang outside the line in pre-wrap.
+  if (cell?.style?.lineBreak === 'anywhere') box.style.setProperty('text-spacing-trim', 'space-all')
   const runs = cell && !cell.numberKind && richCells.get(cell)
   if (!runs || text !== displayText(cell.text)) {
     box.textContent = text
@@ -341,7 +344,12 @@ export function cellMetrics(cell: Cell) {
     const append = (label: string, face: MeasuredFont, runStyle?: Style) => {
       c.fontKerning = runStyle?.fontKerning === 'none' ? 'none' : 'auto'
       const scale = setTextFont(c, face.face, face.spacing)
-      const measure = (s: string) => measureAdvance(c, s, face, undefined, scale).advance
+      // AutoFit must use the same full-width cells as the DOM. Measuring
+      // adjacent punctuation on canvas can silently compress its advance.
+      const measure = (s: string) =>
+        runStyle?.lineBreak === 'anywhere'
+          ? measureAdvance(c, '一', face, undefined, scale).advance * s.length
+          : measureAdvance(c, s, face, undefined, scale).advance
       if (!/[\t\n]/.test(label)) {
         advance += measure(label)
         return
@@ -393,6 +401,7 @@ export function measureBox(
     'fontKerning',
     'letterSpacing',
     'overflowWrap',
+    'lineBreak',
     'textAlign',
     'gridTemplateColumns',
     'justifyContent',

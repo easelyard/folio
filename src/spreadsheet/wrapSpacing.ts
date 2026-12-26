@@ -1,7 +1,9 @@
 import type { Cell } from '../api.js'
-import { embeddedFaces } from '../fonts/family.js'
+import { documentCells } from '../fonts/fallback.js'
+import { embeddedFaces, japaneseFamily, substitute } from '../fonts/family.js'
 import { gridWidths, probes } from '../fonts/gridWidthData.js'
 import type { MeasuredFont } from '../fonts/metrics.js'
+import { romanMetrics } from '../fonts/romanAdvances.js'
 import { fontAvailable } from '../render/advances.js'
 import {
   cellFont,
@@ -13,11 +15,10 @@ import {
   type CellRun,
 } from './typography.js'
 
-// The caller has selected the upright face at 2048 ppem, without kerning.
-// Metric-compatible substitutes can share every ASCII advance. Also require
-// matching ink, allowing for a canvas that rounds bounds to 1/64 em.
-function installedGrid(
-  c: CanvasRenderingContext2D,
+// With a local face, require matching advances and ink at 2048 ppem.
+// Only omit the probe for confirmed missing fonts.
+function gridAdvances(
+  c: CanvasRenderingContext2D | undefined,
   { identity }: MeasuredFont,
   em: number,
   aliases?: ReadonlyMap<string, string>,
@@ -28,13 +29,15 @@ function installedGrid(
   const data = gridWidths.get((bold ? 'bold ' : '') + key)
   if (!data) return
   if (aliases) for (const face of aliases.values()) if (face.toLowerCase() === key) return
-  for (let i = 0; i < probes.length; i++) {
-    const m = c.measureText(probes[i])
-    if (
-      m.width !== data.check[2 * i] ||
-      !(Math.abs(m.actualBoundingBoxRight - data.check[2 * i + 1]) <= 32)
-    )
-      return
+  if (c) {
+    for (let i = 0; i < probes.length; i++) {
+      const m = c.measureText(probes[i])
+      if (
+        m.width !== data.check[2 * i] ||
+        !(Math.abs(m.actualBoundingBoxRight - data.check[2 * i + 1]) <= 32)
+      )
+        return
+    }
   }
 
   // The profile starts at 18 ppem. Decode only as far as the selected
@@ -69,7 +72,7 @@ function deviceGrid(
       supplied = (ch) => read(em, ch)
       break
     }
-  const advance = supplied ?? installedGrid(c, font, em, aliases)
+  const advance = supplied ?? gridAdvances(c, font, em, aliases)
   if (!advance) return
   const digits = Array.from('0123456789', (ch) => advance(ch) ?? 0)
   if (digits.some((width) => !width)) return
@@ -82,7 +85,7 @@ function gridOffset(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
   advance: (ch: string) => number | undefined,
-  estimate = false,
+  mode?: 'estimate' | 'substitute',
 ) {
   const offsets = new Map<string, number>()
   const scale = Math.round(2 * font.size) / font.size
@@ -96,8 +99,11 @@ function gridOffset(
     if (!(natural > 0 && Number.isFinite(natural))) return
     // Split the difference between a rounded display advance and the
     // design estimate. Supplied device advances need no approximation.
-    const units = estimate ? (width + Math.round(natural * scale)) / 2 : width
-    const delta = units / 2 - natural
+    const units = mode === 'estimate' ? (width + Math.round(natural * scale)) / 2 : width
+    // Letter spacing moves the next origin without shrinking the ink.
+    // Limit each negative adjustment to a quarter of the natural advance.
+    const delta =
+      mode === 'substitute' ? Math.max(-natural / 4, units / 2 - natural) : units / 2 - natural
     offsets.set(ch, delta)
     return delta
   }
@@ -159,6 +165,15 @@ function gridRuns(
   return runs
 }
 
+// Cell styles may already contain the target of a user or embedded alias.
+function unmodifiedFace(font: MeasuredFont, aliases?: ReadonlyMap<string, string>) {
+  const { name, alias, embedded, italic } = font.identity
+  if (!aliases || alias || embedded || italic || substitute(aliases, name)) return
+  const key = name.toLowerCase()
+  for (const face of aliases.values()) if (face.toLowerCase() === key) return
+  return aliases
+}
+
 // Use design advances at a large em, independent of the display size.
 // Windows snaps each unkerned advance to the half-pixel worksheet grid.
 function gridFont(
@@ -172,19 +187,47 @@ function gridFont(
   // A face can provide reliable advances without a Windows height profile.
   // Probe the selected CSS face, including weight, without its fallback stack.
   const large = primary.replace(/[\d.]+px/, '2048px')
-  if (!fontAvailable(c, large + ', ')) return
   const fixed = family === 'MS Gothic' || family === 'MS Mincho'
+  const installed = fontAvailable(c, large + ', ')
   if (fixed) {
+    // Check both spellings for registered CSS subsets.
+    const fonts = unmodifiedFace(font, aliases)
+    const cells = fonts && documentCells(fonts)
+    const fullCells =
+      cells &&
+      (japaneseFamily(name) ?? [name]).every((variant) =>
+        installed
+          ? cells.localFamily(variant)
+          : cells.missingCjk({ ...font.identity, name: variant }),
+      )
+    if (!installed && !fullCells) return
     // Undo wrapCell's scale before rounding. These fixed-width faces
     // round a half-em before doubling, then add one unit for bold.
     const em = Math.round((2 * font.size) / wrapScale(mdw))
     const half = Math.round(em / 2)
     const extra = Number(bold)
-    return { margin: Math.ceil((half + extra) / 4), advance: () => 2 * half + extra }
+    return { margin: Math.ceil((half + extra) / 4), advance: () => 2 * half + extra, fullCells }
   }
 
   const em = Math.round(2 * font.size)
   if (em < 18 || em > 60) return
+  if (!installed) {
+    const fonts = unmodifiedFace(font, aliases)
+    if (!fonts || !documentCells(fonts).missingLatin(font.identity)) return
+    // Round nominal advances before wrapping and reuse measured grid
+    // data for the Windows faces that have device profiles.
+    const roman =
+      family === 'Verdana' || family === 'Aptos'
+        ? romanMetrics(fonts, font.identity, false)
+        : undefined
+    const advance = roman
+      ? (ch: string) => Math.round((roman.units(ch) * em) / roman.em)
+      : gridAdvances(undefined, font, em, fonts)
+    if (!advance) return
+    const margin = Math.ceil(advance('0') / 4)
+    const offset = gridOffset(c, font, advance, 'substitute')
+    return { offset, device: { margin, offset } }
+  }
   c.font = large
   const read = (ch: string) => c.measureText(ch).width
   let simulated = false
@@ -227,7 +270,7 @@ function gridFont(
   return {
     margin,
     advance,
-    offset: gridOffset(c, font, advance, true),
+    offset: gridOffset(c, font, advance, 'estimate'),
     device: deviceGrid(c, font, em, aliases),
   }
 }
@@ -266,10 +309,12 @@ export function wrapSpacing(
     const fixed = font.identity.family === 'MS Gothic' || font.identity.family === 'MS Mincho'
     if (fixed !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')
-    const supported = fixed ? /^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff]+$/ : /^[ -~\u00a0]+$/
+    const supported = fixed
+      ? /^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/
+      : /^[ -~\u00a0]+$/
     if (!text.trim() || !supported.test(text)) return
 
-    let margin, spacing
+    let margin, spacing, fullCells
     try {
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
       if (!canvas || !('letterSpacing' in canvas)) return
@@ -279,6 +324,10 @@ export function wrapSpacing(
         cache.set(primary, gridFont(canvas, font, primary, mdw, aliases))
       const metrics = cache.get(primary)
       if (!metrics) return
+      // The fixed Japanese grid permits a break after any full cell,
+      // including punctuation. Mixed-width text keeps browser shaping.
+      fullCells = metrics.fullCells
+      if (fixed && !fullCells && /[\uff01-\uff60…※‐]/.test(text)) return
       const label = displayText(cell.text)
       let average = 0
       const device = metrics.device
@@ -297,6 +346,9 @@ export function wrapSpacing(
           spacing = '0px'
         }
       } else {
+        // Without per-glyph offsets the substitute's average can distort
+        // narrow letters. Retain the browser layout when out of runs.
+        if (!metrics.advance) return
         margin = metrics.margin
         let target = 0
         for (const ch of text) {
@@ -305,10 +357,26 @@ export function wrapSpacing(
           target += units
         }
         canvas.font = font.face
-        const natural = canvas.measureText(text).width
+        // Measure one ideograph independently of punctuation compression.
+        const natural = fullCells
+          ? canvas.measureText('一').width * text.length
+          : canvas.measureText(text).width
         if (!(natural > 0 && Number.isFinite(natural))) return
         average = (target / 2 - natural) / text.length
         spacing = average + 'px'
+        // Simulated bold adds ink to each glyph except the blank cell.
+        if (fullCells && font.identity.bold && text.includes('\u3000')) {
+          const parts = gridRuns(
+            label,
+            (ch) => (ch === '\u3000' ? average - 0.5 : average),
+            Math.min(4096, budget),
+            0.125,
+          )
+          if (!parts) return
+          budget -= parts.length
+          richCells.set(cell, parts)
+          spacing = '0px'
+        }
       }
       if (
         breaks &&
@@ -352,6 +420,7 @@ export function wrapSpacing(
     const align = style.textAlign
     cell.style = {
       ...style,
+      ...(fullCells ? { lineBreak: 'anywhere' } : {}),
       gridTemplateColumns: track(cell),
       justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
       fontKerning: 'none',
