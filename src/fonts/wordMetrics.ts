@@ -91,6 +91,13 @@ const headers = new Map<string, Header>([
   ],
 ])
 
+// Keep these single-cut headers separate from officeCell. Without a
+// verified advance profile the substitute still supplies glyph widths.
+const measuredHeaders = new Map<string, Header>([
+  ['juice itc', [1903, 532, 0, single(1866, 457, 2435)]],
+  ['mistral', [1543, 505, 0, single(1848, 647, 2495)]],
+])
+
 // Office can download a face that the browser cannot resolve. These
 // verified design bounds are for that case only. Keep Word's historical
 // line gap separate so other hosts can use the bare cell.
@@ -143,7 +150,7 @@ export function wordPitch(
   const key = name.trim().toLowerCase()
   const styles = variants.get(key)
   const index = Number(bold) * 2 + Number(italic)
-  const header = !embedded && headers.get(key)
+  const header = !embedded && (headers.get(key) ?? measuredHeaders.get(key))
   if (header) {
     const [a, d, gap, family = styles] = header
     if (

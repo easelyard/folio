@@ -437,7 +437,7 @@ export class WordStyles {
     return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
 
-  private cellMetrics(identity: FontIdentity, east: boolean, authored: string) {
+  private cellMetrics(identity: FontIdentity, east: boolean, authored: string, bare: boolean) {
     // The font's codepages apply even when the run uses the Latin slot.
     if (identity.embedded?.eastAsianUnits) return eastAsianCell(identity.embedded)
     if (!identity.embedded) {
@@ -462,7 +462,14 @@ export class WordStyles {
     }
     // Word adds external leading above the baseline before applying the
     // paragraph's spacing multiplier. PowerPoint uses the cell alone.
-    const extra = this.noLeading ? 0 : (face.externalLeading ?? 0)
+    // Typewriter's extra leading is historical. Scaled runs drop it
+    // while keeping the device leading of Arial and Times New Roman.
+    const typewriter =
+      bare &&
+      !identity.embedded &&
+      identity.name === authored &&
+      identity.family === 'Lucida Sans Typewriter'
+    const extra = this.noLeading || typewriter ? 0 : (face.externalLeading ?? 0)
     return { ascent: face.ascent + extra, leading: face.leading + extra }
   }
 
@@ -939,7 +946,7 @@ export class WordStyles {
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
-          : this.cellMetrics(selected, east, authored)
+          : this.cellMetrics(selected, east, authored, bare)
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'
