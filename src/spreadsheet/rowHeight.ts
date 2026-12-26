@@ -172,9 +172,13 @@ export class WrappedRows {
           reflow?.delete(row)
           continue
         }
+        // Excel caps wrapped text at 409.5 pt (546 CSS px) before the
+        // shared baseline adjustment and the row's thick edges.
+        const rounded = Math.ceil(height * 2) / 2
+        const required = wrap ? Math.min(546 + parseFloat(style.paddingBottom), rounded) : rounded
         const floor = reflow?.get(row)
-        if (floor !== undefined && height > floor) reflow?.set(row, Math.ceil(height * 2) / 2)
-        const grow = height > rowHeight(row)
+        if (floor !== undefined && required > floor) reflow?.set(row, required)
+        const grow = required > rowHeight(row)
         if (!wrap || (!grow && !guarded?.has(row))) continue
         const pitch = parseFloat(style.lineHeight)
         if (!box.firstElementChild) {
@@ -192,7 +196,7 @@ export class WrappedRows {
           const progression = (last.top + last.bottom - first.top - first.bottom) / 2
           if (Math.abs(progression) <= (pitch * scale) / 2) continue
         }
-        if (grow) heights.set(row, Math.min(1000, Math.ceil(height * 2) / 2))
+        if (grow) heights.set(row, required)
         guarded?.delete(row)
       }
       if (reflow) {

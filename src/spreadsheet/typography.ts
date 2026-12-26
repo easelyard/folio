@@ -184,8 +184,31 @@ export const displayText = (text: string) =>
 
 // Store only parsed properties. Shared string runs can be reused by many
 // cells without retaining the worksheet DOM or changing the public Cell.
-export type CellRun = { text: string; style: Style }
+export type CellRun = { text: string; style: Style; hyphen?: { advance: number; spacing: number } }
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
+
+// Generated spaces can hang at line ends without affecting Find or copy.
+// Scope the rule to one cell and share it between wrap measurements.
+let hyphenStyle: CSSStyleSheet | undefined
+export function hangHyphens(inline: HTMLElement) {
+  try {
+    if (!hyphenStyle) {
+      if (!CSS.supports('selector(::slotted([data-hyphen])::after)')) return false
+      const sheet = new CSSStyleSheet()
+      sheet.insertRule(
+        '::slotted([data-hyphen])::after { content:" "; white-space:normal; letter-spacing:var(--folio-hyphen-spacing) }',
+      )
+      hyphenStyle = sheet
+    }
+    if (!('adoptedStyleSheets' in ShadowRoot.prototype)) return false
+    const root = inline.attachShadow({ mode: 'closed' })
+    root.append(document.createElement('slot'))
+    root.adoptedStyleSheets = [hyphenStyle]
+    return true
+  } catch {
+    return false
+  }
+}
 
 // A single grid item keeps adjacent runs in the same inline formatting
 // context. Suppress the parent font strut so small lines can shrink.
@@ -196,6 +219,7 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
     return
   }
   const inline = document.createElement('span')
+  const hanging = runs.some((run) => run.hyphen) && hangHyphens(inline)
   inline.style.lineHeight = '0'
   // The containing block's font supplies the eight-space tab stops.
   if (!text.includes('\t')) inline.style.fontSize = '0'
@@ -217,6 +241,11 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
     }
     if (label) {
       span.textContent = label
+      if (hanging && run.hyphen) {
+        span.dataset.hyphen = ''
+        span.style.letterSpacing = -run.hyphen.advance + 'px'
+        span.style.setProperty('--folio-hyphen-spacing', run.hyphen.spacing + 'px')
+      }
       inline.append(span)
     }
   }
