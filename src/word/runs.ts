@@ -17,7 +17,7 @@ export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
 export type Inline =
   | { kind: 'math'; node: Element }
   | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
-  | { kind: 'content'; text: string; latin: Font; asian: Font; fit?: NodeRef }
+  | { kind: 'content'; text: string; latin: Font; asian: Font; fit?: NodeRef; latinOnly?: boolean }
   | { kind: 'tab'; font: Font; pageRef?: boolean }
   | { kind: 'break'; page: boolean; column: boolean }
   | { kind: 'hint' }
@@ -183,6 +183,13 @@ export function* paragraphRuns(
     const link = !tocLink && r.parentElement?.localName === 'hyperlink'
     const latin = styles.font(rp, false, link)
     const asian = styles.font(rp, true, link)
+    // MS-OI29500 §2.1.88: an East Asian Times New Roman slot with
+    // matching ASCII and high ANSI selections uses the Latin font.
+    const latinOnly =
+      styles.balanceWidths &&
+      /^Times New Roman$/i.test(asian.identity.name) &&
+      setting(rp, 'rFonts', 'ascii') === setting(rp, 'rFonts', 'hAnsi') &&
+      setting(rp, 'rFonts', 'asciiTheme') === setting(rp, 'rFonts', 'hAnsiTheme')
     if (tocLink) {
       // Print the paragraph's ink and direct overrides, retaining the
       // character style's other attributes and the cached result text.
@@ -225,7 +232,7 @@ export function* paragraphRuns(
             yield {
               kind: 'text',
               text: note.label,
-              font,
+              font: n.localName === 'footnoteRef' ? { ...font, noteMark: true } : font,
               split: false,
               note: reference ? note : undefined,
             }
@@ -269,6 +276,7 @@ export function* paragraphRuns(
             latin: rotate ? { ...latin, vertical: true } : latin,
             asian: rotate ? { ...asian, vertical: true } : asian,
             fit,
+            latinOnly,
           }
           break
         }

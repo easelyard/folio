@@ -89,6 +89,8 @@ export interface Font extends MeasuredFont, LineFont {
   strike: boolean
   background?: string
   shift: number
+  referenceSize?: number
+  noteMark?: boolean
 }
 
 // The case effects are mutually exclusive. Character styles toggle;
@@ -135,6 +137,38 @@ const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu $
 function familyCell({ family }: FontIdentity) {
   if (family === 'Microsoft YaHei') return yahei
   if (family === 'Meiryo') return meiryo
+}
+
+// The reference occupies its original cell, with the smaller ink raised
+// inside it. Word rounds OS/2 superscript metrics to half points. Fixed
+// MS faces and Yu Gothic instead use the Office 60% size and the rest
+// of the em for the rise.
+function referenceInk({ family, alias, embedded, name }: FontIdentity, base: number) {
+  if (alias || embedded) return
+  const rounded = (ratio: number) => (Math.round(base * 1.5 * ratio) * 2) / 3
+  function ink(scale: number, rise?: number) {
+    const size = rounded(scale)
+    return { size, shift: rise === undefined ? base - size : rounded(rise) }
+  }
+  switch (family) {
+    case 'MS Mincho':
+    case 'MS Gothic':
+    case 'Yu Gothic':
+    case 'Yu Gothic Light':
+      return ink(0.6)
+    case 'Yu Mincho':
+    case 'Aptos':
+      return ink(1229 / 2048, 717 / 2048)
+    case 'Times New Roman':
+    case 'Arial':
+    case 'Calibri':
+    case 'Meiryo':
+    case 'Verdana':
+      return ink(1331 / 2048)
+    case 'Cambria':
+      return ink(1331 / 2048, 503 / 2048)
+  }
+  if (/^Century$/i.test(name)) return ink(1331 / 2048, 527 / 2048)
 }
 
 // A symbol bullet may be painted with a Unicode substitute. Its top
@@ -479,13 +513,15 @@ export class WordStyles {
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'
     const vertical = setting(props, 'vertAlign')
+    const ref = reference && !this.legacy ? referenceInk(identity, base) : undefined
     const shift =
-      reference || vertical === 'superscript'
+      ref?.shift ??
+      (reference || vertical === 'superscript'
         ? base * 0.35
         : vertical === 'subscript'
           ? -base * 0.2
-          : 0
-    const size = reference ? (base * 7) / 12 : shift ? base * 0.67 : base
+          : 0)
+    const size = ref?.size ?? (reference ? (base * 7) / 12 : shift ? base * 0.67 : base)
     const fixedJapanese = !alias && (key === 'MS Gothic' || key === 'MS Mincho')
     const japaneseFace = east && japanese && !this.legacy && !alias
     const pgothic = !alias && key === 'MS PGothic'
@@ -513,6 +549,7 @@ export class WordStyles {
       size,
       kerning,
       caps: capitalization(props, this.legacy),
+      referenceSize: ref ? base : undefined,
       shift: shift + (number(setting(props, 'position')) * 2) / 3,
       ink: hex(setting(props, 'color')) ?? (link ? '#0563c1' : '#000000'),
       strike: enabled(property(props, 'strike')),

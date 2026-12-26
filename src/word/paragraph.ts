@@ -2,16 +2,45 @@ import { legacyTokens } from './legacy/breaks.js'
 import { east, fitRuns, placeFit, tokens, WordMeasure } from './typography.js'
 import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
-import { paragraphRuns, descendant } from './runs.js'
+import { paragraphRuns, descendant, type Inline } from './runs.js'
 import type { Item, Paragraph, Note } from './model.js'
 import { gridTail } from './lines.js'
 import { cellHeight } from './characters.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
+import { averageWidthEm } from '../fonts/metrics.js'
 import { get, type NodeRef } from '../container/package.js'
-import { value, type WordStyles } from './styles.js'
+import { value, type Font, type WordStyles } from './styles.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
+
+// balanceSingleByteDoubleByteWidth uses a half cell for indentation
+// and between ideographs. A Western-only indent uses the face's average
+// advance. Spaces within ordinary Western text keep their shaped width.
+function balancedSpace(
+  { latin, asian, latinOnly }: Extract<Inline, { kind: 'content' }>,
+  base: Font,
+  leading: boolean,
+  previous?: Item,
+  next?: string,
+) {
+  if (
+    latin.spacing ||
+    latin.shift ||
+    latin.widthScale !== 1 ||
+    latin.caps === 'small' ||
+    latin.identity.alias
+  )
+    return
+  if (leading) {
+    if (!latinOnly && (asian.eastAsianCell || base.eastAsianCell)) return latin.size / 2
+    const em = averageWidthEm(latin.identity)
+    return em && latin.size * em
+  }
+  if (latinOnly || previous?.kind !== 'text' || previous.fitted || !next) return
+  const ideograph = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u
+  if (ideograph.test(previous.text) && ideograph.test(next)) return latin.size / 2
+}
 
 export class Layout {
   private readonly c: CanvasRenderingContext2D
@@ -32,18 +61,31 @@ export class Layout {
     const style = paragraphStyle(this.styles, p, width, grid, table)
     const { props, runs, left, right, metrics, scriptGap, legacyWords } = style
     const { base, end, align } = metrics
-    const { cursor, lines, add, finish, hint, tab } = lineBuilder(style, this.measurement)
+    const { cursor, lines, add, addToken, finish, hint, tab } = lineBuilder(style, this.measurement)
     const floats: Item[] = []
     const { measure } = this.measurement
     const prefix = this.notes.get(p)
     if (prefix) add(prefix.label + ' ', base)
 
+    const balance = metrics.balanceWidths
+    let leading = balance && !prefix && !style.label
     let trailingBreak: 'page' | 'line' | undefined
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
     const fitted = fitRuns(inline, measure)
-    for (const run of legacyWords ? legacyTokens(fitted) : fitted) {
+    // A script boundary can fall between adjacent runs of the same word.
+    const stream = legacyWords ? legacyTokens(fitted) : fitted
+    for (let next = stream.next(); !next.done; ) {
+      const run = next.value
+      next = stream.next()
       if (run.kind === 'content' && !run.text) continue
       if (run.kind !== 'hint') trailingBreak = undefined
+      // An automatic note label precedes the paragraph's authored text.
+      if (
+        run.kind !== 'hint' &&
+        run.kind !== 'content' &&
+        !(run.kind === 'text' && run.font.noteMark)
+      )
+        leading = false
       switch (run.kind) {
         case 'word': {
           let width = 0
@@ -99,11 +141,30 @@ export class Layout {
         case 'content': {
           const { asian } = run
           if (run.latin.vertical) {
+            leading = false
             add(run.text, east.test(run.text) ? asian : run.latin)
             break
           }
-          for (const token of run.text.matchAll(tokens))
-            add(token[0], east.test(token[0]) ? asian : run.latin)
+          const following =
+            !next.done && next.value.kind === 'content' && !next.value.latin.vertical
+              ? next.value.text[0]
+              : undefined
+          let spaceFont: Font | undefined
+          for (const token of run.text.matchAll(tokens)) {
+            const text = token[0]
+            const after = run.text[token.index + text.length] ?? following
+            if (text !== ' ') leading = false
+            else if (balance) {
+              const width = balancedSpace(run, base, leading, cursor.items.at(-1), after)
+              if (width && measure(text, run.latin) > 0) {
+                // Keep the adjusted space separate from adjacent shaped words.
+                spaceFont ??= { ...run.latin }
+                add(text, spaceFont, undefined, true, undefined, width)
+                continue
+              }
+            }
+            addToken(text, east.test(text) ? asian : run.latin, after)
+          }
           break
         }
         case 'text':

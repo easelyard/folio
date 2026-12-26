@@ -50,6 +50,7 @@ export type Item = Box &
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number
         shrink?: number
+        overhang?: number
         inkOffset?: number
       }
     | { kind: 'image'; fill: Element; behind: boolean; textBox?: Item[] }

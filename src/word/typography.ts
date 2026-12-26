@@ -49,7 +49,7 @@ export class WordMeasure {
   private fontScale = 1
   private precise = false
   private kana?: boolean
-  private readonly spacePairs = new Map<string, number>()
+  private readonly kernPairs = new Map<string, number>()
   private readonly smallFonts = new WeakMap<Font, Font>()
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
@@ -117,26 +117,38 @@ export class WordMeasure {
       .advance
   }
 
-  // Word boundaries are measured separately for wrapping, but a space
-  // can kern with either neighbour. Keep shaping within each word intact.
-  spaceKerning(left: string, right: string, font: Font) {
-    if (font.kerning !== 'normal' || !plainLatin(font)) return 0
+  // Spaces and punctuation may be measured separately for wrapping.
+  // Preserve the pair advance across a boundary between shaped pieces.
+  pairKerning(left: string, right: string, font: Font) {
+    if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
+    const punctuation = /^[a-z][.,]$/i.test(source)
+    if (punctuation) {
+      // Proportional East Asian faces also kern Latin punctuation.
+      if (
+        font.fixedJapanese ||
+        font.pgothic ||
+        font.spacing ||
+        font.widthScale !== 1 ||
+        font.caps === 'small'
+      )
+        return 0
+    } else if (!plainLatin(font)) return 0
     if (font.caps === 'small') {
       if (!/\p{Ll}/u.test(source)) return 0
       font = this.smallFont(font)
     }
     const pair = displayText(source, font)
-    if (!/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair)) return 0
+    if (!punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair)) return 0
     // Only normal, untracked pairs enter this document-local cache.
     const key = pair + font.face
-    const prior = this.spacePairs.get(key)
+    const prior = this.kernPairs.get(key)
     if (prior !== undefined) return prior
     const first = this.advance(pair[0], font)
     const second = this.advance(pair[1], font)
     const delta = this.advance(pair, font) - (first + second)
     const adjustment = Math.abs(delta) < Math.min(first, second) ? delta : 0
-    if (this.spacePairs.size < 1024) this.spacePairs.set(key, adjustment)
+    if (this.kernPairs.size < 1024) this.kernPairs.set(key, adjustment)
     return adjustment
   }
 
@@ -171,8 +183,8 @@ export class WordMeasure {
     for (const word of item.text.matchAll(/\S+/gu)) {
       if (word.index > end) {
         const gap = item.text.slice(end, word.index)
-        x += this.spaceKerning(item.text[end - 1] ?? '', gap, font)
-        x += this.advance(gap, font) + this.spaceKerning(gap, word[0], font)
+        x += this.pairKerning(item.text[end - 1] ?? '', gap, font)
+        x += this.advance(gap, font) + this.pairKerning(gap, word[0], font)
       }
       const width = this.advance(word[0], font)
       spans.push([x, width])

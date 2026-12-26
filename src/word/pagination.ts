@@ -144,7 +144,7 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
 
 export function paginate(pkg: Parts, path: string, body: Element) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
-  const { markers, separators } = readNotes(pkg, path, body, settings)
+  const { markers, separators, continuationNotice } = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark)
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
@@ -153,6 +153,7 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
   const decorations = new Map<string, Line[]>()
+  const notices = new Map<number, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
   const output: PaperPage[] = []
   let numberNext = 1
@@ -258,6 +259,11 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       ...defaultRule,
       items: [{ ...defaultRule.items[0], width: content }],
     })
+    let notice: Line[] | undefined
+    let outgoing = 0
+    // A fragment needs either the rest of its own note or a notice.
+    // Never charge for a break between two separate notes.
+    const pendingNotice = new WeakMap<Line, number>()
     // Only unused leading below visible grid text can enter the blank
     // area above an authored rule. Keep the full advance when placing it.
     function tailSpace(line?: Line, pendingNotes = false) {
@@ -289,15 +295,24 @@ export function paginate(pkg: Parts, path: string, body: Element) {
           endnotes.push(item.note.body)
           continue
         }
-        const note = decorate(
-          item.note.body,
-          content,
-          noteLayout,
-          Math.max(1, full() - Math.max(separator.height, continuation.height)),
-        )
+        const capacity = Math.max(1, full() - Math.max(separator.height, continuation.height))
+        const note = decorate(item.note.body, content, noteLayout, capacity)
+        if (continuationNotice && !notice && note.length > 1) {
+          notice = notices.get(content) ?? decorate(continuationNotice, content, noteLayout)
+          notices.set(content, notice)
+          const height = notice.reduce((sum, line) => sum + line.height, 0)
+          if (height > 0 && height < capacity) outgoing = height
+        }
+        if (outgoing) {
+          let rest = 0
+          for (let i = note.length - 1; i >= 0; i--) {
+            if (rest > 0) pendingNotice.set(note[i], Math.min(rest, outgoing))
+            rest += note[i].height
+          }
+        }
         // Earlier notes must precede the last reference's first legal
         // fragment. Only the remainder of that final note may flow.
-        if (note.length) minimum = height + note[0].height
+        if (note.length) minimum = height + note[0].height + (pendingNotice.get(note[0]) ?? 0)
         for (const fragment of note) {
           lines.push(fragment)
           height += fragment.height
@@ -397,8 +412,19 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       // Keep enough space for all body lines up to the saved boundary.
       // Append the remaining note fragments after those lines have printed.
       let cut = tail.lines.length
-      while (cut > 1 && noteHeight > room + 0.01) noteHeight -= tail.lines[--cut].height
+      while (cut > 1 && noteHeight + outgoing > room + 0.01) noteHeight -= tail.lines[--cut].height
       if (cut < tail.lines.length) continuations.set(last, tail.lines.splice(cut))
+    }
+
+    function closeNote() {
+      const last = page.notes.at(-1)
+      if (!notice || !last || !pendingNotice.has(last) || outgoing > available() + 0.01) return
+      for (const line of notice) {
+        remaining -= 1 + line.items.length
+        if (remaining < 0) throw Error('Document layout too large')
+        page.notes.push(line)
+      }
+      page.noteHeight += outgoing
     }
 
     // Reserve space from the bottom up. Place the notes only after the final
@@ -408,7 +434,12 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         if (line.height <= 0) continue
         const first = y === page.start ? continuation : separator
         const room = available() - (page.notes.length ? 0 : first.height)
-        if (line.height > room + 0.01 && (page.notes.length || y > page.start)) page = newPage()
+        const need = line.height + (pendingNotice.get(line) ?? 0)
+        const closed = notice?.length && page.notes.at(-1) === notice.at(-1)
+        if (closed || (need > room + 0.01 && (page.notes.length || y > page.start))) {
+          closeNote()
+          page = newPage()
+        }
         if (!page.notes.length) {
           page.notes.push(y === page.start ? continuation : separator)
           page.noteHeight = page.notes[0].height
@@ -427,6 +458,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         page.notes.push(line)
         page.noteHeight += line.height
       }
+      // A saved body boundary can defer the remainder until a later line.
+      if (lines.length) closeNote()
     }
 
     function print(line: Line) {
@@ -504,8 +537,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       const startsWithBreak = continuous && !index && !layout.styles.legacy && lines[0]?.pageBreak
       if (
         !startsWithBreak &&
-        y > page.start &&
-        (p.breakBefore || (need <= full() && need + gap > available()))
+        (y > page.start || (p.breakBefore && page.notes.length > 0)) &&
+        (p.breakBefore || (need <= full() && need + gap > available() + 0.01))
       ) {
         page = newPage()
         if (p.breakBefore) explicitPage = page

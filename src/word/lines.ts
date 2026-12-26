@@ -15,6 +15,8 @@ import { markerAscent, twips, number, type Font } from './styles.js'
 
 interface LineMetrics {
   base: Font
+  footnote?: boolean
+  balanceWidths?: boolean
   rule: string
   grid: number
   spacing: string | undefined
@@ -35,6 +37,18 @@ function plainText(item: Item): item is TextItem {
     !item.font.border &&
     !item.font.shift
   )
+}
+
+function afterSpaces(items: Item[], index = 0) {
+  for (; index < items.length; index++) {
+    const item = items[index]
+    if (!plainText(item) || item.text !== ' ') break
+  }
+  return index
+}
+
+function startsWithNote(items: Item[]) {
+  return items[0]?.kind === 'text' && items[0].font.noteMark
 }
 
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
@@ -64,6 +78,9 @@ export function fitInterwordSpaces(
   let latin = /\p{Script=Latin}/u.test(next)
   let available = 0
   let word = false
+  // Only spaces between actual words can shrink. The reference and
+  // indent still count towards the occupied width.
+  const start = mode14 ? 0 : afterSpaces(items, startsWithNote(items) ? 1 : 0)
   function allowance(item: TextItem) {
     if (!mode14) return item.width / 4
     const { font } = item
@@ -73,7 +90,8 @@ export function fitInterwordSpaces(
     const width = item.width + (item === items.at(-1) ? kern : 0)
     return average ? Math.max(0, width - (font.size * average) / 2) : 0
   }
-  for (const item of items) {
+  for (let i = start; i < items.length; i++) {
+    const item = items[i]
     if (!plainText(item)) return false
     if (mode14 && (item.font.spacing || item.font.widthScale !== 1)) return false
     if (item.text === ' ') {
@@ -87,7 +105,8 @@ export function fitInterwordSpaces(
     }
   }
   if (!latin || available < excess) return false
-  for (const item of items) {
+  for (let i = start; i < items.length; i++) {
+    const item = items[i]
     if (item.kind === 'text' && item.text === ' ') item.shrink = allowance(item) || undefined
   }
   return true
@@ -171,7 +190,7 @@ export function finishLine(
       ? markerAscent(marker)
       : undefined
   let dominant: Font | undefined
-  let hasEastAsianCell = false
+  let useRunCells = false
   // Only the field after the last typed tab can absorb spacing adjustments.
   let start = 0
   let ascent = 0,
@@ -181,13 +200,22 @@ export function finishLine(
     if (item.kind === 'text') {
       if (i === 0 && labelTop !== undefined) continue
       if (item.text === '\t') start = i + 1
-      size = Math.max(size, item.font.size + Math.abs(item.font.shift))
+      const font = item.font
+      size = Math.max(size, font.referenceSize ?? font.size + Math.abs(font.shift))
       if (item.text.trim()) {
-        const font = item.font
         if (!dominant || font.leading > dominant.leading) dominant = font
-        if (font.eastAsianCell) hasEastAsianCell = true
+        // A nonempty note takes its automatic pitch from the visible
+        // runs. The paragraph mark supplies the cell only on empty lines.
+        if (
+          font.eastAsianCell ||
+          (metrics.footnote && rule === 'auto' && font.ascent !== undefined)
+        )
+          useRunCells = true
         if (raisedMarker && font === marker) continue
-        const top = cellAscent(font) + font.shift
+        const top =
+          font.referenceSize && font.ascent !== undefined
+            ? font.referenceSize * font.ascent
+            : cellAscent(font) + font.shift
         if (font.border || font.vertical) {
           const pad = font.border ? verticalInset(font.border) : 0
           decorated ||= !!font.border
@@ -198,7 +226,7 @@ export function finishLine(
           )
         }
         ascent = Math.max(ascent, top)
-        descent = Math.max(descent, cellHeight(font) - top)
+        descent = Math.max(descent, cellHeight(font, font.referenceSize) - top)
       }
     } else if (item.kind === 'formula') {
       above = Math.max(above, item.box.above * item.scale)
@@ -229,7 +257,7 @@ export function finishLine(
   const font = dominant ?? base
   // Combine actual run extents. A smaller East Asian run must not
   // lend its larger line-spacing ratio to a larger Latin neighbour.
-  const useCells = textOnly && hasEastAsianCell
+  const useCells = textOnly && useRunCells
   // For minimum or grid spacing, don't scale the body font's metrics to
   // a different run's size (for instance, an oversized symbol marker).
   const useFont =
@@ -294,11 +322,16 @@ export function finishLine(
     used -= item.width
     visible--
   }
+  const terminalWord = items[visible - 1]
+  if (terminalWord?.kind === 'text' && terminalWord.overhang) used -= terminalWord.overhang
   // Stretching a field after it was aligned would move its tab anchor.
   const justify =
     !alignedTab &&
     (align === 'distribute' || (!last && align === 'both')) &&
     !items.some((item) => item.kind === 'text' && item.fitted)
+  // Leading balanced spaces are indentation. A space following a
+  // reference, like an interword space, stays in the justified field.
+  if (justify && metrics.balanceWidths && align === 'both' && !start) start = afterSpaces(items)
   const japanese =
     metrics.compress &&
     visible > start &&
@@ -336,13 +369,30 @@ export function finishLine(
     extra = Math.max(0, end - used + shift)
   }
   let offset = align === 'center' ? extra / 2 : align === 'right' || align === 'end' ? extra : 0
-  let gaps = 0
+  let gaps = 0,
+    preferred = 0
+  // Interword spaces stretch first. Relative to an ordinary 1/64-em
+  // gap, their preferred extra room is half a space less that allowance.
+  // Any remaining surplus is shared with the space after the note mark.
+  const noteStart =
+    metrics.footnote && !start && align === 'both' && startsWithNote(items)
+      ? afterSpaces(items, 1)
+      : 0
+  const stretch = (i: number, item: TextItem) =>
+    noteStart > 1 && i > noteStart && item.text === ' ' && !item.font.spacing
+      ? Math.max(0, item.width / 2 - item.font.size / 64)
+      : 0
   if (justify && !japanese) {
     for (let i = start; i < visible; i++) {
       const item = items[i]
-      if (item.kind === 'text' && /^\s+$/.test(item.text)) gaps++
+      if (item.kind === 'text' && /^\s+$/.test(item.text)) {
+        gaps++
+        preferred += stretch(i, item)
+      }
     }
   }
+  const fraction = preferred ? Math.min(1, extra / preferred) : 0
+  const share = gaps ? Math.max(0, extra - preferred) / gaps : 0
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     item.x += offset
@@ -356,7 +406,8 @@ export function finishLine(
           : pictureBottom - item.height
     if (justify && i >= start && (!japanese || i + 1 < visible)) {
       if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
-      else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text)) offset += extra / gaps
+      else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
+        offset += share + fraction * stretch(i, item)
     }
   }
   // Coalesce contiguous fragments with identical typography. Preserve real

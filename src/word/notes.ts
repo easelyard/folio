@@ -12,6 +12,7 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
   // ECMA-376 §17.11.9. Special notes are referenced by ID, not position.
   const ids = new Set(children(get(settings, 'footnotePr'), 'footnote').map((n) => value(n, 'id')))
   const separators: { separator?: Element; continuationSeparator?: Element } = {}
+  let continuationNotice: Element | undefined
   for (const kind of ['footnote', 'endnote']) {
     const part = pkg.xml(pkg.link(main, kind + 's'))
     const definitions = new Map<string, Element>()
@@ -19,12 +20,13 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
       const type = value(def, 'type') ?? 'normal'
       const id = value(def, 'id') ?? ''
       if (type === 'normal') definitions.set(id, def)
-      else if (
-        kind === 'footnote' &&
-        ids.has(id) &&
-        (type === 'separator' || type === 'continuationSeparator')
-      )
-        separators[type] = def.getElementsByTagNameNS('*', type)[0]
+      else if (kind === 'footnote' && ids.has(id)) {
+        // The outgoing notice is a story, not an inline separator mark.
+        // Even an empty paragraph has an authored line height.
+        if (type === 'continuationNotice') continuationNotice = def
+        else if (type === 'separator' || type === 'continuationSeparator')
+          separators[type] = def.getElementsByTagNameNS('*', type)[0]
+      }
     }
     const options = [get(body, 'sectPr', kind + 'Pr'), get(settings, kind + 'Pr')]
     const format = setting(options, 'numFmt') ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
@@ -49,11 +51,11 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
       markers.set(ref, note)
     }
   }
-  return { markers, separators }
+  return { markers, separators, continuationNotice }
 }
 
-// The separator is a rule in a styled paragraph, with its own grid
-// setting and before/after space. It contributes no searchable text.
+// The separator is a rule in a styled paragraph with its own before/after
+// space. It contributes no searchable text.
 export function footnoteRule(
   mark: NodeRef,
   styles: WordStyles,
@@ -71,7 +73,9 @@ export function footnoteRule(
   )
   const rp = get(mark.parentElement, 'rPr')
   if (rp) metrics.base = styles.font(styles.run(rp, runs), false)
-  const line = finishLine([], 0, true, false, metrics)
+  // The rule shares the footnote story's natural pitch. The body grid
+  // still controls whether its unused leading can enter the clearance.
+  const line = finishLine([], 0, true, false, { ...metrics, grid: 0 })
   const height = pagination.before + line.height + pagination.after
   const room = Math.max(0, metrics.end - left - first)
   const length = mark.localName === 'continuationSeparator' ? room : Math.min(160, room / 3)

@@ -59,7 +59,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     scripts = 0,
     stretch = 0
   let japanese = false
-  let group: { index: number; room: number; stretch: number } | undefined
+  let group: { index: number; room: number; stretch: number; tracking?: boolean } | undefined
   const noBreak = (before: string, after: string, japaneseClosing: boolean) =>
     kinsoku &&
     (opening.test(before) ||
@@ -247,6 +247,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     split = true,
     note?: Note,
     length = measurement.measure(text, font),
+    next = '',
   ) => {
     const original = font
     if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
@@ -271,14 +272,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         : 0
     const horizontal = !field && !note && !vertical && !pad && !font.shift
     const unspaced = horizontal && !font.spacing && !style.bidi
-    const kern =
+    let kern =
       unspaced &&
       !japanese &&
       prev?.kind === 'text' &&
       !prev.field &&
       prev.font === font &&
       (prior === ' ' || text === ' ')
-        ? measurement.spaceKerning(prior, text, font)
+        ? measurement.pairKerning(prior, text, font)
         : 0
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
@@ -297,8 +298,28 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const japaneseClosing = font.japanese && japaneseHang.test(text)
     const pair = japaneseText && shrink ? pairReduction(prev, text, shrink) : 0
     const mandatory = Math.abs(pair)
-    const western = japanese && !font.japanese && /^[a-z0-9]+$/i.test(text)
+    // A run or a slash may split the measured pieces of an address or
+    // decimal number. Keep one break opportunity for the Western word,
+    // including an opening bracket. A hyphen still permits a break.
+    const western = japanese && !font.japanese && /^(?:[a-z0-9.:/]+[-,;!?]?|[-,;!?])$/i.test(text)
+    const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
+    // A formatting boundary or hanging mark may split a kerned pair.
+    if (
+      continuation &&
+      plainJapanese &&
+      /^[.,]/.test(text) &&
+      prev?.kind === 'text' &&
+      !prev.field &&
+      !prev.font.spacing &&
+      !prev.font.border &&
+      !prev.font.vertical &&
+      prev.font.face === font.face &&
+      prev.font.widthScale === font.widthScale &&
+      prev.font.kerning === font.kerning &&
+      prev.font.caps === font.caps
+    )
+      kern = measurement.pairKerning(prior, text, font)
     const space = compress && plainJapanese && western ? interwordSpace(cursor.items) : 0
     // Before an opening mark the previous closing mark cannot hang.
     // Recheck its group without any overhang before saving a new boundary.
@@ -312,8 +333,18 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
     if (!plainJapanese) group = undefined
-    else if (!group || (!noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen))
-      group = { index: cursor.items.length, room: end - cursor.x + space, stretch }
+    else if (
+      !group ||
+      (!continuation && !noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen)
+    )
+      group = {
+        index: cursor.items.length,
+        room: end - cursor.x + space,
+        stretch,
+        tracking:
+          western &&
+          (!!gap || !!space || middleDot.test(prior) || trailingMark.test(prior) || prior === '-'),
+      }
 
     // A number following a Japanese middle dot uses the Latin font slot.
     // Keep its starting position across runs with the same advance metrics.
@@ -337,14 +368,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
       if (need <= 0.01) return false
       if (plainJapanese) {
-        const hang = hangClosing && japaneseClosing && cursor.items.length ? shrink : 0
+        // A proportional closing mark has already lost the white space
+        // around its ink. Its remaining advance can still hang.
+        const canHang = japaneseClosing || (continuation && /^[.,]$/.test(text))
+        const hang = hangClosing && canHang && cursor.items.length ? length - shrink : 0
         const automatic = scripts + gap
-        // A terminal Western word can use the last eighth em of tracking
-        // after ordinary script spaces and punctuation have been exhausted.
-        const tracking =
-          western && (gap || space || middleDot.test(prior) || trailingMark.test(prior))
-            ? font.size / 8
-            : 0
+        // At a script boundary, the last eighth em is available for
+        // tracking after script spaces and punctuation are exhausted.
+        const canTrack = western
+          ? group?.tracking && /[a-z0-9]$/i.test(text)
+          : gap && scriptGap(text, next, font, font)
+        const tracking = canTrack ? font.size / 8 : 0
         const allowance = compress
           ? capacity + middleSpace + shrink + automatic / 2 + space / 4 + tracking
           : mandatory
@@ -388,9 +422,27 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const justifySpace =
       align === 'both' &&
       (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
-    const fit =
+    const excess = cursor.x + length + kern - end
+    let fit =
       (compressSpace || justifySpace) &&
-      fitInterwordSpaces(cursor.items, text, cursor.x + length + kern - end, compressSpace, kern)
+      fitInterwordSpaces(cursor.items, text, excess, compressSpace, kern)
+    // Try normal interword compression first. A terminal Western mark
+    // can hang by its own advance without splitting the shaped word.
+    let overhang = 0
+    if (
+      !fit &&
+      ordinary &&
+      justifySpace &&
+      hangClosing &&
+      !japanese &&
+      unspaced &&
+      !next &&
+      /\p{Script=Latin}[.,]$/u.test(text)
+    ) {
+      const width = measurement.advance(text.at(-1)!, font)
+      fit = fitInterwordSpaces(cursor.items, text, excess - width, false, kern)
+      if (fit) overhang = width
+    }
     if (exceeds && !fit) {
       gap = 0
       if (
@@ -480,6 +532,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       height: itemHeight,
     }
     if (retained && pair < 0) trimMark(item, shrink)
+    if (overhang) item.overhang = overhang
     cursor.items.push(item)
     reserve(item, retained ? prev : undefined)
     cursor.x += item.width + pad
@@ -512,5 +565,23 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     else if (suffix !== 'nothing') tab(font, true)
   }
 
-  return { cursor, lines, add, finish, tab, hint }
+  // Keep Western words shaped together. Isolate a terminal period or
+  // comma so it can hang by its own advance on a Japanese line.
+  function addToken(text: string, font: Font, next = '') {
+    if (
+      japanese &&
+      hangClosing &&
+      !font.japanese &&
+      !font.spacing &&
+      !font.shift &&
+      !font.border &&
+      !style.bidi &&
+      /[a-z0-9][.,]$/i.test(text) &&
+      !/[a-z0-9]/i.test(next)
+    ) {
+      add(text.slice(0, -1), font)
+      add(text.at(-1)!, font)
+    } else add(text, font, undefined, true, undefined, undefined, next)
+  }
+  return { cursor, lines, add, addToken, finish, tab, hint }
 }

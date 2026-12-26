@@ -58,7 +58,10 @@ export function fitsGroup(
 // bearing when that alone fits the line, or when tightening the interior
 // is insufficient. A centered mark has only a quarter em at the edge.
 function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boolean) {
-  if (excess <= 0.01 || tail.kind !== 'text' || !tail.shrink) return { trim: 0, overhang: 0 }
+  if (excess <= 0.01 || tail.kind !== 'text') return { trim: 0, overhang: 0 }
+  const closing = tail.font.japanese ? japaneseHang.test(tail.text) : /^[.,]$/.test(tail.text)
+  const overhang = hang && closing && excess > capacity + 0.01
+  if (!tail.shrink) return { trim: 0, overhang: overhang ? tail.width : 0 }
   const bearing = tail.shrink
   if (middleDot.test(tail.text)) return { trim: Math.min(bearing / 2, excess), overhang: 0 }
   if (!trailingMark.test(tail.text)) return { trim: 0, overhang: 0 }
@@ -66,7 +69,6 @@ function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boo
   // reach the margin before distributing any remaining excess.
   if (!hang) return { trim: Math.min(bearing, excess), overhang: 0 }
   const keepFull = excess > bearing + 0.01 && excess <= capacity - bearing + 0.01
-  const overhang = japaneseHang.test(tail.text) && excess > capacity + 0.01
   return { trim: keepFull ? 0 : bearing, overhang: overhang ? bearing : 0 }
 }
 
@@ -107,10 +109,13 @@ export function adjustJapaneseLine(
   const wordFraction = allocate(spaces, 2, 1)
   const markFraction = allocate(bearings, 0, 1)
   const scriptFraction = allocate(scripts, 1, 0.5)
-  // Only a terminal Western word may require the final fraction of an
-  // em of tracking. Keep fitted runs, tabs and embedded objects fixed.
+  // A terminal Western word or the ideograph between Western words may
+  // need the last fraction of an em. Keep fitted runs and objects fixed.
   const tracking =
-    need > 0.01 && tail.kind === 'text' && !tail.font.japanese && need <= tail.font.size / 8 + 0.01
+    need > 0.01 &&
+    tail.kind === 'text' &&
+    (!tail.font.japanese || tail.autoGap) &&
+    need <= tail.font.size / 8 + 0.01
       ? need / (visible - start)
       : 0
   let shift = 0

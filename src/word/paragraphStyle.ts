@@ -127,15 +127,14 @@ export function paragraphStyle(
   const overflow = allowHang && enabled(property(props, 'overflowPunct'))
   const legacyWords =
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)
-  const latinBody =
-    !styles.legacy &&
-    defaultOn('wordWrap') &&
-    !marker &&
-    (!p.parentElement || p.parentElement.localName === 'body') &&
-    !bidi
-  const wrapWords = latinBody && styles.compatibilityMode >= 15
+  const footnote = !styles.legacy && p.parentElement?.localName === 'footnote'
+  const body = !p.parentElement || p.parentElement.localName === 'body'
+  const automatic = !styles.legacy && defaultOn('wordWrap') && !marker && !bidi
+  const wrapWords =
+    automatic && styles.compatibilityMode >= 15 && (body || (footnote && align === 'both'))
   const compressSpaces =
-    latinBody &&
+    automatic &&
+    body &&
     styles.compatibilityMode === 14 &&
     punctuationSpacing &&
     (!align || align === 'left' || align === 'start' || align === 'both')
@@ -144,6 +143,8 @@ export function paragraphStyle(
   const end = width - right
   const metrics = {
     base,
+    footnote,
+    balanceWidths: styles.balanceWidths && !bidi,
     rule,
     grid: gridEnabled ? grid : 0,
     spacing,
