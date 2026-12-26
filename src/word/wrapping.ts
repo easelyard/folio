@@ -309,7 +309,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     let length = options.length ?? measurement.measure(text, font)
     const original = font
     const profile = measurement.cellProfile(font, text)
-    if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note && !profile)
+    if (balanceWidths && !field && !note && !profile)
       ({ font, length } = balancedAdvance(text, font, length))
     const vertical = font.vertical && !field && !note
     const itemHeight = vertical ? length : font.size
@@ -343,7 +343,6 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     let shrink =
       (compress || (punctuationSpacing && japaneseText)) &&
       (!legacy || font.japanese) &&
-      !(font.pgothic && font !== original) &&
       length > 0 &&
       !font.shift &&
       (trailingMark.test(text) ||

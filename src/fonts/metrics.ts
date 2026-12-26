@@ -357,16 +357,6 @@ export const lineAscent = (font: LineFont, fallback: number, size = font.size) =
 // missing class advances. Do not estimate arbitrary glyphs from the name.
 export type Calibration = 'fixed' | 'kana' | 'digits' | 'latin'
 
-function pgothicCells(text: string) {
-  if (/^[ぁ-ゖ]$/u.test(text)) return 0.911
-  if (/^[ァ-ヺ]$/u.test(text)) return 0.87
-  if (/^[０-９]$/u.test(text)) return 0.688
-  if (/^[、。　]$/u.test(text)) return 0.672
-  if (/^[（）「」]$/u.test(text)) return 0.5
-  if (text === 'ー') return 0.969
-  return 0
-}
-
 function uiKana(text: string, size: number) {
   if (/^[ぁ-ゖゝ-ゟ]$/u.test(text)) return size * 0.782
   if (text === 'ー') return size * 0.813
@@ -405,7 +395,6 @@ export function calibratedWidth(
     }
   }
   let cells = 0
-  if (kind === 'kana' && family === 'MS PGothic' && full) cells = pgothicCells(text)
   if (kind === 'fixed' && (family === 'MS Gothic' || family === 'MS Mincho'))
     cells = /^[ -~]+$/.test(text)
       ? text.length / 2

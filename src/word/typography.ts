@@ -1,11 +1,6 @@
+import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
-import {
-  applyFont,
-  fallbackCalibration,
-  fontAvailable,
-  layoutAdvance,
-  measureAdvance,
-} from '../render/advances.js'
+import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
 import { narrowFace } from '../fonts/fallback.js'
 import { asianDesignCells, averageWidthEm, sourceMetrics, textCell } from '../fonts/metrics.js'
@@ -38,7 +33,13 @@ export function displayText(text: string, font: Font) {
 
 const reduced = /[\p{Ll} ]/u
 const cellText = /^[\x20-\x7e\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
-type CellProfile = { scale: number; ink: Font; substitute: boolean }
+type CellProfile = {
+  scale: number
+  ink: Font
+  substitute: boolean
+  table?: JapaneseWidths
+  em: number
+}
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
 
 // Width percentages in Word are integral. Scale the face's average
@@ -64,7 +65,6 @@ export class WordMeasure {
   private precise = false
   private fractionalEm = 0
   private readonly glyphUnits = new Map<string, number>()
-  private kana?: boolean
   private readonly kernPairs = new Map<string, number>()
   private readonly cells = new WeakMap<Font, CellProfile | null>()
   private readonly present = new Map<string, boolean>()
@@ -112,14 +112,7 @@ export class WordMeasure {
       }
       this.activeFont = font
       this.precise = precise
-      this.kana = undefined
     }
-  }
-
-  // Premeasured word parts may be replayed after another font was active.
-  fullKana(font: Font) {
-    this.activate(font)
-    return (this.kana ??= !!fallbackCalibration(this.c, font, 'kana', this.fontScale))
   }
 
   readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
@@ -302,7 +295,8 @@ export class WordMeasure {
       cell = (2 * scaledAverage(Math.round(average * em), widthScale)) / em
     } else if (identity.bold || widthScale !== 1) {
       const profile = this.cellProfile(font)
-      if (profile) cell = Math.round((256 + Number(identity.bold)) * profile.scale) / 256
+      if (profile)
+        cell = Math.round((profile.em + Number(identity.bold)) * profile.scale) / profile.em
     }
     return Math.max(0, size * cell + spacing * widthScale) / 4
   }
@@ -311,21 +305,19 @@ export class WordMeasure {
   // the truncated legacy weighted Latin average.
   cellProfile(font: Font, text?: string) {
     const { family, name, alias, embedded } = font.identity
-    if (!family || alias || embedded || !singleWeight.test(family)) return
+    if (!family || alias || embedded) return
     let profile = this.cells.get(font)
     if (profile === undefined) {
-      const average =
-        family === 'MS PMincho'
-          ? 105
-          : family === 'MS PGothic' || family === 'MS UI Gothic'
-            ? 107
-            : 128
+      const widths = japaneseWidths.get(family)
+      if (!widths && !singleWeight.test(family)) return
+      const average = widths?.average ?? 128
+      const em = widths?.em ?? 256
       const local =
         this.installed(name.trim()) || japaneseFamily(family)?.some((n) => this.installed(n))
-      // A substitute for a proportional family needs its own glyph
-      // metrics. Only recover half and full cells for fixed families.
+      // The installed 256-unit faces retain their own measured advances.
+      // Higher-resolution faces only use a profile when substituted.
       profile = null
-      if (local || average === 128) {
+      if (!local || em === 256) {
         // Separate calibrated runs from complex scripts and punctuation
         // when the line coalesces adjacent searchable fragments.
         const ink = local
@@ -337,6 +329,8 @@ export class WordMeasure {
           scale: scaledAverage(average, font.widthScale) / average,
           ink,
           substitute: !local,
+          table: local ? undefined : widths,
+          em,
         }
         if (font !== ink) {
           this.cells.set(ink, profile)
@@ -345,23 +339,30 @@ export class WordMeasure {
       }
       this.cells.set(font, profile)
     }
-    if (
-      !profile ||
-      (text !== undefined &&
-        ((!profile.substitute && font.widthScale === 1) ||
-          font.caps ||
-          font.vertical ||
-          font.shift ||
-          !cellText.test(text)))
-    )
-      return
+    if (!profile) return
+    if (text !== undefined) {
+      if (
+        (!profile.substitute && font.widthScale === 1) ||
+        font.caps ||
+        font.vertical ||
+        font.shift
+      )
+        return
+      if (profile.table) {
+        for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
+      } else if (!cellText.test(text)) return
+    }
     return profile
   }
 
-  private fixedWidth(ch: string, font: Font, scale: number) {
-    const units = ch.charCodeAt(0) < 128 ? 128 : 256
+  private substituteWidth(ch: string, font: Font, { table, scale, em }: CellProfile) {
+    const units = table
+      ? (japaneseAdvance(ch, table) * em) / 256
+      : ch.charCodeAt(0) < 128
+        ? 128
+        : 256
     const scaled = Math.round((units + Number(font.identity.bold)) * scale)
-    return Math.max(0, (scaled * font.size) / 256 + font.spacing * font.widthScale)
+    return Math.max(0, (scaled * font.size) / em + font.spacing * font.widthScale)
   }
 
   // These installed single-weight faces use a 256-unit em. Round each
@@ -391,9 +392,10 @@ export class WordMeasure {
   // Fit the paint on a merged run or a grapheme before fitText
   // distributes its own stretch. Never stretch a tab to its stop.
   cellInk(text: string, font: Font, width: number) {
-    if (width > 0 && this.cellProfile(font, text)) {
+    const profile = this.cellProfile(font, text)
+    if (width > 0 && profile) {
       const ink = font.identity.bold
-        ? this.withBoldSpacing(font, (font.size * font.widthScale) / 256)
+        ? this.withBoldSpacing(font, (font.size * font.widthScale) / profile.em)
         : font
       return this.fittedInk(text, ink, width)
     }
@@ -457,7 +459,7 @@ export class WordMeasure {
     const profile = this.cellProfile(font, text)
     if (profile?.substitute) {
       let width = 0
-      for (const ch of text) width += this.fixedWidth(ch, font, profile.scale)
+      for (const ch of text) width += this.substituteWidth(ch, font, profile)
       return width
     }
     const scale = profile?.scale
@@ -607,16 +609,26 @@ export class WordMeasure {
     if (width <= 0 || font.vertical || font.caps === 'small') return
     if (!item.fitted && text !== '\t') {
       const profile = this.cellProfile(font, text)
-      if (profile?.substitute && text.length > 1 && /[ -~]/.test(text)) {
-        // A proportional Roman fallback needs an origin per cell. Full-em
-        // ideographs retain one transform for the whole searchable run.
+      if (
+        profile?.substitute &&
+        text.length > 1 &&
+        (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text)
+      ) {
+        // Latin and proportional kana need their own origins. Preserve
+        // contiguous full-em ideographs in a single paint operation.
         this.budget -= text.length
         if (this.budget < 0) throw Error('Document layout too large')
         const spans: CaseSpan[] = []
         let x = 0
-        for (let i = 0; i < text.length; i++) {
-          const length = this.fixedWidth(text[i], font, profile.scale)
-          spans.push({ start: i, end: i + 1, x, font: this.fittedInk(text[i], font, length) })
+        const pieces = profile.table ? /[\u3400-\u9fff\uf900-\ufaff]+|./gu : /./gu
+        for (const part of text.matchAll(pieces)) {
+          const length = this.substituteWidth(part[0][0], font, profile) * part[0].length
+          spans.push({
+            start: part.index,
+            end: part.index + part[0].length,
+            x,
+            font: this.fittedInk(part[0], font, length),
+          })
           x += length
         }
         item.caseSpans = spans
@@ -715,9 +727,9 @@ export class WordMeasure {
 
 export function balancedAdvance(text: string, font: Font, length: number) {
   if (font.caps === 'small' && reduced.test(text)) return { font, length }
-  if (!font.shift && (font.fixedJapanese || (font.pgothic && !font.vertical))) {
+  if (!font.shift && font.fixedJapanese) {
     const { advance, inkScale } = layoutAdvance(displayText(text, font), font, length, {
-      calibration: font.fixedJapanese ? 'fixed' : 'kana',
+      calibration: 'fixed',
       scaleInk: true,
     })
     if (advance !== length && inkScale !== undefined)

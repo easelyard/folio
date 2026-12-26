@@ -132,18 +132,11 @@ export function fallbackCalibration(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
   kind: Exclude<Calibration, 'fixed'>,
-  scale?: number,
 ): Calibration | undefined {
   const { family, alias, embedded } = font.identity
-  const pgothic = family === 'MS PGothic' && kind === 'kana'
-  if (alias || embedded || (!pgothic && family !== 'Meiryo' && family !== 'Meiryo UI')) return
+  if (alias || embedded || (family !== 'Meiryo' && family !== 'Meiryo UI')) return
   c.save()
   try {
-    if (pgothic) {
-      scale ??= applyFont(c, font)
-      const width = c.measureText('かなカナ').width / scale / 4
-      return Math.abs(width - (font.size + font.spacing)) < 1 / 64 ? kind : undefined
-    }
     const probe = font.face.replace(/[\d.]+px/, '256px')
     const primary = probe.split(',', 1)[0]
     c.letterSpacing = '0px'
