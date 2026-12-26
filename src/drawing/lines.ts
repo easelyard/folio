@@ -242,7 +242,7 @@ export function layoutText(frame: TextFrame, scale: number) {
     const key = 'lvl' + (level + 1) + 'pPr'
     const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
     const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
-    const list = listLayout(frame, ps, level, counters)
+    const list = listLayout(frame, ps, level, counters, presentation)
     const { lines, base, right, endSize, equationAlign } = wrapParagraph(
       frame,
       para,

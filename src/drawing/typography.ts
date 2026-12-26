@@ -147,7 +147,9 @@ function family(styles: NodeRef[], theme: Theme, ea: boolean, major: boolean, ru
       ea && name && !yuGothic ? prefix || quote(name) + ', ' + localCjkFallback(name) : undefined,
     // Use the requested or theme face, never the name of a substitute.
     keepStop: ea && !alias && /^Noto (?:Sans|Serif) JP$/i.test(name ?? ''),
-    script,
+    // The fallback stack defaults to Hans even on untagged runs. Do not
+    // infer Chinese line-breaking rules from that fallback alone.
+    script: !eastLang && script === 'Hans' ? undefined : script,
     meiryoUI,
     meiryoLatin,
   }
@@ -408,7 +410,11 @@ export function listLayout(
   ps: NodeRef[],
   level: number,
   counters: Map<number, number>,
+  presentation: boolean,
 ) {
+  // MS-OI29500 §2.1.1383. PowerPoint uses the matching list level
+  // for paragraph properties. Preserve defRPr in the run cascade.
+  if (presentation) ps = ps.filter((n) => n?.localName !== 'defPPr')
   const bullet = ps
     .flatMap((n) => children(n))
     .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
@@ -417,26 +423,28 @@ export function listLayout(
   if (!marker) counters.delete(level)
   const rtl = yes(prop(ps, 'rtl'))
   const indent = px(number(ps, 'indent'))
-  const inline =
+  const character = presentation && bullet?.localName === 'buChar'
+  const implicit =
     frame.slide?.standalone &&
-    bullet?.localName === 'buChar' &&
-    bullet.parentElement === ps[0] &&
-    indent >= 0
-  const implicit = inline && ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
-  // PowerPoint advances unpositioned local bullets by half an inch per level.
+    ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
+  // An unpositioned level advances even when buNone hides its marker.
   const step = implicit ? px(457200) * Math.max(0, Math.min(8, level)) : 0
   const margin = px(number(ps, 'marL')) + (rtl ? 0 : step)
   const right = px(number(ps, 'marR')) + (rtl ? step : 0)
-  function attach(row: Row, base: Run, script?: string) {
+  function attach(row: Row, latin: Run, asian: Run, first: string) {
     if (!marker) return
-    const b = measureBullet(frame, bullet, ps, level, counters, base, script)
+    // A follow-text bullet selects the run's font slot by its own glyph.
+    const glyph = character ? (attr(bullet, 'char') ?? '•') : first
+    const base = east.test(glyph) ? asian : latin
+    const b = measureBullet(frame, bullet, ps, level, counters, base, asian.eastScript)
+    if (character && !b.symbolHeight) b.width = Math.round(b.width * 6) / 6
     let offset = indent < 0 ? indent : -b.width - b.size * 0.25
     if (rtl) {
       const span = Math.max(b.width, -indent)
       const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
       row.width += span - overhang
       offset = overhang - b.width
-    } else if (inline) {
+    } else if (character && indent >= 0) {
       row.left += indent + b.width
       offset = -b.width
     }

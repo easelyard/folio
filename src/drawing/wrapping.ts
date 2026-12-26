@@ -168,8 +168,8 @@ export function lineBuilder(
   const { c, width, wrap, vertical, styles } = frame
   const pp = ps[0]
   const { marker, margin, right, firstLeft } = list
-  // Outside Japanese line endings, only body placeholders inherit hanging
-  // punctuation from the master body style.
+  // For other scripts only body placeholders inherit hanging punctuation
+  // from the master body style.
   const hang = yes(
     styles[0]?.localName === 'bodyStyle'
       ? prop(
@@ -185,12 +185,12 @@ export function lineBuilder(
   const horizontal = !vertical || vertical === 'horz'
   const slideHorizontal = (presentation || !!frame.cell) && horizontal
   const japaneseLineRules = slideHorizontal
-  const japaneseHang = japaneseLineRules
-    ? (prop(
-        ps.filter((n) => n?.localName !== 'defPPr'),
-        'hangingPunct',
-      ) ?? '1')
-    : undefined
+  const eastHang = yes(
+    prop(
+      ps.filter((n) => n?.localName !== 'defPPr'),
+      'hangingPunct',
+    ) ?? '1',
+  )
   const eastBreaks = yes(prop(ps, 'eaLnBrk') ?? '1')
   const room = width - right - margin
   // Compare horizontal diagram text in PowerPoint master units (1/576 inch,
@@ -266,8 +266,10 @@ export function lineBuilder(
     const japanese =
       asian.eastScript === 'Jpan' || (slideHorizontal ? /[ぁ-ヺー-ヿ]/u : /[ぁ-ヿ]/u).test(content)
     if (japanese) asian.eastScript = 'Jpan'
+    const chinese =
+      presentation && horizontal && (asian.eastScript === 'Hans' || asian.eastScript === 'Hant')
     if (marker && !lines[0].bullet && content.trim())
-      list.attach(lines[0], east.test(content[0]) ? asian : latin, asian.eastScript)
+      list.attach(lines[0], latin, asian, content[0])
     if (latin.meiryoLatin) {
       if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
       latin.meiryoLatin =
@@ -289,7 +291,9 @@ export function lineBuilder(
     if (!slideHorizontal || !japanese || approximate || asian.shift || asian.font.spacing)
       asian.kernFace = undefined
     const kinsoku =
-      (japanese || ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
+      (chinese ||
+        japanese ||
+        ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
       eastBreaks
     let keepPunctuation: boolean | undefined
     const end = terminal ? content.trimEnd().length : -1
@@ -316,16 +320,22 @@ export function lineBuilder(
           } else for (const letter of token) add(letter, style, false)
           return
         }
-        // The Japanese Noto families keep a full punctuation cell even
-        // with hanging enabled. Other faces may borrow the right inset.
-        const canHang =
-          japaneseHang !== undefined && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')
-            ? (token === '。' || token === '、') &&
-              yes(japaneseHang) &&
-              !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
-              row.left + row.width <= width - right + 1e-9 &&
-              (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
-            : hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)
+        // Only a mark whose preceding text still fits can hang. With
+        // hanging disabled, carryRuns observes the line-start prohibition.
+        const fits = row.left + row.width <= width - right + 1e-9
+        let canHang = hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)
+        if (chinese && east.test(token))
+          canHang = eastHang && fits && /^[，。．、！？：；）】》」』〕〉］｝]$/u.test(token)
+        else if (slideHorizontal && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')) {
+          // Japanese Noto faces keep a full punctuation cell. A table
+          // stop can borrow the right inset only at paragraph end.
+          canHang =
+            eastHang &&
+            fits &&
+            (token === '。' || token === '、') &&
+            !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
+            (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
+        }
         if (row.runs.length && !canHang) {
           const join =
             slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
