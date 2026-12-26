@@ -480,7 +480,8 @@ export class WordStyles {
         if (measured ?? (!alias && substitute(alternates?.charsets, name)))
           return (resolved = eastAsianCell(cell))
       }
-      const historical = wordPitch(font.identity, authored, cell, noLeading)
+      const bare = noLeading || (!legacy && font.widthScale !== 1)
+      const historical = wordPitch(font.identity, authored, cell, bare)
       if (historical && fonts && documentCells(fonts).available(authored.trim()))
         resolved = historical
       else
@@ -914,12 +915,15 @@ export class WordStyles {
       if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
+    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
+    const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
+    const bare = this.noLeading || (!this.legacy && widthScale !== 1)
     const selected = metricFace(identity)
     const cell =
       fixedWidths && !alias
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
-          ? (wordPitch(selected, authored, inferred, this.noLeading) ?? inferred)
+          ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
           : this.cellMetrics(selected, east, authored)
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
@@ -948,8 +952,6 @@ export class WordStyles {
       'px ' +
       (alias ? '"' + alias + '", ' : '') +
       family(name, east, japanese, this.pkg.fonts, alternates)
-    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
-    const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
     const background =

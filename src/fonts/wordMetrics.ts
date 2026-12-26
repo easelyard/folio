@@ -157,15 +157,17 @@ export function wordPitch(
       return { ascent: (leading - descent) / 2048, leading: leading / 2048 }
     }
   }
-  if (!styles || noLeading) return
+  if (!styles) return
   const [ascent, descent, pitch] = styles[index]
   if (cell.ascent !== ascent / 2048 || cell.leading !== (ascent + descent) / 2048) return
-  // Only discard a supplied gap for a simulated style that inherited
-  // the regular face's historical pitch. Other headers stay authoritative.
+  // Horizontally scaled runs and noLeading omit the historical gap.
+  // Discard a supplied gap only when the bare style inherits the
+  // regular face's pitch. Keep unrelated CSS metrics authoritative.
+  const leading = noLeading ? ascent + descent : pitch
   if (
     cell.externalLeading &&
-    (pitch !== ascent + descent || cell.leading + cell.externalLeading !== styles[0][2] / 2048)
+    (leading !== ascent + descent || cell.leading + cell.externalLeading !== styles[0][2] / 2048)
   )
     return
-  return { ascent: (pitch - descent) / 2048, leading: pitch / 2048 }
+  return { ascent: (leading - descent) / 2048, leading: leading / 2048 }
 }
