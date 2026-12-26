@@ -1,6 +1,6 @@
 import type { Edge } from './model.js'
 import { wordMode } from '../fonts/registry.js'
-import { latinWidths, type LatinWidths } from '../fonts/latinWidths.js'
+import { latinWidths, missingBatangChe, type LatinWidths } from '../fonts/latinWidths.js'
 import { fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -764,6 +764,7 @@ export class WordStyles {
     // Preserve the original request and any decorations applied later.
     let first: Font | undefined
     let second: Font | undefined
+    let keepAsian: boolean | undefined
     const select = (segment: string) => {
       const chosen = slot(segment)
       if (chosen !== asian) return chosen
@@ -771,6 +772,20 @@ export class WordStyles {
       if (!name) return asian
       if (first?.identity.name === name) return first
       if (second?.identity.name === name) return second
+      // Calibri and Century use Batang for uncovered Hangul. Probe
+      // only at the first such syllable and preserve any CSS subset.
+      if (family === 'Calibri' || family === 'Century') {
+        if (keepAsian === undefined) {
+          const cells = this.fonts && documentCells(this.fonts)
+          const face = asian.identity
+          keepAsian =
+            !cells ||
+            face.name.trim().toLowerCase() !== family.toLowerCase() ||
+            !(cells.localFamily(face.name) || cells.missingLatin(face)) ||
+            cells.coversCjk(face) !== false
+        }
+        if (keepAsian) return asian
+      }
       const { ink, underline, underlineColor, declaredPreset } = asian
       const face = Object.assign(make({ name, declared: false }, true), {
         ink,
@@ -818,9 +833,21 @@ export class WordStyles {
     let name = resolved.name
     let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const inferred = name === authored && this.missingFace(identity, east)
+    // A missing BatangChe has Batang's line cell and fixed Latin
+    // advances. Keep the original substitute for painting Latin ink.
+    const fixedWidths =
+      typeof inferred === 'string' &&
+      !this.legacy &&
+      this.compatibilityMode >= 12 &&
+      this.fonts &&
+      !substitute(this.fonts, inferred)
+        ? missingBatangChe(identity, this.fonts)
+        : undefined
     if (typeof inferred === 'string') {
-      name = inferred
-      identity = fontIdentity(name, this.pkg.fonts, bold, italic)
+      name = fixedWidths && east ? 'Batang' : inferred
+      // Keep the requested Latin identity for automatic script gaps.
+      // The substitute's average width belongs to its ink alone.
+      if (!fixedWidths || east) identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     }
     const { alias, family: key } = identity
     // Binary runs may name the same face in different languages. Keep
@@ -889,9 +916,11 @@ export class WordStyles {
     }
     const selected = metricFace(identity)
     const cell =
-      typeof inferred === 'object'
-        ? (wordPitch(selected, authored, inferred, this.noLeading) ?? inferred)
-        : this.cellMetrics(selected, east, authored)
+      fixedWidths && !alias
+        ? asianCells.get('Batang')
+        : typeof inferred === 'object'
+          ? (wordPitch(selected, authored, inferred, this.noLeading) ?? inferred)
+          : this.cellMetrics(selected, east, authored)
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'
@@ -985,7 +1014,7 @@ export class WordStyles {
     if (shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12) {
       // Word 2007–2010 also uses nominal advances for a missing Latin
       // face. Only apply the modern classic-pair probe to installed text.
-      const widths = latinWidths(identity, this.fonts, kerning === 'normal', modern)
+      const widths = fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern)
       if (widths) {
         const cells = documentCells(this.fonts)
         if (cells.missingWordLatin(identity)) {

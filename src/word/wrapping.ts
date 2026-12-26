@@ -13,12 +13,22 @@ import {
   trailingMark,
   trimMark,
 } from './japanese.js'
-import { finishLine, fitInterwordSpaces, latinToken, wholeWordStart, wordStart } from './lines.js'
+import {
+  finishLine,
+  fitInterwordSpaces,
+  latinToken,
+  westernWord,
+  wholeWordStart,
+  wordStart,
+} from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
 import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
 
+// Classic Korean can hang a Western closing mark. Japanese letter
+// wrapping keeps the same set off the beginning of the next line.
+const westernClosing = /^[.,!?;:)\]}%’”]$/u
 const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛゜ゝゞヽヾ］｝,.!?:;)]$/u
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
@@ -83,10 +93,16 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   let group:
     | { index: number; room: number; stretch: number; tracking?: boolean; afterSpace?: boolean }
     | undefined
-  const noBreak = (before: string, after: string, japaneseClosing: boolean, lid?: number) =>
+  const noBreak = (
+    before: string,
+    after: string,
+    japaneseClosing: boolean,
+    lid?: number,
+    byLetter = false,
+  ) =>
     kinsoku &&
     (opening.test(before) ||
-      closingMark(after, lid) ||
+      (byLetter ? westernClosing.test(after) : closingMark(after, lid)) ||
       japaneseClosing ||
       (strictBreaks && strictClosing.test(after)))
 
@@ -689,7 +705,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       savedAt < 0 &&
       style.wrapping.betweenLetters &&
       !font.koreanLanguage &&
-      /^[\x20-\x7e]+$/.test(text)
+      (text === ' ' || westernWord.test(text))
     const exceeds =
       (hangingBeforeOpen || exceedsWidth()) &&
       !hanging &&
@@ -730,13 +746,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !japanese &&
       style.wrapping.hangWestern &&
       (font.japaneseLanguage || korean) &&
-      latinToken.test(text)
+      (latinToken.test(text) || (korean && westernWord.test(text)))
     if (compressSpace || justifySpace || (westernHang && classicJapanese)) {
       // MS-OI29500 §2.1.52. The closing mark can help a word fit even
       // when formatting separates it from the preceding letters.
       const terminal = !next || next === ' '
       const hangs = korean
-        ? (terminal || east.test(next)) && /[.,!?]$/.test(text)
+        ? (terminal || (text.length === 1 && east.test(next) && /[\uac00-\ud7a3]/u.test(prior))) &&
+          westernClosing.test(text.at(-1)!)
         : (unspaced || (westernHang && classicJapanese)) && terminal && /[.,’”]$/u.test(text)
       const hanging =
         ((latin && hangClosing) || westernHang) && hangs
@@ -768,6 +785,21 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         overhang = singleWord ? 0 : hanging
       }
     }
+    if (
+      overhang &&
+      byLetter &&
+      !prev &&
+      text.length > 1 &&
+      unspaced &&
+      !font.caps &&
+      font.noLigatures &&
+      font.kerning === 'none'
+    ) {
+      // With no space to stretch, distribute the Western letters before
+      // the hanging mark. Each added cell is already indivisible.
+      for (const ch of text.slice(0, -1)) add(ch, original, { split: false, japaneseRun })
+      return add(text.at(-1)!, original, { next, japaneseRun })
+    }
     if (exceeds && overhang === undefined) {
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
@@ -779,7 +811,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       if (start > 0) {
         carryFrom(start)
         // A fresh line can hold the letters even when the final
-        // mark still overflows. Recheck that hanging opportunity.
+        // mark still overflows. On an empty line wholeWordStart cannot
+        // return a positive index, so the retry cannot repeat.
         if (classicJapanese && westernHang && !cursor.items.length && exceedsWidth())
           return add(text, original, options)
       }
@@ -863,7 +896,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           !options.breakAnywhere &&
           (!byLetter || font.japaneseLanguage) &&
           start < 0 &&
-          (note || noBreak(last.text, text, !!japaneseClosing, font.legacyLid)) &&
+          (note || noBreak(last.text, text, !!japaneseClosing, font.legacyLid, byLetter)) &&
           // A wide Western token can fill a narrow column on its own.
           // Moving an opening mark with it must not overflow the new line.
           (!last.font.japanese || last.width + length <= end - left + 0.01)

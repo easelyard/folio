@@ -39,7 +39,7 @@ const western = (ch: string) => (/[\u3041-\u30ff\u3400-\u9fff]/u.test(ch) ? 'Sim
 
 export function regionalFace(family: string) {
   if (family === 'Malgun Gothic') return korean
-  if (family === 'SimSun') return serif
+  if (family === 'SimSun' || family === 'Calibri' || family === 'Century') return serif
   if (family === 'Arial') return western
   if (/^(?:MS Gothic|Yu Gothic(?: Bold)?|Microsoft YaHei|Microsoft JhengHei)$/.test(family))
     return sans

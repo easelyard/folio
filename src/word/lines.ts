@@ -54,10 +54,10 @@ function startsWithNote(items: Item[]) {
 
 // A space-delimited word can span Hangul cells, Latin fragments,
 // slashes and formatting boundaries. Move it before splitting it.
-const asciiWord = /^[\x21-\x7e]+$/
-const mixedWord = /^[\x21-\x7e\uac00-\ud7a3]+$/u
+export const westernWord = /^[\x21-\x7e’”…]+$/u
+const mixedWord = /^[\x21-\x7e’”…\uac00-\ud7a3]+$/u
 export function wholeWordStart(items: Item[], text: string, room: number, hangul: boolean) {
-  const wordPart = hangul ? mixedWord : asciiWord
+  const wordPart = hangul ? mixedWord : westernWord
   if (!wordPart.test(text)) return -1
   let start = items.length
   while (start) {
