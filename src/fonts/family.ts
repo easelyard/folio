@@ -151,6 +151,13 @@ export interface LineMetrics {
 export type FaceMetrics = Map<string, LineMetrics | undefined>
 export const wordMetrics = new WeakMap<ReadonlyMap<string, string>, Map<string, FaceMetrics>>()
 
+// Unlike a caller alias, a Word alternate is only considered if the
+// requested family is unavailable. Keep that choice local to the document.
+export const wordAlternates = new WeakMap<
+  ReadonlyMap<string, string>,
+  ReadonlyMap<string, string>
+>()
+
 // CSS face matching chooses style before weight. A missing bold or
 // italic face can use a synthesized variant of a registered face.
 export function embeddedMetrics(

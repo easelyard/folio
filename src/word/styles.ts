@@ -1,12 +1,16 @@
 import type { Edge } from './model.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
+import { fontAvailable } from '../render/advances.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   calibriStack,
+  japaneseFamily,
   localCjkFallback,
   scriptFor,
+  substitute,
   themeFace,
+  wordAlternates,
   type LineMetrics,
 } from '../fonts/family.js'
 import {
@@ -205,35 +209,6 @@ function asianMetrics(identity: FontIdentity) {
   return familyCell(identity)
 }
 
-function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean, noLeading: boolean) {
-  const { family, embedded } = identity
-  if (embedded) return embedded
-  if (east || !legacy) {
-    const cell = asianMetrics(identity)
-    if (cell) return cell
-  }
-  if (east) return
-  switch (family) {
-    case 'Century':
-      return identity.alias ? undefined : sourceMetrics.Century
-    case 'Arial':
-    case 'Aptos':
-    case 'Aptos Display':
-    case 'Calibri':
-    case 'Cambria':
-    case 'Courier New':
-    case 'Lucida Sans Typewriter':
-    case 'Times New Roman':
-    case 'Verdana': {
-      // Word adds external leading above the baseline before applying the
-      // paragraph's spacing multiplier. The cell itself stays host-neutral.
-      const face = sourceMetrics[family]
-      const extra = !noLeading && 'externalLeading' in face ? face.externalLeading : 0
-      return { ascent: face.ascent + extra, leading: face.leading + extra }
-    }
-  }
-}
-
 function family(
   face: string,
   east: boolean,
@@ -289,6 +264,9 @@ export class WordStyles {
   readonly legacy: boolean
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
+  private readonly alternates?: ReadonlyMap<string, string>
+  private readonly installed = new Map<string, boolean>()
+  private probe?: CanvasRenderingContext2D | null
 
   constructor(
     private pkg: Parts,
@@ -321,6 +299,7 @@ export class WordStyles {
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
+    this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
     this.compressPunctuation = [
       'compressPunctuation',
       'compressPunctuationAndJapaneseKana',
@@ -353,6 +332,60 @@ export class WordStyles {
     }
     const normal = this.chain(undefined, this.normal).map((style) => get(style, 'rPr'))
     this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
+  }
+
+  // Probe only referenced families. A localized spelling is the same
+  // face, whereas a generic CSS fallback must not count.
+  private available(name: string) {
+    const pair = japaneseFamily(name)
+    const key = (pair?.[0] ?? name).trim().toLowerCase()
+    const cached = this.installed.get(key)
+    if (cached !== undefined) return cached
+    if (typeof document === 'undefined') return false
+    this.probe ??= document.createElement('canvas').getContext('2d')
+    const faces = pair ?? [name]
+    const present =
+      !!this.probe && fontAvailable(this.probe, '256px "' + faces.join('", "') + '", ')
+    this.installed.set(key, present)
+    return present
+  }
+
+  private resolveFace(name: string) {
+    const alt = substitute(this.alternates, name)
+    if (!alt || substitute(this.fonts, name) || this.available(name)) return name
+    return substitute(this.fonts, alt) || this.available(alt) ? alt : name
+  }
+
+  private cellMetrics(identity: FontIdentity, east: boolean) {
+    const { family, embedded } = identity
+    if (embedded) return embedded
+    if (east || !this.legacy) {
+      const cell = asianMetrics(identity)
+      if (cell) return cell
+    }
+    if (east) return
+    switch (family) {
+      case 'Cambria Math':
+      case 'Georgia':
+        return !identity.alias && this.available(family) ? sourceMetrics[family] : undefined
+      case 'Century':
+        return identity.alias ? undefined : sourceMetrics.Century
+      case 'Arial':
+      case 'Aptos':
+      case 'Aptos Display':
+      case 'Calibri':
+      case 'Cambria':
+      case 'Courier New':
+      case 'Lucida Sans Typewriter':
+      case 'Times New Roman':
+      case 'Verdana': {
+        // Word adds external leading above the baseline before applying the
+        // paragraph's spacing multiplier. The cell itself stays host-neutral.
+        const face = sourceMetrics[family]
+        const extra = !this.noLeading && 'externalLeading' in face ? face.externalLeading : 0
+        return { ascent: face.ascent + extra, leading: face.leading + extra }
+      }
+    }
   }
 
   private chain(id?: string, fallback?: Element) {
@@ -453,10 +486,8 @@ export class WordStyles {
       const label = value(get(current, 'lvlText')) ?? '%' + (depth + 1) + '.'
       if (format === 'bullet') {
         const family = get(markerStyle, 'rFonts')
-        marker = bulletGlyph(
-          label,
-          value(family, 'ascii') ?? value(family, 'hAnsi') ?? value(family, 'eastAsia'),
-        )
+        const name = value(family, 'ascii') ?? value(family, 'hAnsi') ?? value(family, 'eastAsia')
+        marker = bulletGlyph(label, name && this.resolveFace(name))
       } else if (format !== 'none')
         marker = label.replace(/%([1-9])/g, (_, index) =>
           sequence(counts[index - 1] ?? 1, value(get(level(index - 1), 'numFmt')) ?? 'decimal'),
@@ -531,6 +562,7 @@ export class WordStyles {
             : 'SimSun'
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
+    name = this.resolveFace(name)
     const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const { alias, family: key } = identity
     // Binary runs may name the same face in different languages. Keep
@@ -613,7 +645,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...cellMetrics(identity, east, this.legacy, this.noLeading),
+      ...this.cellMetrics(identity, east),
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       legacyTextCell,
       background,

@@ -1,6 +1,12 @@
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type Package } from '../container/package.js'
-import { bundledFamilies, bundledMath, wordMetrics, type FaceMetrics } from './family.js'
+import {
+  bundledFamilies,
+  bundledMath,
+  wordAlternates,
+  wordMetrics,
+  type FaceMetrics,
+} from './family.js'
 import { previewFace } from './preview.js'
 
 const wordAttr = (node: Element, key: string) =>
@@ -65,6 +71,7 @@ function cleanup(fonts: FontFaceSet, loaded: FontFace[], aliases: Map<string, st
     loaded.length = 0
     bundledFamilies.delete(aliases)
     bundledMath.delete(aliases)
+    wordAlternates.delete(aliases)
     wordMetrics.delete(aliases)
   }
 }
@@ -97,12 +104,13 @@ export async function prepareFonts(
   const bundledCount = loaded.length
   let source
   try {
-    if (pkg && main && options.embeddedFonts !== false) source = fontList(pkg, main)
+    if (pkg && main) source = fontList(pkg, main)
   } catch {
     // Ignore a malformed optional font list.
   }
   if (!pkg || !source?.list) return bundledCount ? dispose : undefined
   const { list, base, word } = source
+  const alternates = new Map<string, string>()
   const output = { remaining: MAX_BYTES }
   let bytesLeft = MAX_BYTES,
     attempts = 0
@@ -114,6 +122,14 @@ export async function prepareFonts(
         ?.trim()
         .toLowerCase()
       if (!name || name.length > 256 || aliases.has(name)) continue
+      if (word) {
+        // MS-OI29500 §2.1.262: one family name, at most 31 characters.
+        const node = get(entry, 'altName')
+        const alt = node && wordAttr(node, 'val')?.trim()
+        if (alt && alt.length <= 31 && !/["\\\r\n]/.test(name + alt) && !alternates.has(name))
+          alternates.set(name, alt)
+      }
+      if (options.embeddedFonts === false) continue
       const family = 'FolioLocal' + ++serial
       const variants: FaceMetrics = new Map()
       for (const item of children(entry)) {
@@ -164,19 +180,24 @@ export async function prepareFonts(
       }
       if (!variants.size) continue
       aliases.set(name, family)
-      const alternate = get(entry, 'altName')
-      const alt = alternate && wordAttr(alternate, 'val')?.trim().toLowerCase()
-      if (alt && !aliases.has(alt)) aliases.set(alt, family)
       if (word) {
         const catalog = wordMetrics.get(aliases) ?? new Map<string, FaceMetrics>()
         catalog.set(name, variants)
-        if (alt && aliases.get(alt) === family) catalog.set(alt, variants)
         wordMetrics.set(aliases, catalog)
       }
+    }
+    if (alternates.size) {
+      // An embedded face can also be requested by its alternate name.
+      // Register this fallback only after all primary faces are known.
+      for (const name of wordMetrics.get(aliases)?.keys() ?? []) {
+        const alt = alternates.get(name)?.toLowerCase()
+        if (alt && !alternates.has(alt)) alternates.set(alt, name)
+      }
+      wordAlternates.set(aliases, alternates)
     }
   } catch (error) {
     dispose()
     throw error
   }
-  if (loaded.length) return dispose
+  if (loaded.length || alternates.size) return dispose
 }

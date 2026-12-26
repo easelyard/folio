@@ -31,6 +31,8 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
+  if (/^Cambria Math$/i.test(name)) return 'Cambria Math'
+  if (/^Georgia$/i.test(name)) return 'Georgia'
   if (/^Century$/i.test(name)) return 'Century'
   if (/^Courier New$/i.test(name)) return 'Courier New'
   if (/^Aptos$/i.test(name)) return 'Aptos'
@@ -70,6 +72,9 @@ const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics>
   leading: (ascent + descent) / em,
 })
 const aptos = cell(1923, 577)
+// Cambria Math's typo ascender plus line gap (1593 + 353) matches
+// Cambria's Windows ascent for ordinary text.
+const cambria = cell(1946, 455)
 export const sourceMetrics = {
   Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048, averageWidth: 904 / 2048 },
   Verdana: { ...cell(2059, 430), digit: 0.636, averageWidth: 1041 / 2048 },
@@ -84,7 +89,9 @@ export const sourceMetrics = {
     digit: 1038 / 2048,
     averageWidth: 1067 / 2048,
   },
-  Cambria: { ...cell(1946, 455), averageWidth: 1260 / 2048 },
+  Cambria: { ...cambria, averageWidth: 1260 / 2048 },
+  'Cambria Math': cambria,
+  Georgia: cell(1878, 449),
   Century: cell(2019, 442),
   'Courier New': { ...cell(1705, 615), averageWidth: 1229 / 2048 },
   Aptos: { ...aptos, digit: 1094 / 2048, averageWidth: 1148 / 2048 },
