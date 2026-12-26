@@ -718,13 +718,7 @@ export class WordStyles {
     const resolved = this.resolveFace(name)
     name = resolved.name
     let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
-    const hgp =
-      east &&
-      japanese &&
-      !this.legacy &&
-      !identity.alias &&
-      /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC'))
-    const inferred = !hgp && name === authored && this.missingFace(identity, east)
+    const inferred = name === authored && this.missingFace(identity, east)
     if (typeof inferred === 'string') {
       name = inferred
       identity = fontIdentity(name, this.pkg.fonts, bold, italic)
@@ -795,7 +789,10 @@ export class WordStyles {
     }
     const fixedJapanese = !alias && (key === 'MS Gothic' || key === 'MS Mincho')
     const pgothic = !alias && key === 'MS PGothic'
-    const alternates = hgp ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", ' : ''
+    const alternates =
+      east && japanese && !this.legacy && !alias && key === 'HGPSoeiKakugothicUB'
+        ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
+        : ''
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +

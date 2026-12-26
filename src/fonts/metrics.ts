@@ -112,6 +112,7 @@ const notoSerif = { ...cell(1151, 286, 1000), unitsPerEm: 1000 }
 // Keep named weights and regional families distinct for device selection
 // even when their cells coincide. The default is 2048 design units.
 export const asianDesignCells = {
+  HGPSoeiKakugothicUB: fullEm,
   'Noto Sans JP': notoSans,
   'Noto Sans SC': notoSans,
   'Noto Serif JP': notoSerif,

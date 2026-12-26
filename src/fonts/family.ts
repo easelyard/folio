@@ -68,13 +68,19 @@ const japaneseNames = [
   ['UD Digi Kyokasho NK', 'UD デジタル 教科書体 NK'],
   ['UD Digi Kyokasho NP', 'UD デジタル 教科書体 NP'],
 ] as const
-type JapaneseNames = (typeof japaneseNames)[number]
+// The registered HGP name contains half-width katakana. Compatibility
+// folding would also accept a distinct, full-width spelling.
+const hgp = ['HGPSoeiKakugothicUB', 'HGP創英角ｺﾞｼｯｸUB'] as const
+const hgpNames = hgp.map((name) => name.toLowerCase())
+type JapaneseNames = (typeof japaneseNames)[number] | typeof hgp
 const faceKey = (name: string) => name.normalize('NFKC').replace(/\s/g, '').toLowerCase()
 const japanese = new Map<string, JapaneseNames>()
 for (const pair of japaneseNames) for (const name of pair) japanese.set(faceKey(name), pair)
 
 export function japaneseFamily(name: string) {
-  return name.length <= 100 ? japanese.get(faceKey(name)) : undefined
+  if (name.length > 100) return
+  if (hgpNames.includes(name.trim().toLowerCase())) return hgp
+  return japanese.get(faceKey(name))
 }
 
 // These are separate family identities. The UI family can also supply
