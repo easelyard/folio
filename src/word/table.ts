@@ -240,6 +240,9 @@ export function tableRows(
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
   }
+  // An omitted compatibility setting uses Word 2007 table alignment.
+  const mode = layout.styles.compatibilityMode || 12
+  let tableShift = 0
   const result: TableRow[] = []
   const merges: MergePart[][] = []
   let active = new Map<string, MergePart[]>()
@@ -360,7 +363,6 @@ export function tableRows(
     }
     // The grid passes through the border centers. Use the first row's
     // two outside edges to align the whole table, including later rows.
-    const mode = layout.styles.compatibilityMode
     if (!i && !firstColumn && !depth && !layout.styles.legacy && mode >= 11 && cells.length) {
       const start = cells[0].borders[rtl ? 'right' : 'left']
       const end = cells.at(-1)!.borders[rtl ? 'left' : 'right']
@@ -376,10 +378,11 @@ export function tableRows(
         // In older modes the trailing alignment uses the leading margin.
         shift = leadingInset
       }
-      const delta = rtl ? -shift : shift
-      dims.origin += delta
-      for (const cell of cells) cell.x += delta
+      tableShift = rtl ? -shift : shift
     }
+    // Translate every row after computing its grid. Different rounding on
+    // the first row can turn part of a shared border into an exposed edge.
+    if (tableShift) for (const cell of cells) cell.x += tableShift
     // The content minimum excludes padding. Word adds only the largest
     // bottom padding to an exact row (MS-OI29500 §2.1.180).
     if (minimum) {
