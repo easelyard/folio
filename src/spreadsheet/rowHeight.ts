@@ -1,5 +1,6 @@
 import type { Cell } from '../api.js'
 import { measureBox, richCells } from './typography.js'
+import { wrapSpacing } from './wrapSpacing.js'
 
 // Blank columns participate in the automatic row height, including
 // hidden columns. Count equal pitches once, then remove only the columns
@@ -49,7 +50,14 @@ export class WrappedRows {
   private siblings = { ...limits }
   private pending: number[] = []
 
-  constructor(private stride: number) {}
+  private readonly spacing
+
+  constructor(
+    private stride: number,
+    mdw: number,
+  ) {
+    this.spacing = wrapSpacing(mdw)
+  }
 
   consider(index: number) {
     if (!this.growth.cells) return false
@@ -137,6 +145,7 @@ export class WrappedRows {
       const box = document.createElement('div')
       // The host reset clears the locale used for font fallback.
       if (lang) box.lang = lang
+      if (wrap && !runs) this.spacing(cell)
       measureBox(box, cell, width)
       if (root === host) {
         box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText

@@ -28,6 +28,30 @@ export function indexedLookup<T, R>(entries: T[], read: (entry: T, index: number
 // advances and the vertical font metrics are converted to grid units.
 export const gridEm = (points: number) => Math.round((points * 8) / 3)
 
+// One grid unit of allowance per four Normal digits.
+export const wrapScale = (mdw: number) => 1 + 1 / (8 * mdw)
+
+// A wrapped grid reserves one half-pixel per four Normal digits of text.
+// Solve for the text track from the live inner width. The quarter-pixel
+// midpoint rounds fractional line advances to the nearest grid position.
+const wrapPeriods = new WeakMap<Cell, number>()
+export function wrapTrack(mdw: number) {
+  const period = 8 * mdw
+  const track = `calc(100% - max(1.5px, round(up, 100% / ${period + 1}, 0.5px)) + 0.25px)`
+  if (typeof CSS === 'undefined' || !CSS.supports?.('grid-template-columns', track)) return
+  return (cell: Cell) => {
+    wrapPeriods.set(cell, period)
+    return track
+  }
+}
+
+// Invert the track for column AutoFit. Retain the viewer's usual clearance
+// when it already covers the grid allowance, or when using ordinary CSS.
+export function fitColumnText(cell: Cell, advance: number) {
+  const period = wrapPeriods.get(cell)
+  return advance + (period ? Math.max(3, Math.ceil((2 * advance) / period) / 2) : 3)
+}
+
 // Stored row heights use points in XML and twentieths of a point in BIFF.
 // Truncate only after conversion, keeping the original half-pixel boundary.
 export const rowPixels = (points: number) =>
@@ -42,7 +66,9 @@ function gridPitch(em: number, ascent: number, descent: number, external = 0) {
   return { pitch: (em + descent + 2 * pad + 1) / 2, below: (descent + pad) / 2 }
 }
 
-function presetPitch(selected: FontIdentity, em: number) {
+// Private and installed faces use the same grid. Resolve the selected
+// face's device bounds first, then its own Windows design cell.
+function fontPitch(selected: FontIdentity, em: number) {
   const device = deviceMetrics(selected, em)
   if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
   const face = windowsCell(selected)
@@ -51,7 +77,7 @@ function presetPitch(selected: FontIdentity, em: number) {
   const units = (ratio: number) => Math.round(em * ratio)
   const descent = units(leading - ascent)
   // The typewriter face has no verified Windows device profile.
-  if (selected.family === 'Lucida Sans Typewriter')
+  if (!selected.embedded && selected.family === 'Lucida Sans Typewriter')
     return {
       pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
       below: descent / 2,
@@ -72,24 +98,17 @@ export function rowMetrics(
   const identity = fontIdentity(name, aliases, bold, italic)
   const selected = metricFace(identity)
   const em = gridEm(points)
-  const units = (ratio: number) => Math.round(em * ratio)
-  // A private face supplies its own decoded line metrics.
-  if (identity.embedded) {
-    const { ascent, leading } = identity.embedded
-    const below = units(leading - ascent)
-    return { pitch: (units(ascent) + below + 1) / 2, below: below / 2 }
-  }
-  const preset = presetPitch(selected, em)
-  if (preset) return preset
+  const metrics = fontPitch(selected, em)
+  if (metrics) return metrics
   const cells = aliases && documentCells(aliases)
   const present = cells?.available(selected.name)
   // A substitute can supply the actual pitch without authorizing a
   // reduction in a cached row height.
   if (present === false && fallback && cells?.available(fallback)) {
-    const metrics = presetPitch(fontIdentity(fallback, undefined, bold, italic), em)
-    if (metrics) {
+    const substitute = fontPitch(fontIdentity(fallback, undefined, bold, italic), em)
+    if (substitute) {
       cells.warn(name, 'font-unavailable', 'preset')
-      return { ...metrics, estimated: true, fallback }
+      return { ...substitute, estimated: true, fallback }
     }
   }
   // CSS normal can include part of the Windows ascender in its gap.
@@ -97,6 +116,7 @@ export function rowMetrics(
   const stack = family && sheetFont(identity, family, em).face
   const browser = fallbackCell(aliases, identity, stack)
   if (browser) {
+    const units = (ratio: number) => Math.round(em * ratio)
     const pitch = gridPitch(
       em,
       units(browser.ascent + browser.externalLeading),
@@ -136,7 +156,7 @@ function fontSize(style?: Style) {
 
 // Cell styles already contain the CSS stack, including any local substitution.
 // Resolve the final weight and slant after table and conditional overrides.
-function cellFont(style?: Style) {
+export function cellFont(style?: Style) {
   const family = style?.fontFamily ?? defaultFamily
   const name = family
     .split(',', 1)[0]
@@ -148,7 +168,8 @@ function cellFont(style?: Style) {
     style?.fontWeight === 'bold',
     style?.fontStyle === 'italic',
   )
-  return sheetFont(identity, family, fontSize(style))
+  const font = sheetFont(identity, family, fontSize(style))
+  return style?.letterSpacing ? { ...font, spacing: parseFloat(style.letterSpacing) || 0 } : font
 }
 
 export function cellPadding(style: Style | undefined, side: 'paddingLeft' | 'paddingRight') {
@@ -281,8 +302,11 @@ export function measureBox(
   for (const key of [
     'whiteSpace',
     'fontKerning',
+    'letterSpacing',
     'overflowWrap',
     'textAlign',
+    'gridTemplateColumns',
+    'justifyContent',
     'paddingLeft',
     'paddingRight',
     'paddingTop',

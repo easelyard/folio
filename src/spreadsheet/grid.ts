@@ -7,7 +7,7 @@ import {
 } from '../fonts/family.js'
 import { digitEm, fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance } from '../render/advances.js'
-import { gridEm, rowMetrics, sheetFont } from './typography.js'
+import { gridEm, rowMetrics, sheetFont, wrapScale } from './typography.js'
 
 // MS-XLS §2.4.326 identifies the built-in Office theme. The earlier
 // Office 2007 identifier selects the same preset in BIFF and SpreadsheetML.
@@ -146,7 +146,7 @@ export function wrapCell(
     !uiSemilight(name) &&
     !substitute(aliases, name)
   ) {
-    style.fontSize = parseFloat(style.fontSize) * (1 + 1 / (8 * mdw)) + 'pt'
+    style.fontSize = parseFloat(style.fontSize) * wrapScale(mdw) + 'pt'
     style.fontKerning = 'none'
   }
   // ECMA-376 §18.3.1.13: wide borders overlap the cell margins.

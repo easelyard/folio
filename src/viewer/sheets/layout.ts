@@ -1,5 +1,11 @@
 import type { Cell, Sheet } from '../../api.js'
-import { cellMetrics, displayText, measureBox, rowFloors } from '../../spreadsheet/typography.js'
+import {
+  cellMetrics,
+  displayText,
+  fitColumnText,
+  measureBox,
+  rowFloors,
+} from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
 export { paintCellText } from '../../spreadsheet/typography.js'
@@ -128,7 +134,7 @@ export function autoFit(
         // A decimal point or minus may be narrower than the General
         // positions reserved for it. Leave room for both width tests.
         const positions = cell.general ? label.length * Math.max(1, metrics.width('0')) : 0
-        size = metrics.inset + Math.max(positions, metrics.width(label)) + 3
+        size = metrics.inset + fitColumnText(cell, Math.max(positions, metrics.width(label)))
       } else {
         measureBox(probe, cell, width, visibleValue(cell, width))
         size = probe.getBoundingClientRect().height

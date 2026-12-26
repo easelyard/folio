@@ -98,7 +98,7 @@ export function workbook(pkg: Package, path: string) {
   const { format, mdw } = bookStyles
   const sheets: Sheet[] = []
   const links = new SheetLinks()
-  const wrapped = new WrappedRows(maxCols)
+  const wrapped = new WrappedRows(maxCols, mdw)
   const rawNumbers = new WeakMap<Cell, number>()
   // For charts with no serialized cache, accept only local, one-dimensional
   // A1 references. Never evaluate a formula or follow a workbook link.
