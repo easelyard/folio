@@ -1,3 +1,4 @@
+import { TextKerning, type MasterKerning } from './textKerning.js'
 import { legacyTiming } from './timing.js'
 import type { Timeline } from '../timing.js'
 import { Binary, type Streams } from '../../container/binary.js'
@@ -60,6 +61,7 @@ interface Master {
   showNumber?: boolean
   scheme: Colors
   styles: MasterStyles
+  kerning?: MasterKerning
   shapes: Map<number, Shape>
   placeholders: Map<number, Shape>
   path: string
@@ -108,6 +110,7 @@ export function binarySlides(
   const picture = pictureStore(drawingGroup, session ? session.pictures(pictures) : pictures)
   const drawingDefaults = options(records(find(records(drawingGroup), 0xf000)))
   const defaults = masterStyles(environment)
+  const kerning = new TextKerning()
   const masters = new Map<number, Master>()
   const timelines = new Map<string, () => Timeline>()
   const notice: { incompleteFills?: true } = {}
@@ -239,10 +242,12 @@ export function binarySlides(
           scheme,
           styles,
           textType,
+          master.kerning,
           slideNumber,
           numberPlaceholder,
           // An OutlineTextRefAtom leaves the ruler on the shape (§2.9.76).
           box,
+          source.length ? kerning.shape(group) : undefined,
         ) &&
         index !== undefined
       )
@@ -289,6 +294,7 @@ export function binarySlides(
         scheme,
         styles,
         type,
+        master.kerning,
         slideNumber,
       )
     }
@@ -309,6 +315,7 @@ export function binarySlides(
       scheme: colors(list),
       showNumber: showSlideNumber(list),
       styles: masterStyles(list, parent?.styles ?? defaults),
+      kerning: kerning.master(list) ?? parent?.kerning,
       shapes: new Map(),
       placeholders: new Map(),
     }

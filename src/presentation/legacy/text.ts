@@ -1,3 +1,4 @@
+import { runKerning, type MasterKerning } from './textKerning.js'
 import { Binary } from '../../container/binary.js'
 import { LegacyParts, rgb } from '../../container/legacy.js'
 import { find, type ArtRecord } from '../../container/officeArt.js'
@@ -246,9 +247,11 @@ export function addText(
   scheme: Colors,
   masters: MasterStyles,
   fallback: number,
+  masterKerning?: MasterKerning,
   slideNumber?: number,
   numberPlaceholder = false,
   textBox = block,
+  alternate?: Element,
 ) {
   const text = find(block, 4000)?.utf16() ?? find(block, 4008)?.compressed()
   if (!text) return false
@@ -266,6 +269,9 @@ export function addText(
     if (numberPlaceholder && !fields.size && text.trim() === '*') fields.add(text.indexOf('*'))
   }
   const { paragraphs, characters } = styles(find(block, 4001), text.length)
+  const thresholds = masterKerning?.get(baseTextType(type))
+  const ranges = fields.size ? undefined : runKerning(alternate, text, characters, fonts)
+  let range = 0
   const add = parts.add.bind(parts)
   const body = add(shape, 'txBody')
   const anchor = opts.get(135) ?? 0
@@ -334,7 +340,9 @@ export function addText(
     do {
       while (ci < characters.length && characters[ci].end <= pos) ci++
       const style = { ...base?.character, ...characters[ci]?.value }
-      const stop = Math.min(end, characters[ci]?.end ?? end)
+      while (ranges && range < ranges.length && ranges[range].end <= pos) range++
+      const pair = ranges?.[range]
+      const stop = Math.min(end, characters[ci]?.end ?? end, pair?.end ?? end)
       let value = text.slice(pos, stop)
       if (fields.size)
         value = value.replace(/\*/g, (star, offset: number) =>
@@ -350,6 +358,7 @@ export function addText(
         const run = t ? add(node, 'r') : node
         const rp = add(run, t ? 'rPr' : 'endParaRPr', {
           sz,
+          kern: pair?.kern ?? thresholds?.[level],
           b: style.bold ? 1 : 0,
           i: style.italic ? 1 : 0,
           u: style.underline ? 'sng' : 'none',
