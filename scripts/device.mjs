@@ -60,6 +60,8 @@ const sheetFamilies = [
   'Arial Narrow',
   'Bodoni MT',
   'Book Antiqua',
+  'Cascadia Code',
+  'Cascadia Mono',
   'Century Gothic',
   'Century Schoolbook',
   'Freestyle Script',
