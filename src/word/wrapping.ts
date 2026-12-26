@@ -217,6 +217,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
+    // Even a ragged or final classic line distributes the spaces
+    // before a hanging Western mark to bring it to the margin.
+    if (style.wrapping.hangWestern && classicJapanese && tail?.kind === 'text' && tail.overhang)
+      layout = { ...metrics, align: 'distribute' }
     const line = finishLine(cursor.items, cursor.x, last, breakHint, layout, markerFont, anchored)
     markerFont = undefined
     lines.push(line)
@@ -698,22 +702,42 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         (ordinary && japanese && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
     const excess = cursor.x + length + kern - end
     let overhang: number | undefined
-    if (compressSpace || justifySpace) {
+    // Japanese runs under Word 2007-2010 rules may hang a Western
+    // mark on any alignment. Modern Word first fits interword spaces.
+    const westernHang =
+      plain &&
+      !japanese &&
+      font.japaneseLanguage &&
+      style.wrapping.hangWestern &&
+      latinToken.test(text)
+    if (compressSpace || justifySpace || (westernHang && classicJapanese)) {
       // MS-OI29500 §2.1.52. The closing mark can help a word fit even
       // when formatting separates it from the preceding letters.
       const hanging =
-        latin && hangClosing && unspaced && (!next || next === ' ') && /[.,’”]$/u.test(text)
+        ((latin && hangClosing) || westernHang) &&
+        unspaced &&
+        (!next || next === ' ') &&
+        /[.,’”]$/u.test(text)
           ? measurement.advance(text.at(-1)!, font)
           : 0
-      overhang = fitInterwordSpaces(
-        cursor.items,
-        text,
-        excess,
-        compressSpace ? measurement.averageWidth : undefined,
-        kern,
-        latin ? end : undefined,
-        hanging,
+      if (compressSpace || justifySpace)
+        overhang = fitInterwordSpaces(
+          cursor.items,
+          text,
+          excess,
+          compressSpace ? measurement.averageWidth : undefined,
+          kern,
+          latin ? end : undefined,
+          hanging,
+        )
+      if (
+        overhang === undefined &&
+        classicJapanese &&
+        westernHang &&
+        hanging &&
+        wordUnits(excess) <= wordUnits(hanging)
       )
+        overhang = hanging
     }
     if (exceeds && overhang === undefined) {
       const start =
@@ -731,7 +755,28 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       ) {
         // A forced break inside a Western word may precede punctuation.
         const breakAnywhere = start >= 0
-        for (const ch of text) add(ch, original, { split: false, japaneseRun, breakAnywhere })
+        const part = { split: false, japaneseRun, breakAnywhere }
+        if (
+          breakAnywhere &&
+          unspaced &&
+          !profile &&
+          !font.eastAsianCell &&
+          !font.caps &&
+          !font.classicPair &&
+          !boldAdvance &&
+          (font.features || font.kerning === 'normal')
+        ) {
+          let offset = 0
+          while (offset < text.length) {
+            const count = measurement.wordPrefix(text, offset, original, end - cursor.x)
+            if (count || !cursor.items.length) {
+              const stop = offset + Math.max(1, count)
+              add(text.slice(offset, stop), original, part)
+              offset = stop
+            }
+            if (offset < text.length) finish()
+          }
+        } else for (const ch of text) add(ch, original, part)
         return
       }
       let boundary = savedAt

@@ -21,9 +21,10 @@ const fullEm = { fullEm: true }
 const unitsPerPixel = (4096 * 3) / 4
 export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
 
-// Case is a display property (§17.3.2.5). Word keeps one-to-one mappings,
-// so a letter such as sharp s retains its original code point and offset.
+// Case (§17.3.2.5) and Japanese backslash substitution only affect the
+// displayed glyphs. Preserve one-to-one mapping and selection offsets.
 export function displayText(text: string, font: Font) {
+  if (font.yenSign && text.includes('\\') && !font.eastAsianCell) text = text.replaceAll('\\', '¥')
   if (font.caps !== 'all') return text
   const upper = text.toUpperCase()
   if (upper.length === text.length) return upper
@@ -39,6 +40,7 @@ type CellProfile = {
   scale: number
   ink: Font
   substitute: boolean
+  letters?: Map<string, Font>
   table?: JapaneseWidths
   extra: number
   ligatures?: ReadonlyMap<string, number>
@@ -216,6 +218,7 @@ export class WordMeasure {
     const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
     const classicPair =
       embedded?.classicPair ??
+      font.latinWidths?.substitutePair ??
       (font.openTypePairs ? undefined : (font.latinWidths ?? font.localLatin)?.classicPair)
     if ((classicPair || font.localLatin) && font.kerning === 'normal' && classicText(text, font)) {
       const known = this.pairFonts.get(font)
@@ -356,6 +359,7 @@ export class WordMeasure {
         profile = {
           scale: scaledAverage(latin.average, font.widthScale) / latin.average,
           extra: Number(font.identity.bold && !!latin.simulatedBold),
+          letters: new Map(),
           em: latin.em,
           ink: { ...font, kerning: 'none' },
           substitute: true,
@@ -433,7 +437,9 @@ export class WordMeasure {
     const glyph = text.startsWith('f') && text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
-      font.latinWidths?.ascii[text.charCodeAt(0) - 32] ??
+      (text === '¥' || (font.yenSign && text === '\\')
+        ? font.latinWidths?.yen
+        : font.latinWidths?.ascii[text.charCodeAt(0) - 32]) ??
       (table
         ? (japaneseAdvance(text[0], table) * em) / 256
         : text.charCodeAt(0) < 128
@@ -546,12 +552,12 @@ export class WordMeasure {
 
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
+    const profile = this.cellProfile(font, text)
     text = displayText(text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
     // for simple Latin even when the face has an East Asian line cell.
     const simple = latin.test(text)
-    const profile = this.cellProfile(font, text)
     if (profile?.substitute) {
       let width = 0
       if (profile.ligatures && text.length > 1 && text.includes('f')) {
@@ -567,7 +573,7 @@ export class WordMeasure {
       (font.identity.embedded || font.unscaledKern
         ? !font.vertical && !font.japanese
         : !font.identity.alias &&
-          plainLatin(font, !!font.spacing && font.widthScale !== 1 && !!font.eastAsianCell)) &&
+          plainLatin(font, !!font.spacing && (font.widthScale === 1 || !!font.eastAsianCell))) &&
       simple
     const local = scaledLatin(text, font)
     this.activate(font, !!profile || precise || !!local, simple)
@@ -628,6 +634,27 @@ export class WordMeasure {
       width += Math.floor((units * size) / em)
     }
     return design === Math.round((advance * em) / font.size) ? width / unitsPerPixel : advance
+  }
+
+  // A forced line break can split a ligature or kern pair. Shape complete
+  // prefixes. Limit each search to the current line so narrow columns
+  // do not rescan the entire remaining word.
+  wordPrefix(text: string, start: number, font: Font, room: number) {
+    const fits = (n: number) =>
+      wordUnits(this.advance(text.slice(start, start + n), font)) <= wordUnits(room)
+    let lower = 0,
+      upper = 1
+    while (start + upper <= text.length && fits(upper)) {
+      lower = upper
+      upper *= 2
+    }
+    upper = Math.min(upper, text.length - start + 1)
+    while (lower + 1 < upper) {
+      const mid = (lower + upper) >>> 1
+      if (fits(mid)) lower = mid
+      else upper = mid
+    }
+    return lower
   }
 
   private classicAdvance(text: string, font: Font, advance: number) {
@@ -763,11 +790,18 @@ export class WordMeasure {
               font.classicPair(text.charCodeAt(part.index - 1), text.charCodeAt(part.index)) *
               font.size
           const length = this.substituteWidth(part[0], font, profile)
+          // At most 95 printable ASCII glyphs share a Latin profile.
+          // Its pair spacing moves the pen independently of the glyph fit.
+          let ink = profile.letters?.get(part[0])
+          if (!ink) {
+            ink = this.fittedInk(part[0], font, length)
+            profile.letters?.set(part[0], ink)
+          }
           spans.push({
             start: part.index,
             end: part.index + part[0].length,
             x,
-            font: this.fittedInk(part[0], font, length),
+            font: ink,
           })
           x += length
         }

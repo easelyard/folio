@@ -1,4 +1,4 @@
-import type { DesignCell, FontIdentity } from './metrics.js'
+import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 
 // Printable ASCII in native design units, independent of the substitute
 // used to paint the glyphs. The first entry is an ordinary space.
@@ -6,7 +6,9 @@ export interface LatinWidths {
   readonly em: number
   readonly ascii: readonly number[]
   readonly average: number
+  readonly yen: number
   readonly simulatedBold?: boolean
+  readonly substitutePair?: DesignCell['classicPair']
   readonly classicPair?: DesignCell['classicPair']
 }
 
@@ -34,6 +36,7 @@ function pairs(em: number, groups: [number, ...string[]][]) {
 
 const century: LatinWidths = {
   ascii: centuryAscii,
+  yen: 1442,
   em: 2048,
   average: 951, // Truncated OS/2 weighted Latin average.
   simulatedBold: true,
@@ -59,6 +62,231 @@ const century: LatinWidths = {
   ]),
 }
 
-export function latinWidths({ family, alias, embedded }: FontIdentity) {
-  if (!alias && !embedded && family === 'Century') return century
+// Measured at 2048 px per em, with optional ligatures and kerning off.
+// Upright, italic, bold, bold italic. Each cut has its own native advances.
+// prettier-ignore
+const cambria = [
+  [
+    451, 585, 805, 1268, 1036, 1822, 1408, 485, 782, 782, 875, 1134, 420, 680, 420, 1004,
+    1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 1134, 540, 540, 1134, 1134, 1134, 865,
+    1813, 1276, 1252, 1152, 1355, 1178, 1099, 1251, 1406, 664, 628, 1289, 1099, 1670, 1394, 1338,
+    1163, 1338, 1272, 1016, 1214, 1327, 1236, 1887, 1170, 1168, 1101, 717, 1004, 717, 1134, 759,
+    583, 1000, 1121, 903, 1136, 999, 620, 1012, 1130, 569, 545, 1074, 556, 1704, 1143, 1087,
+    1139, 1120, 847, 880, 693, 1131, 1032, 1586, 990, 1032, 931, 793, 648, 793, 1459,
+  ],
+  [
+    451, 574, 797, 1268, 1000, 1757, 1350, 480, 761, 761, 850, 1082, 408, 653, 408, 954,
+    1082, 1082, 1082, 1082, 1082, 1082, 1082, 1082, 1082, 1082, 530, 530, 1082, 1082, 1082, 834,
+    1813, 1205, 1221, 1105, 1324, 1164, 1079, 1198, 1370, 656, 613, 1235, 1071, 1622, 1374, 1273,
+    1137, 1273, 1209, 986, 1175, 1295, 1178, 1836, 1116, 1122, 1049, 694, 954, 694, 1082, 759,
+    554, 1077, 1067, 887, 1073, 936, 599, 1070, 1086, 555, 545, 1018, 546, 1636, 1096, 1038,
+    1079, 1068, 834, 782, 707, 1096, 942, 1490, 920, 942, 921, 768, 646, 768, 1082,
+  ],
+  [
+    451, 686, 865, 1265, 1112, 1998, 1515, 515, 836, 836, 927, 1213, 475, 690, 475, 1035,
+    1213, 1213, 1213, 1213, 1213, 1213, 1213, 1213, 1213, 1213, 573, 573, 1213, 1213, 1213, 925,
+    1887, 1335, 1334, 1174, 1443, 1183, 1129, 1324, 1478, 716, 698, 1396, 1128, 1733, 1391, 1424,
+    1257, 1424, 1355, 1051, 1309, 1385, 1299, 1969, 1267, 1238, 1160, 753, 1035, 753, 1213, 759,
+    583, 1096, 1211, 960, 1223, 1087, 668, 1065, 1222, 644, 619, 1212, 631, 1823, 1236, 1166,
+    1223, 1211, 945, 940, 748, 1223, 1087, 1635, 1076, 1087, 981, 804, 656, 804, 1213,
+  ],
+  [
+    451, 672, 820, 1232, 1062, 1991, 1458, 500, 812, 812, 899, 1173, 461, 666, 461, 983,
+    1173, 1173, 1173, 1173, 1173, 1173, 1173, 1173, 1173, 1173, 555, 555, 1173, 1173, 1173, 898,
+    1887, 1258, 1280, 1130, 1390, 1150, 1098, 1268, 1415, 699, 682, 1341, 1088, 1676, 1355, 1383,
+    1221, 1383, 1294, 1026, 1234, 1339, 1221, 1904, 1200, 1181, 1114, 727, 983, 727, 1173, 721,
+    554, 1167, 1162, 926, 1167, 1021, 656, 1157, 1187, 619, 608, 1102, 608, 1774, 1199, 1106,
+    1170, 1156, 934, 906, 745, 1197, 1024, 1583, 989, 1024, 967, 759, 633, 759, 1173,
+  ],
+]
+
+// Consecutive character pairs with equal adjustments at a 2048 px em.
+// The italic cuts have identical positioning. Expand each cut on first use.
+// prettier-ignore
+const cambriaPairs: [number, string, string, string][] = [
+  [-280, "\"A'A", "", "\"A'AP,P."],
+  [-260, "P,P.", "P,P.", ""],
+  [-250, "Y-", "LT", ""],
+  [-244, "", "", "LT"],
+  [-240, "", "\"A'A", "T,T.Y-"],
+  [-238, "", "", "V,V."],
+  [-230, "T,T.", "T,T.Y-", ""],
+  [-228, "", "", "TA"],
+  [-223, "", "", "LY"],
+  [-220, "", "L\"L'LY", "F,F.Y,Y."],
+  [-215, "", "", "W,W."],
+  [-214, "", "LV", ""],
+  [-210, "-TF,F.LTLYT-V,V.Y,Y.YA", "-TF,F.T-V,V.Y,Y.", "-TT-YA"],
+  [-200, "W,W.r,r.", "LWW,W.", "r,r."],
+  [-192, "", "", "VA"],
+  [-190, "-YA\"A'L\"L'", "-YA\"A'", "A\"A'L\"L'LVv,v.y,y."],
+  [-189, "", "", "PA"],
+  [-180, "YcYdYeYgYoYq", "A*", "-YTcTdTeToTqYcYdYeYgYoYq"],
+  [-178, "", "", "WA"],
+  [-174, "", "YaYcYdYeYgYoYq", "FA"],
+  [-173, "", "AT", ""],
+  [-172, "VA", "AY", ""],
+  [-170, "LVv,v.y,y.", "L*Ys", ""],
+  [-168, "", "", "w,w."],
+  [-166, "TcTdTeToTq", "", ""],
+  [-165, "", "", "AT"],
+  [-162, "TA", "", ""],
+  [-160, "A*TaYs", "YA", "A*TaYs"],
+  [-159, "", "TA", "LW"],
+  [-155, "", "", "VcVdVeVoVq"],
+  [-153, "WA", "VAWA", ""],
+  [-150, "Yaw,w.", "", "Ya"],
+  [-148, "AY", "", "AY"],
+  [-146, "", "AV", ""],
+  [-143, "PA", "", ""],
+  [-141, "", "", "AV"],
+  [-140, ",\",'.\".'FATgVcVdVeVoVqYz", ",\",'.\".'", ",\",'.\".'TgTsV-Yz"],
+  [-139, "", "TaTcTdTeTgToTq", ""],
+  [-135, "KvKy", "AW", "KvKy"],
+  [-134, "", "", "Va"],
+  [-133, "", "", "Vs"],
+  [-130, "TsV-YvYwYxYy", "V-Yz", "L*YvYwYxYy"],
+  [-129, "", "", "WcWdWeWoWq"],
+  [-126, "", "VaVcVdVeVgVoVq", ""],
+  [-125, "", "", "W-"],
+  [-124, "", "YmYnYpYr", "Vg"],
+  [-121, "AV", "", ""],
+  [-120, "ATL*LWVaVuWcWdWeWoWqY:Y;YmYnYrYu", "FAX-Y:Y;", "VuY:Y;YmYnYrYu"],
+  [-114, "", "Yu", "Ws"],
+  [-113, "-X", "PA", "-X"],
+  [-110, "KwV:V;VgVzW-Yp", "V:V;VsW-WaWcWdWeWgWoWq", "KwV:V;VzYp"],
+  [-108, "", "", "AW"],
+  [-107, "", "AU", "UAWg"],
+  [-106, "", "RY", ""],
+  [-104, "", "", "Wa"],
+  [-103, "", "-X", ""],
+  [-102, "", "Ws", ""],
+  [-100, "TzVsVxX-", "K-LvLwLyVmVnVpVrVzr,r.", "FcFdFeFoFqVxX-"],
+  [-99, "", "", "RY"],
+  [-96, "RY", "", ""],
+  [-95, "", "LUWz", ""],
+  [-93, "", "", "AvAyRV"],
+  [-92, "", "RV", ""],
+  [-91, "", "DYOYQY", "YCYGYOYQ"],
+  [-90, "-VKCKGKOKQVvVwVyWaWgXvXy", "-VTsVxYx", "-VFaVvVwVyXvXy"],
+  [-88, "AW", "", ""],
+  [-87, "", "", "AwLvLy"],
+  [-85, "Ws", "AvAwAy", "VmVnVr"],
+  [-84, "", "", "K-RT"],
+  [-83, "AvAyRV", "GT", ""],
+  [-81, "YCYGYOYQ", "", ""],
+  [-80, "FcFdFeFoFqLvLyP-x-", "KvKwKyRWVuWmWnWpWrYtYvYwYyv,v.w,w.y,y.", "F-P-R-Vpk-x-"],
+  [-79, "", "RT", ""],
+  [-78, "UA", "", ""],
+  [-76, "", "Wu", "AUDAOAQA"],
+  [-75, "", "ACAGAOAQWxXCXGXOXQ", "Fs"],
+  [-74, "Xw", "KCKGKOKQ", "Xw"],
+  [-73, "R\"R'", "R\"R'", ""],
+  [-72, "", "-W", ""],
+  [-71, "", "", "RWXCXGXOXQ"],
+  [-70, "FaFgK-TmTnTrTxVmVnVpVrWuZvZyk-", "A-KuP-TzXu", "FgGYTmTnTrTxVCVGVOVQWu"],
+  [-69, "", "", "GT"],
+  [-68, "", "DTOTQT", ""],
+  [-67, "Aw", "RU", "DXOXQXU,U."],
+  [-65, "Tp", "DWFaFcFdFeFgFoFqGYOWQW", "Tpavayhvhymvmynvny"],
+  [-64, "RT", "DVOVQV", "JA"],
+  [-62, "", "DXOXQX", "awhwmwnw"],
+  [-61, "RW", "", "RU"],
+  [-60, "-S-xDAF-F:F;FsKuOAQATwVCVGVOVQWvWwWxWyWzZwa\"a'b\"b'e\"e'h\"h'm\"m'n\"n'o\"o'p\"p'", "-S-xAuF:F;XaXcXdXeXgXoXqk-x-", "-S-xF:F;GVKCKGKOKQTwTzWvWwWxWyWza\"a'b\"b'e\"e'h\"h'm\"m'n\"n'o\"o'p\"p'"],
+  [-58, "", "GV", "DYOYQYTCTGTOTQvcvdvevovqycydyeyoyq"],
+  [-57, "", "", "Lw"],
+  [-56, "", "YCYGYOYQ", "WCWGWOWQWmWnWr"],
+  [-55, "", "XvXwXy", "R\"R'"],
+  [-54, "LU", "", "LUdvdyiviylvlyuvuy"],
+  [-53, "", "BYGW", "xcxdxexoxq"],
+  [-52, "-W", "", "-W"],
+  [-51, "", "KaKcKdKeKgKoKq", "PcPdPePoPq"],
+  [-50, "-ZD,D.FzLwO,O.Q,Q.R-RvRyT:T;TuTvTyWmWnWr", "-ZD,D.F-FzO,O.Q,Q.R-T:T;Yf", "-ZD,D.FzO,O.PaQ,Q.RvRyT:T;TuTvTyWpwcwdwewowq"],
+  [-49, "U,U.", "U,U.", "DVOVQVVS"],
+  [-48, "AUDYOYQYXCXGXOXQ", "UA", "-ADTOTQT"],
+  [-46, "RU", "", "RCRGRORQ"],
+  [-45, "GYKcKdKeKoKqKtxcxdxexoxq", "PXVvVwVy", "Kudwiwkulwuw"],
+  [-44, "DXOXQXvaya", "", "AtBYGWbvbyovoypvpyvaya"],
+  [-43, "JA", "JA", "ACAGAOAQAubwowpw"],
+  [-42, "", "XU", ""],
+  [-41, "RCRGRORQdvdyiviylvlyuvuy", "", ""],
+  [-40, ":\":';\";'A-DZEvEyFmFnFpFrFxOZPaQZRuSvSyVfVtW:W;WCWGWOWQWpXcXdXeXoXqXuYfYta*avayh*hvhym*mvmyn*nvnyvcvdvevovqycydyeyoyq", ":\":';\";'D\"D'FsKmKnKpKrKtO\"O'Q\"Q'SvSwSyTmTnTpTrTuVfVtW:W;Xtt-", ":\":';\";'A-EvEyFCFGFOFQFmFnFpFrFxRuSvSyVfVtW:W;XcXdXeXoXqXuYfYtZvZya*exh*m*n*"],
+  [-39, "NA", "NA", "NA"],
+  [-38, "-APcPdPePoPqwa", "AtWt", "wa"],
+  [-37, "RcRdReRoRq", "", "RcRdReRoRq"],
+  [-36, "BY", "", ""],
+  [-35, "dwiwkckdkekokqlwrauwvgyg", "BVLCLGLOLQRCRGRORQRaRcRdReRgRoRqRuWvWwWyXmXnXpXr", "DZKcKdKeKoKqKtOZQZeveyjvjykckdkekokqravgyg"],
+  [-34, "", "", "bxoxpx"],
+  [-33, "ACAGAOAQDVOVQVZCZGZOZQ", "STVCVGVOVQ", "BX"],
+  [-32, "EwRtUXXU", "UX", "EwLCLGLOLQPgRJRtUXXUYSvsys"],
+  [-31, "", "bxoxpx", "SAXSZCZGZOZQ"],
+  [-30, "ASAtCvCyD\"D'FuFvFyG\"G'GvGyKSKUN,N.O\"O'Q\"Q'R*RSTfXtb*bvbxbye*o*ovoxoyp*pvpxpyrcrdrerorqv-w-xuy-", "BTC-CCCGCOCQCaCcCdCeCgCoCqCzDAE-ETEaEcEdEeEgEoEqG\"G'KULtLuN,N.OAPYPaPcPdPePgPoPqQAR*TxWCWGWOWQWfYiYjr-", "CCCGCOCQCvCyD\"D'FuFvFyG\"G'GvGyKULJN,N.O\"O'Q\"Q'R*TfXtZwb*e*o*p*rcrdrerorqv-w-xuy-"],
+  [-29, "AuVS", "", ""],
+  [-28, "BVDTGTOTQTTCTGTOTQWfxa", "TCTGTOTQZCZGZOZQhvhwhymvmwmynvnwny", "BVDWOWQWWftctdtetotqxa"],
+  [-27, "awhwmwnw", "", "ws"],
+  [-26, "BARwXSwcwdwewowq", "", "AcAdAeAoAqBARwTS"],
+  [-25, "GVSTSXfcfdfefofqjvjykuvhvkvlxgyhykyl", "AaAbAcAdAeAgAhAkAlAoAqDZEVEYOZQZSubvbwbygzjzkuovowoypvpwpyqz", "STSXWSjwvhvkvlxgyhykyl"],
+  [-24, "CwSwexfa", "BWRbRhRkRl", "CwSw"],
+  [-23, "BXRJ", "", "ASFZPs"],
+  [-22, "PgSVSYYSvsys", "SVSYYS", "GAGZ"],
+  [-21, "", "", "GX"],
+  [-20, "BvBwByRgRsRzUaWtXpXsZueveyfgwhwkwlxsz-", "ASAfAiAjAmAnApArCTCmCnCpCrCuECEGEOEQEuFZFmFnFpFrFuFxKiKjRiRjRmRnRpRrRtRvRwRySiSjSmSnSpSrSzTtc-kakckdkekgkokqrarcrdrergrorqxaxcxdxexgxoxqxx", "BvBwByECEGEOEQFfRSRsRzUaWtXpXsZub,b.e,e.ewkvkwkyo,o.p,p.whwkwlxsz-"],
+  [-19, "kb", "LJxu", "TZkb"],
+  [-18, "SAqvqytctdtetotq", "-A", "qvqy"],
+  [-17, "AJgaws", "AJESktvbvhvkvlwbwhwkwlybyhykyl", "AJezgawb"],
+  [-16, "AcAdAeAoAqGZPXRasxvbyb", "GZXS", "PXsxvbyb"],
+  [-15, "AbBTBZCuEAFCFGFOFQFwGAGXKJLCLGLOLQPsfskakgkpksqwsvsytbtgwg", "EWGAGXKJLbLfLhLkLlStbzebehekelexezgagcgdgegggogqgxjajcjdjejgjojqjxozpzqaqcqdqeqgqoqqqxtfxtzazczdzezgzozq", "AbBTBZCuEAFwKJSVSYSZVikgkpsvsytbtgwg"],
+  [-14, "EuLSRZghgkglrgwbxb", "LSSWgvgwgyjvjwjyqvqwqyrbrhrkrlsztatctdtetgtotq", "CcCdCeCoCqEuLSPCPGPOPQRZghgkglqwrgxb"],
+  [-13, "CSNX", "BXNXxz", "CSNXcccdcecocq"],
+  [-12, "CCCGCOCQgb", "es", "gb"],
+  [-11, "", "vxwxyx", ""],
+  [-10, "DWEcEdEeEoEqEtGWGwKTOWQWbwowpwrbrhrkrlsw", "FCFGFOFQKTLiLjLmLnLpLrRSSASXTXVSWSXTavawaycacbcccdcecgchckclcocqdvdwdyiviwiylvlwlyuvuwuyvavcvdvevgvovqwawcwdwewgwowqxbxhxkxlyaycydyeygyoyqzbzhzkzlzz", "ApBWEcEdEeEoEqEtGwKTrbrhrkrlsw"],
+  [-9, "", "vswsys", ""],
+  [1, "HUIUMU", "HUIUMU", "HUIUMU"],
+  [10, "", "BAcvcwcy", "Ka"],
+  [15, "", "Pt", "SaScSdSeSoSq"],
+  [16, "", "PCPGPOPQ", ""],
+  [17, "", "", "gj"],
+  [20, "", "BvBwBytz", ""],
+  [23, "", "tx", ""],
+  [30, "(g[gr*t*t,t.{g", "DvDwDyOvOwOyQvQwQyrvrwrytvtwty", "(g[gg,g.r*t*t,t.{g"],
+  [40, "", "fvfwfyt,t.", ""],
+  [50, "(y[y{y", "", "(y[y{y"],
+  [55, "", "PvPwPy", ""],
+  [60, "(J(j[J[j{J{j", "(J[J{J", "(J(j[J[j{J{j"],
+  [110, "f%f^f|", "f%f^f|", "f%f^f|"],
+  [170, "f!f\"f'f)f*f7f?f\\f]f}", "f!f\"f'f)f*f7f?f\\f]f}", "f!f\"f'f)f*f7f?f\\f]f}"],
+]
+
+function cambriaKerning(column: 1 | 2 | 3) {
+  let values: Map<string, number> | undefined
+  return (left: number, right: number) => {
+    if (!values) {
+      values = new Map()
+      for (const row of cambriaPairs) {
+        const names = row[column]
+        for (let i = 0; i < names.length; i += 2) values.set(names.slice(i, i + 2), row[0] / 2048)
+      }
+    }
+    return values.get(String.fromCharCode(left, right)) ?? 0
+  }
+}
+
+const italic = cambriaKerning(2)
+const adjustments = [cambriaKerning(1), italic, cambriaKerning(3), italic]
+const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
+  ascii,
+  em: 2048,
+  average: sourceMetrics.Cambria.averageWidth * 2048,
+  substitutePair: adjustments[cut],
+  yen: [1248, 1227, 1313, 1251][cut],
+}))
+
+export function latinWidths(identity: FontIdentity): LatinWidths | undefined {
+  const { family, alias, embedded, bold, italic } = identity
+  if (alias || embedded) return
+  if (family === 'Cambria') {
+    return cambriaWidths[Number(bold) * 2 + Number(italic)]
+  }
+  if (family === 'Century') return century
 }

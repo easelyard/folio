@@ -214,6 +214,7 @@ export function paragraphStyle(
       kinsoku,
       overflow,
       hangJapanese,
+      hangWestern: automatic && body && canHang && styles.compatibilityMode >= 12,
       westernWords: automatic && body && styles.compatibilityMode >= 12,
       wrapWords,
       compressSpaces,

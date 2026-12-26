@@ -107,6 +107,8 @@ export interface Font extends MeasuredFont, LineFont {
   underlineColor?: string
   eastAsianCell?: boolean
   japanese?: boolean
+  japaneseLanguage?: boolean
+  yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
   legacyLid?: number
@@ -257,6 +259,7 @@ export class WordStyles {
   private theme: NodeRef
   private eastLanguage?: string
   private readonly noLeading: boolean
+  private readonly yenSign: boolean
   private readonly defaultKerning: CanvasFontKerning
   private readonly authoredRunDefaults: boolean
   readonly compressPunctuation: boolean
@@ -319,6 +322,7 @@ export class WordStyles {
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
     this.balanceWidths = enabled(get(settings, 'compat', 'balanceSingleByteDoubleByteWidth'))
+    this.yenSign = !this.legacy && enabled(get(settings, 'compat', 'doNotLeaveBackslashAlone'))
     this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
     const mode = wordMode(settings)
     this.compatibilityMode = mode ?? 0
@@ -931,6 +935,8 @@ export class WordStyles {
       underlineColor: this.paint(underline, 'color'),
       fixedJapanese,
       japanese: japaneseText,
+      japaneseLanguage: japanese,
+      yenSign: this.yenSign && japanese && !east,
       legacyLid,
       pgothic,
       // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
@@ -953,7 +959,15 @@ export class WordStyles {
       spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
       widthScale,
     }
-    if (modern && shapeLatin && this.fonts) {
+    // The requested or inferred Cambria cut has the same advances in
+    // modern Word and its Word 2007/2010 compatibility modes.
+    if (
+      shapeLatin &&
+      this.fonts &&
+      !this.legacy &&
+      this.compatibilityMode >= 12 &&
+      (modern || key === 'Cambria')
+    ) {
       const widths = latinWidths(identity)
       if (widths) {
         const cells = documentCells(this.fonts)

@@ -74,7 +74,7 @@ export function westernStart(items: Item[], text: string, room: number) {
 
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
 // Hyphens and slashes still give the following fragment a break opportunity.
-export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,;:!?'‘’“”"()/‑-]+$/u
+export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,…;:!?'‘’“”"()/‑-]+$/u
 export function wordStart(items: Item[], room: number, next: string, ordinary: boolean) {
   let start = items.length
   let joined = next.includes('‑')
