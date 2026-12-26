@@ -309,7 +309,6 @@ export class WordStyles {
       this.abstracts.set(value(n, 'abstractNumId') ?? '', n)
     this.theme = get(pkg.xml(pkg.link(main, 'theme')), 'themeElements')
     const settings = pkg.xml(pkg.link(main, 'settings'))
-    this.noLeading = enabled(get(settings, 'compat', 'noLeading'))
     const tab = number(value(get(settings, 'defaultTabStop')))
     this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
@@ -331,8 +330,9 @@ export class WordStyles {
         value(n, 'uri') === 'http://schemas.microsoft.com/office/word',
     )
     this.compatibilityMode = number(value(mode))
-    // Mode 15 always treats a hanging indent as a tab stop.
+    // Mode 15 keeps external leading and treats hanging indents as tab stops.
     const modern = !this.legacy && this.compatibilityMode >= 15
+    this.noLeading = !modern && enabled(get(settings, 'compat', 'noLeading'))
     this.hangingTab = modern || !enabled(get(settings, 'compat', 'noTabHangInd'))
     this.numberingIndent =
       modern || !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
