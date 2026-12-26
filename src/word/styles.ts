@@ -108,6 +108,7 @@ export interface Font extends MeasuredFont, LineFont {
   eastAsianCell?: boolean
   japanese?: boolean
   latinWidths?: LatinWidths
+  localLatin?: LatinWidths
   legacyLid?: number
   legacyCell?: ReturnType<typeof eastAsianCell>
   legacyTextCell?: LineMetrics
@@ -115,6 +116,7 @@ export interface Font extends MeasuredFont, LineFont {
   pgothic?: boolean
   noLigatures?: boolean
   features?: string
+  openTypePairs?: boolean
   classicPair?: DesignCell['classicPair']
   modernKerning?: boolean
   unscaledKern?: boolean
@@ -256,7 +258,9 @@ export class WordStyles {
   private eastLanguage?: string
   private readonly noLeading: boolean
   private readonly defaultKerning: CanvasFontKerning
+  private readonly authoredRunDefaults: boolean
   readonly compressPunctuation: boolean
+  readonly compressKana: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
   readonly balanceWidths: boolean
@@ -281,6 +285,9 @@ export class WordStyles {
     const stylePart = pkg.link(main, 'styles')
     const styles = pkg.xml(stylePart)
     this.defaults = get(styles, 'docDefaults')
+    // Even an empty rPrDefault replaces Word's implicit run defaults.
+    // Inspect the styles part before generating any fallback properties.
+    this.authoredRunDefaults = !!get(this.defaults, 'rPrDefault')
     for (const style of children(styles, 'style')) {
       this.styles.set(value(style, 'styleId') ?? '', style)
       if (value(style, 'type') === 'table' && ['1', 'true'].includes(value(style, 'default') ?? ''))
@@ -305,10 +312,9 @@ export class WordStyles {
     this.fonts = pkg.fonts
     this.reportPresets = !!warningCells(pkg.fonts)
     this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
-    this.compressPunctuation = [
-      'compressPunctuation',
-      'compressPunctuationAndJapaneseKana',
-    ].includes(value(get(settings, 'characterSpacingControl')) ?? '')
+    const compression = value(get(settings, 'characterSpacingControl'))
+    this.compressKana = compression === 'compressPunctuationAndJapaneseKana'
+    this.compressPunctuation = compression === 'compressPunctuation' || this.compressKana
     this.noGridCompression =
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
@@ -657,11 +663,11 @@ export class WordStyles {
     return setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang')
   }
 
-  runFonts(props: NodeRef[], link: boolean) {
+  runFonts(props: NodeRef[], link: boolean, rotate: boolean) {
     const language = this.language(props)
     const script = scriptFor(language)
     const make = (name: FontRequest, east = false) =>
-      this.createFont(props, name, east, script === 'Jpan', link)
+      this.createFont(props, name, east, script === 'Jpan', link, rotate)
     if (!this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))) {
       const cs = this.fontName(props, 'cs', script)
       if (cs) {
@@ -757,7 +763,7 @@ export class WordStyles {
   font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
     const script = scriptFor(this.language(props))
     const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)!
-    return this.createFont(props, name, east, script === 'Jpan', link, reference, sizeProps)
+    return this.createFont(props, name, east, script === 'Jpan', link, false, reference, sizeProps)
   }
 
   private createFont(
@@ -766,6 +772,7 @@ export class WordStyles {
     east: boolean,
     japanese: boolean,
     link: boolean,
+    rotate: boolean,
     reference = false,
     sizeProps = props,
   ): Font {
@@ -804,32 +811,52 @@ export class WordStyles {
     const { halfPoints, em: base } = runSize(sizeProps)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
-    const kern = number(setting(props, 'kern'), -1)
+    const shapeLatin = !east && (!alias || !!identity.embedded)
+    const modern = !this.legacy && this.compatibilityMode >= 15
+    const local = !alias && !identity.embedded && !rotate
+    const shape = modern && (shapeLatin || (japaneseText && local))
+    const useRunDefaults = shape && local && this.authoredRunDefaults
+    const kern = number(setting(props, 'kern'), useRunDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'
     const spacing = twips(setting(props, 'spacing'))
     let noLigatures: boolean | undefined
     let features: string | undefined
-    const shapeLatin = !east && (!alias || !!identity.embedded)
-    const modern = shapeLatin && !this.legacy && this.compatibilityMode >= 15
-    if (shapeLatin) {
-      if (modern) {
-        // w14:cntxtAlts is independent of contextual ligatures. Only
-        // standard ligatures are enabled when both settings are absent.
-        const ligatures = setting(props, 'ligatures')?.toLowerCase() ?? 'standard'
-        // Tracking suppresses optional ligatures even when explicitly
-        // requested. Contextual alternates still follow their own switch.
-        const has = (key: string) => !spacing && (ligatures === 'all' || ligatures.includes(key))
-        const standard = has('standard')
-        const contextual = enabled(property(props, 'cntxtAlts'))
-        const clig = has('contextual')
-        const dlig = has('discretional')
-        const hlig = has('historical')
+    let openTypePairs = false
+    if (shape) {
+      // w14:cntxtAlts is independent of contextual ligatures.
+      const ligatures =
+        setting(props, 'ligatures')?.toLowerCase() ?? (useRunDefaults ? 'none' : 'standard')
+      // Tracking suppresses optional ligatures even when explicitly
+      // requested. Contextual alternates still follow their own switch.
+      const has = (key: string) => !spacing && (ligatures === 'all' || ligatures.includes(key))
+      const standard = has('standard')
+      const contextual = enabled(property(props, 'cntxtAlts'))
+      const clig = has('contextual')
+      const dlig = has('discretional')
+      const hlig = has('historical')
+      const form = local ? setting(props, 'numForm') : undefined
+      const spacingMode = local ? setting(props, 'numSpacing') : undefined
+      const figures = form === 'lining' ? 'lnum' : form === 'oldStyle' ? 'onum' : undefined
+      const digits =
+        spacingMode === 'proportional' ? 'pnum' : spacingMode === 'tabular' ? 'tnum' : undefined
+      const openType = standard || contextual || clig || dlig || hlig || !!figures || !!digits
+      // Kana pairs and classic Latin pairs use opposite shaping modes.
+      // Tracking suppresses ligatures, but contextual alternates and
+      // number features can still select OpenType, even without digits.
+      openTypePairs = local && kerning !== 'none' && openType
+      if (shapeLatin) {
         noLigatures = !standard
-        if (standard || contextual || clig || dlig || hlig)
+        if (openType) {
           features = `"liga" ${+standard}, "clig" ${+clig}, "dlig" ${+dlig}, "hlig" ${+hlig}, "calt" ${+contextual}`
-      } else noLigatures = this.legacy || this.compatibilityMode >= 12
+          if (figures) features += ', "' + figures + '" 1'
+          if (digits) features += ', "' + digits + '" 1'
+        }
+      }
+    }
+    if (shapeLatin) {
+      if (!modern) noLigatures = this.legacy || this.compatibilityMode >= 12
       // Faces with only classic kern pairs need tracking or legacy shaping.
       if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
@@ -882,7 +909,8 @@ export class WordStyles {
       kerning,
       noLigatures,
       features,
-      modernKerning: modern && !identity.embedded?.legacyKern,
+      openTypePairs,
+      modernKerning: modern && shapeLatin && !identity.embedded?.legacyKern,
       unscaledKern:
         shapeLatin &&
         widthScale !== 1 &&
@@ -921,12 +949,21 @@ export class WordStyles {
       background,
       // Word adds tracking after scaling the glyphs. Canvas applies
       // letter spacing inside the horizontal transform.
-      spacing: spacing / widthScale,
+      // Balanced Japanese double-byte cells also double the tracking.
+      spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
       widthScale,
     }
-    if (modern && this.fonts) {
+    if (modern && shapeLatin && this.fonts) {
       const widths = latinWidths(identity)
-      if (widths && documentCells(this.fonts).missingLatin(identity)) font.latinWidths = widths
+      if (widths) {
+        const cells = documentCells(this.fonts)
+        if (cells.missingLatin(identity)) font.latinWidths = widths
+        else if (
+          (kerning === 'normal' || widthScale !== 1) &&
+          cells.matchesClassic(identity, widths)
+        )
+          font.localLatin = widths
+      }
     }
     if (measure) return this.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or

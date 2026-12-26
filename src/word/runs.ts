@@ -199,7 +199,13 @@ export function* paragraphRuns(
     if (enabled(property(rp, 'vanish'))) continue
     const tocLink = toc?.has(r.closest('*|hyperlink') ?? r)
     const link = !tocLink && r.parentElement?.localName === 'hyperlink'
-    const { latin, asian, latinOnly, slot } = styles.runFonts(rp, link)
+    // Word ignores vertCompress, and fitText or combine takes precedence
+    // over run rotation (MS-OI29500 §2.1.75).
+    const on = (key: string) =>
+      ['true', '1', 'on'].includes(setting(rp, 'eastAsianLayout', key) ?? '')
+    const fit = property(rp, 'fitText')
+    const rotate = on('vert') && !on('combine') && !fit && rtl === enabled(property(rp, 'rtl'))
+    const { latin, asian, latinOnly, slot } = styles.runFonts(rp, link, rotate)
     if (tocLink) {
       // Print the paragraph's ink and direct overrides, retaining the
       // character style's other attributes and the cached result text.
@@ -208,12 +214,6 @@ export function* paragraphRuns(
     }
     const border = edge(styles, rp, 'bdr')
     if (border?.width) latin.border = asian.border = border
-    // Word ignores vertCompress, and fitText or combine takes precedence
-    // over run rotation (MS-OI29500 §2.1.75).
-    const on = (key: string) =>
-      ['true', '1', 'on'].includes(setting(rp, 'eastAsianLayout', key) ?? '')
-    const fit = property(rp, 'fitText')
-    const rotate = on('vert') && !on('combine') && !fit && rtl === enabled(property(rp, 'rtl'))
     for (let n of children(r)) {
       if (n.localName === 'AlternateContent') {
         const choice = get(n, 'Choice') ?? get(n, 'Fallback')

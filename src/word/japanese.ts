@@ -6,27 +6,27 @@ import type { Item } from './model.js'
 export const leadingMark = /^[（【《「『〈〔［｛]$/u
 export const trailingMark = /^[、。，．）」』】〕〉》］｝]$/u
 export const middleDot = /^[・：；]$/u
+export const kanaMark = /^[ぁ-ゖゝゞァ-ヺー]$/u
+export const punctuationMark = (text: string) =>
+  leadingMark.test(text) || trailingMark.test(text) || middleDot.test(text)
 // MS-OI29500 §2.1.52 limits hanging to a subset of the closing marks.
 export const japaneseHang = /^[、。，．）」』】］｝]$/u
 
 export function trimMark(item: TextItem, amount: number, atStart = false) {
   if (amount <= 0) return
+  item.naturalWidth ??= item.width
   item.width -= amount
-  item.shrink = 0
+  item.shrink = undefined
   if (leadingMark.test(item.text)) item.inkOffset = -amount
   else if (!atStart && middleDot.test(item.text)) item.inkOffset = -amount / 2
 }
 
 // JLREQ §3.1. Remove just one half-em at an adjacent pair, even on
 // a ragged line. A positive value trims the left mark, a negative one
-// trims the right mark. Zero remaining shrink keeps the cell separate.
+// trims the right mark. A full cell can have zero optional compression.
 export function pairReduction(left: Item | undefined, right: string, bearing: number) {
-  if (left?.kind !== 'text' || left.shrink === undefined || !left.font.japanese) return 0
-  if (
-    trailingMark.test(left.text) &&
-    (trailingMark.test(right) || leadingMark.test(right) || middleDot.test(right))
-  )
-    return left.shrink
+  if (left?.kind !== 'text' || left.naturalWidth === undefined || !left.font.japanese) return 0
+  if (trailingMark.test(left.text) && punctuationMark(right)) return left.naturalWidth / 2
   // Both an opening mark and a centered mark consume the leading
   // bearing of a following opening mark.
   return (leadingMark.test(left.text) || middleDot.test(left.text)) && leadingMark.test(right)
@@ -81,7 +81,7 @@ function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boo
 }
 
 // JLREQ §3.8. Resolve the terminal mark before choosing the spacing
-// classes. Positive amounts tighten the line. Only justified lines expand.
+// classes. Positive amounts tighten the line.
 export function adjustJapaneseLine(
   items: Item[],
   start: number,
@@ -93,27 +93,32 @@ export function adjustJapaneseLine(
   let spaces = 0,
     expansion = 0,
     bearings = 0,
+    kana = 0,
     scripts = 0
   for (let i = start; i < visible; i++) {
     const item = items[i]
     if (item.kind !== 'text') continue
-    if (item.text === ' ') {
+    if (item.text === ' ' || item.text === '\u3000') {
       spaces += item.shrink ?? 0
       expansion += item.spaceStretch ?? 0
-    } else bearings += item.shrink ?? 0
+    } else if (item.shrink && kanaMark.test(item.text)) kana += item.shrink
+    else bearings += item.shrink ?? 0
     if (i > start) scripts += item.autoGap ?? 0
   }
   const tail = items[visible - 1]
-  const capacity = spaces + bearings + scripts / 2
+  const capacity = spaces + bearings + kana + scripts / 2
   const edge = terminalSpacing(tail, excess, capacity, hang && visible > start + 1)
   const terminal = tail.kind === 'text' && trailingMark.test(tail.text) ? (tail.shrink ?? 0) : 0
   // The terminal closing mark is either full or half width. A terminal
   // middle dot can still contribute its other quarter-em bearing.
   bearings -= terminal || edge.trim
   let need = excess - edge.trim - edge.overhang
-  function allocate(total: number, stretch: number, shrink: number) {
+  // Trimming a closing mark can free part of a cell even on the
+  // last line. Use the remaining room for automatic script gaps.
+  const fillGaps = justify || (!!edge.trim && !edge.overhang)
+  function allocate(total: number, stretch: number, shrink: number, expand = justify) {
     if (!total) return 0
-    const delta = Math.min(total * shrink, Math.max(justify ? -total * stretch : 0, need))
+    const delta = Math.min(total * shrink, Math.max(expand ? -total * stretch : 0, need))
     need -= delta
     return delta / total
   }
@@ -122,7 +127,9 @@ export function adjustJapaneseLine(
   const expanding = need < 0
   const wordFraction = allocate(expanding ? expansion : spaces, 1, 1)
   const markFraction = allocate(bearings, 0, 1)
-  const scriptFraction = allocate(scripts, 1, 0.5)
+  // Kana tighten only after the punctuation bearings are spent.
+  const kanaFraction = allocate(kana, 0, 1)
+  const scriptFraction = allocate(scripts, 1, 0.5, fillGaps)
   // A terminal Western word or the ideograph between Western words may
   // need the last fraction of an em. Keep fitted runs and objects fixed.
   const tracking =
@@ -139,22 +146,24 @@ export function adjustJapaneseLine(
       shift += item.autoGap * scriptFraction
     item.x -= shift
     if (i >= visible || item.kind !== 'text' || item.fitted) continue
-    if (item.text === ' ') {
+    if (item.text === ' ' || item.text === '\u3000') {
       const trim = ((expanding ? item.spaceStretch : item.shrink) ?? 0) * wordFraction
       if (trim > 0) trimMark(item, trim)
       shift += trim
     } else if (item.shrink) {
+      const fraction = kanaMark.test(item.text) ? kanaFraction : markFraction
       const trim =
         item === tail
-          ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * markFraction)
-          : item.shrink * markFraction
+          ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * fraction)
+          : item.shrink * fraction
       if (trim > 0) trimMark(item, trim, i === start)
       shift += trim
     }
     if (tracking && !item.font.vertical && !item.font.border) {
       const amount = Math.min(tracking, item.width / 4)
+      item.naturalWidth ??= item.width
       item.width -= amount
-      item.shrink = 0
+      item.shrink = undefined
       shift += amount
     }
   }

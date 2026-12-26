@@ -1,6 +1,7 @@
 import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
+import type { LatinWidths } from './latinWidths.js'
 import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
 import { metricFace, textCell, type FontIdentity, type MeasuredFont } from './metrics.js'
 
@@ -296,6 +297,7 @@ class DocumentCells {
   private substitutedNarrow?: boolean
   private diagnostics?: PresenceProbe
   private readonly missing = new Map<string, boolean>()
+  private readonly classic = new Map<string, boolean>()
   private readonly coverage = new Map<string, boolean | undefined>()
   private readonly cache = new Map<string, BrowserCell | undefined>()
   private readonly warned = new Set<string>()
@@ -339,6 +341,53 @@ class DocumentCells {
     }
     this.missing.set(key, missing)
     return missing
+  }
+
+  // Canvas does not expose the source of pair positioning. Require the
+  // requested cut's advances and pair adjustments before using its measured
+  // classic pairs. Keep CSS overrides and uncertain probes on browser shaping.
+  matchesClassic(identity: FontIdentity, widths: LatinWidths) {
+    const name = identity.name.trim()
+    const pair = widths.classicPair
+    if (!pair || !this.available(name) || !this.layout.context) return false
+    const font = primaryFont(name, identity.bold, identity.italic)
+    const key = font.toLowerCase()
+    const prior = this.classic.get(key)
+    if (prior !== undefined) return prior
+    if (this.classic.size >= limit) return false
+    const c = this.layout.context
+    let result = false
+    try {
+      if (this.cssFamily(name)) return false
+      c.save()
+      try {
+        c.font = font
+        c.textRendering = 'auto'
+        c.letterSpacing = '0px'
+        c.fontKerning = 'none'
+        const measure = (text: string) => c.measureText(text).width / em
+        const advance = (text: string) => {
+          let units = 0
+          for (const ch of text) units += widths.ascii[ch.charCodeAt(0) - 32]
+          return units / widths.em
+        }
+        // Also check unkerned pairs in case the host ignores fontKerning.
+        const plain = ['Wim03', ...' Wim03AVTo', 'AV', 'To'].every((s) => measure(s) === advance(s))
+        c.fontKerning = 'normal'
+        result =
+          plain &&
+          ['AV', 'To'].every((s) => {
+            const delta = pair(s.charCodeAt(0), s.charCodeAt(1))
+            return delta !== 0 && measure(s) === advance(s) + delta
+          })
+      } finally {
+        c.restore()
+      }
+    } catch {
+      // Retain the installed face without assuming any classic pairs.
+    }
+    this.classic.set(key, result)
+    return result
   }
 
   // An absent Latin sample alone cannot establish missing East Asian coverage.

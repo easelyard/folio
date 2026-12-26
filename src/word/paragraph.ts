@@ -23,21 +23,17 @@ const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flag
 // Japanese also balances a space beside any East Asian cell or another
 // space. A single space between Western words keeps its shaped width.
 function balancedSpace(
+  measurement: WordMeasure,
   { latin, asian, latinOnly }: Extract<Inline, { kind: 'content' }>,
   base: Font,
   leading: boolean,
   previous?: Item,
   next?: string,
 ) {
-  if (
-    latin.spacing ||
-    latin.shift ||
-    latin.widthScale !== 1 ||
-    latin.caps === 'small' ||
-    latin.identity.alias
-  )
-    return
+  if (latin.shift || latin.caps === 'small' || latin.identity.alias) return
+  const custom = latin.spacing || latin.widthScale !== 1
   if (leading) {
+    if (custom) return
     if (!latinOnly && (asian.eastAsianCell || base.eastAsianCell)) return latin.size / 2
     const em = averageWidthEm(latin.identity)
     return em && latin.size * em
@@ -47,7 +43,8 @@ function balancedSpace(
     asian.japanese &&
     (previous.font.japanese || east.test(next) || previous.text === ' ' || next === ' ')
   )
-    return latin.size / 2
+    return measurement.balancedSpace(asian)
+  if (custom) return
   const ideograph = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u
   if (ideograph.test(previous.text) && ideograph.test(next)) return latin.size / 2
 }
@@ -87,7 +84,8 @@ export class Layout {
       let width = 0
       for (const [i, part] of parts.entries()) {
         const prev = parts[i - 1]
-        if (prev && scriptBoundary(prev.text.at(-1)!, part.text[0])) width += scriptGap(prev.font)
+        if (prev && scriptBoundary(prev.text.at(-1)!, part.text[0]))
+          width += scriptGap(prev.font, balance && !!part.font.japanese)
         part.width = measure(part.text, part.font)
         width += part.width
         if (width > end - left + 0.01) break
@@ -178,12 +176,24 @@ export class Layout {
             const after = run.text[token.index + text.length] ?? following
             if (text !== ' ') leading = false
             else if (balance) {
-              const width = balancedSpace(run, base, leading, cursor.items.at(-1), after)
+              const width = balancedSpace(
+                this.measurement,
+                run,
+                base,
+                leading,
+                cursor.items.at(-1),
+                after,
+              )
               const natural = width ? measure(text, run.latin) : 0
               if (width && natural > 0) {
                 // Keep the adjusted space separate from adjacent shaped words.
                 spaceFont ??= { ...run.latin, kerning: 'none' }
-                add(text, spaceFont, { length: width, next: after, naturalSpace: natural })
+                add(text, run.latin, {
+                  length: width,
+                  next: after,
+                  naturalSpace: natural,
+                  spaceFont,
+                })
                 continue
               }
             }

@@ -9,7 +9,7 @@ import {
   verticalInset,
   type TextItem,
 } from './characters.js'
-import { adjustJapaneseLine, fitsGroup } from './japanese.js'
+import { adjustJapaneseLine, fitsGroup, leadingMark } from './japanese.js'
 import type { Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
 import { wordUnits } from './typography.js'
@@ -511,6 +511,30 @@ export function finishLine(
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     item.x += offset
+    // Classic Japanese placement shortens the preceding advance. Do this
+    // only after pair kerning and justification have shared the bearings,
+    // keeping both marks selectable even under full compression.
+    const prior = items[i - 1],
+      next = items[i + 1]
+    if (
+      item.kind === 'text' &&
+      item.inkOffset &&
+      !item.font.openTypePairs &&
+      leadingMark.test(item.text) &&
+      i > start &&
+      prior?.kind === 'text' &&
+      prior.font.japanese &&
+      prior.text !== '\t' &&
+      !prior.fitted &&
+      (leadingMark.test(prior.text) || (next?.kind === 'text' && leadingMark.test(next.text))) &&
+      prior.width > -item.inkOffset
+    ) {
+      prior.naturalWidth ??= prior.width
+      prior.width += item.inkOffset
+      item.x += item.inkOffset
+      item.width -= item.inkOffset
+      item.inkOffset = undefined
+    }
     item.y =
       item.kind === 'text'
         ? baseline -
@@ -532,9 +556,11 @@ export function finishLine(
   for (const item of items) {
     // Only a cell whose advance actually changed needs to stay separate.
     // Discard temporary spacing budgets before retaining the painted line.
-    const adjusted = item.kind === 'text' && item.shrink === 0
+    const adjusted =
+      item.kind === 'text' && item.naturalWidth !== undefined && item.naturalWidth !== item.width
     if (item.kind === 'text' && (item.font.japanese || japanese)) {
       item.autoGap = undefined
+      if (!adjusted) item.naturalWidth = undefined
       item.shrink = undefined
       item.spaceStretch = undefined
     }

@@ -1,6 +1,7 @@
-import { leadingMark, middleDot, trailingMark } from './japanese.js'
+import { kanaFamily } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
+import { punctuationMark } from './japanese.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
 import { narrowFace } from '../fonts/fallback.js'
@@ -58,6 +59,22 @@ function plainLatin(font: Font, allowSpacing = false) {
     !font.pgothic &&
     !font.japanese
   )
+}
+
+function classicText(text: string, font: Font) {
+  return (
+    !font.caps &&
+    !font.shift &&
+    !font.vertical &&
+    !font.eastAsianCell &&
+    !font.pgothic &&
+    !font.fixedJapanese &&
+    /^[\x20-\x7e]+$/.test(text)
+  )
+}
+
+function scaledLatin(text: string, font: Font) {
+  if (font.localLatin && font.widthScale !== 1 && classicText(text, font)) return font.localLatin
 }
 
 // One font cache and work budget per document layout.
@@ -199,17 +216,8 @@ export class WordMeasure {
     const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
     const classicPair =
       embedded?.classicPair ??
-      (font.spacing || font.noLigatures ? font.latinWidths?.classicPair : undefined)
-    if (
-      classicPair &&
-      font.kerning === 'normal' &&
-      !font.caps &&
-      !font.shift &&
-      !font.eastAsianCell &&
-      !font.pgothic &&
-      !font.fixedJapanese &&
-      /^[\x20-\x7e]+$/.test(text)
-    ) {
+      (font.openTypePairs ? undefined : (font.latinWidths ?? font.localLatin)?.classicPair)
+    if ((classicPair || font.localLatin) && font.kerning === 'normal' && classicText(text, font)) {
       const known = this.pairFonts.get(font)
       if (known) return known
       // Do not add the browser's GPOS kerning to the classic adjustments.
@@ -288,21 +296,37 @@ export class WordMeasure {
     if (matches) return sourceMetrics.Calibri.averageWidth
   }
 
+  // Balanced Japanese spaces use the Asian half cell, including
+  // the face's design-unit rounding, with full double-byte tracking.
+  balancedSpace(font: Font) {
+    const { size, widthScale, spacing } = font
+    const profile = widthScale !== 1 ? this.cellProfile(font) : undefined
+    const cell = profile ? this.scaledCell(profile.em / 2, profile) / profile.em : widthScale / 2
+    return Math.max(0, size * cell + spacing * widthScale)
+  }
+
+  // The scaled em of a fixed Japanese face rounds in design units.
+  // The same cell controls full-width punctuation, spaces and digits.
+  fixedAdvance(font: Font) {
+    const profile = this.cellProfile(font)
+    const scale = profile ? this.scaledCell(profile.em, profile) / profile.em : font.widthScale
+    return Math.max(0, font.size * scale + font.spacing * font.widthScale)
+  }
+
   // Automatic DE/DN spacing uses a quarter of the preceding
-  // run's full Asian cell or two average Latin advances. Tracking
-  // is added once, after the horizontal transform.
-  readonly scriptGap = (font: Font) => {
+  // run's full Asian cell or two average Latin advances.
+  readonly scriptGap = (font: Font, balanced = false) => {
     font = this.authoredFont(font)
     const { size, spacing, widthScale, identity } = font
+    // A balanced Latin-to-Japanese boundary uses a full scaled em
+    // with the tracking of a double-byte cell.
+    if (balanced && !font.japanese) return Math.max(0, (size + 2 * spacing) * widthScale) / 4
     const average = this.averageWidth(font) ?? this.substitutedAverage(font)
     let cell = widthScale
     if (average && !identity.embedded?.eastAsianUnits) {
       const em = textCell(identity)?.unitsPerEm ?? 2048
       cell = (2 * scaledAverage(Math.round(average * em), widthScale)) / em
-    } else if (identity.bold || widthScale !== 1) {
-      const profile = this.cellProfile(font)
-      if (profile) cell = this.scaledCell(profile.em, profile) / profile.em
-    }
+    } else if (identity.bold || widthScale !== 1) return this.fixedAdvance(font) / 4
     return Math.max(0, size * cell + spacing * widthScale) / 4
   }
 
@@ -437,7 +461,7 @@ export class WordMeasure {
   private scaledAdvance(
     text: string,
     font: Font,
-    { scale, em, extra }: CellProfile,
+    { scale, em, extra }: Pick<CellProfile, 'scale' | 'em' | 'extra'>,
     natural: number,
   ) {
     const { widthScale, size, spacing } = font
@@ -545,7 +569,8 @@ export class WordMeasure {
         : !font.identity.alias &&
           plainLatin(font, !!font.spacing && font.widthScale !== 1 && !!font.eastAsianCell)) &&
       simple
-    this.activate(font, !!profile || precise, simple)
+    const local = scaledLatin(text, font)
+    this.activate(font, !!profile || precise || !!local, simple)
     let { advance } = measureAdvance(
       this.c,
       text,
@@ -554,6 +579,16 @@ export class WordMeasure {
       this.fontScale,
     )
     if (profile) return this.scaledAdvance(text, font, profile, advance)
+    if (local) {
+      const { em, average } = local
+      const scale = scaledAverage(average, font.widthScale) / average
+      const extra = Number(this.boldInk.has(font))
+      return this.classicAdvance(
+        text,
+        font,
+        this.scaledAdvance(text, font, { em, scale, extra }, advance),
+      )
+    }
     // Classic Word scales the glyphs before applying the pair adjustment.
     // Read the same run without kerning to isolate the unscaled delta.
     if (font.classicPair) advance = this.classicAdvance(text, font, advance)
@@ -688,6 +723,29 @@ export class WordMeasure {
     if (width <= 0 || font.vertical || font.caps === 'small') return
     if (!item.fitted && text !== '\t') {
       const profile = this.cellProfile(font, text)
+      // Layout already assigned every adjusted kana origin. Suppress
+      // canvas kerning when classic mode or tracking disabled a pair.
+      if (font.japanese && text.length > 1 && !profile?.substitute && kanaFamily(font.identity)) {
+        const ink = font.kerning === 'none' ? font : { ...font, kerning: 'none' as const }
+        item.font = ink
+        // Contextual half-width forms can still tighten two marks
+        // independently of kerning. Break only those paint boundaries.
+        let start = 0,
+          x = 0
+        let spans: CaseSpan[] | undefined
+        for (let end = 1; end < text.length; end++) {
+          if (!punctuationMark(text[end - 1]) || !punctuationMark(text[end])) continue
+          spans ??= []
+          spans.push({ start, end, x, font: ink })
+          x += this.measure(text.slice(start, end), ink)
+          start = end
+        }
+        if (spans) {
+          spans.push({ start, end: text.length, x, font: ink })
+          item.caseSpans = spans
+        }
+        return
+      }
       if (
         profile?.substitute &&
         text.length > 1 &&
@@ -716,18 +774,17 @@ export class WordMeasure {
         item.caseSpans = spans
         return
       }
-      // Punctuation compression removes a bearing. Keep the original
-      // outline width and let the item's ink offset place the mark.
-      const mark =
-        profile?.substitute &&
-        font.japanese &&
-        text.length === 1 &&
-        (leadingMark.test(text) || trailingMark.test(text) || middleDot.test(text))
+      // Bearing removal and kerning change the following origin.
+      // Keep the glyph at its original design width even if its
+      // selection advance also absorbs the following leading bearing.
+      const cell = profile?.substitute && font.japanese && text.length === 1 && east.test(text)
       const fitted = profile
         ? this.cellInk(
             text,
             font,
-            mark || font.classicPair ? this.substituteWidth(text, font, profile) : width,
+            cell || font.classicPair
+              ? this.substituteWidth(text, font, profile)
+              : (item.naturalWidth ?? width),
           )
         : font
       if (fitted !== font) {
@@ -739,7 +796,15 @@ export class WordMeasure {
     const ink = this.boldInk.get(font)?.font ?? font
     const exact = font.classicPair
     const classic = this.classicScale.get(font) === 1
-    if (ink === font && !font.identity.embedded && !font.unscaledKern && !classic) return
+    if (
+      ink === font &&
+      !font.identity.embedded &&
+      !font.unscaledKern &&
+      !classic &&
+      !exact &&
+      !scaledLatin(text, font)
+    )
+      return
     // Preserve one searchable run but place the ink on either side of
     // adjusted pairs separately. Stretching the whole line moves letters.
     if (exact || ((classic || font.identity.embedded?.spacePairs) && font.kerning === 'normal')) {
@@ -789,6 +854,7 @@ export class WordMeasure {
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
     }
     this.finishInk(item)
+    item.naturalWidth = undefined
     if (field) return
     if (item.leader && item.leaderCount === undefined) {
       const step = Math.max(1, this.advance(item.leader, font))

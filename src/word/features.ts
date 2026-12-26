@@ -6,7 +6,7 @@ export const latin = /^[\x20-\x7e\p{Script=Latin}]+$/u
 
 // Canvas only inherits OpenType settings from a connected element when
 // selecting a font. Keep the CSS private and fixed for each combination
-// of five switches. The owner removes the host before yielding control.
+// of ligature, alternate and number settings. Remove it before yielding control.
 export class FeatureHost {
   private host?: HTMLElement
   private root?: ShadowRoot

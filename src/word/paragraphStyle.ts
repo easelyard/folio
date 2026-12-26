@@ -130,7 +130,9 @@ export function paragraphStyle(
     styles.compatibilityMode < 15 &&
     punctuationSpacing &&
     (!align || align === 'left' || align === 'start' || align === 'both')
-  const hangClosing = compress && allowHang && (!punct || enabled(punct))
+  const canHang = allowHang && (!punct || enabled(punct))
+  const hangClosing = compress && canHang
+  const hangJapanese = !styles.legacy && !compress && adjustJapanese && canHang
 
   const end = width - right
   // A lone binary picture still has a character run. Use its font for
@@ -206,10 +208,12 @@ export function paragraphStyle(
     wrapping: {
       compress,
       punctuationSpacing,
+      compressKana: !styles.legacy && styles.compressKana,
       classicJapanese,
       legacy: styles.legacy,
       kinsoku,
       overflow,
+      hangJapanese,
       westernWords: automatic && body && styles.compatibilityMode >= 12,
       wrapWords,
       compressSpaces,

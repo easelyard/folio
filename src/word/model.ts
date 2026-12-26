@@ -50,6 +50,8 @@ export type Item = Box &
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number
         shrink?: number
+        /** Natural advance before pair kerning or line compression. */
+        naturalWidth?: number
         /** Remaining interword expansion after balancing the space. */
         spaceStretch?: number
         overhang?: number

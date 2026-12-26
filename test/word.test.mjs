@@ -132,3 +132,58 @@ test('Word splits a table row on the section line grid when enabled', async (t) 
   )
   assert.deepEqual(pages, ['ABCD', 'EFGHI'])
 })
+
+test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const text = '桜と梅（「樹木」）、第３号。'
+  // At seven ems the paired opening marks also lose their leading white space.
+  const doc = zipSync({
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+    </Relationships>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="12"/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+        <w:rFonts w:eastAsia="Yu Mincho"/><w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/><w:kern w:val="2"/>
+      </w:rPr><w:t>${text}</w:t></w:r></w:p>
+      <w:sectPr><w:pgSz w:w="3120" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const result = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes), { bundledFonts: false })
+      const canvas = document.createElement('canvas')
+      const context = canvas.getContext('2d')
+      const fill = context.fillText.bind(context)
+      let painted = ''
+      context.fillText = (s, ...args) => {
+        painted += s
+        fill(s, ...args)
+      }
+      const items = await file.renderPage(0, canvas)
+      file.dispose?.()
+      return {
+        painted,
+        selected: items.map((item) => item.text).join(''),
+        first: items
+          .filter((item) => item.y === items[0].y)
+          .map((item) => item.text)
+          .join(''),
+      }
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.equal(result.painted, text)
+  assert.equal(result.selected, text)
+  assert.equal(result.first, '桜と梅（「樹木」）、')
+})
