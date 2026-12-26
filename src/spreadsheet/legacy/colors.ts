@@ -1,3 +1,4 @@
+import { officeTheme } from '../grid.js'
 import type { Binary } from '../../container/binary.js'
 import { attr, children, get, Package } from '../../container/package.js'
 
@@ -5,7 +6,7 @@ function themeColors(parts: Binary[]) {
   const first = parts[0]
   if (!first || first.length < 16 || first.u16(0) !== 0x896) return
   const version = first.u32(12)
-  if (parts.length === 1 && first.length === 16 && (version === 124226 || version === 123820))
+  if (parts.length === 1 && first.length === 16 && officeTheme(version))
     return '000000 FFFFFF 1F497D EEECE1 4F81BD C0504D 9BBB59 8064A2 4BACC6 F79646 0000FF 800080'.split(
       ' ',
     )

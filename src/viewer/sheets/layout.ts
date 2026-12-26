@@ -1,5 +1,5 @@
 import type { Cell, Sheet } from '../../api.js'
-import { cellMetrics, displayText, measureBox } from '../../spreadsheet/typography.js'
+import { cellMetrics, displayText, measureBox, rowFloors } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
 export type Axis = 'row' | 'column'
@@ -39,24 +39,37 @@ export function contentWidth(cell: Cell, text = cell.text) {
   return inset + width(text)
 }
 
-// Excel's General format can reduce displayed precision to fit a narrow column.
-// Never trim a significant integer digit or round a nonzero amount down to zero.
-function fitGeneral(cell: Cell, fits: (label: string) => boolean) {
-  const value = Number(cell.text)
-  if (!Number.isFinite(value) || !value) return
-  if (!Number.isInteger(value) && Math.abs(value) < 1e11) {
-    const places = cell.text.split('.')[1]?.length ?? 0
-    for (let n = Math.min(14, places - 1); n >= 0; n--) {
-      const rounded = Number(value.toFixed(n))
-      if (!rounded) break
-      const label = String(rounded)
-      if (!label.includes('e') && fits(label)) return label
+// General has eleven positions including the decimal point. The leading
+// minus uses space in the column, but does not reduce that precision cap.
+// Decimal rounding here avoids binary toFixed errors at half-way values.
+const decimals: Intl.NumberFormat[] = []
+
+function fitGeneral(text: string, positions: number, fits: (label: string) => boolean) {
+  const value = Number(text)
+  if (!Number.isFinite(value)) return
+  const magnitude = Math.abs(value)
+  const sign = value < 0 ? 1 : 0
+  const limit = Math.min(11, positions - sign)
+  if (text.length <= limit + sign && !/[eE]/.test(text) && fits(text)) return text
+  const digits = String(Math.trunc(magnitude)).length
+  if (magnitude < 1e11 && digits <= limit) {
+    for (let n = Math.max(0, limit - digits - 1); n >= 0; n--) {
+      const formatter = (decimals[n] ??= new Intl.NumberFormat('en-US', {
+        maximumFractionDigits: n,
+        useGrouping: false,
+      }))
+      const label = formatter.format(value)
+      const rounded = Number(label)
+      // Very small decimals switch to scientific if a digit would be lost.
+      if ((magnitude < 1e-4 && rounded !== value) || (value && !rounded)) break
+      if (label.length <= limit + sign && fits(label)) return label
     }
   }
-  for (let n = 9; n >= 0; n--) {
+  if (!value || limit < 5) return
+  for (let n = Math.max(0, limit - 6); n >= 0; n--) {
     const [mantissa, exponent] = value.toExponential(n).split('e')
     const label = Number(mantissa) + 'E' + exponent[0] + exponent.slice(1).padStart(2, '0')
-    if (fits(label)) return label
+    if (label.length <= limit + sign && fits(label)) return label
   }
 }
 
@@ -66,11 +79,11 @@ export function visibleValue(cell: Cell | undefined, width: number) {
   const metrics = cellMetrics(cell)
   const available = width - metrics.inset
   const fits = (label: string) => metrics.width(label) <= available + 0.5
-  if (cell.numberKind !== 'invalid-date' && fits(cell.text)) return displayText(cell.text)
-  if (cell.general) {
-    const compact = fitGeneral(cell, fits)
+  if (cell.general && cell.numberKind !== 'invalid-date') {
+    const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
+    const compact = fitGeneral(cell.text, positions, fits)
     if (compact) return compact
-  }
+  } else if (cell.numberKind !== 'invalid-date' && fits(cell.text)) return displayText(cell.text)
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
   const hashWidth = metrics.width('#')
   return '#'.repeat(Math.min(256, Math.max(1, Math.floor(available / Math.max(1, hashWidth)))))
@@ -83,7 +96,8 @@ export function autoFit(
   rows: Float64Array,
   cols: Float64Array,
 ) {
-  let required = 0
+  const floors = axis === 'row' && rowFloors.get(sheet)
+  let required = floors ? (floors.exceptions?.get(index) ?? floors.standard) : 0
   // A single temporary cell measures browser line breaks, including East Asian
   // text and explicit newlines. Column fitting only needs the longest line.
   const probe = document.createElement('div')
@@ -106,8 +120,14 @@ export function autoFit(
       // Only assign the part of a merged cell that the other rows/columns do not cover.
       const occupied = sizes[end] - sizes[first] - (sizes[index + 1] - sizes[index])
       let size
-      if (axis === 'column') size = contentWidth(cell) + 3
-      else {
+      if (axis === 'column') {
+        const metrics = cellMetrics(cell)
+        const label = cell.general ? visibleValue(cell, Infinity) : cell.text
+        // A decimal point or minus may be narrower than the General
+        // positions reserved for it. Leave room for both width tests.
+        const positions = cell.general ? label.length * Math.max(1, metrics.width('0')) : 0
+        size = metrics.inset + Math.max(positions, metrics.width(label)) + 3
+      } else {
         measureBox(probe, cell, width, visibleValue(cell, width))
         size = probe.getBoundingClientRect().height
       }
@@ -116,8 +136,9 @@ export function autoFit(
   } finally {
     host.remove()
   }
+  if (floors) required += floors.extra?.get(index) ?? 0
   return required
-    ? Math.ceil(required)
+    ? Math.ceil(required * 2) / 2
     : axis === 'row'
       ? sheet.rowHeight(index)
       : sheet.columnWidth(index)

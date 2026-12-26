@@ -1,7 +1,11 @@
 import { calibriStack, japaneseFamily, localCjkFallback, substitute } from '../fonts/family.js'
 import { digitEm, fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance } from '../render/advances.js'
-import { sheetFont } from './typography.js'
+import { gridEm, sheetFont } from './typography.js'
+
+// MS-XLS §2.4.326 identifies the built-in Office theme. The earlier
+// Office 2007 identifier selects the same preset in BIFF and SpreadsheetML.
+export const officeTheme = (version: number) => version === 124226 || version === 123820
 
 export function cellFamily(
   name: string,
@@ -35,8 +39,9 @@ export function cellFamily(
   )
 }
 
-// ECMA-376 §18.3.1.13 uses the widest digit of the Normal style at
-// 96 dpi. Different generic tails distinguish a loaded face from fallback.
+// The workbook grid has two units per CSS pixel, independent of the
+// viewer zoom and device. Round the em before measuring the widest
+// digit of Normal (ECMA-376 §18.3.1.13). Do not round again to whole px.
 export function digitWidth(
   name: string,
   points: number,
@@ -44,7 +49,7 @@ export function digitWidth(
   bold = false,
   italic = false,
 ) {
-  const size = ((points > 0 && points <= 400 ? points : 11) * 4) / 3
+  const size = gridEm(points > 0 && points <= 400 ? points : 11)
   const family = cellFamily(name, aliases, '')
   const identity = fontIdentity(name.length <= 100 ? name : '', aliases, bold, italic)
   const c =
@@ -60,31 +65,46 @@ export function digitWidth(
     }
     const width = digits('monospace')
     if (Number.isFinite(width) && width > 0 && width === digits('sans-serif'))
-      return Math.max(1, Math.round(width))
+      return Math.max(1, Math.round(width) / 2)
   }
-  return Math.max(1, Math.round(size * (digitEm(identity) ?? 0.5)))
+  return Math.max(1, Math.round(size * (digitEm(identity) ?? 0.5)) / 2)
 }
 
+// Stored XML and BIFF widths already include margins and gridline.
 export function columnPixels(width: number, mdw: number) {
-  return Math.max(
-    0,
-    Math.min(3000, Math.trunc(((256 * width + Math.trunc(128 / mdw)) * mdw) / 256)),
-  )
+  const units = mdw * 2
+  const rounded = Math.trunc(((256 * width + Math.trunc(128 / units)) * units) / 256)
+  return Math.max(0, Math.min(3000, rounded / 2))
 }
 
-// Base character counts exclude two margins and the gridline. Excel's
-// implicit eight-character default rounds up to an eight-pixel boundary.
+// Base counts omit both margins and the gridline. Each margin is a
+// quarter digit rounded up to the next grid unit. Round the implicit
+// column width up to an eight-unit boundary.
 export function basePixels(count: number, mdw: number) {
   if (count <= 0) return 0
-  const pixels = Math.min(255, count) * mdw + 5
-  return Math.min(3000, count === 8 ? Math.ceil(pixels / 8) * 8 : pixels)
+  const pixels = Math.min(255, count) * mdw + Math.ceil(mdw / 2) + 0.5
+  return Math.min(3000, Math.ceil(pixels / 4) * 4)
 }
 
-// ECMA-376 §18.3.1.13: wide borders overlap the cell margins.
-// CSS paints the entire rule inside the box. Credit the outer half
-// against the two-pixel margin without changing the rule or an indent.
-export function wrapMargins(style: Partial<CSSStyleDeclaration>) {
-  if (style.whiteSpace !== 'pre-wrap' || style.paddingLeft) return
+export function wrapCell(
+  style: Partial<CSSStyleDeclaration>,
+  name: string,
+  mdw: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  style.whiteSpace = 'pre-wrap'
+  style.overflowWrap = 'anywhere'
+  style.paddingTop = style.paddingBottom = '0px'
+  // The observed Japanese wrap em is slightly wider, in proportion
+  // to the Normal grid unit. CSS shapes and breaks the adjusted face.
+  if (style.fontSize && japaneseFamily(name) && !substitute(aliases, name)) {
+    style.fontSize = parseFloat(style.fontSize) * (1 + 1 / (8 * mdw)) + 'pt'
+    style.fontKerning = 'none'
+  }
+  // ECMA-376 §18.3.1.13: wide borders overlap the cell margins.
+  // CSS paints the entire rule inside the box. Credit the outer half
+  // against the two-pixel margin without changing the rule or an indent.
+  if (style.paddingLeft) return
   for (const side of ['Left', 'Right'] as const) {
     const border = style[`border${side}`]
     if (!border) continue

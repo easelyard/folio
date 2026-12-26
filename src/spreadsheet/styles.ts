@@ -1,9 +1,15 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
-import { themeFace } from '../fonts/family.js'
-import { cellFamily, digitWidth, indexed, wrapMargins } from './grid.js'
+import { substitute, themeFace } from '../fonts/family.js'
+import { cellFamily, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
+import { gridEm, rowMetrics, setRowPitch } from './typography.js'
 import { tint } from './tint.js'
 
-export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<string, string>) {
+export function styles(
+  root: NodeRef,
+  theme: NodeRef,
+  aliases: ReadonlyMap<string, string>,
+  defaultThemeVersion = 0,
+) {
   const scheme = get(theme, 'themeElements', 'clrScheme')
   const colors = [
     'lt1',
@@ -54,22 +60,62 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
       num(n, 'indexed', -1) === num(normalInk, 'indexed', -1)
     )
   }
-  const role = attr(get(normalFont, 'scheme'), 'val')
-  const themeName =
-    role === 'major' || role === 'minor'
-      ? themeFace(get(theme, 'themeElements'), role === 'major', false, 'Latn')
-      : undefined
+  const elements = get(theme, 'themeElements')
   const on = (font: NodeRef, key: string) =>
     !!get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
-  // Normal's theme scheme supplies the Latin digits. The stored name
-  // may be a script-specific family and still applies to the cell glyphs.
-  const mdw = digitWidth(
-    themeName?.trim() || attr(get(normalFont, 'name'), 'val') || 'Calibri',
-    num(get(normalFont, 'sz'), 'val', 11),
-    aliases,
-    on(normalFont, 'b'),
-    on(normalFont, 'i'),
-  )
+  function profile(font: NodeRef, defaultName = 'Calibri', defaultSize = 11) {
+    const role = attr(get(font, 'scheme'), 'val')
+    const size = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val', defaultSize)))
+    const stored = attr(get(font, 'name'), 'val') || defaultName
+    let name = stored,
+      display = stored
+    if (role === 'major' || role === 'minor') {
+      const major = role === 'major'
+      name = officeTheme(defaultThemeVersion)
+        ? major
+          ? 'Cambria'
+          : 'Calibri'
+        : themeFace(elements, major, false, 'Latn')?.trim() || stored
+      // Theme pitch and Normal digits generally follow the Latin face.
+      // For Aptos, a regional charset can select another metric family.
+      if (/^Aptos(?: Narrow)?$/i.test(name) && !substitute(aliases, name)) {
+        const charset = num(get(font, 'charset'), 'val')
+        if (charset === 128) {
+          // Shift-JIS distinguishes Roman, modern fixed-width and
+          // proportional faces, even with the same cached font name.
+          const family = num(get(font, 'family'), 'val')
+          name = family === 3 ? 'MS Gothic' : family === 1 ? 'MS PMincho' : 'MS PGothic'
+          if (!substitute(aliases, stored)) display = name
+        }
+        if (charset === 134) name = 'SimSun'
+        if (charset === 136) {
+          // Traditional Chinese fallback varies by system. Approximate
+          // the measured grid metrics without assuming a specific face.
+          const em = gridEm(size)
+          return {
+            name,
+            display,
+            size,
+            box: { pitch: (Math.round(em * 1.23) + 1) / 2, below: undefined },
+            digit: Math.round(em * 0.54) / 2,
+          }
+        }
+      }
+    }
+    return { name, display, size, box: rowMetrics(name, size, aliases) }
+  }
+  const normalProfile = profile(normalFont)
+  const normalHeight = normalProfile.box?.pitch
+  const normalBelow = normalProfile.box?.below ?? 0
+  const mdw =
+    normalProfile.digit ??
+    digitWidth(
+      normalProfile.name,
+      normalProfile.size,
+      aliases,
+      on(normalFont, 'b'),
+      on(normalFont, 'i'),
+    )
   const formats = children(get(root, 'cellXfs'), 'xf').map((xf) => {
     const base = bases[num(xf, 'xfId')]
     const index = (name: string) => num(xf, name, num(base, name))
@@ -83,11 +129,14 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     if (on(font, 'u') || on(font, 'strike'))
       style.textDecoration =
         (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
-    const original = attr(get(font, 'name'), 'val')
-    const family = original && cellFamily(original, aliases, '"Microsoft YaHei", sans-serif')
+    const { display, size, box } = profile(font, normalProfile.name, normalProfile.size)
+    const pitch = box?.pitch
+    // With no verified baseline, compare whole pitches only.
+    const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
+    const family = cellFamily(display, aliases, '"Microsoft YaHei", sans-serif')
     if (family) style.fontFamily = family
-    if (get(font, 'sz'))
-      style.fontSize = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val'))) + 'pt'
+    style.fontSize = size + 'pt'
+    setRowPitch(style, pitch)
     const colorNode = get(font, 'color')
     const ink = color(colorNode)
     const customInk = !!ink && !sameInk(colorNode)
@@ -99,10 +148,6 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
     if (ha && ['center', 'left', 'right', 'justify'].includes(ha)) style.textAlign = ha
     if (va && ['top', 'center', 'bottom'].includes(va))
       style.verticalAlign = va === 'center' ? 'middle' : va
-    if (yes(attr(align, 'wrapText'))) {
-      style.whiteSpace = 'pre-wrap'
-      style.overflowWrap = 'anywhere'
-    }
     if (num(align, 'indent') > 0) style.paddingLeft = Math.min(100, num(align, 'indent')) + 'em'
     for (const side of ['Left', 'Right', 'Top', 'Bottom'] as const) {
       const edge = get(border, side.toLowerCase())
@@ -119,10 +164,18 @@ export function styles(root: NodeRef, theme: NodeRef, aliases: ReadonlyMap<strin
               : 'solid'
       style[`border${side}`] = width + 'px ' + rule + ' ' + (color(get(edge, 'color')) ?? 'black')
     }
-    wrapMargins(style)
+    if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases)
     const id = index('numFmtId')
     const measurable = !num(align, 'textRotation') && !yes(attr(align, 'shrinkToFit'))
-    return { measurable, style, id, customInk, format: codes.get(id) }
+    return { measurable, style, pitch, below, id, customInk, format: codes.get(id) }
   })
-  return { formats, mdw, color, codes, dxfs: children(get(root, 'dxfs'), 'dxf') }
+  return {
+    formats,
+    mdw,
+    normalHeight,
+    normalBelow,
+    color,
+    codes,
+    dxfs: children(get(root, 'dxfs'), 'dxf'),
+  }
 }

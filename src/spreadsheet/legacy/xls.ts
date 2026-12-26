@@ -1,3 +1,4 @@
+import { rowFloors, rowPixels, rowMetrics, setRowPitch } from '../typography.js'
 import { WrappedRows } from '../rowHeight.js'
 import { workbookStream } from '../../container/encryption/legacy.js'
 import type { Cell, Sheet } from '../../api.js'
@@ -15,11 +16,11 @@ import {
   alignmentStyles,
   validIndex,
   indexed,
-  wrapMargins,
+  wrapCell,
 } from '../grid.js'
 
 type Style = Partial<CSSStyleDeclaration>
-type XF = { style: Style; format: number }
+type XF = { style: Style; format: number; pitch?: number }
 const errors: Record<number, string> = {
   0: '#NULL!',
   7: '#DIV/0!',
@@ -119,16 +120,22 @@ function xfStyle(
   xf: Binary,
   fonts: Binary[],
   palette: string[],
+  mdw: number,
   aliases?: ReadonlyMap<string, string>,
 ): XF {
   const style: Style = {}
+  let pitch
   const color = (index: number) => (palette[index] ? '#' + palette[index] : undefined)
   const font = xfFont(fonts, xf.u16(0))
+  let name = ''
   if (font && font.length >= 16) {
-    const name = new Strings([font], 14).read(true)
+    name = new Strings([font], 14).read(true)
     const family = cellFamily(name, aliases)
     if (family) style.fontFamily = family
-    style.fontSize = Math.max(1, Math.min(400, font.u16(0) / 20)) + 'pt'
+    const size = Math.max(1, Math.min(400, font.u16(0) / 20))
+    style.fontSize = size + 'pt'
+    pitch = rowMetrics(name, size, aliases)?.pitch
+    setRowPitch(style, pitch)
     if (font.u16(6) >= 600) style.fontWeight = 'bold'
     if (font.u16(2) & 2) style.fontStyle = 'italic'
     const decoration = [font.u8(10) ? 'underline' : '', font.u16(2) & 8 ? 'line-through' : '']
@@ -144,10 +151,6 @@ function xfStyle(
   ]
   if (horizontal) style.textAlign = horizontal
   style.verticalAlign = ['top', 'middle', 'bottom'][(alignment >> 4) & 7] ?? 'bottom'
-  if (alignment & 8) {
-    style.whiteSpace = 'pre-wrap'
-    style.overflowWrap = 'anywhere'
-  }
   if (xf.u8(8) & 15) style.paddingLeft = (xf.u8(8) & 15) + 'em'
   const edge = xf.u32(10),
     pattern = xf.u32(14)
@@ -168,8 +171,8 @@ function xfStyle(
             : 'solid'
     style[`border${side}`] = width + 'px ' + line + ' ' + (color(colors[i] & 127) ?? 'black')
   }
-  wrapMargins(style)
-  return { style, format: xf.u16(2) }
+  if (alignment & 8) wrapCell(style, name, mdw, aliases)
+  return { style, format: xf.u16(2), pitch }
 }
 
 const float = new DataView(new ArrayBuffer(8))
@@ -273,7 +276,8 @@ export function binaryWorkbook(
           !!(normal.u16(2) & 2),
         )
       : 7
-  const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, aliases))
+  const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, mdw, aliases))
+  const automatic = styles[0]?.pitch
   const color = workbookColors(palette, theme)
   for (const [index, fill] of extendedFills(xfs, check, extensions, color))
     styles[index].style.backgroundColor = fill
@@ -291,7 +295,8 @@ export function binaryWorkbook(
       widths = new Map<number, number>()
     let rows = 1,
       columns = 1
-    let defaultHeight = 20,
+    let storedHeight = 20,
+      defaultHeight = automatic ?? 20,
       defaultWidth = basePixels(8, mdw)
     let showGridLines = true
     let frozen = false,
@@ -380,14 +385,21 @@ export function binaryWorkbook(
           pending = undefined
           break
         case 0x208: {
-          const h = p.u16(6) & 0x7fff
-          if (p.u16(12) & 0x40) fixed.add(p.u16(0))
-          heights.set(p.u16(0), p.u16(12) & 0x20 ? 0 : h / 15 || defaultHeight)
+          const row = p.u16(0)
+          const height = rowPixels((p.u16(6) & 0x7fff) / 20)
+          const flags = p.u16(12)
+          if (flags & 0x40) fixed.add(row)
+          const cached = !fixed.has(row) && height === storedHeight
+          const visible = cached && automatic ? automatic : height || defaultHeight
+          heights.set(row, flags & 0x20 ? 0 : visible)
           break
         }
-        case 0x225:
-          defaultHeight = p.u16(0) & 2 ? 0 : p.u16(2) / 15
+        case 0x225: {
+          const flags = p.u16(0)
+          storedHeight = rowPixels(p.u16(2) / 20)
+          defaultHeight = flags & 2 ? 0 : flags & 1 ? storedHeight : (automatic ?? storedHeight)
           break
+        }
         case 0x55:
           defaultWidth = basePixels(p.u16(0), mdw)
           break
@@ -445,7 +457,7 @@ export function binaryWorkbook(
     const media = sheetPictures(drawing, picture, rowHeight, columnWidth)
     rows = Math.max(rows, media.rows)
     columns = Math.max(columns, media.columns)
-    return {
+    const sheet: Sheet = {
       name,
       rows,
       columns,
@@ -470,6 +482,8 @@ export function binaryWorkbook(
         }
       },
     }
+    if (automatic) rowFloors.set(sheet, { standard: automatic })
+    return sheet
   })
   const activeSheet = Math.max(
     0,

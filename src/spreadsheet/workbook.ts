@@ -1,5 +1,6 @@
 import { SheetLinks } from './links.js'
-import { WrappedRows } from './rowHeight.js'
+import { rowFloors, rowPixels } from './typography.js'
+import { columnPitches, WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, sheetRules, type Value } from './conditional.js'
 import { tableStyles, tableCell } from './table.js'
@@ -61,7 +62,12 @@ export function workbook(pkg: Package, path: string) {
   const activeTab = num(get(book, 'bookViews', 'workbookView'), 'activeTab', 0)
   let activeSheet = 0
   const images = new Images(pkg)
-  const bookStyles = styles(part('styles'), part('theme'), pkg.fonts)
+  const bookStyles = styles(
+    part('styles'),
+    part('theme'),
+    pkg.fonts,
+    num(get(book, 'workbookPr'), 'defaultThemeVersion'),
+  )
   const { formats, mdw } = bookStyles
   const sheets: Sheet[] = []
   const links = new SheetLinks()
@@ -100,41 +106,18 @@ export function workbook(pkg: Package, path: string) {
     const defaultWidth = Number.isFinite(stored)
       ? columnPixels(stored, mdw)
       : basePixels(num(defaults, 'baseColWidth', 8), mdw)
-    const defaultHeight = Math.max(
-      1,
-      Math.min(1000, (num(defaults, 'defaultRowHeight', 15) * 4) / 3),
-    )
+    // A custom sheet default sizes absent rows. A present row without its
+    // own height still uses the Normal style's automatic pitch.
+    const storedHeight = Math.max(1, rowPixels(num(defaults, 'defaultRowHeight', 15)))
     const widths = new Map<number, number>(),
       heights = new Map<number, number>()
     const fixed = new Set<number>()
     const reflow = new Map<number, number>()
     // Drawing extents can depend on cached row heights.
     const hasDrawings = get(root, 'drawing') || get(root, 'legacyDrawing')
+    const guarded = new Set<number>()
+    const extra = new Map<number, number>()
     const columnStyle = new Map<number, number>()
-    const cells = new Map<number, Cell>()
-    const values: Value[] = []
-    const hiddenDefault = yes(attr(defaults, 'zeroHeight'))
-    const rowHeight = (i: number) => heights.get(i) ?? (hiddenDefault ? 0 : defaultHeight)
-    const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
-    let rows = 0,
-      columns = 0
-    const lines = children(get(root, 'sheetData'), 'row')
-    let previous = -1
-    const indices = lines.map((line) => {
-      const rowRef = attr(line, 'r')
-      const row = rowRef === undefined ? previous + 1 : Number(rowRef) - 1
-      if (!validIndex(row, maxRows)) return -1
-      previous = row
-      if (yes(attr(line, 'customHeight'))) fixed.add(row)
-      const height = (num(line, 'ht', defaultHeight * 0.75) * 4) / 3
-      heights.set(row, yes(attr(line, 'hidden')) ? 0 : Math.max(0, Math.min(1000, height)))
-      return row
-    })
-    const tables = tableStyles(pkg, sheetPath, root, part('theme'), heights, hiddenDefault)
-    for (const { b } of tables) {
-      rows = Math.max(rows, b.row + 1)
-      columns = Math.max(columns, b.col + 1)
-    }
     for (const col of children(get(root, 'cols'), 'col')) {
       const authored = num(col, 'width', NaN)
       const width = yes(attr(col, 'hidden'))
@@ -151,14 +134,63 @@ export function workbook(pkg: Package, path: string) {
         columnStyle.set(i, num(col, 'style'))
       }
     }
+    // Mixed faces share a baseline. The largest extents above and below
+    // it can come from different cells, including blank styled columns.
+    const normal = bookStyles.normalHeight ?? storedHeight
+    const above = columnPitches(maxCols, normal - bookStyles.normalBelow, columnStyle, formats)
+    const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, formats, true)
+    const automatic = above.height + below.height
+    const defaultHeight = yes(attr(defaults, 'customHeight')) ? storedHeight : automatic
+    const singleLines = new Map<number, number>()
+    const exceptions = new Map<number, number>()
+    const cells = new Map<number, Cell>()
+    const values: Value[] = []
+    const hiddenDefault = yes(attr(defaults, 'zeroHeight'))
+    const rowHeight = (i: number) => heights.get(i) ?? (hiddenDefault ? 0 : defaultHeight)
+    const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
+    let rows = 0,
+      columns = 0
+    // A sheet may hide the entire unused grid. Keep its explicit visible
+    // dimensions without materializing cells or extending a whole-sheet style.
+    if (!defaultWidth) {
+      let last = 0
+      for (const [col, width] of widths) if (width) last = Math.max(last, col + 1)
+      if (last < maxCols) columns = last
+    }
+    const lines = children(get(root, 'sheetData'), 'row')
+    let previous = -1
+    const indices = lines.map((line) => {
+      const rowRef = attr(line, 'r')
+      const row = rowRef === undefined ? previous + 1 : Number(rowRef) - 1
+      if (!validIndex(row, maxRows)) return -1
+      previous = row
+      if (yes(attr(line, 'customHeight'))) fixed.add(row)
+      const height = yes(attr(line, 'hidden')) ? 0 : rowPixels(num(line, 'ht', automatic * 0.75))
+      heights.set(row, height)
+      if (hiddenDefault && height && row + 1 < maxRows) rows = Math.max(rows, row + 1)
+      if (!fixed.has(row) && height) {
+        const edges = Number(yes(attr(line, 'thickTop'))) + Number(yes(attr(line, 'thickBot')))
+        if (edges) extra.set(row, edges / 2)
+      }
+      return row
+    })
+    const tables = tableStyles(pkg, sheetPath, root, part('theme'), heights, hiddenDefault)
+    for (const { b } of tables) {
+      rows = Math.max(rows, b.row + 1)
+      columns = Math.max(columns, b.col + 1)
+    }
+    const wrappedCells = new Map<Cell, number>()
     for (const [i, line] of lines.entries()) {
       const row = indices[i]
       if (row < 0) continue
       if ((budget -= tables.length) < 0) throw Error('Workbook too large')
       const active = tables.filter(({ a, b }) => row >= a.row && row <= b.row)
       const rowStyle = attr(line, 's')
-      let canShrink =
-        !hasDrawings && !fixed.has(row) && rowHeight(row) > defaultHeight && line.hasAttribute('ht')
+      const resize = !fixed.has(row) && rowHeight(row) > 0
+      let canShrink = resize && line.hasAttribute('ht')
+      const rowXF = rowStyle ? formats[Number(rowStyle)] : undefined
+      let down = rowStyle ? (rowXF?.below ?? below.height) : 0
+      let up = rowStyle ? (rowXF?.pitch ?? automatic) - down : 0
       let hasWrap = false
       let col = -1
       for (const node of children(line, 'c')) {
@@ -210,16 +242,25 @@ export function workbook(pkg: Package, path: string) {
         const index = key(row, col)
         cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
-        if ((text || numeric) && !fixed.has(row) && rowHeight(row) && columnWidth(col)) {
+        if (xf?.pitch && xf.measurable) {
+          if (!rowStyle) {
+            above.replace(col)
+            below.replace(col)
+          }
+          up = Math.max(up, xf.pitch - xf.below)
+          down = Math.max(down, xf.below)
+        }
+        if ((text || numeric) && resize && columnWidth(col)) {
           if (
             canShrink &&
             (type === 's' ? rich.has(Number(value)) : type === 'inlineStr' && get(node, 'is', 'r'))
           )
             canShrink = false
-          if (uncached || !xf?.measurable) canShrink = false
-          else if (!numeric && xf.style.whiteSpace === 'pre-wrap') {
+          if (uncached || !xf?.measurable || !xf.pitch) canShrink = false
+          if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {
             hasWrap = true
             if (!wrapped.consider(index)) canShrink = false
+            else if (xf.pitch) wrappedCells.set(cell, xf.below)
           }
         }
         // Preserve formatted numeric inputs for charts on other worksheets.
@@ -240,7 +281,28 @@ export function workbook(pkg: Package, path: string) {
         rows = Math.max(rows, row + 1)
         columns = Math.max(columns, col + 1)
       }
-      if (canShrink && hasWrap) reflow.set(row, defaultHeight)
+      if (!rowStyle) {
+        up = Math.max(up, above.remaining())
+        down = Math.max(down, below.remaining())
+      }
+      const floor = up + down
+      // Only the last wrapped line shares the row's baseline.
+      for (const [cell, descent] of wrappedCells) {
+        if (down > descent) cell.style = { ...cell.style, paddingBottom: down - descent + 'px' }
+      }
+      wrappedCells.clear()
+      if (floor !== automatic) exceptions.set(row, floor)
+      if (resize && floor !== rowHeight(row)) {
+        if (hasDrawings && !hasWrap && !extra.has(row)) canShrink = false
+        // A cached, taller single-line font can be more precise than its
+        // estimated pitch. Discard stale caches for ordinary uniform rows.
+        if (!line.hasAttribute('ht') || (!hasWrap && canShrink && floor <= automatic))
+          singleLines.set(row, floor)
+        else if (hasWrap && canShrink && rowHeight(row) > floor) {
+          reflow.set(row, floor)
+          if (hasDrawings && !extra.has(row)) guarded.add(row)
+        }
+      }
     }
     const views = children(get(root, 'sheetViews'), 'sheetView')
     const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
@@ -252,6 +314,9 @@ export function workbook(pkg: Package, path: string) {
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
         reflow.delete(y)
+        singleLines.delete(y)
+        exceptions.delete(y)
+        extra.delete(y)
         if (a.row !== b.row) fixed.add(y)
         for (let x = a.col; x <= b.col; x++) {
           if (--budget < 0) throw Error('Workbook too large')
@@ -264,7 +329,17 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
-    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth, reflow)
+    for (const [row, height] of singleLines) heights.set(row, height)
+    // Cached row heights include any thick edges. Reapply those margins
+    // only once, after comparing the available text height with the fit.
+    for (const [row, margin] of extra) {
+      const floor = exceptions.get(row) ?? automatic
+      if (rowHeight(row) > floor) heights.set(row, Math.max(floor, rowHeight(row) - margin))
+    }
+    wrapped.fit(cells, heights, fixed, rowHeight, columnWidth, reflow, guarded)
+    for (const [row, margin] of extra) {
+      heights.set(row, Math.min(1000, rowHeight(row) + margin))
+    }
     const name = attr(tab, 'name') ?? 'Sheet ' + (sheets.length + 1)
     for (const link of children(get(root, 'hyperlinks'), 'hyperlink')) {
       if (rel(link) !== undefined) continue
@@ -327,6 +402,7 @@ export function workbook(pkg: Package, path: string) {
           }
       },
     })
+    rowFloors.set(sheets[sheets.length - 1], { standard: automatic, exceptions, extra })
   }
   links.resolve(sheets)
   return { sheets, activeSheet }
