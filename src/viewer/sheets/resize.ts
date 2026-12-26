@@ -49,6 +49,7 @@ export function separator(
     const edge = (col ? bounds.right : bounds.bottom) / scale
     const next = (e: PointerEvent) => clamp(size + (coordinate(e) - start) / scale)
     const clear = () => {
+      handle.classList.remove('dragging')
       line.remove()
       handle.onpointermove =
         handle.onpointerup =
@@ -57,6 +58,7 @@ export function separator(
           null
     }
     handle.setPointerCapture(down.pointerId)
+    handle.classList.add('dragging')
     handle.onpointermove = (e) => {
       if (Math.abs(coordinate(e) - start) < 2 && !line.isConnected) return
       line.style[col ? 'left' : 'top'] = edge + next(e) - size + 'px'

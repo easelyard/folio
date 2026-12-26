@@ -72,7 +72,7 @@ export function sheetReader(
     cols[sheet.frozenColumns] < stage.clientWidth / scale - gutter - 50 ? sheet.frozenColumns : 0
   const frozenRows = () =>
     rows[sheet.frozenRows] < stage.clientHeight / scale - top - 30 ? sheet.frozenRows : 0
-  const draw = () => {
+  const draw = (sameSheet = true) => {
     const dx = stage.scrollLeft / scale,
       dy = stage.scrollTop / scale
     const width = stage.clientWidth / scale,
@@ -170,7 +170,7 @@ export function sheetReader(
           el.classList.add('hit')
       }
     }
-    const focused = document.activeElement
+    let focused = sameSheet && grid.contains(document.activeElement) ? document.activeElement : null
     const visible = new Set<Picture>()
     for (const pic of sheet.pictures) {
       const l = gutter + cols[pic.col] + pic.x,
@@ -221,13 +221,21 @@ export function sheetReader(
         columnName(c),
       ).append(separator('column', c, cols[c + 1] - cols[c], scale, resizeAxis))
     cell('axis corner', dx, dy, gutter, top, '')
+    // Pictures reuse their canvas. Separators are recreated for the current size.
+    if (focused instanceof HTMLElement && focused.classList.contains('divider-handle')) {
+      const axis = focused.classList.contains('column') ? 'column' : 'row'
+      focused = nodes.querySelector(
+        '.divider-handle.' + axis + '[data-index="' + Number(focused.dataset.index) + '"]',
+      )
+    }
     grid.replaceChildren(nodes)
-    if (focused instanceof HTMLCanvasElement && grid.contains(focused))
+    if (focused instanceof HTMLElement && grid.contains(focused))
       focused.focus({ preventScroll: true })
   }
   const pictureCache = new Map<Picture, HTMLCanvasElement>()
   function open(index: number) {
     if (!Number.isInteger(index) || !doc.sheets[index]) return
+    const sameSheet = index === active
     active = index
     sheet = doc.sheets[index]
     grid.classList.toggle('no-lines', sheet.showGridLines === false)
@@ -239,7 +247,7 @@ export function sheetReader(
     showValue()
     measure()
     stage.scrollTo(0, 0)
-    draw()
+    draw(sameSheet)
     onZoom(active, scale)
   }
   function measure() {
@@ -254,14 +262,9 @@ export function sheetReader(
   }
   function resizeAxis(axis: Axis, index: number, value?: number) {
     const size = value ?? autoFit(sheet, axis, index, rows, cols)
-    const keepFocus = document.activeElement?.classList.contains('divider-handle')
     layout.resize(sheet, axis, index, Math.min(4096, Math.max(axis === 'column' ? 20 : 12, size)))
     measure()
     draw()
-    if (keepFocus)
-      grid
-        .querySelector<HTMLElement>('.divider-handle.' + axis + '[data-index="' + index + '"]')
-        ?.focus({ preventScroll: true })
   }
   restore.onclick = () => {
     layout.reset()
@@ -330,11 +333,17 @@ export function sheetReader(
     select(row, col)
   }
   open(doc.activeSheet ?? 0)
-  const resize = new ResizeObserver(draw)
+  // Replacing a captured handle would discard the rest of its drag.
+  const refresh = () => {
+    const handle = grid.querySelector('.divider-handle.dragging')
+    if (handle) handle.addEventListener('lostpointercapture', refresh, { once: true })
+    else draw()
+  }
+  const resize = new ResizeObserver(refresh)
   resize.observe(stage)
   stage.onscroll = () => {
     cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(draw)
+    frame = requestAnimationFrame(refresh)
   }
   return {
     go: open,
