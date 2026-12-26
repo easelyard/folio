@@ -36,6 +36,8 @@ export type Item = Box &
         field?: string
         note?: Note
         leader?: string
+        leaderCount?: number
+        underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         fitted?: boolean
         shrink?: number
         inkOffset?: number

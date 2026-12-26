@@ -1,7 +1,7 @@
 import { paintShape } from '../drawing/shape.js'
-import { paintText } from '../render/advances.js'
+import { applyFont, paintAdvance, paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
-import { ascent, cellHeight, runCell, type TextItem } from './characters.js'
+import { ascent, cellHeight, runCell, selectionBaseline, type TextItem } from './characters.js'
 import type { Font } from './styles.js'
 import type { Item } from './model.js'
 import { drawBorders } from './borders.js'
@@ -11,7 +11,6 @@ import { chartPart, drawChart } from '../charts/chart.js'
 import { get, num, attr, yes, type Parts } from '../container/package.js'
 import { pages, record, type PaintContext } from '../render/pages.js'
 import { Images } from '../drawing/images.js'
-import { fontContext } from './typography.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
 import type { Theme } from '../drawing/style.js'
@@ -45,17 +44,16 @@ function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number
   c.restore()
 }
 
-function drawRun(paint: PaintContext, item: TextItem, text: string) {
+function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
   const { canvas: c } = paint
-  const { font } = item
-  const scale = fontContext(c, font)
-  const advance = (s: string) => (c.measureText(s).width / scale) * font.widthScale
+  const { font, text, width } = item
+  const scale = applyFont(c, font)
+  const offset = selectionBaseline(font.size)
 
-  const w = item.field ? advance(text) : item.width
   if (font.background) {
     const box = runCell(item)
     c.fillStyle = font.background
-    c.fillRect(box.x, box.y, w, box.height)
+    c.fillRect(box.x, box.y, width, box.height)
   }
   if (font.vertical) {
     // MS-OI29500 §2.1.75: rotate this run left, keeping its baseline
@@ -64,45 +62,25 @@ function drawRun(paint: PaintContext, item: TextItem, text: string) {
     try {
       c.translate(item.x, item.y + item.height)
       c.rotate(-Math.PI / 2)
-      paintRun(0, ascent(font) - font.size * 0.86, item.height, font.size)
+      paintRun(0, ascent(font) - offset, item.height, font.size)
       record(paint, text, 0, 0, item.height, cellHeight(font))
     } finally {
       c.restore()
     }
   } else {
-    paintRun(item.x, item.y, w, item.height)
-    record(paint, text, item.x, item.y, w, item.height)
+    paintRun(item.x, item.y, width, item.height)
+    record(paint, text, item.x, item.y, width, item.height)
   }
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
     const inkX = x + (item.inkOffset ?? 0)
     if (text === '\t') {
-      const mark =
-        item.leader === 'dot'
-          ? '.'
-          : item.leader === 'hyphen'
-            ? '-'
-            : item.leader === 'middleDot'
-              ? '·'
-              : item.leader === 'underscore'
-                ? '_'
-                : ''
-      if (mark) {
-        const count = Math.min(1024, Math.floor(w / Math.max(1, advance(mark))))
-        if (count > 0) paintText(c, mark.repeat(count), x, y + font.size * 0.86, scale, w)
-      }
-    } else if (font.widthScale !== 1) {
-      c.save()
-      c.translate(inkX, 0)
-      c.scale(font.widthScale, 1)
-      paintText(c, text, 0, y + font.size * 0.86, scale)
-      c.restore()
-    } else paintText(c, text, inkX, y + font.size * 0.86, scale)
-    if (font.underline === 'words') {
-      for (const word of text.matchAll(/\S+/gu)) {
-        const start = advance(text.slice(0, word.index))
-        underline(c, font, x + start, y + height * 0.98, advance(word[0]))
-      }
+      if (item.leader && item.leaderCount)
+        paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, scale, w)
+    } else paintAdvance(c, text, font, inkX, y + offset, undefined, scale)
+    if (item.underlineSpans) {
+      for (const [start, length] of item.underlineSpans)
+        underline(c, font, x + start, y + height * 0.98, length)
     } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
     if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
   }
@@ -110,7 +88,6 @@ function drawRun(paint: PaintContext, item: TextItem, text: string) {
 
 async function draw(
   page: PaperPage,
-  total: number,
   paint: PaintContext,
   images: Images,
   pkg: Parts,
@@ -193,18 +170,7 @@ async function draw(
           c.fillRect(x, y, width, height)
         }
         drawBorders(c, item)
-      } else {
-        const text = item.field
-          ? String(
-              item.field === 'PAGE'
-                ? page.number
-                : item.field === 'SECTIONPAGES'
-                  ? page.section.count
-                  : total,
-            )
-          : item.text
-        drawRun(paint, item, text)
-      }
+      } else drawRun(paint, item)
     }
     for (const item of layers) if (!item.behind) await image(item)
   }
@@ -225,6 +191,6 @@ export function wordDocument(pkg: Parts, path: string) {
   return pages(
     output.length,
     (i) => output[i].size,
-    (i, page) => draw(output[i], output.length, page, images, pkg, theme),
+    (i, page) => draw(output[i], page, images, pkg, theme),
   )
 }

@@ -4,6 +4,7 @@ import {
   cellHeight,
   characterBorders,
   runCell,
+  selectionBaseline,
   verticalInset,
 } from './characters.js'
 import type { Item, Line } from './model.js'
@@ -158,7 +159,7 @@ export function finishLine(
           )
         }
         ascent = Math.max(ascent, top)
-        descent = Math.max(descent, font.size * font.leading - top)
+        descent = Math.max(descent, cellHeight(font) - top)
       }
     } else if (item.kind === 'formula') {
       above = Math.max(above, item.box.above * item.scale)
@@ -182,7 +183,7 @@ export function finishLine(
   // Keep both descenders and a tall inline equation within the same
   // baseline box. Snap the resulting advance to the document line grid.
   if (above || below) {
-    above = Math.max(above, size * 0.86)
+    above = Math.max(above, selectionBaseline(size))
     below = Math.max(below, size * 0.2)
   }
   const auto = rule === 'auto' && !grid && !above && !below && !imageHeight
@@ -192,7 +193,7 @@ export function finishLine(
   const useCells = auto && hasEastAsianCell
   let natural = useCells
     ? ascent + descent
-    : Math.max(size * (auto ? font.leading : 1.2), above + below)
+    : Math.max(auto ? cellHeight(font, size) : size * 1.2, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
@@ -301,7 +302,7 @@ export function finishLine(
     item.y =
       item.kind === 'text'
         ? baseline -
-          (item.font.vertical ? cellAscent(item.font) : item.font.size * 0.86) -
+          (item.font.vertical ? cellAscent(item.font) : selectionBaseline(item.font.size)) -
           item.font.shift
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale

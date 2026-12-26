@@ -1,85 +1,94 @@
-import { setTextFont } from '../render/advances.js'
+import {
+  applyFont,
+  fallbackCalibration,
+  layoutAdvance,
+  measureAdvance,
+} from '../render/advances.js'
+import type { TextItem } from './characters.js'
 import type { Item } from './model.js'
+import type { PaperPage } from './pagination.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
-export function fontContext(c: CanvasRenderingContext2D, font: Font) {
-  // MS PGothic bitmap strikes can round advances even on fractional backends.
-  return setTextFont(c, font.face, font.spacing, font.pgothic)
-}
+const fullEm = { fullEm: true }
 
 // One canvas, font cache and work budget per document layout.
 export class WordMeasure {
   private budget = 1_000_000
   private activeFont?: Font
   private fontScale = 1
-  fullKana = false
+  private kana?: boolean
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
 
-  readonly measure = (text: string, font: Font) => {
-    if (--this.budget < 0) throw Error('Document layout too large')
-    const em = font.size + font.spacing
+  private activate(font: Font) {
     if (font !== this.activeFont) {
-      this.fontScale = fontContext(this.c, font)
+      this.fontScale = applyFont(this.c, font)
       this.activeFont = font
-      this.fullKana =
-        !!font.pgothic &&
-        Math.abs(this.c.measureText('かなカナ').width / this.fontScale / 4 - em) < 1 / 64
+      this.kana = undefined
     }
-    const measured = this.c.measureText(text).width / this.fontScale
-    return (east.test(text) && Math.abs(measured - em) < 1 / 64 ? em : measured) * font.widthScale
   }
 
-  markerWidth(marker: string, font: Font) {
-    this.fontScale = fontContext(this.c, font)
-    this.activeFont = font
-    return (this.c.measureText(marker).width / this.fontScale) * font.widthScale
+  // Premeasured word parts may be replayed after another font was active.
+  fullKana(font: Font) {
+    this.activate(font)
+    return (this.kana ??= !!fallbackCalibration(this.c, font, 'kana', this.fontScale))
   }
 
-  decimalOffset(text: string, font: Font) {
-    return (this.c.measureText(text).width / this.fontScale) * font.widthScale
-  }
-}
+  readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
 
-// Approximate MS PGothic class advances only for a full-em substitute.
-// Leave kanji and unmeasured character classes at their natural advances.
-function pgothicCells(text: string) {
-  if (/^[ぁ-ゖ]$/u.test(text)) return 0.911
-  if (/^[ァ-ヺ]$/u.test(text)) return 0.87
-  if (/^[０-９]$/u.test(text)) return 0.688
-  if (/^[、。　]$/u.test(text)) return 0.672
-  if (/^[（）「」]$/u.test(text)) return 0.5
-  if (text === 'ー') return 0.969
-  return 0
+  advance(text: string, font: Font, normalize = false) {
+    if (--this.budget < 0) throw Error('Document layout too large')
+    this.activate(font)
+    return measureAdvance(this.c, text, font, normalize ? fullEm : undefined, this.fontScale)
+      .advance
+  }
+
+  // Resolve page-dependent ink only after pagination. Keep the line's
+  // existing positions, including tab stops aligned on cached field text.
+  finishText(item: TextItem, page: PaperPage, total: number) {
+    const { field, font } = item
+    if (field) {
+      item.text = String(
+        field === 'PAGE' ? page.number : field === 'SECTIONPAGES' ? page.section.count : total,
+      )
+      item.width = this.advance(item.text, font)
+      item.field = undefined
+      if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
+      return
+    }
+    if (item.leader && item.leaderCount === undefined) {
+      const step = Math.max(1, this.advance(item.leader, font))
+      const length = font.vertical ? item.height : item.width
+      item.leaderCount = Math.max(0, Math.min(1024, Math.floor(length / step)))
+    }
+    if (font.underline !== 'words' || item.underlineSpans) return
+    // Each word and intervening gap is measured once, even on a long line.
+    const spans: [number, number][] = []
+    let end = 0,
+      x = 0
+    for (const word of item.text.matchAll(/\S+/gu)) {
+      if (word.index > end) x += this.advance(item.text.slice(end, word.index), font)
+      const width = this.advance(word[0], font)
+      spans.push([x, width])
+      x += width
+      end = word.index + word[0].length
+    }
+    item.underlineSpans = spans
+  }
 }
 
 export function balancedAdvance(text: string, font: Font, length: number) {
-  let cells = 0
-  if (
-    !font.shift &&
-    !font.vertical &&
-    font.pgothic &&
-    length === (font.size + font.spacing) * font.widthScale
-  )
-    cells = pgothicCells(text)
-  // Fixed Japanese faces use a two-to-one grid. Substitution with
-  // a proportional browser face must not change these advances.
-  if (font.fixedJapanese && !font.shift)
-    cells = /^[ -~]+$/.test(text)
-      ? text.length / 2
-      : /^[\u3000-\u30ff\u3400-\u9fff\uff01-\uff60]$/u.test(text)
-        ? 1
-        : 0
-  if (cells && length > 0) {
-    const advance = (cells * font.size + font.spacing * text.length) * font.widthScale
-    if (advance > 0 && Math.abs(length - advance) > 1 / 64) {
-      font = { ...font, widthScale: (font.widthScale * advance) / length }
-      length = advance
-    }
+  if (!font.shift && (font.fixedJapanese || (font.pgothic && !font.vertical))) {
+    const { advance, inkScale } = layoutAdvance(text, font, length, {
+      calibration: font.fixedJapanese ? 'fixed' : 'kana',
+      scaleInk: true,
+    })
+    if (advance !== length && inkScale !== undefined)
+      return { font: { ...font, widthScale: inkScale }, length: advance }
   }
   return { font, length }
 }

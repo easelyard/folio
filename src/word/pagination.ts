@@ -689,12 +689,32 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
     }
   }
+  function finishStory(items: Item[], page: PaperPage) {
+    for (const item of items) {
+      if (item.kind === 'text') layout.measurement.finishText(item, page, output.length)
+      if (item.kind !== 'image' || !item.textBox) continue
+      // Repeated decorations are shallow copies. Keep static box contents
+      // shared, but give each occurrence its own field values.
+      const box = item.textBox
+      remaining -= box.length
+      if (remaining < 0) throw Error('Document layout too large')
+      for (const [i, child] of box.entries()) {
+        if (child.kind !== 'text' || !child.field) continue
+        if (item.textBox === box) item.textBox = box.slice()
+        item.textBox[i] = { ...child }
+      }
+      finishStory(item.textBox, page)
+    }
+  }
   for (const page of output) {
     let offset = page.end - page.noteHeight
     for (const line of page.notes) {
       place(page, line.items, page.noteLeft, offset)
       offset += line.height
     }
+    finishStory(page.header, page)
+    finishStory(page.items, page)
+    finishStory(page.footer, page)
     // Keep a small visible strip even on intentionally blank pages.
     const size = page.size
     const missing = size.top + size.bottom + 24 - size.height

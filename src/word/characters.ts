@@ -1,10 +1,12 @@
+import { lineAscent, lineHeight } from '../fonts/metrics.js'
 import { extent } from './borderStyles.js'
 import type { Edge, Item } from './model.js'
 import type { Font } from './styles.js'
 
 export type TextItem = Extract<Item, { kind: 'text' }>
-export const ascent = (font: Font) => font.size * (font.ascent ?? font.leading / 2 + 0.36)
-export const cellHeight = (font: Font) => font.size * font.leading
+export const ascent = (font: Font) => lineAscent(font, font.leading / 2 + 0.36)
+export const cellHeight = lineHeight
+export const selectionBaseline = (size: number) => size * 0.86
 
 export function sameBorder(a: Edge, b?: Edge) {
   return (
@@ -23,7 +25,7 @@ export const verticalInset = (rule: Edge) => rule.space + extent(rule)
 export function runCell(item: TextItem) {
   const { x, y, width, height, font } = item
   if (font.vertical) return { x, y, width, height }
-  return { x, y: y + font.size * 0.86 - ascent(font), width, height: cellHeight(font) }
+  return { x, y: y + selectionBaseline(font.size) - ascent(font), width, height: cellHeight(font) }
 }
 
 // ECMA-376 §17.3.2.4. Adjacent runs with matching borders share a

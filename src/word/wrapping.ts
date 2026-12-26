@@ -12,6 +12,12 @@ const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュ�
 const hangable = /^[、。，．]$/u
 // MS-OI29500 §2.1.52, Japanese full-width hanging punctuation.
 const japaneseHang = /^[、。，．）」』】］｝]$/u
+const leaders = new Map([
+  ['dot', '.'],
+  ['hyphen', '-'],
+  ['middleDot', '·'],
+  ['underscore', '_'],
+])
 
 function tabStops(props: NodeRef[]) {
   const stops = new Map<number, Element>()
@@ -130,7 +136,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.items.push({
         kind: 'text',
         text: '\t',
-        leader: value(stop, 'leader') ?? (pageRef && !stop ? 'dot' : undefined),
+        leader: leaders.get(value(stop, 'leader') ?? (pageRef && !stop ? 'dot' : '')),
         font,
         x: cursor.x,
         y: 0,
@@ -185,7 +191,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     length = measurement.measure(text, font),
   ) => {
     const original = font
-    if ((font.pgothic ? measurement.fullKana : balanceWidths) && !field && !note)
+    if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
       ({ font, length } = balancedAdvance(text, font, length))
     const vertical = font.vertical && !field && !note
     const itemHeight = vertical ? length : font.size
@@ -345,7 +351,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
       const separator = text.indexOf('.')
       if (separator >= 0)
-        tabField.decimal = cursor.x + measurement.decimalOffset(text.slice(0, separator), font)
+        tabField.decimal = cursor.x + measurement.advance(text.slice(0, separator), font)
     }
     const item: Item = {
       kind: 'text',
@@ -367,7 +373,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   if (label) {
     const { text: marker, font } = label
     if (font.legacyCell && !font.eastAsianCell && !font.shift) markerFont = font
-    const markerWidth = measurement.markerWidth(marker, font)
+    const markerWidth = measurement.advance(marker, font)
     const { justification, suffix } = label
     const shift =
       justification === 'center'
@@ -387,7 +393,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     })
     // Suffix advances affect the cursor only, never the searchable text.
     cursor.x = start + markerWidth
-    if (suffix === 'space') cursor.x += measurement.markerWidth(' ', font)
+    if (suffix === 'space') cursor.x += measurement.advance(' ', font)
     else if (suffix !== 'nothing') tab(font, true)
   }
 

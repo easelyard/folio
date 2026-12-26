@@ -3,13 +3,20 @@ import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
-  embeddedMetrics,
   calibriStack,
   localCjkFallback,
   scriptFor,
   themeFace,
-  substitute,
+  type LineMetrics,
 } from '../fonts/family.js'
+import {
+  fontIdentity,
+  sourceMetrics,
+  type FontIdentity,
+  type LineFont,
+  type MeasuredFont,
+} from '../fonts/metrics.js'
+import { fontAvailable } from '../render/advances.js'
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
@@ -68,16 +75,12 @@ const highlights = new Map(
   }),
 )
 
-export interface Font {
+export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
-  face: string
-  size: number
   ink: string
   underline?: string
   underlineColor?: string
-  leading: number
-  ascent?: number
   eastAsianCell?: boolean
   japanese?: boolean
   legacyCell?: ReturnType<typeof eastAsianCell>
@@ -86,52 +89,31 @@ export interface Font {
   strike: boolean
   background?: string
   shift: number
-  spacing: number
-  widthScale: number
 }
 
-// Windows FontFamily cell metrics in 2048 units/em. Word's automatic
-// East Asian lines add 15% of the family line spacing on each side.
-function eastAsianCell(ascent: number, descent: number) {
-  const line = ascent + descent
+// Word adds 15% of the family pitch on each side of an East Asian cell.
+function eastAsianCell({ ascent, leading }: LineMetrics) {
   return {
-    ascent: (ascent + 0.15 * line) / 2048,
-    descent: descent / 2048,
-    leading: (1.3 * line) / 2048,
+    ascent: ascent + 0.15 * leading,
+    descent: leading - ascent,
+    leading: 1.3 * leading,
     eastAsianCell: true,
   }
 }
-const yahei = eastAsianCell(2167, 536)
-const meiryo = eastAsianCell(2171, 901)
-// Yu faces use OS/2 Win metrics. The weights share a pitch but have
-// different baselines. Explicit Light and Medium are separate families.
-const yuMincho = eastAsianCell(2038, 598)
-const yuCells = new Map([
-  ['yu gothic', eastAsianCell(2017, 619)],
-  ['yu gothic light', eastAsianCell(2026, 610)],
-  ['yu gothic medium', eastAsianCell(2028, 608)],
-  ['yu gothic bold', eastAsianCell(2024, 612)],
-  ['yu mincho', yuMincho],
-  ['yu mincho light', yuMincho],
-  ['yu mincho demibold', eastAsianCell(2005, 631)],
-])
-const calibri = { ascent: 1950 / 2048, leading: 2500 / 2048 }
-// Aptos v2.01 sets USE_TYPO_METRICS. The win bounds include extra
-// clipping clearance and are not the natural baseline pitch.
-const aptos = { ascent: 1923 / 2048, leading: (1923 + 577) / 2048 }
+const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
+const meiryo = eastAsianCell(sourceMetrics.Meiryo)
+const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu ${string}`> =>
+  key.startsWith('Yu ') && Object.hasOwn(sourceMetrics, key)
 
-function familyCell(name: string) {
-  if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return yahei
-  if (/^(Meiryo|メイリオ)$/i.test(name)) return meiryo
+function familyCell({ family }: FontIdentity) {
+  if (family === 'Microsoft YaHei') return yahei
+  if (family === 'Meiryo') return meiryo
 }
 
-function cellMetrics(name: string, east: boolean, legacy: boolean) {
-  if (!legacy && !east && /^Aptos(?: Display)?$/i.test(name)) return aptos
-  // Times New Roman GDI line spacing and its metric-compatible substitute.
-  if (!legacy && !east && /^(Times New Roman|Liberation Serif)$/i.test(name))
-    return { leading: 2355 / 2048 }
-  if (!east) return /^Calibri(?: Light)?$/i.test(name) ? calibri : undefined
-  return familyCell(name)
+function latinMetrics({ family, embedded }: FontIdentity, legacy: boolean) {
+  if (embedded) return embedded
+  if (family === 'Calibri' || (!legacy && (family === 'Aptos' || family === 'Times New Roman')))
+    return sourceMetrics[family]
 }
 
 function family(
@@ -378,24 +360,16 @@ export class WordStyles {
     return [direct, ...style.map((n) => get(n, 'rPr')), ...inherited]
   }
 
-  private yuCell(name: string, bold: boolean) {
+  private eastMetrics(identity: FontIdentity) {
+    const { family, alias, name } = identity
+    if (alias || !family || !yuFamily(family)) return familyCell(identity)
     const face = name.toLowerCase()
-    let key = face.replace(/^游ゴシック/, 'yu gothic').replace(/^游明朝/, 'yu mincho')
-    if (bold && key === 'yu gothic') key += ' bold'
-    if (bold && key === 'yu mincho') key += ' demibold'
-    const cell = yuCells.get(key)
-    if (!cell) return
-    // Probe only the requested family, once. If the fallback changes
-    // the advance, the browser is drawing a substitute.
     if (!this.installedYu.has(face)) {
       const c = document.createElement('canvas').getContext('2d')
       if (!c) return
-      c.font = '256px "' + face + '", monospace'
-      const width = c.measureText('Wim03').width
-      c.font = '256px "' + face + '", serif'
-      this.installedYu.set(face, width > 0 && width === c.measureText('Wim03').width)
+      this.installedYu.set(face, fontAvailable(c, '256px "' + face + '", '))
     }
-    return this.installedYu.get(face) ? cell : undefined
+    if (this.installedYu.get(face)) return eastAsianCell(sourceMetrics[family])
   }
 
   font(props: NodeRef[], east: boolean, link = false, reference = false): Font {
@@ -440,7 +414,10 @@ export class WordStyles {
           : script === 'Hant'
             ? 'Microsoft JhengHei'
             : 'SimSun'
-    const alias = substitute(this.pkg.fonts, name)
+    const bold = enabled(property(props, 'b')),
+      italic = enabled(property(props, 'i'))
+    const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
+    const { alias, family: key } = identity
     const base = Math.max(1, Math.min(600, (number(setting(props, 'sz'), 22) * 2) / 3))
     const vertical = setting(props, 'vertAlign')
     const shift =
@@ -450,19 +427,16 @@ export class WordStyles {
           ? -base * 0.2
           : 0
     const size = reference ? (base * 7) / 12 : shift ? base * 0.67 : base
-    const normalized = name.normalize('NFKC')
-    const fixedJapanese = /^MS ?(?:Gothic|Mincho|ゴシック|明朝)$/i.test(normalized)
+    const fixedJapanese = key === 'MS Gothic' || key === 'MS Mincho'
     const japaneseFace = east && japanese && !this.legacy && !alias
-    const pgothic = !alias && /^MS ?P(?:Gothic|ゴシック)$/i.test(normalized)
+    const pgothic = !alias && key === 'MS PGothic'
     let alternates = ''
-    if (pgothic) alternates = /ゴシック/.test(normalized) ? '"MS PGothic", ' : '"ＭＳ Ｐゴシック", '
-    if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(normalized))
+    if (pgothic)
+      alternates = /ゴシック/.test(name.normalize('NFKC'))
+        ? '"MS PGothic", '
+        : '"ＭＳ Ｐゴシック", '
+    if (japaneseFace && /^HGP創英角ゴシックUB$/i.test(name.normalize('NFKC')))
       alternates = '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
-    const bold = enabled(property(props, 'b')),
-      italic = enabled(property(props, 'i'))
-    const embedded =
-      !east && alias ? embeddedMetrics(this.pkg.fonts, name, bold, italic) : undefined
-    const yu = east && !alias && /^(?:Yu |游)/i.test(name) ? this.yuCell(name, bold) : undefined
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
@@ -479,6 +453,7 @@ export class WordStyles {
         ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
         : undefined)
     return {
+      identity,
       face,
       size,
       shift: shift + (number(setting(props, 'position')) * 2) / 3,
@@ -505,8 +480,8 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...(embedded ?? yu ?? cellMetrics(name, east, this.legacy)),
-      legacyCell: this.legacy && !alias ? familyCell(name) : undefined,
+      ...(east ? this.eastMetrics(identity) : latinMetrics(identity, this.legacy)),
+      legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,

@@ -15,7 +15,7 @@ import { lineBuilder } from './wrapping.js'
 
 export class Layout {
   private readonly c: CanvasRenderingContext2D
-  private readonly measurement: WordMeasure
+  readonly measurement: WordMeasure
 
   constructor(
     readonly styles: WordStyles,
