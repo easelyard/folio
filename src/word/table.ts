@@ -208,8 +208,8 @@ export function tableRows(
     const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
     const leading = align !== 'center' && right === rtl
     const indent = property(base, 'tblInd')
-    const ind =
-      leading && (value(indent, 'type') ?? 'dxa') === 'dxa' ? twips(value(indent, 'w')) : 0
+    const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
+    const ind = indented ? twips(value(indent, 'w')) : 0
     const total = grid.reduce((a, b) => a + b, 0)
     const tblW = get(props, 'tblW')
     const requested = measure(tblW, width)
@@ -231,7 +231,7 @@ export function tableRows(
     )
       size = requested
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
-    return { grid, rtl, leading, total, size, origin }
+    return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
   }
   const result: TableRow[] = []
   const merges: MergePart[][] = []
@@ -265,7 +265,9 @@ export function tableRows(
     }
     const next = new Map<string, MergePart[]>()
     const count = grid.length || nodes.reduce((n, tc) => n + span(tc), 0)
-    let column = number(value(get(tr, 'gridBefore')))
+    const firstColumn = number(value(get(tr, 'gridBefore')))
+    let column = firstColumn
+    let leadingInset = 0
     let x =
       dims.origin + (total ? (grid.slice(0, column).reduce((a, b) => a + b, 0) * size) / total : 0)
     for (const node of nodes) {
@@ -276,21 +278,12 @@ export function tableRows(
         const defaults = style.context.map((n) => get(n, 'trPr'))
         current.together = enabled(property(defaults, 'cantSplit'))
       }
-      const { inset, left, right, top, bottom } = style.margins
+      const { left, right, top, bottom } = style.margins
+      if (!column) leadingInset = style.margins.inset
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
         : columns / count
       const w = Math.max(1, size * fraction)
-      // Mode 15 aligns the outside of the leading border with the
-      // indent. Earlier modes align the text using the authored margin.
-      const mode = layout.styles.compatibilityMode
-      if (i === 0 && column === 0 && leading && !depth && mode >= 11 && !layout.styles.legacy) {
-        const border = rtl ? style.borders.right : style.borders.left
-        const shift = mode < 15 ? -inset : border ? extent(border) / 2 : 0
-        const delta = rtl ? -shift : shift
-        dims.origin += delta
-        x += delta
-      }
       const content = Math.max(1, w - left - right)
       topPadding = Math.max(topPadding, top)
       bottomPadding = Math.max(bottomPadding, bottom)
@@ -363,6 +356,28 @@ export function tableRows(
       if (!merge && !current.exact) current.height = Math.max(current.height, lineHeight(lines))
       x += w
       column += columns
+    }
+    // The grid passes through the border centers. Use the first row's
+    // two outside edges to align the whole table, including later rows.
+    const mode = layout.styles.compatibilityMode
+    if (!i && !firstColumn && !depth && !layout.styles.legacy && mode >= 11 && cells.length) {
+      const start = cells[0].borders[rtl ? 'right' : 'left']
+      const end = cells.at(-1)!.borders[rtl ? 'left' : 'right']
+      const before = start ? extent(start) / 2 : 0
+      const after = end ? extent(end) / 2 : 0
+      let shift = 0
+      if (mode >= 15) {
+        shift = dims.centered ? (before - after) / 2 : leading ? before : -after
+      } else if (dims.indented) {
+        // An explicit indent, even zero, positions the first text cell.
+        shift = -Math.max(leadingInset, before)
+      } else if (!leading && !dims.centered) {
+        // In older modes the trailing alignment uses the leading margin.
+        shift = leadingInset
+      }
+      const delta = rtl ? -shift : shift
+      dims.origin += delta
+      for (const cell of cells) cell.x += delta
     }
     // The content minimum excludes padding. Word adds only the largest
     // bottom padding to an exact row (MS-OI29500 §2.1.180).

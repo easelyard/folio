@@ -39,8 +39,8 @@ export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
     }
   const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
   const fallback = id === 'TableGrid'
-  // Modern DOCX grids run through the border centers. The default
-  // horizontal inset without a table style is half a point (10 twips).
+  // In mode 15 the default horizontal inset without a table style
+  // is half a point (10 twips).
   const modern = !word.legacy && word.compatibilityMode >= 15
   const horizontal = modern && !id && !styles.length ? 10 / 15 : 7
 
@@ -107,7 +107,7 @@ export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
     const margin = (key: Side, fallback: number) => {
       const amount = padding(margins, key, rtl, fallback)
       const border = borders[key]?.width ?? 0
-      return legacy ? amount : Math.max(modern ? border / 2 : border, amount)
+      return legacy ? amount : Math.max(word.compatibilityMode >= 11 ? border / 2 : border, amount)
     }
     const left = margin('left', horizontal)
     const right = margin('right', horizontal)
