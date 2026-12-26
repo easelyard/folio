@@ -120,6 +120,7 @@ export interface Font extends MeasuredFont, LineFont {
   features?: string
   openTypePairs?: boolean
   classicPair?: DesignCell['classicPair']
+  pairSize?: number
   modernKerning?: boolean
   unscaledKern?: boolean
   strike: boolean
@@ -959,20 +960,20 @@ export class WordStyles {
       spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
       widthScale,
     }
-    // The requested or inferred Cambria cut has the same advances in
-    // modern Word and its Word 2007/2010 compatibility modes.
-    if (
-      shapeLatin &&
-      this.fonts &&
-      !this.legacy &&
-      this.compatibilityMode >= 12 &&
-      (modern || key === 'Cambria')
-    ) {
-      const widths = latinWidths(identity)
+    if (shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12) {
+      // Word 2007–2010 also uses nominal advances for a missing Latin
+      // face. Only apply the modern classic-pair probe to installed text.
+      const widths = latinWidths(identity, this.fonts, kerning === 'normal')
       if (widths) {
         const cells = documentCells(this.fonts)
-        if (cells.missingLatin(identity)) font.latinWidths = widths
-        else if (
+        if (cells.missingLatin(identity)) {
+          font.latinWidths = widths
+          // Modern Word scales the named face's OpenType pairs with
+          // its glyphs. Keep classic and inferred faces on the base em.
+          if (modern && name === authored && widths.substitutePair && widthScale !== 1)
+            font.pairSize = size * widthScale
+        } else if (
+          modern &&
           (kerning === 'normal' || widthScale !== 1) &&
           cells.matchesClassic(identity, widths)
         )

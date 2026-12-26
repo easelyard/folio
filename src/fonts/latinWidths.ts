@@ -1,3 +1,4 @@
+import { romanMetrics } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 
 // Printable ASCII in native design units, independent of the substitute
@@ -282,11 +283,28 @@ const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   yen: [1248, 1227, 1313, 1251][cut],
 }))
 
-export function latinWidths(identity: FontIdentity): LatinWidths | undefined {
+// Share each Aptos cut and its pair function across styled runs.
+const aptosWidths: LatinWidths[] = []
+
+export function latinWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  kern: boolean,
+): LatinWidths | undefined {
   const { family, alias, embedded, bold, italic } = identity
   if (alias || embedded) return
-  if (family === 'Cambria') {
-    return cambriaWidths[Number(bold) * 2 + Number(italic)]
-  }
   if (family === 'Century') return century
+  const cut = Number(bold) * 2 + Number(italic)
+  if (family === 'Cambria') return cambriaWidths[cut]
+  if (family !== 'Aptos') return
+  const metrics = romanMetrics(fonts, identity, kern)
+  if (!metrics || (kern && !metrics.adjustments)) return
+  const pairs = metrics.adjustments
+  return (aptosWidths[cut] ??= {
+    em: metrics.em,
+    average: sourceMetrics.Aptos.averageWidth * metrics.em,
+    ascii: Array.from({ length: 95 }, (_, i) => metrics.units(String.fromCharCode(i + 32))),
+    yen: sourceMetrics.Aptos.digit * metrics.em,
+    substitutePair: pairs ? (a, b) => pairs().get(String.fromCharCode(a, b)) ?? 0 : undefined,
+  })
 }

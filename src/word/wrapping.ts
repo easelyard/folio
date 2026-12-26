@@ -447,9 +447,15 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !style.bidi &&
       (prior === ' ' || text === ' ') &&
       (!!font.identity.embedded?.spacePairs || priorFont === font)
+    // A forced break measures each substitute glyph separately. Keep
+    // the same pair adjustments that its finished line will paint.
     const kernPair = japanese
       ? spacePair || (continuation && plainJapanese && /^[.,]/.test(text))
-      : (samePairs && horizontal && !style.bidi && split && !tabField) ||
+      : (samePairs &&
+          horizontal &&
+          !style.bidi &&
+          (split || (options.breakAnywhere && !!font.latinWidths)) &&
+          !tabField) ||
         spacePair ||
         (unspaced &&
           wrapWords &&

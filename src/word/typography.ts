@@ -663,14 +663,17 @@ export class WordMeasure {
     if ((this.budget -= text.length >>> 5) < 0) throw Error('Document layout too large')
     let delta = 0
     for (let i = 1; i < text.length; i++) delta += pair(text.charCodeAt(i - 1), text.charCodeAt(i))
-    return Math.max(0, advance + delta * font.size)
+    return Math.max(0, advance + delta * (font.pairSize ?? font.size))
   }
 
   // Spaces and punctuation may be measured separately for wrapping.
   // Preserve the pair advance across a boundary between shaped pieces.
   pairKerning(left: string, right: string, font: Font) {
     if (font.classicPair)
-      return font.classicPair(left.charCodeAt(left.length - 1), right.charCodeAt(0)) * font.size
+      return (
+        font.classicPair(left.charCodeAt(left.length - 1), right.charCodeAt(0)) *
+        (font.pairSize ?? font.size)
+      )
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
     if (this.cellProfile(font, source)?.substitute) return 0
@@ -788,7 +791,7 @@ export class WordMeasure {
           if (part.index && font.classicPair)
             x +=
               font.classicPair(text.charCodeAt(part.index - 1), text.charCodeAt(part.index)) *
-              font.size
+              (font.pairSize ?? font.size)
           const length = this.substituteWidth(part[0], font, profile)
           // At most 95 printable ASCII glyphs share a Latin profile.
           // Its pair spacing moves the pen independently of the glyph fit.
@@ -850,7 +853,7 @@ export class WordMeasure {
         let delta = 0
         if (exact) {
           if (i + 1 < text.length)
-            delta = exact(text.charCodeAt(i), text.charCodeAt(i + 1)) * font.size
+            delta = exact(text.charCodeAt(i), text.charCodeAt(i + 1)) * (font.pairSize ?? font.size)
         } else if (text[i] === ' ') {
           if (i) delta += this.pairKerning(text[i - 1], ' ', font)
           if (i + 1 < text.length) delta += this.pairKerning(' ', text[i + 1], font)
