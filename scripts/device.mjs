@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 const families = [
   'Arial',
   'Comic Sans MS',
+  'Courier New',
   'Ebrima',
   'Franklin Gothic Medium',
   'Georgia',
@@ -135,8 +136,9 @@ for (const [name, variants] of grid) {
 }
 
 // Two three-bit codes per character. Code 7 consumes a full index in
-// the suffix for a less frequent delta. Ties sort by numeric value.
-const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_'
+// the suffix for a less frequent delta. Only the suffix can address
+// characters beyond the first 64. Ties sort by numeric value.
+const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.~'
 const deltas = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a - b)
 if (deltas.length > digits.length) throw Error('Too many distinct device deltas')
 const packed = profiles.map((steps) => {
