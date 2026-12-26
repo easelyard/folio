@@ -1,4 +1,12 @@
-import { rowFloors, rowPixels, rowMetrics, setRowPitch } from '../typography.js'
+import {
+  displayText,
+  richCells,
+  type CellRun,
+  rowFloors,
+  rowPixels,
+  rowMetrics,
+  setRowPitch,
+} from '../typography.js'
 import { WrappedRows } from '../rowHeight.js'
 import { workbookStream } from '../../container/encryption/legacy.js'
 import type { Cell, Sheet } from '../../api.js'
@@ -21,6 +29,10 @@ import {
 
 type Style = Partial<CSSStyleDeclaration>
 type XF = { style: Style; format: number; pitch?: number }
+type Label = { text: string; runs?: CellRun[]; pitch?: number; lastPitch?: number; below?: number }
+type Font = { name: string; size: number; style: Style; pitch?: number; below?: number }
+type RunTable = { fonts: (Font | undefined)[]; remaining: number }
+
 const errors: Record<number, string> = {
   0: '#NULL!',
   7: '#DIV/0!',
@@ -77,12 +89,12 @@ class Strings {
     return this.byte() + this.byte() * 256
   }
   read(short = false) {
-    let left = short ? this.byte() : this.word()
-    const flags = this.byte()
+    return this.characters(short ? this.byte() : this.word(), this.byte())
+  }
+  private characters(left: number, flags: number) {
     let wide = !!(flags & 1)
-    const runs = flags & 8 ? this.word() : 0
-    const extra = flags & 4 ? this.word() + this.word() * 65536 : 0
     let text = ''
+    let decoder: TextDecoder | undefined
     while (left) {
       if (this.offset === this.current.length) {
         this.index++
@@ -92,11 +104,42 @@ class Strings {
       const step = wide ? 2 : 1
       const count = Math.min(left, Math.floor((this.current.length - this.offset) / step))
       if (!count) throw Error('Invalid BIFF character boundary')
-      text += wide
-        ? this.current.utf16(this.offset, count)
-        : this.current.compressed(this.offset, count)
+      if (wide && (count < left || decoder)) {
+        // A wide CONTINUE boundary may separate the UTF-16 surrogates.
+        decoder ??= new TextDecoder('utf-16le', { ignoreBOM: true })
+        text += decoder.decode(this.current.slice(this.offset, count * 2).data, {
+          stream: count < left,
+        })
+      } else if (wide) text += this.current.utf16(this.offset, count)
+      else {
+        if (decoder) text += decoder.decode()
+        text += this.current.compressed(this.offset, count)
+      }
       left -= count
       this.offset += count * step
+    }
+    return text
+  }
+
+  label(table: RunTable, trailing = false): Label {
+    const length = this.word(),
+      flags = this.byte()
+    let runs = flags & 8 ? this.word() : 0
+    const extra = flags & 4 ? this.word() + this.word() * 65536 : 0
+    const result: Label = { text: this.characters(length, flags) }
+    // RSTRING carries the count after the characters. Its BIFF8
+    // formatting entries use the same layout as rich shared strings.
+    if (
+      trailing &&
+      !(flags & 8) &&
+      (this.offset < this.current.length || this.index + 1 < this.parts.length)
+    )
+      runs = this.word()
+    // Keep unformatted text readable after either run budget is exhausted.
+    if (runs && runs <= 4096 && runs <= table.remaining) {
+      table.remaining -= runs
+      this.formats(result, runs, table.fonts)
+      runs = 0
     }
     for (let n = 4 * runs + extra; n > 0; ) {
       const take = Math.min(n, this.current.length - this.offset)
@@ -107,44 +150,113 @@ class Strings {
         this.offset = 0
       }
     }
-    return text
+    return result
+  }
+
+  // MS-XLS §§2.5.129, 2.5.132. Offsets count UTF-16 code units. A
+  // leading unformatted range and missing fonts inherit the cell XF.
+  private formats(label: Label, count: number, fonts: RunTable['fonts']) {
+    const { text } = label
+    const runs: CellRun[] = []
+    let start = 0,
+      font: Font | undefined,
+      invalid = false,
+      pitch = 0,
+      lastPitch = 0,
+      below = 0
+    function append(end: number) {
+      if (end <= start) return
+      const value = displayText(text.slice(start, end))
+      if (value.includes('\n')) below = lastPitch = 0
+      lastPitch = Math.max(lastPitch, font?.pitch ?? 0)
+      below = Math.max(below, font?.below ?? 0)
+      pitch = Math.max(pitch, font?.pitch ?? 0)
+      runs.push({ text: value, style: font?.style ?? {} })
+    }
+    for (let i = 0; i < count; i++) {
+      const next = this.word(),
+        index = this.word()
+      if (next === text.length) continue
+      // Consume the full array even when only the plain text is safe.
+      if (
+        next > text.length ||
+        (i && next <= start) ||
+        (/[\uD800-\uDBFF]/.test(text[next - 1]) && /[\uDC00-\uDFFF]/.test(text[next]))
+      )
+        invalid = true
+      if (invalid) continue
+      append(next)
+      start = next
+      font = xfFont(fonts, index)
+    }
+    if (invalid) return
+    append(text.length)
+    if (
+      !runs.length ||
+      runs.length > 4096 ||
+      runs.map((r) => r.text).join('') !== displayText(text)
+    )
+      return
+    label.runs = runs
+    label.pitch = pitch
+    label.lastPitch = lastPitch
+    label.below = below
   }
 }
 
 // BIFF reserves font index 4 without a corresponding FONT record.
-function xfFont(fonts: Binary[], index: number) {
+function xfFont<T>(fonts: T[], index: number) {
+  if (index === 4 || index > 1022) return
   return fonts[index > 4 ? index - 1 : index]
+}
+
+function fontStyle(
+  font: Binary,
+  palette: string[],
+  aliases?: ReadonlyMap<string, string>,
+): Font | undefined {
+  if (font.length < 16 || !font.u8(14) || 16 + font.u8(14) * (1 + (font.u8(15) & 1)) > font.length)
+    return
+  const name = new Strings([font], 14).read(true)
+  const size = Math.max(1, Math.min(400, font.u16(0) / 20))
+  const bold = font.u16(6) >= 600,
+    italic = !!(font.u16(2) & 2)
+  const metrics = rowMetrics(name, size, aliases, bold, italic)
+  const pitch = metrics?.pitch
+  const style: Style = {
+    fontFamily: cellFamily(name, aliases),
+    fontSize: size + 'pt',
+    fontWeight: bold ? 'bold' : 'normal',
+    fontStyle: italic ? 'italic' : 'normal',
+    lineHeight: pitch ? pitch + 'px' : '1.2',
+  }
+  const decoration = [font.u8(10) ? 'underline' : '', font.u16(2) & 8 ? 'line-through' : '']
+    .join(' ')
+    .trim()
+  if (decoration) style.textDecoration = decoration
+  const ink = palette[font.u16(4)]
+  if (ink) style.color = '#' + ink
+  const script = font.u16(8)
+  if (script === 1 || script === 2) style.verticalAlign = script === 1 ? 'super' : 'sub'
+  return { name, size, style, pitch, below: metrics?.below }
 }
 
 function xfStyle(
   xf: Binary,
-  fonts: Binary[],
+  fonts: RunTable['fonts'],
   palette: string[],
   mdw: number,
   aliases?: ReadonlyMap<string, string>,
 ): XF {
-  const style: Style = {}
-  let pitch
-  const color = (index: number) => (palette[index] ? '#' + palette[index] : undefined)
   const font = xfFont(fonts, xf.u16(0))
-  let name = ''
-  if (font && font.length >= 16) {
-    name = new Strings([font], 14).read(true)
-    const family = cellFamily(name, aliases)
-    if (family) style.fontFamily = family
-    const size = Math.max(1, Math.min(400, font.u16(0) / 20))
-    style.fontSize = size + 'pt'
-    pitch = rowMetrics(name, size, aliases, font.u16(6) >= 600, !!(font.u16(2) & 2))?.pitch
-    setRowPitch(style, pitch)
-    if (font.u16(6) >= 600) style.fontWeight = 'bold'
-    if (font.u16(2) & 2) style.fontStyle = 'italic'
-    const decoration = [font.u8(10) ? 'underline' : '', font.u16(2) & 8 ? 'line-through' : '']
-      .join(' ')
-      .trim()
-    if (decoration) style.textDecoration = decoration
-    const ink = color(font.u16(4))
-    if (ink) style.color = ink
-  }
+  const style: Style = { ...font?.style }
+  if (style.fontWeight === 'normal') delete style.fontWeight
+  if (style.fontStyle === 'normal') delete style.fontStyle
+  const name = font?.name ?? ''
+  if (!font?.pitch) delete style.lineHeight
+  const pitch = font?.pitch
+  setRowPitch(style, pitch)
+  const color = (index: number) => (palette[index] ? '#' + palette[index] : undefined)
   const alignment = xf.u8(6)
   const horizontal = ['', 'left', 'center', 'right', '', 'justify', 'center', 'justify'][
     alignment & 7
@@ -195,7 +307,7 @@ export function binaryWorkbook(
   const aligned = alignmentStyles()
   let activeTab = 0,
     tabCount = 0
-  const strings: string[] = [],
+  const shared: Binary[][] = [],
     fonts: Binary[] = [],
     xfs: Binary[] = []
   const formats = new Map<number, string>()
@@ -236,18 +348,14 @@ export function binaryWorkbook(
           })
         tabCount++
         break
-      case 0xfc: {
-        const count = part.u32(4)
-        if (count > 1_000_000) throw Error('Too many shared strings')
-        const stream = new Strings(parts, 8)
-        for (let i = 0; i < count; i++) strings.push(stream.read())
+      case 0xfc:
+        shared.push(parts)
         break
-      }
       case 0x22:
         date1904 = !!part.u16(0)
         break
       case 0x31:
-        fonts.push(part)
+        if (fonts.length < 1022) fonts.push(part)
         break
       case 0xe0:
         if (part.length >= 20) xfs.push(part)
@@ -265,18 +373,26 @@ export function binaryWorkbook(
   }
   if (xfs.length > 65536 || tabs.length > 10000) throw Error('Excessive workbook metadata')
   // MS-XLS §2.2.6.1.2.2: Normal references the first style XF.
-  const normal = xfFont(fonts, xfs[0]?.u16(0) ?? 0) ?? fonts[0]
-  const mdw =
-    normal && normal.length >= 16
-      ? digitWidth(
-          new Strings([normal], 14).read(true),
-          normal.u16(0) / 20,
-          aliases,
-          normal.u16(6) >= 600,
-          !!(normal.u16(2) & 2),
-        )
-      : 7
-  const styles = xfs.map((xf) => xfStyle(xf, fonts, palette, mdw, aliases))
+  const faces = fonts.map((font) => fontStyle(font, palette, aliases))
+  const normal = xfFont(faces, xfs[0]?.u16(0) ?? 0) ?? faces[0]
+  const mdw = normal
+    ? digitWidth(
+        normal.name,
+        normal.size,
+        aliases,
+        normal.style.fontWeight === 'bold',
+        normal.style.fontStyle === 'italic',
+      )
+    : 7
+  const table: RunTable = { fonts: faces, remaining: 1_000_000 }
+  const styles = xfs.map((xf) => xfStyle(xf, faces, palette, mdw, aliases))
+  const strings: Label[] = []
+  for (const parts of shared) {
+    const count = parts[0].u32(4)
+    if (strings.length + count > 1_000_000) throw Error('Too many shared strings')
+    const stream = new Strings(parts, 8)
+    for (let i = 0; i < count; i++) strings.push(stream.label(table))
+  }
   const automatic = styles[0]?.pitch
   const color = workbookColors(palette, theme)
   for (const [index, fill] of extendedFills(xfs, check, extensions, color))
@@ -306,6 +422,7 @@ export function binaryWorkbook(
     const rowHeight = (i: number) => heights.get(i) ?? defaultHeight
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
+    const richHeights = new Map<number, number>()
     const drawing = new DrawingStream()
     const conditional = new ConditionalFills(color)
     function put(row: number, col: number, index: number, value: string | number | boolean | null) {
@@ -348,12 +465,34 @@ export function binaryWorkbook(
           drawing.append(type, parts)
           break
         case 0xfd:
-          cell(strings[p.u32(6)] ?? '')
-          break
         case 0x204:
-        case 0xd6:
-          cell(new Strings(parts, 6).read())
+        case 0xd6: {
+          const label =
+            type === 0xfd ? strings[p.u32(6)] : new Strings(parts, 6).label(table, type === 0xd6)
+          const target = cell(label?.text ?? '')
+          if (target && label?.runs) {
+            richCells.set(target, label.runs)
+            const xf = xfs[p.u16(4)]
+            if (!xf || xf.u8(7) || xf.u8(8) & 16) break
+            if (label.pitch) richHeights.set(p.u16(0) * 256 + p.u16(2), label.pitch)
+            // The last line shares its baseline with the rest of the row.
+            if (
+              label.below &&
+              label.lastPitch &&
+              normal?.pitch &&
+              label.lastPitch < normal.pitch &&
+              normal.below &&
+              label.below < normal.below &&
+              target.style?.whiteSpace === 'pre-wrap'
+            )
+              target.style = {
+                ...target.style,
+                paddingBottom:
+                  Math.min(normal.below - label.below, normal.pitch - label.lastPitch) + 'px',
+              }
+          }
           break
+        }
         case 0x203:
           cell(p.double(6))
           break
@@ -447,11 +586,19 @@ export function binaryWorkbook(
             if (row === a && col === c) {
               const anchor = cells.get(k) ?? { text: '' }
               delete anchor.blank
-              cells.set(k, { ...anchor, rowSpan: b - a + 1, colSpan: d - c + 1 })
+              cells.set(k, Object.assign(anchor, { rowSpan: b - a + 1, colSpan: d - c + 1 }))
             } else cells.set(k, { text: '', covered: true, ownerRow: a, ownerCol: c })
           }
         }
       }
+    }
+    // A single rich line can be taller than the cell's base XF.
+    for (const [index, pitch] of richHeights) {
+      const row = index >>> 8
+      const cell = cells.get(index)
+      if (!cell || cell.covered || cell.colSpan || fixed.has(row) || !columnWidth(index & 255))
+        continue
+      if (rowHeight(row) && rowHeight(row) < pitch) heights.set(row, pitch)
     }
     wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
     const media = sheetPictures(drawing, picture, rowHeight, columnWidth)
