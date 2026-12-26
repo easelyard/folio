@@ -1,0 +1,53 @@
+import type { Font } from './styles.js'
+
+// MS-OI29500 §2.1.88 classifies the first UTF-16 unit, including
+// surrogates. Keep the rest of each grapheme with its base character.
+const ascii = /[\u0590-\u07bf\ufb1d-\ufdff\ufe70-\ufefe]/u
+const east =
+  /[\u1100-\u11ff\u2f00-\u2fdf\u2ff0-\u319f\u3200-\u4dbf\u4e00-\u9faf\ua000-\ua4cf\uac00-\ud7af\ud800-\udfff\uf900-\ufaff\ufe30-\ufe6f\uff00-\uffef]/u
+const hinted =
+  /[\u00a1\u00a4\u00a7\u00a8\u00aa\u00ad\u00af-\u00b4\u00b6-\u00ba\u00bc-\u00bf\u00d7\u00f7\u02b0-\u03cf\u0400-\u04ff\u2000-\u27bf\u2e80-\u2eff\ue000-\uf8ff\ufb00-\ufb1c]/u
+const chinese =
+  /[\u00e0\u00e1\u00e8-\u00ea\u00ec\u00ed\u00f2\u00f3\u00f9\u00fa\u00fc\u1e00-\u1eff]/u
+const extended = /[\u0100-\u02af]/u
+
+export function fontSelector(
+  latin: Font,
+  asian: Font,
+  highAnsi: () => Font,
+  eastHint: boolean,
+  chineseLanguage: boolean,
+  chineseCharset: boolean,
+) {
+  return (segment: string) => {
+    const ch = segment[0]
+    if (segment.charCodeAt(0) < 128 || ascii.test(ch)) return latin
+    if (
+      east.test(ch) ||
+      (eastHint &&
+        (hinted.test(ch) ||
+          (chineseLanguage && chinese.test(ch)) ||
+          ((chineseLanguage || chineseCharset) && extended.test(ch))))
+    )
+      return asian
+    return highAnsi()
+  }
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// Split after tokenization so a change of face does not create a
+// word boundary. Shape consecutive graphemes using the same face together.
+export function* fontParts(text: string, slot: (segment: string) => Font) {
+  let font = slot(text)
+  let start = 0
+  for (const { segment, index } of graphemes.segment(text)) {
+    if (!index) continue
+    const next = slot(segment)
+    if (next === font) continue
+    yield { text: text.slice(start, index), font }
+    font = next
+    start = index
+  }
+  yield { text: text.slice(start), font }
+}

@@ -1,4 +1,5 @@
 import type { Edge } from './model.js'
+import { fontSelector } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
@@ -310,7 +311,8 @@ export class WordStyles {
     // modern Word Normal profile only without a styles part or legacy mode.
     if (!this.legacy && !stylePart && !styles && (!mode || this.compatibilityMode >= 15)) {
       this.defaults = new DOMParser().parseFromString(
-        '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos"/><sz val="24"/></rPr></rPrDefault>' +
+        '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos" ' +
+          'asciiTheme="minorAscii" hAnsiTheme="minorHAnsi"/><sz val="24"/></rPr></rPrDefault>' +
           '<pPrDefault><pPr><spacing line="278" lineRule="auto" after="160"/></pPr></pPrDefault></docDefaults>',
         'application/xml',
       ).documentElement
@@ -553,11 +555,119 @@ export class WordStyles {
     return [direct, ...style.map((n) => get(n, 'rPr')), ...inherited]
   }
 
-  font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
-    const script = scriptFor(
-      setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang'),
+  // MS-OI29500 §2.1.88. Each slot inherits independently. A theme
+  // reference overrides a literal name only at the same style level.
+  private fontName(props: NodeRef[], slot: 'ascii' | 'hAnsi' | 'eastAsia' | 'cs', script: string) {
+    const east = slot === 'eastAsia'
+    for (const p of props) {
+      const fonts = get(p, 'rFonts')
+      if (!fonts) continue
+      let name = value(fonts, slot)
+      let ref = value(fonts, slot + 'Theme')
+      if (slot === 'cs') ref ??= value(fonts, 'cstheme')
+      if (this.legacy && slot === 'ascii' && !name) {
+        name = value(fonts, 'hAnsi')
+        ref ??= value(fonts, 'hAnsiTheme')
+      }
+      if (ref) {
+        // ST_Theme selects the scheme slot independently of the run slot.
+        const major = ref.startsWith('major')
+        if (ref.endsWith('Bidi')) {
+          const cs = get(this.theme, 'fontScheme', major ? 'majorFont' : 'minorFont', 'cs')
+          name = cs?.getAttribute('typeface') || name
+        } else {
+          const themeEast = ref.endsWith('EastAsia') || (east && !/(?:Ascii|HAnsi)$/.test(ref))
+          name = themeFace(this.theme, major, themeEast, script) || name
+          if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
+        }
+      }
+      if (name) return name
+    }
+    if (slot === 'cs') return
+    // Omitted slots use the document's minor scheme. Without a theme,
+    // modern Word supplies its current Normal faces.
+    const minor = !this.legacy && themeFace(this.theme, false, east, script)
+    if (minor) return minor
+    const modern = !this.legacy && this.compatibilityMode >= 15
+    if (!east) return modern ? 'Aptos' : 'Calibri'
+    if (script === 'Jpan') return modern ? 'Yu Mincho' : 'MS Gothic'
+    if (script === 'Hang') return 'Malgun Gothic'
+    if (script === 'Hant') return 'Microsoft JhengHei'
+    return 'SimSun'
+  }
+
+  private language(props: NodeRef[]) {
+    return setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang')
+  }
+
+  runFonts(props: NodeRef[], link: boolean) {
+    const language = this.language(props)
+    const script = scriptFor(language)
+    const make = (name: string, east = false) =>
+      this.createFont(props, name, east, script === 'Jpan', link)
+    if (!this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))) {
+      const cs = this.fontName(props, 'cs', script)
+      if (cs) {
+        const latin = make(cs)
+        return { latin, asian: latin, latinOnly: true }
+      }
+    }
+    const ascii = this.fontName(props, 'ascii', script)!
+    const east = this.fontName(props, 'eastAsia', script)!
+    const latin = make(ascii)
+    const asian = make(east, true)
+    if (this.legacy) {
+      const latinOnly =
+        this.balanceWidths &&
+        /^Times New Roman$/i.test(asian.identity.name) &&
+        setting(props, 'rFonts', 'ascii') === setting(props, 'rFonts', 'hAnsi') &&
+        setting(props, 'rFonts', 'asciiTheme') === setting(props, 'rFonts', 'hAnsiTheme')
+      return { latin, asian, latinOnly }
+    }
+    const high = this.fontName(props, 'hAnsi', script)!
+    const same = high.toLowerCase() === ascii.toLowerCase()
+    if (same && /^Times New Roman$/i.test(east)) return { latin, asian: latin, latinOnly: true }
+
+    // Construct a distinct high ANSI face only if a character uses it.
+    // Decorations applied to the run after resolution carry over too.
+    let ansi: Font | undefined = same ? latin : undefined
+    const highAnsi = () => {
+      if (!ansi) {
+        if (this.alternates && this.resolveFace(ascii) === this.resolveFace(high))
+          return (ansi = latin)
+        const { ink, underline, underlineColor, border } = latin
+        ansi = Object.assign(make(high), { ink, underline, underlineColor, border })
+      }
+      return ansi
+    }
+    const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
+    const charset = hint && substitute(this.alternates?.charsets, east)
+    const slot = fontSelector(
+      latin,
+      asian,
+      highAnsi,
+      hint,
+      /^zh(?:-|$)/i.test(language ?? ''),
+      charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
     )
-    const japanese = script === 'Jpan'
+    return { latin, asian, slot }
+  }
+
+  font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
+    const script = scriptFor(this.language(props))
+    const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)!
+    return this.createFont(props, name, east, script === 'Jpan', link, reference, sizeProps)
+  }
+
+  private createFont(
+    props: NodeRef[],
+    name: string,
+    east: boolean,
+    japanese: boolean,
+    link: boolean,
+    reference = false,
+    sizeProps = props,
+  ): Font {
     // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
     // inherited CHPX without changing the font selected for the run.
     const legacyLid =
@@ -567,36 +677,6 @@ export class WordStyles {
     const japaneseText = this.legacy
       ? this.compressPunctuation && legacyLid === 0x0411
       : east && japanese
-    let name: string | undefined
-    for (const p of props) {
-      const fonts = get(p, 'rFonts')
-      if (!fonts) continue
-      // MS-OI29500 §2.1.88. Resolve the run slot at this style level
-      // before using hAnsi as a fallback for an unspecified ASCII face.
-      name = value(fonts, east ? 'eastAsia' : 'ascii')
-      let ref = value(fonts, east ? 'eastAsiaTheme' : 'asciiTheme')
-      if (!east && !name) {
-        name = value(fonts, 'hAnsi')
-        ref ??= value(fonts, 'hAnsiTheme')
-      }
-      if (ref) {
-        // ST_Theme selects the scheme slot independently of the run slot.
-        const major = ref.startsWith('major')
-        const themeEast = ref.endsWith('EastAsia') || (east && !/(?:Ascii|HAnsi)$/.test(ref))
-        name = themeFace(this.theme, major, themeEast, script) || name
-        if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
-      }
-      if (name) break
-    }
-    name ||= !east
-      ? 'Calibri'
-      : japanese
-        ? 'MS Gothic'
-        : script === 'Hang'
-          ? 'Malgun Gothic'
-          : script === 'Hant'
-            ? 'Microsoft JhengHei'
-            : 'SimSun'
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
     const authored = name

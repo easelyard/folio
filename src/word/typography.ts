@@ -487,7 +487,7 @@ export function* fitRuns(
       }
       if (run.text && target > 0 && target <= 31680 / 15) {
         for (const { segment } of graphemes.segment(run.text)) {
-          const font = east.test(segment) ? run.asian : run.latin
+          const font = run.slot?.(segment) ?? (east.test(segment) ? run.asian : run.latin)
           fitted.push({ text: segment, font, width: measure(segment, font) })
         }
         continue

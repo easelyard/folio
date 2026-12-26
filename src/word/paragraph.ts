@@ -4,7 +4,8 @@ import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
 import type { Item, Paragraph, Note } from './model.js'
-import { gridTail } from './lines.js'
+import { gridTail, latinToken } from './lines.js'
+import { fontParts } from './fontSlots.js'
 import { cellHeight } from './characters.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
@@ -13,6 +14,9 @@ import { get, type NodeRef } from '../container/package.js'
 import { value, type Font, type WordStyles } from './styles.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
+
+// Isolated CJK tokens can carry combining marks or variation selectors.
+const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flags)
 
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
 // Japanese also balances a space beside any East Asian cell or another
@@ -77,6 +81,22 @@ export class Layout {
     const { cursor, lines, add, addToken, finish, hint, tab } = lineBuilder(style, this.measurement)
     const floats: Item[] = []
     const { measure } = this.measurement
+    function prepareWord(parts: { text: string; font: Font; width?: number }[]) {
+      let width = 0
+      for (const [i, part] of parts.entries()) {
+        const prev = parts[i - 1]
+        if (prev) width += scriptGap(prev.text.at(-1)!, part.text[0], prev.font, part.font)
+        part.width = measure(part.text, part.font)
+        width += part.width
+        if (width > end - left + 0.01) break
+      }
+      if (
+        cursor.x + width > end + 0.01 &&
+        width <= end - left + 0.01 &&
+        cursor.items.some((item) => item.kind === 'text' && item.text.trim())
+      )
+        finish()
+    }
     const prefix = this.notes.get(p)
     if (prefix) add(prefix.label + ' ', base)
 
@@ -101,20 +121,7 @@ export class Layout {
         leading = false
       switch (run.kind) {
         case 'word': {
-          let width = 0
-          for (const [i, part] of run.parts.entries()) {
-            const prev = run.parts[i - 1]
-            if (prev) width += scriptGap(prev.text.at(-1)!, part.text[0], prev.font, part.font)
-            part.width = measure(part.text, part.font)
-            width += part.width
-            if (width > end - left + 0.01) break
-          }
-          if (
-            cursor.x + width > end + 0.01 &&
-            width <= end - left + 0.01 &&
-            cursor.items.some((item) => item.kind === 'text' && item.text.trim())
-          )
-            finish()
+          prepareWord(run.parts)
           for (const part of run.parts) add(part.text, part.font, { length: part.width })
           break
         }
@@ -155,7 +162,8 @@ export class Layout {
           const { asian } = run
           if (run.latin.vertical) {
             leading = false
-            add(run.text, east.test(run.text) ? asian : run.latin)
+            const font = east.test(run.text) ? asian : (run.slot?.(run.text) ?? run.latin)
+            add(run.text, font.vertical ? font : { ...font, vertical: true })
             break
           }
           const following =
@@ -163,7 +171,7 @@ export class Layout {
               ? next.value.text[0]
               : undefined
           let spaceFont: Font | undefined
-          for (const token of run.text.matchAll(tokens)) {
+          for (const token of run.text.matchAll(run.slot ? slotTokens : tokens)) {
             const text = token[0]
             const after = run.text[token.index + text.length] ?? following
             if (text !== ' ') leading = false
@@ -177,7 +185,24 @@ export class Layout {
                 continue
               }
             }
-            addToken(text, east.test(text) ? asian : run.latin, after, asian.japanese)
+            if (!run.slot || text.length === 1 || !/[^\p{ASCII}]/u.test(text)) {
+              const font = run.slot?.(text) ?? (east.test(text) ? asian : run.latin)
+              addToken(text, font, after, asian.japanese)
+              continue
+            }
+            // Older modes and table cells do not carry styled word
+            // fragments to the next line. Check a mixed word as a unit.
+            let parts: Iterable<{ text: string; font: Font }> = fontParts(text, run.slot)
+            if (!style.wrapping.wrapWords && text.length <= 4096 && latinToken.test(text)) {
+              const word = Array.from(parts)
+              if (word.length > 1) prepareWord(word)
+              parts = word
+            }
+            let offset = 0
+            for (const part of parts) {
+              offset += part.text.length
+              addToken(part.text, part.font, text[offset] ?? after, asian.japanese)
+            }
           }
           break
         }
