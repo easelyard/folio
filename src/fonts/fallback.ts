@@ -264,7 +264,13 @@ class DocumentCells {
       })
       this.loaded = loaded
     }
-    return this.loaded.has(name.toLowerCase())
+    // primaryFont uses the same stack and cache key for equivalent
+    // Japanese names, so a CSS override under either spelling applies.
+    const loaded = this.loaded
+    return (
+      loaded.has(name.toLowerCase()) ||
+      !!japaneseFamily(name)?.some((face) => loaded.has(face.toLowerCase()))
+    )
   }
 
   preset({ name, alias, embedded, bold, italic }: FontIdentity) {

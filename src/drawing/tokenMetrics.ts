@@ -68,16 +68,12 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     const names = japaneseFamily(identity.name)
     if (names?.[0] !== 'Yu Gothic') return
     const cells = documentCells(fonts)
-    if (cells.localFamily(identity.name) && names.every((name) => cells.localFamily(name))) {
+    if (cells.localFamily(identity.name)) {
       // Office leaves Latin pairs unkerned in both base weights.
       if (run.font.kerning === 'normal') run.font = { ...run.font, kerning: 'none' }
       return
     }
-    if (
-      !cells.missingCjk(identity) ||
-      names.some((name) => !cells.missingLatin({ ...identity, name }))
-    )
-      return
+    if (!cells.missingCjk(identity)) return
     const regular = japaneseWidths.get(names[0])!
     const table = bold ? regular.bold! : regular
     run.substituteWidths = {
