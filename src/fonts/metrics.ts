@@ -70,18 +70,24 @@ const cell = (ascent: number, descent: number, em = 2048): Readonly<LineMetrics>
 })
 const aptos = cell(1923, 577)
 export const sourceMetrics = {
-  Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048 },
-  Verdana: { ...cell(2059, 430), digit: 0.636 },
+  Arial: { ...cell(1854, 434), digit: 0.556, externalLeading: 67 / 2048, averageWidth: 904 / 2048 },
+  Verdana: { ...cell(2059, 430), digit: 0.636, averageWidth: 1041 / 2048 },
+  Tahoma: { averageWidth: 910 / 2048 },
   'Lucida Sans Typewriter': { ...cell(1900, 420), externalLeading: 86 / 2048 },
   Wingdings: cell(1841, 432),
   Symbol: cell(2059, 450),
   'Aptos Narrow': { digit: 0.506 },
-  Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048, digit: 1038 / 2048 },
-  Cambria: cell(1946, 455),
-  'Courier New': cell(1705, 615),
-  Aptos: { ...aptos, digit: 1094 / 2048 },
+  Calibri: {
+    ascent: 1950 / 2048,
+    leading: 2500 / 2048,
+    digit: 1038 / 2048,
+    averageWidth: 1067 / 2048,
+  },
+  Cambria: { ...cell(1946, 455), averageWidth: 1260 / 2048 },
+  'Courier New': { ...cell(1705, 615), averageWidth: 1229 / 2048 },
+  Aptos: { ...aptos, digit: 1094 / 2048, averageWidth: 1148 / 2048 },
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },
-  'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048 },
+  'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048, averageWidth: 821 / 2048 },
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
   SimSun: { ...cell(220, 36, 256), externalLeading: 36 / 256, digit: 0.5 },
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
@@ -93,6 +99,16 @@ export const sourceMetrics = {
   'Yu Mincho Light': cell(2038, 598),
   'Yu Mincho Demibold': cell(2005, 631),
 } as const
+
+// These regular-face averages belong to the exact family. Faces with
+// equivalent vertical metrics can have different average character widths.
+const averages = new Map<string, number>()
+for (const [name, profile] of Object.entries(sourceMetrics))
+  if ('averageWidth' in profile) averages.set(name.toLowerCase(), profile.averageWidth)
+
+export function averageWidthEm({ name, alias, embedded, bold, italic }: FontIdentity) {
+  if (!alias && !embedded && !bold && !italic) return averages.get(name.trim().toLowerCase())
+}
 
 function hasProfile(name: string): name is keyof typeof sourceMetrics {
   return Object.hasOwn(sourceMetrics, name)

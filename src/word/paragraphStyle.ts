@@ -125,13 +125,18 @@ export function paragraphStyle(
   const overflow = allowHang && enabled(property(props, 'overflowPunct'))
   const legacyWords =
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)
-  const wrapWords =
+  const latinBody =
     !styles.legacy &&
-    styles.compatibilityMode >= 15 &&
     defaultOn('wordWrap') &&
     !marker &&
     (!p.parentElement || p.parentElement.localName === 'body') &&
     !bidi
+  const wrapWords = latinBody && styles.compatibilityMode >= 15
+  const compressSpaces =
+    latinBody &&
+    styles.compatibilityMode === 14 &&
+    punctuationSpacing &&
+    (!align || align === 'left' || align === 'start' || align === 'both')
   const hangClosing = compress && allowHang && defaultOn('overflowPunct')
 
   const end = width - right
@@ -187,6 +192,7 @@ export function paragraphStyle(
       kinsoku,
       overflow,
       wrapWords,
+      compressSpaces,
       strictBreaks: styles.strictBreaks,
       balanceWidths: styles.balanceWidths,
     },

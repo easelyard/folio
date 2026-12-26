@@ -370,10 +370,19 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !font.spacing &&
       /^[,.;:!?]$/.test(text) &&
       /\p{Script=Latin}/u.test(prior)
-    const fit =
+    const compressSpace =
+      plain &&
+      style.wrapping.compressSpaces &&
+      unspaced &&
+      !japanese &&
+      font.widthScale === 1 &&
+      prior === ' '
+    const justifySpace =
       align === 'both' &&
-      (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior)))) &&
-      fitInterwordSpaces(cursor.items, text, cursor.x + length + kern - end)
+      (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
+    const fit =
+      (compressSpace || justifySpace) &&
+      fitInterwordSpaces(cursor.items, text, cursor.x + length + kern - end, compressSpace, kern)
     if (exceeds && !fit) {
       gap = 0
       if (

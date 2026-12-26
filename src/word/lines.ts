@@ -1,4 +1,5 @@
 import { get, num } from '../container/package.js'
+import { averageWidthEm } from '../fonts/metrics.js'
 import {
   ascent as cellAscent,
   cellHeight,
@@ -6,6 +7,7 @@ import {
   runCell,
   selectionBaseline,
   verticalInset,
+  type TextItem,
 } from './characters.js'
 import { adjustJapaneseLine } from './japanese.js'
 import type { Item, Line } from './model.js'
@@ -22,7 +24,7 @@ interface LineMetrics {
   compress: boolean
 }
 
-function plainText(item: Item): item is Extract<Item, { kind: 'text' }> {
+function plainText(item: Item): item is TextItem {
   return (
     item.kind === 'text' &&
     !item.field &&
@@ -50,19 +52,33 @@ export function wordStart(items: Item[], room: number) {
 }
 
 // ECMA-376 §17.18.44: "both" adjusts interword space, not letters.
-// Reserve at most a quarter of each plain space on a Latin line. This
-// is a conservative fitting allowance, not a prescribed Word cutoff.
-export function fitInterwordSpaces(items: Item[], next: string, excess: number) {
+export function fitInterwordSpaces(
+  items: Item[],
+  next: string,
+  excess: number,
+  mode14 = false,
+  kern = 0,
+) {
   const token = /^[\p{Script=Latin}\p{M}0-9.,;:!?'’“”"()/-]+$/u
   if (!token.test(next)) return false
   let latin = /\p{Script=Latin}/u.test(next)
   let available = 0
   let word = false
+  function allowance(item: TextItem) {
+    if (!mode14) return item.width / 4
+    const { font } = item
+    // Mode 14 compression stops at half the font's average advance.
+    const average = averageWidthEm(font.identity)
+    // The pair with the incoming word is committed only if it fits.
+    const width = item.width + (item === items.at(-1) ? kern : 0)
+    return average ? Math.max(0, width - (font.size * average) / 2) : 0
+  }
   for (const item of items) {
     if (!plainText(item)) return false
+    if (mode14 && (item.font.spacing || item.font.widthScale !== 1)) return false
     if (item.text === ' ') {
       if (!word || item.width <= 0 || item.font.spacing) return false
-      available += item.width / 4
+      available += allowance(item)
       word = false
     } else {
       if (!token.test(item.text)) return false
@@ -72,7 +88,7 @@ export function fitInterwordSpaces(items: Item[], next: string, excess: number) 
   }
   if (!latin || available < excess) return false
   for (const item of items) {
-    if (item.kind === 'text' && item.text === ' ') item.shrink = item.width / 4
+    if (item.kind === 'text' && item.text === ' ') item.shrink = allowance(item) || undefined
   }
   return true
 }
@@ -281,7 +297,13 @@ export function finishLine(
   let extra = Math.max(0, end - used)
   if (japanese && (used > end || (extra && justify))) {
     extra = adjustJapaneseLine(items, start, visible, used - end, metrics.hangClosing, justify)
-  } else if (used > end && visible > start && (align === 'both' || align === 'distribute')) {
+  } else if (
+    used > end &&
+    visible > start &&
+    (align === 'both' ||
+      align === 'distribute' ||
+      items.some((item) => item.kind === 'text' && item.text === ' ' && item.shrink))
+  ) {
     // Latin interword spacing and non-Japanese punctuation.
     const tail = items[visible - 1]
     const terminal = tail.kind === 'text' ? (tail.shrink ?? 0) : 0

@@ -58,10 +58,10 @@ export class WordMeasure {
 
   advance(text: string, font: Font, normalize = false) {
     if (--this.budget < 0) throw Error('Document layout too large')
-    // Chromium can truncate a fractional em to 1/64 px before shaping.
-    // Measure simple Latin at a larger em only with explicit kerning.
+    // Fractional ems can truncate to 1/64 px, and bitmap strikes can
+    // round individual glyphs even at whole sizes. Use design precision
+    // for simple Latin only when kerning is independent of display size.
     const precise =
-      !Number.isInteger(font.size * 64) &&
       (font.kerning === 'normal' || font.kerning === 'none') &&
       !font.identity.alias &&
       plainLatin(font) &&
