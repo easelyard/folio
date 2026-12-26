@@ -45,6 +45,12 @@ function balancedSpace(
 export class Layout {
   private readonly c: CanvasRenderingContext2D
   readonly measurement: WordMeasure
+  // Keep resolved styles when laying out a repeated story again. Resolving
+  // a list paragraph a second time would advance its numbering.
+  decoration?: {
+    styles: WeakMap<Element, ReturnType<typeof paragraphStyle>>
+    values?: Readonly<Record<string, string>>
+  }
 
   constructor(
     readonly styles: WordStyles,
@@ -58,7 +64,9 @@ export class Layout {
   }
 
   paragraph(p: Element, width: number, grid = 0, table: NodeRef[] = []): Paragraph {
-    const style = paragraphStyle(this.styles, p, width, grid, table)
+    const cache = this.decoration?.styles
+    const style = cache?.get(p) ?? paragraphStyle(this.styles, p, width, grid, table)
+    cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptGap, legacyWords } = style
     const { base, end, align } = metrics
     const { cursor, lines, add, addToken, finish, hint, tab } = lineBuilder(style, this.measurement)
@@ -168,9 +176,11 @@ export class Layout {
           }
           break
         }
-        case 'text':
-          add(run.text, run.font, run.field, run.split, run.note)
+        case 'text': {
+          const text = run.field ? (this.decoration?.values?.[run.field] ?? run.text) : run.text
+          add(text, run.font, run.field, run.split, run.note)
           break
+        }
         case 'hint':
           hint()
           break

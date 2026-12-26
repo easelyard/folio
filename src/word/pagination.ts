@@ -142,7 +142,61 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
   return lines
 }
 
+// Reserve the cached story's height during pagination. Once page counts
+// are known, reuse the latest layout until a field changes its advance.
+function decoration(root: NodeRef, width: number, layout: Layout) {
+  const cache: NonNullable<Layout['decoration']> = { styles: new WeakMap() }
+  function measure(values?: Readonly<Record<string, string>>) {
+    layout.decoration = { ...cache, values }
+    const lines = decorate(root, width, layout)
+    layout.decoration = undefined
+    const items: Item[] = []
+    let height = 0
+    for (const line of lines) {
+      for (const item of line.items) items.push({ ...item, y: item.y + height })
+      height += line.height
+    }
+    return { items, height }
+  }
+  let current = measure()
+  function changed(items: Item[], values: Readonly<Record<string, string>>): boolean {
+    return items.some((item) => {
+      if (item.kind === 'image' && item.textBox) return changed(item.textBox, values)
+      if (item.kind !== 'text' || !item.field) return false
+      const text = values[item.field]
+      return text !== item.text && layout.measurement.advance(text, item.font) !== item.width
+    })
+  }
+  return {
+    height: current.height,
+    resolve(values: Readonly<Record<string, string>>) {
+      if (changed(current.items, values)) current = measure(values)
+      return current
+    },
+  }
+}
+
+function pageFields(number: number, total: number, section: number) {
+  return { PAGE: String(number), NUMPAGES: String(total), SECTIONPAGES: String(section) }
+}
+
+interface Counts {
+  total: number
+  sections: number[]
+}
+
 export function paginate(pkg: Parts, path: string, body: Element) {
+  let counts: Counts | undefined
+  // A wrapped field can consume body space. Allow a corrected pass and
+  // one further pass if the new page count changes the field width again.
+  for (let pass = 0; ; pass++) {
+    const result = paginateBody(pkg, path, body, counts)
+    if (!result.retry || pass === 2) return result.output
+    counts = result.retry
+  }
+}
+
+function paginateBody(pkg: Parts, path: string, body: Element, counts?: Counts) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
   const { markers, separators, continuationNotice } = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
@@ -152,7 +206,13 @@ export function paginate(pkg: Parts, path: string, body: Element) {
   const noteLayout = new Layout(new WordStyles(pkg, path), markers)
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
-  const decorations = new Map<string, Line[]>()
+  type Story = ReturnType<typeof decoration>
+  const decorations = new Map<string, Story>()
+  const placements = new Map<
+    Item[],
+    { story: Story; left: number; edge: number; reserved: number; margin: number }
+  >()
+  let resized = false
   const notices = new Map<number, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
   const output: PaperPage[] = []
@@ -194,24 +254,23 @@ export function paginate(pkg: Parts, path: string, body: Element) {
         end: height - sheet.bottom,
       }
       section.count++
+      const known = counts && pageFields(page.number, counts.total, counts.sections[sectionIndex])
       for (const header of [true, false]) {
         const part = (header ? section.headers : section.footers).get(variant)
         if (!part) continue
         const key = part + ':' + content
-        if (!decorations.has(key)) decorations.set(key, decorate(pkg.xml(part), content, layout))
-        const lines = decorations.get(key)!
-        const total = lines.reduce((a, b) => a + b.height, 0)
-        let offset = header ? sheet.header : height - sheet.footer - total
-        if (header) page.start = Math.min(height * 0.45, Math.max(page.start, offset + total))
-        else page.end = Math.max(height * 0.55, Math.min(page.end, offset))
-        for (const line of lines) {
-          remaining -= line.items.length
-          if (remaining < 0) throw Error('Document layout too large')
-          const target = header ? page.header : page.footer
-          for (const item of line.items)
-            target.push({ ...item, x: item.x + left, y: item.y + offset })
-          offset += line.height
+        let story = decorations.get(key)
+        if (!story) {
+          story = decoration(pkg.xml(part), content, layout)
+          decorations.set(key, story)
         }
+        const edge = header ? sheet.header : sheet.footer
+        const margin = header ? sheet.top : sheet.bottom
+        const depth = known ? story.resolve(known).height : story.height
+        const reserved = Math.min(height * 0.45, Math.max(margin, edge + depth))
+        if (header) page.start = reserved
+        else page.end = height - reserved
+        placements.set(header ? page.header : page.footer, { story, left, edge, reserved, margin })
       }
       const borderProps = get(section.props, 'pgBorders')
       const border = pageBorder(layout.styles, borderProps, sheet, section.count === 1)
@@ -722,22 +781,37 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       }
     }
   }
-  function finishStory(items: Item[], page: PaperPage) {
+  function finishStory(items: Item[], values: Readonly<Record<string, string>>, aligned = false) {
     for (const item of items) {
-      if (item.kind === 'text') layout.measurement.finishText(item, page, output.length)
+      if (item.kind === 'text') layout.measurement.finishText(item, values, aligned)
       if (item.kind !== 'image' || !item.textBox) continue
-      // Repeated decorations are shallow copies. Keep static box contents
-      // shared, but give each occurrence its own field values.
-      const box = item.textBox
-      remaining -= box.length
+      remaining -= item.textBox.length
       if (remaining < 0) throw Error('Document layout too large')
-      for (const [i, child] of box.entries()) {
-        if (child.kind !== 'text' || !child.field) continue
-        if (item.textBox === box) item.textBox = box.slice()
-        item.textBox[i] = { ...child }
-      }
-      finishStory(item.textBox, page)
+      item.textBox = item.textBox.map((child) => ({ ...child }))
+      finishStory(item.textBox, values, aligned)
     }
+  }
+
+  function finishDecoration(
+    page: PaperPage,
+    values: Readonly<Record<string, string>>,
+    header: boolean,
+  ) {
+    const target = header ? page.header : page.footer
+    const slot = placements.get(target)
+    if (!slot) return
+    const { story, left, edge, reserved, margin } = slot
+    const { items, height } = story.resolve(values)
+    const sheetHeight = page.size.height
+    if (reserved !== Math.min(sheetHeight * 0.45, Math.max(margin, edge + height))) resized = true
+    remaining -= items.length
+    if (remaining < 0) throw Error('Document layout too large')
+    const top = header ? edge : sheetHeight - edge - height
+    // Keep the foreground page border above the footer.
+    const border = header ? undefined : target.pop()
+    for (const item of items) target.push({ ...item, x: item.x + left, y: item.y + top })
+    if (border) target.push(border)
+    finishStory(target, values, true)
   }
   for (const page of output) {
     let offset = page.end - page.noteHeight
@@ -745,9 +819,10 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       place(page, line.items, page.noteLeft, offset)
       offset += line.height
     }
-    finishStory(page.header, page)
-    finishStory(page.items, page)
-    finishStory(page.footer, page)
+    const values = pageFields(page.number, output.length, page.section.count)
+    finishDecoration(page, values, true)
+    finishStory(page.items, values)
+    finishDecoration(page, values, false)
     // Keep a small visible strip even on intentionally blank pages.
     const size = page.size
     const missing = size.top + size.bottom + 24 - size.height
@@ -756,5 +831,8 @@ export function paginate(pkg: Parts, path: string, body: Element) {
       size.bottom = size.height - 24 - size.top
     }
   }
-  return output
+  const retry = resized
+    ? { total: output.length, sections: parts.map((part) => part.count) }
+    : undefined
+  return { output, retry }
 }

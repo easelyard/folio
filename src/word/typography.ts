@@ -6,7 +6,6 @@ import {
 } from '../render/advances.js'
 import type { TextItem } from './characters.js'
 import type { CaseSpan, Item } from './model.js'
-import type { PaperPage } from './pagination.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
@@ -157,15 +156,12 @@ export class WordMeasure {
     return adjustment
   }
 
-  // Resolve page-dependent ink only after pagination. Keep the line's
-  // existing positions, including tab stops aligned on cached field text.
-  finishText(item: TextItem, page: PaperPage, total: number) {
+  // Repeated decorations already have their final field advances.
+  finishText(item: TextItem, values: Readonly<Record<string, string>>, aligned = false) {
     const { field, font } = item
     if (field) {
-      item.text = String(
-        field === 'PAGE' ? page.number : field === 'SECTIONPAGES' ? page.section.count : total,
-      )
-      item.width = this.advance(item.text, font)
+      item.text = values[field]
+      if (!aligned) item.width = this.advance(item.text, font)
       item.field = undefined
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
       return
