@@ -58,6 +58,31 @@ export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?
     18 + kern.getUint16(10) * 6 !== kern.byteLength
   )
     return
+  const pairs = new Map<string, number>()
+  let values: ReturnType<typeof adjustments>
+  const valid = visitGlyphs(cmap, glyphs, 0x10ffff, (code, glyph) => {
+    if (code === SPACE) values = adjustments(kern, glyph, glyphs, em)
+    if (!values) return false
+    const before = values.before.get(glyph)
+    const after = values.after.get(glyph)
+    if (!before && !after) return true
+    const char = String.fromCodePoint(code)
+    if (/\s/u.test(char)) return true
+    if (before) pairs.set(char + ' ', before)
+    if (after) pairs.set(' ' + char, after)
+    return pairs.size <= 4096
+  })
+  if (valid && pairs.size) return pairs
+}
+
+// Visit mapped scalars from U+0020 in order. Both callers discard any
+// partial result if the cmap is malformed or the visitor stops early.
+export function visitGlyphs(
+  cmap: DataView,
+  glyphs: number,
+  limit: number,
+  visit: (code: number, glyph: number) => boolean,
+) {
   const map = unicodeMap(cmap)
   if (!map) return
   const full = map.getUint16(0) === 12
@@ -76,8 +101,6 @@ export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?
     map.getUint16(12 + 2 * count) !== 0xffff
   )
     return
-  const pairs = new Map<string, number>()
-  let values: ReturnType<typeof adjustments>
   let previous = -1
   let remaining = MAX_CODES
   for (let i = 0; i < count; i++) {
@@ -88,7 +111,6 @@ export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?
     if (first <= previous || first > last || last > 0x10ffff || remaining < 0) return
     previous = last
     if (last < SPACE) continue
-    if (first > SPACE && !values) return
     // Format 12 uses consecutive IDs. Format 4 can instead index a glyph
     // array relative to each idRangeOffset field, then add idDelta.
     const delta = full ? map.getUint32(at + 8) - first : map.getInt16(16 + 2 * (2 * count + i))
@@ -97,25 +119,13 @@ export function spacePairs(kern: DataView, cmap?: DataView, maxp?: DataView, em?
     const base = field + offset
     if (offset && (offset % 2 || base < array || base + 2 * (last - first + 1) > map.byteLength))
       return
-    for (let code = Math.max(SPACE, first); code <= last; code++) {
+    if (full && last + delta >= glyphs) return
+    for (let code = Math.max(SPACE, first); code <= last && code <= limit; code++) {
       const index = offset ? map.getUint16(base + 2 * (code - first)) : code
       const glyph = full ? index + delta : index && (index + delta) & 0xffff
       if (glyph >= glyphs) return
-      if (code === SPACE) {
-        if (!glyph) return
-        values = adjustments(kern, glyph, glyphs, em)
-        if (!values) return
-      } else if (values && glyph && !(code >= 0xd800 && code <= 0xdfff)) {
-        const before = values.before.get(glyph)
-        const after = values.after.get(glyph)
-        if (!before && !after) continue
-        const char = String.fromCodePoint(code)
-        if (/\s/u.test(char)) continue
-        if (before) pairs.set(char + ' ', before)
-        if (after) pairs.set(' ' + char, after)
-        if (pairs.size > 4096) return
-      }
+      if (glyph && (code < 0xd800 || code > 0xdfff) && !visit(code, glyph)) return
     }
   }
-  if (pairs.size) return pairs
+  return true
 }

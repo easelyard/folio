@@ -187,6 +187,8 @@ export interface DesignCell extends FontBounds {
   readonly legacyKern?: true
   /** Signed adjustments in em, keyed by a character and U+0020 in either order. */
   readonly spacePairs?: ReadonlyMap<string, number>
+  /** Exact hdmx pixel advance for a supported character at this recorded size. */
+  readonly deviceAdvance?: (ppem: number, character: string) => number | undefined
 }
 
 // Key by the document's aliases and the source name, so an explicit
@@ -202,6 +204,17 @@ export function registerFamily(
   variants: FaceMetrics,
 ) {
   if (!variants.size) return
+  // CSS can synthesize bold from a regular or italic face. Its original
+  // device widths apply only to the real weight, even for embedded fonts.
+  for (const [light, heavy] of [
+    ['embedRegular', 'embedBold'],
+    ['embedItalic', 'embedBoldItalic'],
+  ]) {
+    const bold = variants.get(heavy)
+    const base = variants.has(heavy) ? bold : variants.get(light)
+    if (base?.deviceAdvance && (!bold || bold.syntheticBold))
+      variants.set(heavy, { ...base, deviceAdvance: undefined })
+  }
   aliases.set(name, family)
   registeredJapanese.delete(aliases)
   const catalog = embeddedFaces.get(aliases) ?? new Map<string, FaceMetrics>()

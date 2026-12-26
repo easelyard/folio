@@ -1,5 +1,6 @@
 import type { DesignCell } from './family.js'
 import { normalizeCmap } from './cmap.js'
+import { deviceAdvances } from './hdmx.js'
 import { spacePairs } from './spacePairs.js'
 import { decompressMtx } from 'mtx-decompressor'
 
@@ -295,16 +296,19 @@ export function previewFace(
   if (range) descriptors = { ...descriptors, weight: range }
   const face = new FontFace(family, binary, descriptors)
   let metrics = lineMetrics(binary)
-  if (source === 'supplied' && metrics && kern && !gpos) {
-    metrics = {
-      ...metrics,
-      legacyKern: true,
-      spacePairs: spacePairs(
-        kern,
-        table(binary, 0x636d6170),
-        table(binary, 0x6d617870),
-        metrics.unitsPerEm,
-      ),
+  const legacy = source === 'supplied' && !gpos && kern
+  const hdmx = table(binary, 0x68646d78)
+  if (metrics && (legacy || hdmx)) {
+    const cmap = table(binary, 0x636d6170)
+    const maxp = table(binary, 0x6d617870)
+    if (legacy) {
+      const pairs = spacePairs(legacy, cmap, maxp, metrics.unitsPerEm)
+      metrics = { ...metrics, legacyKern: true, spacePairs: pairs }
+    }
+    // A static strike cannot describe variable instances.
+    if (hdmx && !table(binary, 0x66766172)) {
+      const deviceAdvance = deviceAdvances(hdmx, cmap, maxp)
+      if (deviceAdvance) metrics = { ...metrics, deviceAdvance }
     }
   }
   return { face, metrics, variableWeight: !!range }
