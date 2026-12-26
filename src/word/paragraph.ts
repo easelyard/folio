@@ -14,9 +14,9 @@ import { value, type Font, type WordStyles } from './styles.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
 
-// balanceSingleByteDoubleByteWidth uses a half cell for indentation
-// and between ideographs. A Western-only indent uses the face's average
-// advance. Spaces within ordinary Western text keep their shaped width.
+// balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
+// Japanese also balances a space beside any East Asian cell or another
+// space. A single space between Western words keeps its shaped width.
 function balancedSpace(
   { latin, asian, latinOnly }: Extract<Inline, { kind: 'content' }>,
   base: Font,
@@ -38,6 +38,11 @@ function balancedSpace(
     return em && latin.size * em
   }
   if (latinOnly || previous?.kind !== 'text' || previous.fitted || !next) return
+  if (
+    asian.japanese &&
+    (previous.font.japanese || east.test(next) || previous.text === ' ' || next === ' ')
+  )
+    return latin.size / 2
   const ideograph = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u
   if (ideograph.test(previous.text) && ideograph.test(next)) return latin.size / 2
 }
@@ -165,10 +170,11 @@ export class Layout {
             if (text !== ' ') leading = false
             else if (balance) {
               const width = balancedSpace(run, base, leading, cursor.items.at(-1), after)
-              if (width && measure(text, run.latin) > 0) {
+              const natural = width ? measure(text, run.latin) : 0
+              if (width && natural > 0) {
                 // Keep the adjusted space separate from adjacent shaped words.
                 spaceFont ??= { ...run.latin, kerning: 'none' }
-                add(text, spaceFont, undefined, true, undefined, width)
+                add(text, spaceFont, undefined, true, undefined, width, after, natural)
                 continue
               }
             }

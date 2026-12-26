@@ -180,7 +180,11 @@ export function binaryWord(
         })
     }
     const compat = add(settings, 'compat')
-    if (dop.u16(8) & 1) add(compat, 'noTabHangInd')
+    // MS-DOC §2.7.11. DopBase.copts60 bit P (fDntBlnSbDbWid)
+    // has the opposite polarity to the OOXML compatibility setting.
+    const copts60 = dop.u16(8)
+    if (copts60 & 1) add(compat, 'noTabHangInd')
+    if (!(copts60 & (1 << 15))) add(compat, 'balanceSingleByteDoubleByteWidth')
     // MS-DOC §§2.7.3, 2.7.12: Dop95 appends Copts80 after DopBase.
     // fNoExtLeading is bit 19, following the embedded Copts60.
     if (dop.length >= 88 && dop.u32(84) & (1 << 19)) add(compat, 'noLeading')

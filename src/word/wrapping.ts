@@ -14,7 +14,7 @@ import { finishLine, fitInterwordSpaces, latinToken, wordStart } from './lines.j
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
-import { balancedAdvance, type WordMeasure } from './typography.js'
+import { balancedAdvance, east, type WordMeasure } from './typography.js'
 
 const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛゜ゝゞヽヾ］｝,.!?:;)]$/u
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
@@ -80,14 +80,12 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (item.kind !== 'text') return
     if (item.text === '\t') return resetSpacing()
     if ((punctuationSpacing || adjustJapanese) && item.font.japanese) japanese = true
-    // An opening mark at the start of a line keeps its leading bearing.
-    // Keep it eligible for pair spacing with a following opening mark.
-    if (
-      item.shrink &&
-      (!previous || (previous.kind === 'text' && previous.text === '\t')) &&
-      leadingMark.test(item.text)
-    )
-      item.shrink = 0
+    // Preserve the leading bearing at the start of a line or tab field.
+    // A centered mark still has its trailing quarter-em available.
+    if (item.shrink && (!previous || (previous.kind === 'text' && previous.text === '\t'))) {
+      if (leadingMark.test(item.text)) item.shrink = 0
+      else if (middleDot.test(item.text)) item.shrink = Math.min(item.shrink, item.width / 4)
+    }
     // Carrying a group can place its opening character at the line start.
     // A closing mark added next must stay with the carried text.
     if (!previous && japanese) group = { index: 0, room: end - item.x, stretch: 0 }
@@ -100,14 +98,15 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       // Computed in CSS pixels. One ordinary gap contributes 1/64 em
       // of stretch, and automatic DE/DN gaps can double or halve.
       scripts += item.autoGap ?? 0
-      stretch += item.autoGap || item.font.size / 64
+      // A word space owns the following gap. A shaped space also
+      // replaces the preceding gap, while a balanced cell keeps it.
+      if (previous.spaceStretch === undefined && !(item.text === ' ' && item.shrink))
+        stretch += item.autoGap || item.font.size / 64
     }
+    stretch += item.spaceStretch ?? 0
     if (!compressJapanese || !item.shrink) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
-    else {
-      capacity += item.shrink
-      if (item.text === ' ') stretch += item.width / 2
-    }
+    else capacity += item.shrink
   }
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
@@ -251,6 +250,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     note?: Note,
     length = measurement.measure(text, font),
     next = '',
+    naturalSpace?: number,
   ) => {
     const original = font
     if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
@@ -278,7 +278,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
     const japaneseText = (punctuationSpacing || adjustJapanese) && unspaced && font.japanese
-    const shrink =
+    let shrink =
       (compress || (punctuationSpacing && japaneseText)) &&
       (!legacy || font.japanese) &&
       !(font.pgothic && font !== original) &&
@@ -326,6 +326,31 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? measurement.pairKerning(prior, text, font)
         : 0
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
+    // Word 97–2010 uses quarter- and half-em bounds for unbalanced
+    // spaces. Modern Word permits 75–150% of the shaped space. A cell
+    // already balanced to half an em can only use the remaining stretch.
+    let spaceStretch: number | undefined
+    if (
+      text === ' ' &&
+      compressJapanese &&
+      japanese &&
+      unspaced &&
+      !tabField &&
+      savedAt < 0 &&
+      prior &&
+      prior !== '\t' &&
+      next
+    ) {
+      if (!naturalSpace) {
+        shrink = classicJapanese ? Math.max(0, length - font.size / 4) : length / 4
+        spaceStretch = classicJapanese ? Math.max(0, font.size / 2 - length) : length / 2
+      } else if (
+        !classicJapanese &&
+        prev?.kind === 'text' &&
+        !(prev.font.japanese && east.test(next))
+      )
+        spaceStretch = Math.max(0, 1.5 * naturalSpace - length)
+    }
     // Modern Word rechecks a hanging mark before an opening mark.
     // In older Word versions the comma or period can remain outside the shorter line.
     const hangingBeforeOpen =
@@ -352,7 +377,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           cursor.x +
           space +
           (classicJapanese && pair > 0 && leadingMark.test(text) ? pair : 0),
-        stretch,
+        // The shorter line drops its trailing word space.
+        stretch: stretch - (space && prev?.kind === 'text' ? (prev.spaceStretch ?? 0) : 0),
         tracking:
           western &&
           (!!gap || !!space || middleDot.test(prior) || trailingMark.test(prior) || prior === '-'),
@@ -397,7 +423,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         // another character follows it onto the same line.
         const bearing = classicJapanese && middleDot.test(text) ? 0 : shrink
         const allowance = compressJapanese
-          ? capacity + middleSpace + bearing + automatic / 2 + space / 4 + tracking
+          ? capacity + middleSpace + bearing + automatic / 2 + tracking
           : mandatory + (adjustJapanese ? automatic / 2 : 0)
         // Once the preceding character has won its place, Word fits
         // attached closing marks against the remaining space. Repeating
@@ -541,11 +567,6 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prev.width += kern
       cursor.x += kern
     }
-    if (retained && space && prev?.kind === 'text') {
-      prev.shrink = space / 4
-      capacity += prev.shrink
-      stretch += space / 2
-    }
     if (retained && pair > 0 && prev?.kind === 'text') {
       trimMark(prev, pair)
       if (compressJapanese) capacity -= pair
@@ -568,6 +589,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           ? gap
           : undefined,
       shrink: shrink || undefined,
+      spaceStretch,
       x: cursor.x,
       y: 0,
       width: length,

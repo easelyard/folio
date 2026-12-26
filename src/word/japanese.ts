@@ -9,12 +9,12 @@ export const middleDot = /^[・：；]$/u
 // MS-OI29500 §2.1.52 limits hanging to a subset of the closing marks.
 export const japaneseHang = /^[、。，．）」』】］｝]$/u
 
-export function trimMark(item: TextItem, amount: number) {
+export function trimMark(item: TextItem, amount: number, atStart = false) {
   if (amount <= 0) return
   item.width -= amount
   item.shrink = 0
   if (leadingMark.test(item.text)) item.inkOffset = -amount
-  else if (middleDot.test(item.text)) item.inkOffset = -amount / 2
+  else if (!atStart && middleDot.test(item.text)) item.inkOffset = -amount / 2
 }
 
 // JLREQ §3.1. Remove just one half-em at an adjacent pair, even on
@@ -87,13 +87,16 @@ export function adjustJapaneseLine(
   justify: boolean,
 ) {
   let spaces = 0,
+    expansion = 0,
     bearings = 0,
     scripts = 0
   for (let i = start; i < visible; i++) {
     const item = items[i]
     if (item.kind !== 'text') continue
-    if (item.text === ' ') spaces += item.shrink ?? 0
-    else bearings += item.shrink ?? 0
+    if (item.text === ' ') {
+      spaces += item.shrink ?? 0
+      expansion += item.spaceStretch ?? 0
+    } else bearings += item.shrink ?? 0
     if (i > start) scripts += item.autoGap ?? 0
   }
   const tail = items[visible - 1]
@@ -110,7 +113,10 @@ export function adjustJapaneseLine(
     need -= delta
     return delta / total
   }
-  const wordFraction = allocate(spaces, 2, 1)
+  // Removing the terminal bearing can leave room on a previously
+  // overfull line. Choose the word-space budget after that adjustment.
+  const expanding = need < 0
+  const wordFraction = allocate(expanding ? expansion : spaces, 1, 1)
   const markFraction = allocate(bearings, 0, 1)
   const scriptFraction = allocate(scripts, 1, 0.5)
   // A terminal Western word or the ideograph between Western words may
@@ -129,12 +135,16 @@ export function adjustJapaneseLine(
       shift += item.autoGap * scriptFraction
     item.x -= shift
     if (i >= visible || item.kind !== 'text' || item.fitted) continue
-    if (item.shrink) {
-      let trim = item.shrink * markFraction
-      if (item.text === ' ') trim = item.shrink * wordFraction
-      else if (item === tail)
-        trim = edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * markFraction)
+    if (item.text === ' ') {
+      const trim = ((expanding ? item.spaceStretch : item.shrink) ?? 0) * wordFraction
       if (trim > 0) trimMark(item, trim)
+      shift += trim
+    } else if (item.shrink) {
+      const trim =
+        item === tail
+          ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * markFraction)
+          : item.shrink * markFraction
+      if (trim > 0) trimMark(item, trim, i === start)
       shift += trim
     }
     if (tracking && !item.font.vertical && !item.font.border) {

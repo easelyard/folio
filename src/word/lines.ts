@@ -487,6 +487,7 @@ export function finishLine(
     if (item.kind === 'text' && (item.font.japanese || japanese)) {
       item.autoGap = undefined
       item.shrink = undefined
+      item.spaceStretch = undefined
     }
     const prev = compact.at(-1)
     if (
