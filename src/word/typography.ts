@@ -5,7 +5,7 @@ import {
   measureAdvance,
 } from '../render/advances.js'
 import type { TextItem } from './characters.js'
-import type { Item } from './model.js'
+import type { CaseSpan, Item } from './model.js'
 import type { PaperPage } from './pagination.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
@@ -14,6 +14,20 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
 const fullEm = { fullEm: true }
+
+// Case is a display property (§17.3.2.5). Word keeps one-to-one mappings,
+// so a letter such as sharp s retains its original code point and offset.
+export function displayText(text: string, font: Font) {
+  if (font.caps !== 'all') return text
+  const upper = text.toUpperCase()
+  if (upper.length === text.length) return upper
+  return text.replace(/\p{Ll}/gu, (ch) => {
+    const mapped = ch.toUpperCase()
+    return mapped.length === ch.length ? mapped : ch
+  })
+}
+
+const reduced = /[\p{Ll} ]/u
 
 function plainLatin(font: Font) {
   return (
@@ -36,6 +50,7 @@ export class WordMeasure {
   private precise = false
   private kana?: boolean
   private readonly spacePairs = new Map<string, number>()
+  private readonly smallFonts = new WeakMap<Font, Font>()
 
   constructor(private readonly c: CanvasRenderingContext2D) {}
 
@@ -56,8 +71,39 @@ export class WordMeasure {
 
   readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
 
+  private smallFont(font: Font) {
+    const prior = this.smallFonts.get(font)
+    if (prior) return prior
+    // MS-OI29500 §2.1.95 rules out a fixed two-point reduction. Word
+    // uses four fifths of the original em rounded to a half point.
+    const halfPoints = Math.round(((font.size * 3) / 2) * 0.8)
+    const size = Math.min(font.size, (halfPoints * 2) / 3)
+    const face = font.face.replace(/[\d.]+px/, size + 'px')
+    const small: Font = { ...font, caps: 'all', size, face }
+    this.smallFonts.set(font, small)
+    return small
+  }
+
+  // Keep each word intact for the line breaker. Only its ink changes
+  // size. Combining marks follow their base and spaces use the reduced em.
+  private smallCaps(text: string, font: Font, spans?: CaseSpan[]) {
+    let x = 0
+    for (const part of text.matchAll(/[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} ]+/gu)) {
+      const face = reduced.test(part[0]) ? this.smallFont(font) : font
+      spans?.push({ start: part.index, end: part.index + part[0].length, x, font: face })
+      x += this.glyphWidth(part[0], face, east.test(part[0]))
+    }
+    return x
+  }
+
   advance(text: string, font: Font, normalize = false) {
+    if (font.caps === 'small' && reduced.test(text)) return this.smallCaps(text, font)
+    return this.glyphWidth(text, font, normalize)
+  }
+
+  private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
+    text = displayText(text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
     // for simple Latin only when kerning is independent of display size.
@@ -75,7 +121,12 @@ export class WordMeasure {
   // can kern with either neighbour. Keep shaping within each word intact.
   spaceKerning(left: string, right: string, font: Font) {
     if (font.kerning !== 'normal' || !plainLatin(font)) return 0
-    const pair = (left.at(-1) ?? '') + (right[0] ?? '')
+    const source = (left.at(-1) ?? '') + (right[0] ?? '')
+    if (font.caps === 'small') {
+      if (!/\p{Ll}/u.test(source)) return 0
+      font = this.smallFont(font)
+    }
+    const pair = displayText(source, font)
     if (!/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair)) return 0
     // Only normal, untracked pairs enter this document-local cache.
     const key = pair + font.face
@@ -107,6 +158,11 @@ export class WordMeasure {
       const length = font.vertical ? item.height : item.width
       item.leaderCount = Math.max(0, Math.min(1024, Math.floor(length / step)))
     }
+    if (font.caps === 'small' && !item.caseSpans && reduced.test(item.text)) {
+      const spans: CaseSpan[] = []
+      this.smallCaps(item.text, font, spans)
+      item.caseSpans = spans
+    }
     if (font.underline !== 'words' || item.underlineSpans) return
     // Each word and intervening gap is measured once, even on a long line.
     const spans: [number, number][] = []
@@ -128,8 +184,9 @@ export class WordMeasure {
 }
 
 export function balancedAdvance(text: string, font: Font, length: number) {
+  if (font.caps === 'small' && reduced.test(text)) return { font, length }
   if (!font.shift && (font.fixedJapanese || (font.pgothic && !font.vertical))) {
-    const { advance, inkScale } = layoutAdvance(text, font, length, {
+    const { advance, inkScale } = layoutAdvance(displayText(text, font), font, length, {
       calibration: font.fixedJapanese ? 'fixed' : 'kana',
       scaleInk: true,
     })

@@ -317,6 +317,17 @@ export class DocProperties {
       const arg = props.get(id)?.u8(0)
       if (arg !== undefined && arg !== 128) add(node, tag, { val: arg ? 1 : 0 })
     }
+    // MS-DOC §§2.6.1, 2.9.327. A piece modifier can override CHPX,
+    // including restoring the style (0x80) or inverting it (0x81).
+    for (const [id, tag] of [
+      [0x083a, 'smallCaps'],
+      [0x083b, 'caps'],
+    ] as const) {
+      const arg = props.get(id)?.u8(0)
+      if (arg === undefined || arg & 0x7e) continue
+      node.getElementsByTagName(tag)[0]?.remove()
+      if (arg !== 0x80) add(node, tag, { val: arg & 1, legacyInvert: arg === 0x81 ? 1 : undefined })
+    }
     const size = props.get(0x4a43)?.u16(0)
     if (size) add(node, 'sz', { val: size })
     // MS-DOC §2.6.1 sprmCHpsKern, including an explicit zero override.

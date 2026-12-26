@@ -53,7 +53,12 @@ function pieces(doc: Binary, clx: Binary) {
       step === 1
         ? western.decode(doc.slice(offset, end - start).data)
         : doc.utf16(offset, end - start)
-    result.push({ start, end, offset, step, text, props: prm & 1 ? prcs[prm >>> 1] : undefined })
+    let props = prm & 1 ? prcs[prm >>> 1] : undefined
+    // Prm0 can store a single case toggle directly on a piece.
+    const index = (prm >>> 1) & 0x7f
+    if (!(prm & 1) && (index === 0x5a || index === 0x5b))
+      props = new Map([[index === 0x5a ? 0x083a : 0x083b, plc.slice(pcd + 7, 1)]])
+    result.push({ start, end, offset, step, text, props })
   }
   return result
 }

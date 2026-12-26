@@ -284,7 +284,9 @@ export function* paragraphRuns(
             yield {
               kind: 'text',
               text: explicitSymbol(symbol, value(n, 'font')),
-              font: latin,
+              // A symbol code selects a glyph directly, even when its
+              // Unicode substitute happens to be a lowercase letter.
+              font: latin.caps ? { ...latin, caps: undefined } : latin,
             }
           break
         }

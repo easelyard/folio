@@ -13,6 +13,7 @@ import { pages, prepareText, record, type PaintContext } from '../render/pages.j
 import { Images } from '../drawing/images.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
+import { displayText } from './typography.js'
 import type { Theme } from '../drawing/style.js'
 function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
   const kind = font.underline
@@ -47,7 +48,6 @@ function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number
 function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
   const { canvas: c } = paint
   const { font, text, width } = item
-  const scale = applyFont(c, font)
   const offset = selectionBaseline(font.size)
 
   if (font.background) {
@@ -76,8 +76,13 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
     const inkX = x + (item.inkOffset ?? 0)
     if (text === '\t') {
       if (item.leader && item.leaderCount)
-        paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, scale, w)
-    } else paintAdvance(c, text, font, inkX, y + offset, undefined, scale)
+        paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
+    } else if (item.caseSpans) {
+      for (const span of item.caseSpans) {
+        const glyphs = displayText(text.slice(span.start, span.end), span.font)
+        paintAdvance(c, glyphs, span.font, inkX + span.x, y + offset)
+      }
+    } else paintAdvance(c, displayText(text, font), font, inkX, y + offset)
     if (item.underlineSpans) {
       for (const [start, length] of item.underlineSpans)
         underline(c, font, x + start, y + height * 0.98, length)

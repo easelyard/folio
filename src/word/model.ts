@@ -26,6 +26,13 @@ export interface Note {
   end: boolean
 }
 
+export interface CaseSpan {
+  start: number
+  end: number
+  x: number
+  font: Font
+}
+
 export type Item = Box &
   (
     | { kind: 'formula'; box: Formula; scale: number }
@@ -38,6 +45,7 @@ export type Item = Box &
         leader?: string
         leaderCount?: number
         underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
+        caseSpans?: readonly CaseSpan[]
         fitted?: boolean
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number

@@ -77,6 +77,7 @@ const highlights = new Map(
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
+  caps?: 'all' | 'small'
   ink: string
   underline?: string
   underlineColor?: string
@@ -88,6 +89,30 @@ export interface Font extends MeasuredFont, LineFont {
   strike: boolean
   background?: string
   shift: number
+}
+
+// The case effects are mutually exclusive. Character styles toggle;
+// paragraph/table styles and direct formatting set the value (MS-OI29500
+// §§2.1.230, 2.1.258). Binary Word encodes inversion explicitly.
+function capitalization(layers: NodeRef[], legacy: boolean): Font['caps'] {
+  let result: 'caps' | 'smallCaps' | undefined
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const layer = layers[i]
+    if (!layer) continue
+    const upper = get(layer, 'caps')
+    const small = get(layer, 'smallCaps')
+    if (!upper && !small) continue
+    const style = layer.parentElement
+    const toggle = !legacy && style?.localName === 'style' && value(style, 'type') === 'character'
+    for (const tag of ['smallCaps', 'caps'] as const) {
+      const node = tag === 'caps' ? upper : small
+      if (!node || (toggle && !enabled(node))) continue
+      const invert = toggle || (legacy && node.hasAttribute('legacyInvert'))
+      if (invert ? result !== tag : enabled(node)) result = tag
+      else if (result === tag) result = undefined
+    }
+  }
+  if (result) return result === 'caps' ? 'all' : 'small'
 }
 
 // Word adds 15% of the family pitch on each side of an East Asian cell.
@@ -481,6 +506,7 @@ export class WordStyles {
       face,
       size,
       kerning,
+      caps: capitalization(props, this.legacy),
       shift: shift + (number(setting(props, 'position')) * 2) / 3,
       ink: hex(setting(props, 'color')) ?? (link ? '#0563c1' : '#000000'),
       strike: enabled(property(props, 'strike')),
