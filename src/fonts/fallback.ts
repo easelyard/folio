@@ -253,25 +253,27 @@ function absent(c: CanvasRenderingContext2D, primary: string) {
 
 class DocumentCells {
   private checked?: Set<string>
-  private loaded?: Set<string>
+  // Any declaration blocks local-only assumptions. Record separately
+  // whether at least one face in the family is already loaded.
+  private loaded?: Map<string, boolean>
 
-  private cssFamily(name: string) {
+  private cssFamily(name: string, ready = false) {
     if (!this.loaded) {
-      if (document.fonts?.size > limit) return true
-      const loaded = new Set<string>()
+      if (document.fonts?.size > limit) return !ready
+      const loaded = new Map<string, boolean>()
       document.fonts?.forEach((entry) => {
-        if (entry.status !== 'error' && entry.family.length <= 258)
-          loaded.add(entry.family.replace(/^["']|["']$/g, '').toLowerCase())
+        if (entry.status === 'error' || entry.family.length > 258) return
+        const key = entry.family.replace(/^["']|["']$/g, '').toLowerCase()
+        if (!loaded.get(key)) loaded.set(key, entry.status === 'loaded')
       })
       this.loaded = loaded
     }
     // primaryFont uses the same stack and cache key for equivalent
     // Japanese names, so a CSS override under either spelling applies.
     const loaded = this.loaded
-    return (
-      loaded.has(name.toLowerCase()) ||
-      !!japaneseFamily(name)?.some((face) => loaded.has(face.toLowerCase()))
-    )
+    const match = (face: string) =>
+      ready ? !!loaded.get(face.toLowerCase()) : loaded.has(face.toLowerCase())
+    return match(name) || !!japaneseFamily(name)?.some(match)
   }
 
   preset({ name, alias, embedded, bold, italic }: FontIdentity) {
@@ -310,11 +312,22 @@ class DocumentCells {
   private readonly warned = new Set<string>()
   listener?: OpenOptions['onWarning']
 
-  // Word's alternate-name choice depends only on the width probe.
+  // A loaded CSS subset can cover the text but omit the Latin probe.
+  // Keep its paint stack without treating it as a verified local face.
+  private presence(name: string, present: boolean | undefined) {
+    if (present !== false) return present
+    try {
+      if (this.cssFamily(name.trim(), true)) return
+    } catch {
+      // The host need not expose its font registry.
+    }
+    return false
+  }
+
   // Missing fontBoundingBox metrics are not evidence of a missing face.
   available(name: string) {
     if (!validFamily(name)) return
-    return this.layout.present(primaryFont(name))
+    return this.presence(name, this.layout.present(primaryFont(name)))
   }
 
   localFamily(name: string) {
@@ -584,21 +597,26 @@ class DocumentCells {
     const { alias, name, bold, italic } = identity
     const family = name.trim()
     if (!validFamily(family)) return
-    const requested = primaryFont(alias ?? family, bold, italic)
+    const target = alias ?? family
+    const requested = primaryFont(target, bold, italic)
     const key = requested.toLowerCase()
     const known = this.layout.known.get(key)
-    if (preset) return this.report(family, known, 'preset')
+    const present = this.presence(target, known)
+    if (preset) return this.report(family, present, 'preset')
     const measured = known ? key : face.replace(/[\d.]+px/, em + 'px').toLowerCase()
     if (this.cache.has(measured))
-      return this.report(family, known, this.cache.get(measured) ? 'browser' : 'estimate')
-    const present = known ?? (this.diagnostics ??= new PresenceProbe()).present(requested)
-    this.report(family, present, present === undefined ? 'estimate' : 'browser')
+      return this.report(family, present, this.cache.get(measured) ? 'browser' : 'estimate')
+    const result = known ?? (this.diagnostics ??= new PresenceProbe()).present(requested)
+    const source = result === undefined ? 'estimate' : 'browser'
+    this.report(family, this.presence(target, result), source)
   }
 
   // Use the exact weighted request from the preceding fallback measurement.
   // Looking up a deferred warning must not spend another layout probe.
   measuredPresence({ alias, name, bold, italic }: FontIdentity) {
-    return this.layout.known.get(primaryFont(alias ?? name.trim(), bold, italic).toLowerCase())
+    const target = alias ?? name.trim()
+    const key = primaryFont(target, bold, italic).toLowerCase()
+    return this.presence(target, this.layout.known.get(key))
   }
 
   report(
@@ -622,8 +640,9 @@ class DocumentCells {
   ) {
     const family = name.trim()
     if (!validFamily(family)) return
-    const requested = primaryFont(alias ?? family, bold, italic)
-    const present = this.layout.present(requested)
+    const target = alias ?? family
+    const requested = primaryFont(target, bold, italic)
+    const present = this.presence(target, this.layout.present(requested))
     // A missing family can still be measured through the host's actual
     // paint stack, with the size normalized before caching.
     const font = present ? requested : stack?.replace(/[\d.]+px/, em + 'px')
