@@ -76,6 +76,29 @@ function wrapParagraph(
     presentation,
   )
   const runStyle = runFormat(frame, defs, scale, presentation)
+
+  // In a slide text body an unshifted break or end mark has its own
+  // face, but uses the closing run's em before superscript reduction.
+  // Aliased and embedded runs already retain their full em.
+  function closeLine(row: Row, mark: Run) {
+    const last = row.runs.at(-1)
+    if (
+      !presentation ||
+      !last ||
+      mark.shift ||
+      (frame.vertical && frame.vertical !== 'horz') ||
+      last.font.identity.alias ||
+      last.font.identity.embedded ||
+      row.runs.some((run) => run.box)
+    )
+      return
+    const size = last.shift ? (last.size * 3) / 2 : last.size
+    if (size < row.height) return
+    row.height = size
+    const face = textCell(metricFace(mark.font.identity))
+    if (face) row.endRatio = face.ascent / face.leading
+  }
+
   const { runs, runText, lastRun, mathOnly } = paragraphContent(
     para,
     frame,
@@ -131,8 +154,11 @@ function wrapParagraph(
       // The break also supplies the size of an empty following line
       // when no paragraph-end formatting was saved.
       const row = lines.at(-1)!
-      breakSize = runStyle(get(r, 'rPr'), false).size
+      const mark = runStyle(get(r, 'rPr'), false)
+      breakSize = mark.size
       if (!row.runs.length) row.height = breakSize
+      // The binary reader synthesizes a size-only break without mark formatting.
+      else if (r.namespaceURI) closeLine(row, mark)
       if (list.reverse) row.manualBreak = true
       newline()
       continue
@@ -199,9 +225,9 @@ function wrapParagraph(
   const endStyle = runStyle(endMark, false)
   if (!row.runs.length)
     row.height = !endMark && breakSize && (presentation || frame.cell) ? breakSize : endStyle.size
+  else if (endMark) closeLine(row, endStyle)
   const base = lines[0].runs[0] ?? endStyle
 
-  // An explicit end mark formats an empty line, not the preceding text.
   // A size inherited solely from the master can still set the final
   // advance of a soft-broken placeholder with a language-only mark.
   const sizeSource = ps.find((p) => attr(get(p, 'defRPr'), 'sz') !== undefined)
@@ -233,8 +259,6 @@ function baselineRatio(
         shifted = run
     } else if (!primary || run.size > primary.size) primary = run
   }
-  // A line consisting of raised or lowered glyphs still uses its face's
-  // ascent fraction. Mixed lines take their baseline from regular text.
   primary ??= shifted
   if (!primary) return
   const { identity } = primary.font
@@ -246,7 +270,15 @@ function baselineRatio(
       ? known
       : undefined
     : fallbackCell(frame.theme.fonts, identity, primary.font.face)
-  if (face) return face.ascent / face.leading
+  if (face) {
+    const ratio = face.ascent / face.leading
+    const mark = line.endRatio
+    if (mark === undefined || mark === ratio) return ratio
+    // Normalize the greater ascent and descent to a single line cell.
+    const above = Math.max(ratio * primary.size, mark * line.height)
+    const below = Math.max((1 - ratio) * primary.size, (1 - mark) * line.height)
+    return above / (above + below)
+  }
 
   // Unnamed or unavailable families retain the rendered stack's bounds.
   const { c } = frame

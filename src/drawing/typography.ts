@@ -70,6 +70,7 @@ export type Row = {
   inkCenter?: number
   trailing?: string
   manualBreak?: boolean
+  endRatio?: number
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
 export const prop = (nodes: NodeRef[], key: string) => attr(first(nodes, key), key)
