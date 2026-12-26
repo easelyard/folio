@@ -152,6 +152,10 @@ export function paragraphStyle(
     if (auto && ['1', 'true', 'on'].includes(auto)) {
       const neighbor = key === 'before' ? p.previousElementSibling : p.nextElementSibling
       if (!neighbor || (marker && get(neighbor, 'pPr', 'numPr'))) return 0
+      // In a Word cell, automatic spacing is a 14 pt paragraph gap.
+      // The cell properties preceding the first paragraph add no gap.
+      if (!styles.legacy && p.parentElement?.localName === 'tc')
+        return neighbor.localName === 'tcPr' ? 0 : (14 * 4) / 3
       return base.size
     }
     const count = setting(props, 'spacing', key + 'Lines')

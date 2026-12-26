@@ -47,7 +47,8 @@ function tabStops(props: NodeRef[]) {
 export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measurement: WordMeasure) {
   const { left, first, label, metrics, scriptGap } = style
   const { end, align, hangClosing } = metrics
-  const { compress, overflow, wrapWords, kinsoku, strictBreaks, balanceWidths } = style.wrapping
+  const { compress, overflow, wrapWords, kinsoku, strictBreaks, balanceWidths, legacy } =
+    style.wrapping
   const tabs = tabStops(style.props)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0 }
@@ -277,7 +278,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const japaneseText = style.wrapping.punctuationSpacing && unspaced && font.japanese
     const shrink =
       (compress || japaneseText) &&
-      (!style.wrapping.legacy || font.japanese) &&
+      (!legacy || font.japanese) &&
       !(font.pgothic && font !== original) &&
       length > 0 &&
       !font.shift &&
@@ -291,8 +292,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const mandatory = Math.abs(pair)
     // A run or a slash may split the measured pieces of an address or
     // decimal number. Keep one break opportunity for the Western word,
-    // including an opening bracket. A hyphen still permits a break.
-    const western = japanese && !font.japanese && /^(?:[a-z0-9.:/]+[-,;!?]?|[-,;!?])$/i.test(text)
+    // including an opening bracket. A hyphen or en dash permits a break
+    // after it. U+2011 (also w:noBreakHyphen) joins both neighbours.
+    const western =
+      japanese && !font.japanese && /^(?:[a-z0-9.:/‑]+[–,;!?-]?|[–,;!?-])$/i.test(text)
+    const linked = prior === '‑' || text.startsWith('‑')
     const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
     // Run color and decoration do not change the metrics of a pair.
@@ -320,25 +324,28 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? measurement.pairKerning(prior, text, font)
         : 0
     const space = compress && plainJapanese && western ? interwordSpace(cursor.items) : 0
-    // Before an opening mark the previous closing mark cannot hang.
-    // Recheck its group without any overhang before saving a new boundary.
+    // Modern Word rechecks a hanging mark before an opening mark.
+    // In DOC the comma or period can remain outside the shorter line.
     const hangingBeforeOpen =
       plainJapanese &&
+      !legacy &&
       hangClosing &&
       pair > 0 &&
       leadingMark.test(text) &&
       japaneseHang.test(prior) &&
-      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2)
+      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, legacy)
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
     if (!plainJapanese) group = undefined
     else if (
       !group ||
-      (!continuation && !noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen)
+      (!continuation && !linked && !noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen)
     )
       group = {
         index: cursor.items.length,
-        room: end - cursor.x + space,
+        // In DOC, the break before an opening mark accounts for the
+        // adjacent closing mark's removed trailing bearing.
+        room: end - cursor.x + space + (legacy && pair > 0 && leadingMark.test(text) ? pair : 0),
         stretch,
         tracking:
           western &&
@@ -367,9 +374,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
       if (need <= 0.01) return false
       if (plainJapanese) {
-        // A proportional closing mark has already lost the white space
-        // around its ink. Its remaining advance can still hang.
-        const canHang = japaneseClosing || (continuation && /^[.,]$/.test(text))
+        // In DOC only commas and periods can hang. The visible advance
+        // excludes any trailing white space that can already be reduced.
+        const canHang =
+          (japaneseClosing && (!legacy || hangable.test(text))) ||
+          (continuation && /^[.,]$/.test(text))
         const hang = hangClosing && canHang && cursor.items.length ? length - shrink : 0
         const automatic = scripts + gap
         // At a script boundary, the last eighth em is available for
@@ -377,11 +386,35 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         const canTrack = western
           ? group?.tracking && /[a-z0-9]$/i.test(text)
           : gap && scriptGap(text, next, font, font)
-        const tracking = canTrack ? font.size / 8 : 0
+        const tracking = !legacy && canTrack ? font.size / 8 : 0
+        // A centered mark in DOC only contributes compression once
+        // another character follows it onto the same line.
+        const bearing = legacy && middleDot.test(text) ? 0 : shrink
         const allowance = compress
-          ? capacity + middleSpace + shrink + automatic / 2 + space / 4 + tracking
+          ? capacity + middleSpace + bearing + automatic / 2 + space / 4 + tracking
           : mandatory
-        return !fitsGroup(group, need - mandatory, allowance + hang - mandatory)
+        // Once the preceding character has won its place, DOC fits
+        // attached closing marks against the remaining space. Repeating
+        // the midpoint test would move the whole group back one line.
+        const attached =
+          legacy &&
+          kinsoku &&
+          group &&
+          group.index < cursor.items.length &&
+          (japaneseClosing || middleDot.test(text))
+        const shorter = attached ? undefined : group
+        // At a Western-to-Japanese boundary, DOC can tighten the first
+        // ideograph by a quarter cell plus half its automatic script gap.
+        if (
+          legacy &&
+          japaneseText &&
+          shorter &&
+          /^[a-z0-9]$/i.test(prior) &&
+          /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(text) &&
+          need > length / 4 + gap / 2 + 0.01
+        )
+          return true
+        return !fitsGroup(shorter, need - mandatory, allowance + hang - mandatory, legacy)
       }
       // Complete a character straddling the margin. A long run of dots
       // must not keep pulling ordinary characters from beyond that edge.
@@ -404,7 +437,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // Latin word. Keep whole-word wrapping on its existing path.
     const punctuation =
       plain &&
-      style.wrapping.legacy &&
+      legacy &&
       metrics.grid > 0 &&
       !style.bidi &&
       !label &&
@@ -456,10 +489,13 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         for (const ch of text) add(ch, original, undefined, false)
         return
       }
-      let boundary =
-        latin || (ordinary && /^\p{Script=Latin}/u.test(text))
-          ? wordStart(cursor.items, end - left - length)
-          : savedAt
+      let boundary = savedAt
+      if (
+        plain &&
+        !group &&
+        (linked || latinToken.test(text) || (ordinary && /^\p{Script=Latin}/u.test(text)))
+      )
+        boundary = wordStart(cursor.items, end - left - length, text, ordinary)
       // If the whole number needs a fresh line, move its earlier runs too.
       if (
         numberStart > 0 &&

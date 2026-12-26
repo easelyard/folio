@@ -53,19 +53,28 @@ function startsWithNote(items: Item[]) {
 
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
 // Hyphens and slashes still give the following fragment a break opportunity.
-export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,;:!?'‘’“”"()/-]+$/u
-export function wordStart(items: Item[], room: number) {
+export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,;:!?'‘’“”"()/‑-]+$/u
+export function wordStart(items: Item[], room: number, next: string, ordinary: boolean) {
   let start = items.length
+  let joined = next.includes('‑')
   while (start) {
     const part = items[start - 1]
     if (!plainText(part)) break
-    if (/[ /-]$/.test(part.text)) return start < items.length ? start : -1
-    if (!latinToken.test(part.text)) break
+    if (/[ /-]$/.test(part.text)) return (ordinary || joined) && start < items.length ? start : -1
+    if (!latinToken.test(part.text)) {
+      // East Asian letters are individual tokens. Keep the letter
+      // immediately before a nonbreaking hyphen in the same group.
+      if (next.startsWith('‑') && /^\p{L}$/u.test(part.text) && part.width <= room) start--
+      break
+    }
+    next = part.text
+    joined ||= next.includes('‑')
     room -= part.width
-    if (room < 0) break
+    if (room < 0) return -1
     start--
   }
-  return -1
+  // A joined word may also begin after a tab or an ideograph.
+  return joined && start < items.length ? start : -1
 }
 
 // ECMA-376 §17.18.44: "both" adjusts interword space, not letters.

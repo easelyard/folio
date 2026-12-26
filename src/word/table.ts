@@ -297,6 +297,7 @@ export function tableRows(
       const lines: Line[] = [{ items: [], height: top }]
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
       const cellBlocks = hideMark ? Array.from(blocks(node)) : undefined
+      let priorAfter = 0
       for (const block of cellBlocks ?? blocks(node)) {
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, linePitch, style.context)
@@ -323,13 +324,18 @@ export function tableRows(
           // (MS-OI29500 §§2.1.46, 2.1.66).
           if (!depth && !layout.styles.legacy && !cells.length && lines.length === 1)
             current.breakHint = para.lines[0].breakHint && para.lines[0].items.length > 0
-          if (para.before) {
-            para.lines[0].height += para.before
-            for (const item of para.lines[0].items) item.y += para.before
+          // §17.3.1.33: adjacent paragraphs share the larger spacing.
+          // The preceding line already includes its own space after.
+          const before = Math.max(0, para.before - priorAfter)
+          if (before) {
+            para.lines[0].height += before
+            for (const item of para.lines[0].items) item.y += before
           }
+          if (!layout.styles.legacy) priorAfter = para.after
           if (para.after) para.lines.at(-1)!.height += para.after
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
+          priorAfter = 0
           for (const nested of tableRows(block, content, layout, linePitch, depth + 1))
             lines.push(...splitRow(nested, Infinity))
         }

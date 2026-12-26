@@ -263,6 +263,8 @@ export class DocProperties {
       [0x2431, 'widowControl'],
       [0x2433, 'kinsoku'],
       [0x2435, 'overflowPunct'],
+      [0x2437, 'autoSpaceDE'],
+      [0x2438, 'autoSpaceDN'],
       [0x2441, 'bidi'],
       [0x2447, 'snapToGrid'],
       [0x246d, 'contextualSpacing'],
