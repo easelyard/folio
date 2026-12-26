@@ -95,6 +95,7 @@ export function symbols(
   size: number,
   fontScale: number,
   slideDisplay: boolean,
+  control?: number,
 ) {
   function glyph(text: string, n: number, display = text, color = ink, style = ''): Formula {
     if (!text) return empty
@@ -114,8 +115,13 @@ export function symbols(
         ctx.font = face
         ctx.fillStyle = color
         paintText(ctx, display, x, y, 1)
-        const ascent = Math.max(above, n * 0.82)
-        record(page, text, x, y - ascent, width, ascent + Math.max(below, n * 0.23))
+        // A selection em can cross a fraction rule or the next script in
+        // tightly stacked display math. Use the actual vertical ink there.
+        if (control && above + below > 0) record(page, text, x, y - above, width, above + below)
+        else {
+          const ascent = Math.max(above, n * 0.82)
+          record(page, text, x, y - ascent, width, ascent + Math.max(below, n * 0.23))
+        }
       },
     }
   }
@@ -175,13 +181,25 @@ export function symbols(
             (previous && ('([{^/'.includes(previous) || operators.includes(previous))))
         )
           return box
-        const gap = (run * (relation ? 5 : 4)) / 18
+        // A script is already tightly set. In display math the spacing
+        // beside a structure uses the smaller of the two adjoining ems.
+        if (control && n < size) return box
+        const gap = (relation ? 5 : 4) / 18
+        const space = (neighbor: string) =>
+          gap *
+          (control && (neighbor === '\ufffc' || e.parentElement?.localName !== 'oMath')
+            ? Math.min(control, run)
+            : run)
         // In standalone slide math, ordinary spaces are authored content
         // in addition to operator spacing. Respect explicit math spaces.
         const left =
-          before && (!/\s$/.test(before) || (slideDisplay && before.endsWith(' '))) ? gap : 0
+          before && (!/\s$/.test(before) || (slideDisplay && before.endsWith(' ')))
+            ? space(before)
+            : 0
         const right =
-          after && (!/^\s/.test(after) || (slideDisplay && after.startsWith(' '))) ? gap : 0
+          after && (!/^\s/.test(after) || (slideDisplay && after.startsWith(' ')))
+            ? space(after)
+            : 0
         return combine(left + box.width + right, [[box, left, 0]])
       }),
     )

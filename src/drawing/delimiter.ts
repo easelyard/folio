@@ -3,11 +3,41 @@ import { record } from '../render/pages.js'
 
 // Assemble extensible symbols from em-sized ends and variable stems.
 // Keep strokes inside the reported box, including the brace's midpoint.
-export function delimiter(symbol: string, body: Formula, em: number, ink: string): Formula {
-  const { above, below } = body
+export function delimiter(
+  symbol: string,
+  body: Formula,
+  em: number,
+  ink: string,
+  axis?: number,
+  match = false,
+): Formula {
+  let { above, below } = body
+  const angle = '⟨⟩〈〉'.includes(symbol)
+  const paren = '()'.includes(symbol)
+  const extent = above + below
+  // Center scalable fences on the math axis. A matching fence instead
+  // follows the argument's asymmetric ascent and descent (§22.1.2.97).
+  if (axis !== undefined && !match && (angle || paren)) {
+    const reach = Math.max(above + axis, below - axis)
+    // Approximate the discrete display variants in control ems. Allow
+    // for leading on each side, then use extenders beyond the last size.
+    const sizes = angle ? [1.92, 2.9, 4.2] : [1.7, 2.05, 2.5, 2.9, 3.75]
+    const target = Math.max(extent - 0.3 * em, 2 * reach - em / 2)
+    const variant = sizes.find((k) => k * em >= target)
+    const half = variant ? (variant * em) / 2 : reach + em / 6
+    above = half - axis
+    below = half + axis
+  }
   const height = above + below
   const weight = Math.min(em * (symbol === '√' ? 0.068 : 0.055), height / 12)
-  const width = em * (symbol === '√' ? 0.8 : '{}'.includes(symbol) ? 0.68 : 0.46)
+  const width =
+    axis === undefined
+      ? em * (symbol === '√' ? 0.8 : '{}'.includes(symbol) ? 0.68 : 0.46)
+      : '{}'.includes(symbol)
+        ? Math.min(em * 0.64, em * 0.32 + extent * 0.04)
+        : paren
+          ? Math.min(em * 0.62, extent / 5)
+          : em * 0.32
   return {
     width,
     above,
@@ -51,7 +81,7 @@ export function delimiter(symbol: string, body: Formula, em: number, ink: string
           c.quadraticCurveTo(stem, mid, stem, mid + hook)
           c.lineTo(stem, h - hook)
           c.quadraticCurveTo(stem, h, w, h)
-        } else if ('⟨⟩〈〉'.includes(symbol)) {
+        } else if (angle) {
           c.lineTo(0, mid)
           c.lineTo(w, h)
         } else if ('[]'.includes(symbol)) {

@@ -110,9 +110,10 @@ export function stackRows(
   props: NodeRef,
   n: number,
   axis: number,
+  wordDisplay = false,
 ) {
   const aligned = !isMatrix && matrix.some((cells) => cells.length > 1)
-  const gap = isMatrix ? n * 0.7 : 0
+  const gap = isMatrix ? n * (wordDisplay ? 1 : 0.7) : 0
   const rule = Number(prop(props, 'rSpRule') ?? 0)
   const spacing = Number(prop(props, 'rSp') ?? 0)
   const authored = Number.isFinite(spacing) && spacing > 0 ? spacing : 0
@@ -121,7 +122,9 @@ export function stackRows(
   const step =
     rule === 3 && authored
       ? authored / 15
-      : 1.2 * n * (rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 && authored ? authored / 2 : 1)
+      : (wordDisplay ? 1.17 : 1.2) *
+        n *
+        (rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 && authored ? authored / 2 : 1)
   const widths: number[] = []
   let height = 0
   let previous = 0,
@@ -134,10 +137,15 @@ export function stackRows(
       above = Math.max(above, cell.above)
       below = Math.max(below, cell.below)
     }
-    // Normal rows use the baseline pitch. When an equation extends beyond
-    // the em, also leave leading between the neighboring ink bounds.
+    // Use the control font for the minimum pitch. In Word's single-spaced
+    // arrays, also reserve math leading on both sides of the row boundary.
     const tall = above + below > n
-    const clearance = !isMatrix && rule === 0 && (tall || previousTall) ? n / 3 : n * 0.1
+    const clearance =
+      wordDisplay && rule === 0
+        ? n * 0.3125
+        : !isMatrix && rule === 0 && (tall || previousTall)
+          ? n / 3
+          : n * 0.1
     const baseline = index === 0 ? above : Math.max(previous + step, height + above + clearance)
     previousTall = tall
     previous = baseline

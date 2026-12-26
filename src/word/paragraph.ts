@@ -114,6 +114,7 @@ export class Layout {
         case 'math': {
           const r = run.node
           const box = formula(this.c, r, base.size, base.ink, {
+            controlSize: this.styles.normalSize,
             mathProperties: this.styles.mathProperties,
             fonts: this.styles.fonts,
           })

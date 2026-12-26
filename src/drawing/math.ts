@@ -1,6 +1,7 @@
 import { mathStack } from '../fonts/family.js'
 import { delimiter, groupArrow } from './delimiter.js'
 import { children, get, yes, type NodeRef } from '../container/package.js'
+import { measureBounds } from '../render/advances.js'
 import type { PaintContext } from '../render/pages.js'
 import {
   arrayCells,
@@ -43,6 +44,9 @@ function largeOperator(symbol: Formula, axis: number, minHeight: number): Formul
 // STIX Two Math, normalized by unitsPerEm. Canvas cannot expose MATH
 // tables, so use the fallback face's vertical advances for the drawn surd.
 const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
+// Approximate Word's discrete display surds in control ems. Large
+// variants grow by an extender, then give way to continuous assembly.
+const displaySurds = [1.25, 1.6, 2.22, 3.33]
 
 function radical(
   body: Formula,
@@ -51,16 +55,18 @@ function radical(
   em: number,
   display: boolean,
   ink: string,
+  wordDisplay: boolean,
 ) {
-  const gap = em * (display ? 0.17 : 0.085)
-  const top = Math.max(body.above, em * 0.5) + gap + rule.above
-  const above = top + rule.above
+  const gap = em * (wordDisplay ? 0.12 : display ? 0.17 : 0.085)
+  let above = Math.max(body.above, em * 0.5) + gap + 2 * rule.above
   const target = above + body.below
-  // Keep the base on its original baseline and the rule at the ink gap.
-  // Excess variant height extends below it. Beyond the last variant the
-  // continuous assembly can cover the full target (MathML Core §3.3.3).
-  const advance = radicalAdvances.find((h) => h * em >= target)
+  // Keep the base on its original baseline. Word shares the spare
+  // variant height above and below the radicand. Beyond the last
+  // variant use a continuous assembly (MathML Core §3.3.3).
+  const advance = (wordDisplay ? displaySurds : radicalAdvances).find((h) => h * em >= target)
   const height = advance ? advance * em : target
+  if (wordDisplay) above += (height - target) / 2
+  const top = above - rule.above
   const below = height - above
   const root = delimiter('√', { ...body, above, below }, em, ink)
   const before = degree.width ? em * 0.065 : 0
@@ -77,6 +83,7 @@ function radical(
 
 interface MathOptions {
   fontScale?: number
+  controlSize?: number
   mode?: 'inline' | 'display' | 'slideDisplay'
   mathProperties?: NodeRef
   fonts?: ReadonlyMap<string, string>
@@ -89,6 +96,7 @@ export function formula(
   ink: string,
   {
     fontScale = 1,
+    controlSize,
     mode = node.localName === 'oMathPara' ? 'display' : 'inline',
     mathProperties,
     fonts,
@@ -96,7 +104,9 @@ export function formula(
 ): Formula {
   const display = mode !== 'inline'
   const slideDisplay = mode === 'slideDisplay'
+  const paragraphSize = size
   for (const props of node.getElementsByTagNameNS('*', 'rPr')) {
+    if (props.parentElement?.localName === 'ctrlPr') continue
     const authored = runSize(props)
     if (authored) {
       size = authored * fontScale
@@ -109,7 +119,30 @@ export function formula(
   c.letterSpacing = '0px'
   c.textBaseline = 'alphabetic'
   c.textAlign = 'left'
-  const { glyph, mathRun } = symbols(c, family, ink, size, fontScale, slideDisplay)
+  const wordDisplay = mode === 'display' && (controlSize !== undefined || !!mathProperties)
+  const control = wordDisplay ? (controlSize ?? size) : size
+  const { glyph, mathRun } = symbols(
+    c,
+    family,
+    ink,
+    size,
+    fontScale,
+    slideDisplay,
+    wordDisplay ? control : undefined,
+  )
+  // Center rules and symmetric signs on the resolved face's math axis.
+  let axisHeight = 0.258
+  let displayScale = 1.35
+  if (wordDisplay) {
+    c.font = '1024px ' + family
+    // The display sum is about 4/3 control ems wide. Normalize the
+    // face's much smaller inline glyph, retaining relative sign widths.
+    const sum = measureBounds(c, '∑', 1 / 1024).advance
+    if (sum > 0) displayScale = Math.min(2, 4 / 3 / sum)
+    const equal = measureBounds(c, '=', 1 / 1024)
+    const middle = ((equal.inkAscent ?? 0) - (equal.inkDescent ?? 0)) / 2
+    if (middle > 0 && middle < 0.5) axisHeight = middle
+  }
   // Relative OpenType MATH defaults for the fallback face. Keep rules
   // and script offsets in em units through the canvas transformation.
   function bar(width: number, n: number): Formula {
@@ -129,42 +162,70 @@ export function formula(
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
     const props = get(e, tag + 'Pr')
-    const small = Math.min(n, Math.max(size * 0.55, n * 0.7))
+    // MS-OI29500 §2.1.1655. Object controls have their own character
+    // properties. Run sizes in the arguments remain independently authored.
+    const explicit = props && children(get(props, 'ctrlPr'), 'rPr').map(runSize).find(Boolean)
+    const em = ((explicit ? explicit * fontScale : control) * n) / size
+    // Word rounds its script and script-script sizes to half-points.
+    const small = wordDisplay
+      ? Math.min(n, Math.max(1, Math.round(size * (n === size ? 0.73 : 0.59) * 1.5)) / 1.5)
+      : Math.min(n, Math.max(size * 0.55, n * 0.7))
     const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1)
     const items = (key: string) => children(e, key).map((item) => parse(item, n, depth + 1))
-    const axis = -n * 0.258
-    function limits(body: Formula, upper: Formula, lower: Formula) {
+    const axis = -em * axisHeight
+    function limits(body: Formula, upper: Formula, lower: Formula, operator = false) {
       const width = Math.max(body.width, upper.width, lower.width)
       const parts: Piece[] = [[body, (width - body.width) / 2, 0]]
-      if (upper.width)
-        parts.push([upper, (width - upper.width) / 2, -body.above - upper.below - n * 0.08])
-      if (lower.width)
-        parts.push([lower, (width - lower.width) / 2, body.below + lower.above + n * 0.08])
+      const rise = operator
+        ? Math.max(em * 1.49, body.above + upper.below + em * 0.12)
+        : body.above + upper.below + em * 0.08
+      const drop = operator
+        ? Math.max(em * 1.29, body.below + lower.above + em * 0.06)
+        : body.below + lower.above + em * 0.08
+      if (upper.width) parts.push([upper, (width - upper.width) / 2, -rise])
+      if (lower.width) parts.push([lower, (width - lower.width) / 2, drop])
       return combine(width, parts)
     }
     function scripts(base: Formula, above: Formula, below: Formula, before = false) {
       const extra = Math.max(above.width, below.width)
       const x = (script: Formula) => (before ? extra - script.width : base.width)
       const parts: Piece[] = [[base, before ? extra : 0, 0]]
-      const rise = Math.max(0.36 * n, base.above - n * 0.38, above.below + 0.2 * n)
-      const drop = Math.max(0.21 * n, base.below + 0.04 * n)
+      const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
+      const rise = Math.max(
+        (cramped ? 0.3 : 0.36) * n,
+        base.above - n * 0.38,
+        above.below + 0.2 * em,
+        cramped ? 0.5 * n + axis : 0,
+      )
+      const drop = Math.max(
+        0.21 * n,
+        base.below + 0.04 * n,
+        wordDisplay ? below.above - em * 0.36 : 0,
+      )
       const clearance =
         above.width && below.width
           ? Math.max(0, above.below + below.above + 0.16 * n - rise - drop) / 2
           : 0
       if (above.width) parts.push([above, x(above), -rise - clearance])
       if (below.width) parts.push([below, x(below), drop + clearance])
-      return combine(base.width + extra, parts)
+      return combine(base.width + extra + (wordDisplay && extra ? em * 0.06 : 0), parts)
     }
     function stretch(text: string, body: Formula) {
       if (!text) return empty
       if (
-        body.above + body.below > 1.05 * n &&
+        body.above + body.below > 1.05 * em &&
         '{}[]()√⟨⟩〈〉|‖'.includes(text) &&
         text.length === 1
       )
-        return delimiter(text, body, n, ink)
-      return glyph(text, n)
+        return delimiter(
+          text,
+          body,
+          em,
+          ink,
+          wordDisplay ? axis : undefined,
+          prop(props, 'shp') === 'match',
+        )
+      return glyph(text, em)
     }
     switch (tag) {
       case 't':
@@ -173,24 +234,40 @@ export function formula(
         return mathRun(e, n, fragment)
       case 'f': {
         const type = prop(props, 'type')
-        const large =
-          display &&
-          n === size &&
-          !e.parentElement?.closest('*|num,*|den') &&
-          !on(mathProperties, 'smallFrac')
-        const fractionSize = large ? n : n * 0.85
+        const nested = !!e.parentElement?.closest('*|num,*|den')
+        const large = display && n === size && !nested
+        // Word reduces nested fractions only with smallFrac enabled
+        // (MS-OI29500 §2.1.1700). The rule and gaps use the control em.
+        const fractionSize = wordDisplay
+          ? nested && on(mathProperties, 'smallFrac')
+            ? small
+            : n
+          : large
+            ? n
+            : n * 0.85
         const a = child('num', fractionSize),
           b = child('den', fractionSize)
         if (type === 'lin' || type === 'skw') return row([a, glyph('⁄', n), b], 0.08 * n)
-        const width = Math.max(a.width, b.width) + 0.32 * n
-        const rule = bar(width, n)
+        const width = Math.max(a.width, b.width) + (wordDisplay ? 0 : 0.32 * em)
+        if (!width) return empty
+        const rule = bar(width, em)
         // STIX Two Math has equal numerator and denominator minimum
         // gaps, measured from the edge of the rule rather than its axis.
-        const gap = rule.above + n * (large ? 0.15 : 0.068)
-        const shift = n * (large ? 0.64 : 0.585)
+        const gap = rule.above + em * (large ? 0.15 : 0.068)
+        const shift = em * (large ? 0.64 : 0.585)
+        const up = wordDisplay ? em * (large ? 0.76 : 0.53) : shift
+        const down = wordDisplay ? em * (large ? 0.68 : 0.56) : shift
+        if (type === 'noBar' && wordDisplay) {
+          // A stack without a rule shares the minimum gap equally.
+          const clearance = Math.max(0, a.below + b.above + em / 3 - up - down) / 2
+          return combine(width, [
+            [a, (width - a.width) / 2, -up - clearance],
+            [b, (width - b.width) / 2, down + clearance],
+          ])
+        }
         const parts: Piece[] = [
-          [a, (width - a.width) / 2, Math.min(-shift, axis - gap - a.below)],
-          [b, (width - b.width) / 2, Math.max(shift, axis + gap + b.above)],
+          [a, (width - a.width) / 2, Math.min(-up, axis - gap - a.below)],
+          [b, (width - b.width) / 2, Math.max(down, axis + gap + b.above)],
         ]
         if (type === 'noBar') return combine(width, parts)
         // Take half a thin space from each facing end of the rule.
@@ -199,8 +276,9 @@ export function formula(
         return {
           ...withRule(rule, 0),
           trimRule(left, right) {
-            const inset = left ? n / 12 : 0
-            return withRule(bar(width - inset - (right ? n / 12 : 0), n), inset)
+            const bearing = Math.min(width / 4, em / 12)
+            const inset = left ? bearing : 0
+            return withRule(bar(width - inset - (right ? bearing : 0), em), inset)
           },
         }
       }
@@ -212,24 +290,46 @@ export function formula(
       case 'rad': {
         const body = child('e')
         const deg = on(props, 'degHide') ? empty : child('deg', small * 0.8)
-        const rule = bar(body.width + n * 0.1, n)
-        return radical(body, deg, rule, n, display, ink)
+        const rule = bar(body.width + em * 0.1, em)
+        return radical(body, deg, rule, em, display, ink, wordDisplay)
       }
       case 'nary': {
         const ch = prop(props, 'chr') ?? '∫'
         const large = display && yes(prop(props, 'grow') ?? '1')
-        const operator = glyph(ch, n * (large ? 1.35 : 1))
-        const sign = largeOperator(operator, axis, n * (large ? 1.8 : 1))
-        const top = on(props, 'supHide') ? empty : child('sup', small)
-        const bottom = on(props, 'subHide') ? empty : child('sub', small)
         const integral = /[∫-∳]/u.test(ch)
+        const wide = large && wordDisplay && !integral
+        const operator = glyph(ch, em * (wide ? displayScale : large ? 1.35 : 1))
+        const height = wordDisplay ? (integral ? 2.15 : 1.9) : 1.8
+        const sign = largeOperator(operator, axis, em * (large ? height : 1))
+        const hideTop = on(props, 'supHide'),
+          hideBottom = on(props, 'subHide')
+        const top = hideTop ? empty : child('sup', small)
+        const bottom = hideBottom ? empty : child('sub', small)
         const fallback =
           prop(mathProperties, integral ? 'intLim' : 'naryLim') ??
           (!display || integral ? 'subSup' : 'undOvr')
         const location = get(props, 'limLoc') ? (prop(props, 'limLoc') ?? 'undOvr') : fallback
-        const symbol =
-          location === 'subSup' ? scripts(sign, top, bottom) : limits(sign, top, bottom)
-        return row([symbol, child('e')], n * 0.14)
+        let symbol: Formula
+        if (location === 'undOvr') symbol = limits(sign, top, bottom, large && wordDisplay)
+        else if (integral && large && wordDisplay) {
+          // The slanted integral has separate attachment points at the
+          // top and bottom. Keep both scripts clear of the next operand.
+          const upperX = sign.width,
+            lowerX = sign.width * 0.55
+          const rise = Math.max(em * 1.13, top.below - axis)
+          const drop = Math.max(em * 0.95, bottom.above + axis + em * 0.1)
+          const parts: Piece[] = [[sign, 0, 0]]
+          if (top.width) parts.push([top, upperX, -rise])
+          if (bottom.width) parts.push([bottom, lowerX, drop])
+          symbol = combine(Math.max(upperX + top.width, lowerX + bottom.width), parts)
+        } else symbol = scripts(sign, top, bottom)
+        // MS-OI29500 §§2.1.1707, 2.1.1709. Nonempty hidden limits
+        // rejoin the base argument in Word, at the normal run size.
+        const base =
+          wordDisplay && (hideTop || hideBottom)
+            ? row([hideBottom ? child('sub') : empty, hideTop ? child('sup') : empty, child('e')])
+            : child('e')
+        return row([symbol, base], wordDisplay ? em / 6 : n * 0.14)
       }
       case 'limLow':
         return limits(child('e'), empty, child('lim', small))
@@ -243,11 +343,11 @@ export function formula(
         const sep = stretch(prop(props, 'sepChr') ?? '|', bounds)
         const body = row(
           boxes.flatMap((b, i) => (i ? [sep, b] : [b])),
-          n * 0.06,
+          em * 0.06,
         )
         const open = stretch(prop(props, 'begChr') ?? '(', bounds)
         const close = stretch(prop(props, 'endChr') ?? ')', bounds)
-        const group = row([open, body, close], 0.06 * n)
+        const group = row([open, body, close], 0.06 * em)
         return open.width && close.width ? { ...group, fence: n } : group
       }
       case 'bar':
@@ -280,7 +380,7 @@ export function formula(
           tag === 'm'
             ? children(e, 'mr').map((r) => children(r, 'e').map((v) => parse(v, n, depth + 1)))
             : children(e, 'e').map((arg) => arrayCells(arg, (v, t) => parse(v, n, depth + 2, t)))
-        return stackRows(matrix, tag === 'm', props, n, axis)
+        return stackRows(matrix, tag === 'm', props, em, axis, wordDisplay)
       }
       default:
         return row(
@@ -292,10 +392,16 @@ export function formula(
   }
   try {
     const box = parse(node, size, 0)
-    if (!slideDisplay) return box
-    // Apply the fallback face's MathLeading once, on the ascender
-    // of a standalone slide equation, not to each nested fragment.
-    return { ...box, above: box.above + size * 0.15 }
+    if (!wordDisplay && !slideDisplay) return box
+    // Add MathLeading once at the top of a display equation.
+    const above = box.above + control * 0.15
+    const result = { ...box, above }
+    // A standalone display can place the paragraph's text cell inside
+    // its bounds. If most of the formula lies below the axis, move the
+    // host baseline down within the box instead of adding blank ascent.
+    if (wordDisplay && above < paragraphSize && above + box.below >= paragraphSize * 1.2)
+      return combine(box.width, [[result, 0, above - paragraphSize]])
+    return result
   } finally {
     c.restore()
   }
