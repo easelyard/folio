@@ -122,7 +122,7 @@ export class WordMeasure {
   pairKerning(left: string, right: string, font: Font) {
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
-    const punctuation = /^[a-z][.,]$/i.test(source)
+    const punctuation = /^[a-z][.,/-]$/i.test(source)
     if (punctuation) {
       // Proportional East Asian faces also kern Latin punctuation.
       if (
@@ -139,14 +139,19 @@ export class WordMeasure {
       font = this.smallFont(font)
     }
     const pair = displayText(source, font)
-    if (!punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair)) return 0
+    const letters = /^[a-z]{2}$/i.test(pair)
+    if (!letters && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
+      return 0
     // Only normal, untracked pairs enter this document-local cache.
     const key = pair + font.face
     const prior = this.kernPairs.get(key)
     if (prior !== undefined) return prior
     const first = this.advance(pair[0], font)
     const second = this.advance(pair[1], font)
-    const delta = this.advance(pair, font) - (first + second)
+    // Across differently painted runs, preserve kerning but do not
+    // borrow the width of a ligature which cannot be painted together.
+    const unkerned = letters ? this.advance(pair, { ...font, kerning: 'none' }) : first + second
+    const delta = this.advance(pair, font) - unkerned
     const adjustment = Math.abs(delta) < Math.min(first, second) ? delta : 0
     if (this.kernPairs.size < 1024) this.kernPairs.set(key, adjustment)
     return adjustment

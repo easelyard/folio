@@ -158,7 +158,7 @@ export class Layout {
               const width = balancedSpace(run, base, leading, cursor.items.at(-1), after)
               if (width && measure(text, run.latin) > 0) {
                 // Keep the adjusted space separate from adjacent shaped words.
-                spaceFont ??= { ...run.latin }
+                spaceFont ??= { ...run.latin, kerning: 'none' }
                 add(text, spaceFont, undefined, true, undefined, width)
                 continue
               }

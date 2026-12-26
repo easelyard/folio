@@ -10,7 +10,7 @@ import {
   trailingMark,
   trimMark,
 } from './japanese.js'
-import { finishLine, fitInterwordSpaces, wordStart } from './lines.js'
+import { finishLine, fitInterwordSpaces, latinToken, wordStart } from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -272,15 +272,6 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         : 0
     const horizontal = !field && !note && !vertical && !pad && !font.shift
     const unspaced = horizontal && !font.spacing && !style.bidi
-    let kern =
-      unspaced &&
-      !japanese &&
-      prev?.kind === 'text' &&
-      !prev.field &&
-      prev.font === font &&
-      (prior === ' ' || text === ' ')
-        ? measurement.pairKerning(prior, text, font)
-        : 0
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
     const japaneseText = style.wrapping.punctuationSpacing && unspaced && font.japanese
@@ -304,11 +295,19 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const western = japanese && !font.japanese && /^(?:[a-z0-9.:/]+[-,;!?]?|[-,;!?])$/i.test(text)
     const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
     const plainJapanese = (japaneseText || western) && unspaced && !tabField && savedAt < 0
-    // A formatting boundary or hanging mark may split a kerned pair.
-    if (
-      continuation &&
-      plainJapanese &&
-      /^[.,]/.test(text) &&
+    // Run color and decoration do not change the metrics of a pair.
+    const kernPair = japanese
+      ? continuation && plainJapanese && /^[.,]/.test(text)
+      : unspaced &&
+        ((prev?.kind === 'text' && prev.font === font && (prior === ' ' || text === ' ')) ||
+          (wrapWords &&
+            split &&
+            !tabField &&
+            !font.caps &&
+            /^[a-z ]$/i.test(prior) &&
+            /^[a-z .,/-]/i.test(text)))
+    const kern =
+      kernPair &&
       prev?.kind === 'text' &&
       !prev.field &&
       !prev.font.spacing &&
@@ -318,8 +317,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       prev.font.widthScale === font.widthScale &&
       prev.font.kerning === font.kerning &&
       prev.font.caps === font.caps
-    )
-      kern = measurement.pairKerning(prior, text, font)
+        ? measurement.pairKerning(prior, text, font)
+        : 0
     const space = compress && plainJapanese && western ? interwordSpace(cursor.items) : 0
     // Before an opening mark the previous closing mark cannot hang.
     // Recheck its group without any overhang before saving a new boundary.
@@ -419,31 +418,32 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !japanese &&
       font.widthScale === 1 &&
       prior === ' '
+    const latin = ordinary && !japanese && latinToken.test(text)
     const justifySpace =
       align === 'both' &&
-      (punctuation || (ordinary && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
+      (punctuation ||
+        latin ||
+        (ordinary && japanese && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
     const excess = cursor.x + length + kern - end
-    let fit =
-      (compressSpace || justifySpace) &&
-      fitInterwordSpaces(cursor.items, text, excess, compressSpace, kern)
-    // Try normal interword compression first. A terminal Western mark
-    // can hang by its own advance without splitting the shaped word.
-    let overhang = 0
-    if (
-      !fit &&
-      ordinary &&
-      justifySpace &&
-      hangClosing &&
-      !japanese &&
-      unspaced &&
-      !next &&
-      /\p{Script=Latin}[.,]$/u.test(text)
-    ) {
-      const width = measurement.advance(text.at(-1)!, font)
-      fit = fitInterwordSpaces(cursor.items, text, excess - width, false, kern)
-      if (fit) overhang = width
+    let overhang: number | undefined
+    if (compressSpace || justifySpace) {
+      // MS-OI29500 §2.1.52. The closing mark can help a word fit even
+      // when formatting separates it from the preceding letters.
+      const hanging =
+        latin && hangClosing && unspaced && (!next || next === ' ') && /[.,’”]$/u.test(text)
+          ? measurement.advance(text.at(-1)!, font)
+          : 0
+      overhang = fitInterwordSpaces(
+        cursor.items,
+        text,
+        excess,
+        compressSpace,
+        kern,
+        latin ? end : undefined,
+        hanging,
+      )
     }
-    if (exceeds && !fit) {
+    if (exceeds && overhang === undefined) {
       gap = 0
       if (
         split &&
@@ -457,7 +457,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         return
       }
       let boundary =
-        ordinary && /^\p{Script=Latin}/u.test(text)
+        latin || (ordinary && /^\p{Script=Latin}/u.test(text))
           ? wordStart(cursor.items, end - left - length)
           : savedAt
       // If the whole number needs a fresh line, move its earlier runs too.

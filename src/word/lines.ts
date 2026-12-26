@@ -9,7 +9,7 @@ import {
   verticalInset,
   type TextItem,
 } from './characters.js'
-import { adjustJapaneseLine } from './japanese.js'
+import { adjustJapaneseLine, fitsGroup } from './japanese.js'
 import type { Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
 
@@ -32,7 +32,7 @@ function plainText(item: Item): item is TextItem {
     !item.field &&
     !item.note &&
     !item.fitted &&
-    !item.shrink &&
+    (!item.shrink || item.text === ' ') &&
     !item.font.vertical &&
     !item.font.border &&
     !item.font.shift
@@ -52,12 +52,15 @@ function startsWithNote(items: Item[]) {
 }
 
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
+// Hyphens and slashes still give the following fragment a break opportunity.
+export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,;:!?'‘’“”"()/-]+$/u
 export function wordStart(items: Item[], room: number) {
   let start = items.length
   while (start) {
     const part = items[start - 1]
-    if (part.kind === 'text' && part.text === ' ') return start < items.length ? start : -1
-    if (!plainText(part) || !/^\p{Script=Latin}+$/u.test(part.text)) break
+    if (!plainText(part)) break
+    if (/[ /-]$/.test(part.text)) return start < items.length ? start : -1
+    if (!latinToken.test(part.text)) break
     room -= part.width
     if (room < 0) break
     start--
@@ -72,12 +75,15 @@ export function fitInterwordSpaces(
   excess: number,
   mode14 = false,
   kern = 0,
+  end?: number,
+  hanging = 0,
 ) {
-  const token = /^[\p{Script=Latin}\p{M}0-9.,;:!?'’“”"()/-]+$/u
-  if (!token.test(next)) return false
+  if (!latinToken.test(next)) return
   let latin = /\p{Script=Latin}/u.test(next)
   let available = 0
   let word = false
+  let boundary = 0,
+    stretch = 0
   // Only spaces between actual words can shrink. The reference and
   // indent still count towards the occupied width.
   const start = mode14 ? 0 : afterSpaces(items, startsWithNote(items) ? 1 : 0)
@@ -92,24 +98,40 @@ export function fitInterwordSpaces(
   }
   for (let i = start; i < items.length; i++) {
     const item = items[i]
-    if (!plainText(item)) return false
-    if (mode14 && (item.font.spacing || item.font.widthScale !== 1)) return false
+    if (!plainText(item)) return
+    if (mode14 && (item.font.spacing || item.font.widthScale !== 1)) return
     if (item.text === ' ') {
-      if (!word || item.width <= 0 || item.font.spacing) return false
+      if (!word || item.width <= 0 || item.font.spacing) return
+      // The shorter line ends before this space. Its previous spaces
+      // can expand by half, twice the amount they can contract.
+      if (end !== undefined) {
+        stretch = 2 * available
+        boundary = i
+      }
       available += allowance(item)
       word = false
     } else {
-      if (!token.test(item.text)) return false
+      if (!latinToken.test(item.text)) return
+      // A suffix split across runs has the same break after a hyphen
+      // or slash as one supplied in a single text run.
+      if (end !== undefined && /[-/]$/.test(item.text)) boundary = -1
       latin ||= /\p{Script=Latin}/u.test(item.text)
       word = true
     }
   }
-  if (!latin || available < excess) return false
+  const need = excess - hanging
+  if (!latin || boundary < 0) return
+  if (end !== undefined && stretch > 0) {
+    // Limit both alternatives to their full budget at the same precision.
+    const room = end - items[boundary].x
+    const shorter = { index: boundary, room: Math.min(room, stretch), stretch }
+    if (!fitsGroup(shorter, need, available)) return
+  } else if (available < need) return
   for (let i = start; i < items.length; i++) {
     const item = items[i]
     if (item.kind === 'text' && item.text === ' ') item.shrink = allowance(item) || undefined
   }
-  return true
+  return excess > available + 0.01 ? hanging : 0
 }
 
 // Grid pitch is an advance (§17.6.5). Only unused space below the
