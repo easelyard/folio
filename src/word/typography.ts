@@ -68,7 +68,7 @@ function classicText(text: string, font: Font) {
     !font.caps &&
     !font.shift &&
     !font.vertical &&
-    !font.eastAsianCell &&
+    (!font.eastAsianCell || !!font.latinWidths) &&
     !font.pgothic &&
     !font.fixedJapanese &&
     /^[\x20-\x7e]+$/.test(text)
@@ -353,7 +353,11 @@ export class WordMeasure {
     if (latin) {
       // Retain browser shaping for any unsupported cluster. Keep a distinct
       // ink font so adjacent non-ASCII text cannot absorb a measured span.
-      if (!text || font.caps || font.vertical || !/^[\x20-\x7e]+$/.test(text)) return
+      if (!text || font.caps || font.vertical) return
+      if (!/^[\x20-\x7e]+$/.test(text)) {
+        if (!latin.symbols) return
+        for (const ch of text) if (!/[ -~¥]/.test(ch) && !latin.symbols[ch]) return
+      }
       let profile = this.cells.get(font)
       if (!profile) {
         profile = {
@@ -437,9 +441,10 @@ export class WordMeasure {
     const glyph = text.startsWith('f') && text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
-      (text === '¥' || (font.yenSign && text === '\\')
+      (text === '¥' || (text === '\\' && displayText(text, font) === '¥')
         ? font.latinWidths?.yen
-        : font.latinWidths?.ascii[text.charCodeAt(0) - 32]) ??
+        : (font.latinWidths?.ascii[text.charCodeAt(0) - 32] ??
+          font.latinWidths?.symbols?.[text])) ??
       (table
         ? (japaneseAdvance(text[0], table) * em) / 256
         : text.charCodeAt(0) < 128
@@ -779,7 +784,7 @@ export class WordMeasure {
       if (
         profile?.substitute &&
         text.length > 1 &&
-        (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text)
+        (profile.letters || (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
       ) {
         // Latin and proportional kana need their own origins. Preserve
         // contiguous full-em ideographs in a single paint operation.
@@ -793,7 +798,7 @@ export class WordMeasure {
               font.classicPair(text.charCodeAt(part.index - 1), text.charCodeAt(part.index)) *
               (font.pairSize ?? font.size)
           const length = this.substituteWidth(part[0], font, profile)
-          // At most 95 printable ASCII glyphs share a Latin profile.
+          // Only the supported Latin glyphs share the bounded ink cache.
           // Its pair spacing moves the pen independently of the glyph fit.
           let ink = profile.letters?.get(part[0])
           if (!ink) {

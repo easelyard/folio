@@ -52,17 +52,19 @@ function startsWithNote(items: Item[]) {
   return items[0]?.kind === 'text' && items[0].font.noteMark
 }
 
-// Slashes and formatting boundaries can split an ASCII word into
-// several items. Try moving the word before breaking inside it.
-const westernWord = /^[\x21-\x7e]+$/
-export function westernStart(items: Item[], text: string, room: number) {
-  if (!westernWord.test(text)) return -1
+// A space-delimited word can span Hangul cells, Latin fragments,
+// slashes and formatting boundaries. Move it before splitting it.
+const asciiWord = /^[\x21-\x7e]+$/
+const mixedWord = /^[\x21-\x7e\uac00-\ud7a3]+$/u
+export function wholeWordStart(items: Item[], text: string, room: number, hangul: boolean) {
+  const wordPart = hangul ? mixedWord : asciiWord
+  if (!wordPart.test(text)) return -1
   let start = items.length
   while (start) {
     const item = items[start - 1]
     if (!plainText(item)) return -1
     if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
-    if (!westernWord.test(item.text)) return -1
+    if (!wordPart.test(item.text)) return -1
     if (item.text.endsWith('-')) break
     // A hanging indent can make the following line narrower.
     room -= item.width

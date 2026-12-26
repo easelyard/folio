@@ -1,3 +1,4 @@
+import { documentCells } from './fallback.js'
 import { romanMetrics } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 
@@ -8,6 +9,7 @@ export interface LatinWidths {
   readonly ascii: readonly number[]
   readonly average: number
   readonly yen: number
+  readonly symbols?: Readonly<Record<string, number>>
   readonly simulatedBold?: boolean
   readonly substitutePair?: DesignCell['classicPair']
   readonly classicPair?: DesignCell['classicPair']
@@ -291,6 +293,91 @@ const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   yen: [1248, 1227, 1313, 1251][cut],
 }))
 
+// Malgun Gothic, regular and bold. Measured repeated characters in
+// Word at 20pt. Keep the won sign distinct from backslash and yen.
+// prettier-ignore
+const malgun = [
+  [
+    720, 592, 809, 1242, 1128, 1713, 1675, 475, 624, 624, 870, 1435, 448, 840, 448, 811,
+    1128, 1128, 1128, 1128, 1128, 1128, 1128, 1128, 1128, 1128, 448, 448, 1435, 1435, 1435, 942,
+    2007, 1348, 1195, 1300, 1469, 1059, 1021, 1438, 1484, 553, 737, 1209, 983, 1878, 1567, 1584,
+    1169, 1584, 1249, 1113, 1094, 1439, 1299, 1954, 1231, 1154, 1193, 624, 1564, 624, 1435, 872,
+    557, 1065, 1230, 968, 1233, 1096, 648, 1233, 1185, 504, 504, 1036, 504, 1802, 1185, 1227,
+    1230, 1233, 724, 887, 706, 1185, 998, 1508, 952, 1009, 946, 624, 490, 624, 1435,
+  ],
+  [
+    720, 662, 975, 1245, 1187, 1793, 1755, 577, 733, 733, 934, 1473, 536, 847, 536, 899,
+    1187, 1187, 1187, 1187, 1187, 1187, 1187, 1187, 1187, 1187, 536, 536, 1473, 1473, 1473, 926,
+    2005, 1441, 1305, 1308, 1527, 1102, 1074, 1479, 1576, 635, 882, 1322, 1049, 1974, 1634, 1591,
+    1259, 1591, 1339, 1159, 1193, 1498, 1374, 2068, 1338, 1242, 1252, 733, 1564, 733, 1473, 872,
+    632, 1113, 1283, 998, 1282, 1126, 763, 1282, 1244, 562, 572, 1137, 562, 1890, 1246, 1270,
+    1283, 1282, 806, 946, 787, 1246, 1099, 1629, 1102, 1097, 990, 733, 632, 733, 1473,
+  ],
+]
+
+// Classic Word positioning measured with separated Latin pairs, both
+// weights. Omit changes within the resolution of the width controls.
+// prettier-ignore
+const malgunPairs = [
+  pairs(2048, [
+    [-352, 'P,', 'P.'], [-246, 'V.'], [-234, 'Ta'], [-228, 'Tc', 'To'], [-227, 'Te'],
+    [-221, 'V,'], [-215, 'Ya'], [-212, 'Y.'], [-195, 'T.', 'Yo'], [-194, 'Yc', 'Ye'],
+    [-193, 'Tr', 'Tu'], [-190, 'Y,'], [-184, 'r.'], [-172, 'YA'], [-171, 'PA', 'r,'],
+    [-168, 'AY'], [-167, 'TA', 'Ts'], [-165, 'F,', 'F.'], [-160, 'AT'], [-158, 'Va'],
+    [-153, 'Yu'], [-152, 'Yr'], [-150, 'k-'], [-143, 'FA', 'Ys'],
+    [-140, 'T,', 'Tz', 'Ve', 'r-'], [-139, 'LY', 'Vo', 'W.'], [-138, 'f,', 'f.', 'v.'],
+    [-137, 'y.'], [-127, 'W,'], [-126, 'LV', 'v,'], [-125, 'AV', 'VA'], [-124, 'LT'],
+    [-122, 'Ty', 't-'], [-121, 'Tw'], [-110, 'f-', 'w.', 'y,'], [-99, 'DT', 'Ky'],
+    [-98, 'OT', 'TO'], [-95, 'w,'], [-94, 'KO'], [-83, 'Wa'],
+    [-82, 'Fa', 'Ly', 'Pe', 'Po', 'Vr'], [-81, 'AW', 'Vu', 'WA'], [-77, 'LO'], [-71, 'Pa'],
+    [-54, 'LW'], [-53, 'We', 'Wo'], [-48, 'YO'], [-44, 'ke'], [-43, 'ko'], [-40, 'Ay', 'va'],
+    [-39, 'of'], [-37, 'DA'], [-31, 'AG'], [-29, 'AO', 'Ke', 'OA', 're', 'ro'],
+    [-28, 'AC', 'Ko'], [-27, 'AU', 'OY', 'T:', 'T;'], [-17, 'te', 'to'], [-16, 'kt'],
+    [-14, 'vo'], [-12, 'VO', 've', 'we'], [-11, 'ye'], [-10, 'yo'], [-4, 'rn', 'wo'],
+    [-3, 'W:', 'W;'], [5, 'yf'], [7, 'yt'], [15, 'rs'], [31, 'TY'], [35, 'fy'],
+    [40, 'TT', 'TW', 'WT', 'YT'], [41, 'PW', 'ft'], [42, 'K,', 'VT'], [43, 'rf'], [45, 'TV'],
+    [64, 'LA'], [65, 'rt'], [73, 'A,', 'A;'], [88, 'ry'], [89, 'k,', 'k.', 'k:', 'k;'],
+    [90, 'f:', 'f;', 'r:', 'r;'], [108, 'LJ'],
+  ]).classicPair,
+  pairs(2048, [
+    [-375, 'P,'], [-334, 'P.'], [-241, 'Y.'], [-239, 'Y,'], [-224, 'V.'], [-221, 'V,'],
+    [-203, 'To'], [-202, 'Tc', 'Te'], [-201, 'Ya'], [-200, 'Yo'], [-199, 'T.', 'Yc'],
+    [-198, 'Ye'], [-194, 'Ta'], [-176, 'r.'], [-174, 'r,'], [-168, 'Tr'], [-166, 'Ts', 'Va'],
+    [-165, 'AY'], [-164, 'YA'], [-157, 'Tu'], [-156, 'LY'],
+    [-155, 'AT', 'F,', 'F.', 'T,', 'TA'], [-144, 'Yr'], [-142, 'LT', 'Ve', 'Vo', 'Yu'],
+    [-135, 'v.'], [-134, 'PA', 'W.'], [-131, 'v,'], [-129, 'W,'], [-127, 'LV'], [-126, 'k-'],
+    [-124, 'AV', 'FA', 'Ys', 'y.'], [-122, 'y,'], [-116, 'VA'], [-114, 'r-'],
+    [-113, 'f,', 'f.'], [-102, 'Tw', 't-'], [-101, 'Ty'], [-93, 'Ky'], [-92, 'Tz'],
+    [-91, 'f-', 'w.'], [-89, 'w,'], [-88, 'OT'], [-87, 'Wa'], [-85, 'TO'],
+    [-78, 'DT', 'Ly', 'Vr'], [-77, 'WA'], [-76, 'LW'], [-74, 'AW'], [-70, 'Fa', 'KO'],
+    [-68, 'Pe', 'Po'], [-60, 'Wo'], [-59, 'LO', 'Vu'], [-58, 'Pa', 'We'], [-56, 'YO'],
+    [-44, 'Ay', 'OY'], [-39, 'AU'], [-38, 'V:', 'V;'], [-35, 'of'], [-34, 'AC', 'va'],
+    [-33, 'AO', 'OA'], [-32, 'ke', 'ko'], [-31, 'DA'], [-28, 'Ko'], [-25, 'Ke'], [-24, 'AG'],
+    [-23, 'vo'], [-22, 've'], [-21, 'ye', 'yo'], [-19, 'T:', 'T;', 'W:', 'W;'],
+    [-12, 'kt', 'ro', 'wo'], [-11, 'to'], [-10, 're', 'we'], [-7, 'te'], [-6, 'VO'],
+    [4, 'yt'], [6, 'rn', 'ru'], [7, 'ri'], [14, 'rs'], [16, 'yf'], [33, 'WT'], [38, 'PW'],
+    [42, 'TW', 'TY', 'ft', 'fy'], [43, 'TT', 'VT', 'YT'], [51, 'LA'], [55, 'rf'],
+    [62, 'K,', 'TV', 'rt'], [64, 'A,', 'A;'], [67, 'LJ'], [87, 'ry'],
+    [88, 'f:', 'f;', 'r:', 'r;'], [89, 'k,', 'k.', 'k:', 'k;'],
+  ]).classicPair,
+]
+
+const malgunWidths: LatinWidths[] = malgun.map((ascii, cut) => ({
+  ascii,
+  em: 2048,
+  average: 1024,
+  yen: ascii[16],
+  classicPair: malgunPairs[cut],
+  symbols: {
+    '₩': cut ? 1680 : 1564,
+    '·': ascii[14],
+    '‘': cut ? 572 : 473,
+    '’': cut ? 572 : 473,
+    '–': 1051,
+    '…': cut ? 1806 : 1514,
+  },
+}))
+
 // Share each Aptos cut and its pair function across styled runs.
 const aptosWidths: LatinWidths[] = []
 
@@ -302,6 +389,18 @@ export function latinWidths(
   const { family, alias, embedded, bold, italic } = identity
   if (alias || embedded) return
   if (family === 'Century') return century
+  if (family === 'Malgun Gothic' && !italic) {
+    // A localized registration or CJK-only subset can lack the Latin probe.
+    const name = identity.name.trim() === '맑은 고딕' ? family : '맑은 고딕'
+    const cells = documentCells(fonts)
+    if (
+      fonts.has(name.toLowerCase()) ||
+      !cells.missingCjk(identity) ||
+      !cells.missingCjk({ ...identity, name })
+    )
+      return
+    return malgunWidths[Number(bold)]
+  }
   const cut = Number(bold) * 2 + Number(italic)
   if (family === 'Cambria') return cambriaWidths[cut]
   if (family !== 'Aptos') return

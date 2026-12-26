@@ -108,6 +108,7 @@ export interface Font extends MeasuredFont, LineFont {
   eastAsianCell?: boolean
   japanese?: boolean
   japaneseLanguage?: boolean
+  koreanLanguage?: boolean
   yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
@@ -678,7 +679,7 @@ export class WordStyles {
     const language = this.language(props)
     const script = scriptFor(language)
     const make = (name: FontRequest, east = false) =>
-      this.createFont(props, name, east, script === 'Jpan', link, rotate)
+      this.createFont(props, name, east, script, link, rotate)
     if (!this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))) {
       const cs = this.fontName(props, 'cs', script)
       if (cs) {
@@ -774,14 +775,14 @@ export class WordStyles {
   font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
     const script = scriptFor(this.language(props))
     const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)!
-    return this.createFont(props, name, east, script === 'Jpan', link, false, reference, sizeProps)
+    return this.createFont(props, name, east, script, link, false, reference, sizeProps)
   }
 
   private createFont(
     props: NodeRef[],
     request: FontRequest,
     east: boolean,
-    japanese: boolean,
+    script: string,
     link: boolean,
     rotate: boolean,
     reference = false,
@@ -793,6 +794,7 @@ export class WordStyles {
       this.legacy && east
         ? Number(props.find((p) => p?.hasAttribute('lid1'))?.getAttribute('lid1')) || undefined
         : undefined
+    const japanese = script === 'Jpan'
     const japaneseText = this.legacy
       ? this.compressPunctuation && legacyLid === 0x0411
       : east && japanese
@@ -943,6 +945,7 @@ export class WordStyles {
       fixedJapanese,
       japanese: japaneseText,
       japaneseLanguage: japanese,
+      koreanLanguage: script === 'Hang',
       yenSign: this.yenSign && japanese && !east,
       legacyLid,
       pgothic,

@@ -120,7 +120,10 @@ export function paragraphStyle(
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)
   const footnote = !styles.legacy && p.parentElement?.localName === 'footnote'
   const body = !p.parentElement || p.parentElement.localName === 'body'
-  const automatic = !styles.legacy && defaultOn('wordWrap') && !marker && !bidi
+  const simple = !styles.legacy && !marker && !bidi
+  const wordWrap = defaultOn('wordWrap')
+  const automatic = simple && wordWrap
+  const bodyText = simple && body && styles.compatibilityMode >= 12
   const wrapWords =
     automatic && styles.compatibilityMode >= 15 && (body || (footnote && align === 'both'))
   const compressSpaces =
@@ -214,8 +217,9 @@ export function paragraphStyle(
       kinsoku,
       overflow,
       hangJapanese,
-      hangWestern: automatic && body && canHang && styles.compatibilityMode >= 12,
-      westernWords: automatic && body && styles.compatibilityMode >= 12,
+      hangWestern: bodyText && (wordWrap || classicJapanese) && canHang,
+      wholeWords: bodyText && wordWrap,
+      betweenLetters: bodyText && !wordWrap,
       wrapWords,
       compressSpaces,
       strictBreaks: styles.strictBreaks,

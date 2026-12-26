@@ -13,7 +13,7 @@ import {
   trailingMark,
   trimMark,
 } from './japanese.js'
-import { finishLine, fitInterwordSpaces, latinToken, westernStart, wordStart } from './lines.js'
+import { finishLine, fitInterwordSpaces, latinToken, wholeWordStart, wordStart } from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -218,9 +218,11 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
     // Even a ragged or final classic line distributes the spaces
-    // before a hanging Western mark to bring it to the margin.
-    if (style.wrapping.hangWestern && classicJapanese && tail?.kind === 'text' && tail.overhang)
-      layout = { ...metrics, align: 'distribute' }
+    // before a hanging Western mark. Exclude the trailing word space.
+    if (style.wrapping.hangWestern && classicJapanese && tail?.kind === 'text') {
+      const mark = tail.text === ' ' ? cursor.items.at(-2) : tail
+      if (mark?.kind === 'text' && mark.overhang) layout = { ...metrics, align: 'distribute' }
+    }
     const line = finishLine(cursor.items, cursor.x, last, breakHint, layout, markerFont, anchored)
     markerFont = undefined
     lines.push(line)
@@ -352,7 +354,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     japaneseRun?: boolean
     breakAnywhere?: boolean
   }
-  const add = (text: string, font: Font, options: TextOptions = {}) => {
+  const add = (text: string, font: Font, options: TextOptions = {}): void => {
     const { field, split = true, note, next = '', naturalSpace, japaneseRun } = options
     font = measurement.latinFont(text, font)
     let length = options.length ?? measurement.measure(text, font)
@@ -679,7 +681,19 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.x <= end + 0.01 &&
       (!legacy || font.legacyLid === 0x0411) &&
       (!legacy && font.japanese ? japaneseClosing : hangable.test(text))
-    const exceeds = (hangingBeforeOpen || exceedsWidth()) && !hanging && !/^\s+$/.test(text)
+    // Outside a Korean language run, disabling whole-word wrapping
+    // also allows Latin fragments and spaces to start the next line.
+    const byLetter =
+      horizontal &&
+      !tabField &&
+      savedAt < 0 &&
+      style.wrapping.betweenLetters &&
+      !font.koreanLanguage &&
+      /^[\x20-\x7e]+$/.test(text)
+    const exceeds =
+      (hangingBeforeOpen || exceedsWidth()) &&
+      !hanging &&
+      ((byLetter && text === ' ') || !/^\s+$/.test(text))
     const plain = exceeds && split && horizontal && !tabField && savedAt < 0
     const ordinary = plain && wrapWords
     // On legacy grid lines, fit only a detached closing mark after a
@@ -708,22 +722,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         (ordinary && japanese && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
     const excess = cursor.x + length + kern - end
     let overhang: number | undefined
-    // Japanese runs under Word 2007-2010 rules may hang a Western
-    // mark on any alignment. Modern Word first fits interword spaces.
+    // Classic Korean and Japanese runs allow Western punctuation
+    // to hang even with tracking or explicit letter wrapping.
+    const korean = classicJapanese && font.koreanLanguage
     const westernHang =
       plain &&
       !japanese &&
-      font.japaneseLanguage &&
       style.wrapping.hangWestern &&
+      (font.japaneseLanguage || korean) &&
       latinToken.test(text)
     if (compressSpace || justifySpace || (westernHang && classicJapanese)) {
       // MS-OI29500 §2.1.52. The closing mark can help a word fit even
       // when formatting separates it from the preceding letters.
+      const terminal = !next || next === ' '
+      const hangs = korean
+        ? (terminal || east.test(next)) && /[.,!?]$/.test(text)
+        : (unspaced || (westernHang && classicJapanese)) && terminal && /[.,’”]$/u.test(text)
       const hanging =
-        ((latin && hangClosing) || westernHang) &&
-        unspaced &&
-        (!next || next === ' ') &&
-        /[.,’”]$/u.test(text)
+        ((latin && hangClosing) || westernHang) && hangs
           ? measurement.advance(text.at(-1)!, font)
           : 0
       if (compressSpace || justifySpace)
@@ -742,25 +758,41 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         westernHang &&
         hanging &&
         wordUnits(excess) <= wordUnits(hanging)
-      )
-        overhang = hanging
+      ) {
+        // A single Hangul word has no interword gap to stretch. Only
+        // letter wrapping can distribute the remaining space within it.
+        const singleWord =
+          !byLetter &&
+          /[\uac00-\ud7a3]/u.test(prior) &&
+          !cursor.items.some((item) => item.kind === 'text' && item.text === ' ')
+        overhang = singleWord ? 0 : hanging
+      }
     }
     if (exceeds && overhang === undefined) {
+      // w:wordWrap off splits Hangul cells. Korean runs still keep
+      // a Latin word intact unless it exceeds a full line.
+      const { wholeWords, betweenLetters } = style.wrapping
       const start =
-        plain && style.wrapping.westernWords && !japanese
-          ? westernStart(cursor.items, text, end - left)
+        plain && !japanese && (wholeWords || (font.koreanLanguage && betweenLetters))
+          ? wholeWordStart(cursor.items, text, end - left, wholeWords)
           : -1
-      if (start > 0) carryFrom(start)
+      if (start > 0) {
+        carryFrom(start)
+        // A fresh line can hold the letters even when the final
+        // mark still overflows. Recheck that hanging opportunity.
+        if (classicJapanese && westernHang && !cursor.items.length && exceedsWidth())
+          return add(text, original, options)
+      }
       if (
         split &&
         !vertical &&
-        (start >= 0 ? exceedsWidth() : length + 2 * pad > end - left) &&
+        (start >= 0 || byLetter ? exceedsWidth() : length + 2 * pad > end - left) &&
         text.length > 1 &&
         !field &&
         !note
       ) {
-        // A forced break inside a Western word may precede punctuation.
-        const breakAnywhere = start >= 0
+        // Explicit letter wrapping still respects Japanese kinsoku.
+        const breakAnywhere = start >= 0 || (byLetter && !font.japaneseLanguage)
         const part = { split: false, japaneseRun, breakAnywhere }
         if (
           breakAnywhere &&
@@ -829,6 +861,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           cursor.items.length > 1 &&
           last.kind === 'text' &&
           !options.breakAnywhere &&
+          (!byLetter || font.japaneseLanguage) &&
           start < 0 &&
           (note || noBreak(last.text, text, !!japaneseClosing, font.legacyLid)) &&
           // A wide Western token can fill a narrow column on its own.
