@@ -7,29 +7,44 @@ import type { FontIdentity } from './metrics.js'
 type Fonts = ReadonlyMap<string, string>
 type BrowserCell = LineMetrics & { externalLeading: number }
 const cells = new WeakMap<Fonts, DocumentCells>()
-const em = 2048
+// A larger power of two keeps common design units exact and reduces
+// rounding of fractional line gaps below the browser's font size limit.
+const em = 4096
 const limit = 512
 
-// CSS normal includes external leading. The inline span supplies the
-// font box and a zero-height inline block marks its baseline when the
-// canvas only exposes advances. Offsets ignore ancestor transforms.
+// 1lh measures the normal line including external leading. The three empty
+// inline blocks expose the parent font's bounds without measuring glyph ink.
+// Local offsets ignore transforms and their differences ignore generated content.
 function normalCell(font: string) {
-  if (typeof document === 'undefined' || !document.body) return
-  const box = document.createElement('span')
+  let box: HTMLSpanElement | undefined
   try {
+    if (typeof document === 'undefined' || !document.body) return
+    box = document.createElement('span')
     box.style.cssText =
-      'all:initial;position:fixed;display:block;visibility:hidden;pointer-events:none;contain:layout style paint;width:0;white-space:pre;overflow:hidden'
-    box.style.font = font
+      'all:initial!important;position:fixed!important;display:block!important;visibility:hidden!important;' +
+      'pointer-events:none!important;contain:layout style paint!important;overflow:hidden!important;' +
+      'width:0!important;white-space:pre!important;height:1lh!important'
+    box.style.setProperty('font', font, 'important')
     if (!box.style.fontSize) return
-    const span = box.appendChild(document.createElement('span'))
-    span.style.cssText = 'all:inherit;position:static;display:inline;contain:none'
-    span.textContent = '\u200b'
-    const mark = box.appendChild(document.createElement('span'))
-    mark.style.cssText = 'all:initial;display:inline-block;height:0;width:0;visibility:hidden'
+    const zoom = document.body.currentCSSZoom
+    if (zoom > 0 && zoom !== 1) box.style.setProperty('zoom', String(1 / zoom), 'important')
+    // Older engines need a line of text to supply the normal line height.
+    if (box.style.height !== '1lh') box.textContent = '\u200b'
+    const mark = (align: string) => {
+      const span = document.createElement('span')
+      span.style.cssText =
+        'all:initial!important;display:inline-block!important;height:0!important;width:0!important;overflow:hidden!important'
+      span.style.setProperty('vertical-align', align, 'important')
+      return span
+    }
+    const top = mark('text-top')
+    const baseline = mark('baseline')
+    const bottom = mark('text-bottom')
+    box.append(top, baseline, bottom)
     document.body.appendChild(box)
     const height = box.offsetHeight / em
-    const leading = span.offsetHeight / em
-    const ascent = (mark.offsetTop - span.offsetTop) / em
+    const leading = (bottom.offsetTop - top.offsetTop) / em
+    const ascent = (baseline.offsetTop - top.offsetTop) / em
     if (
       height >= 0.5 &&
       height <= 3 &&
@@ -42,7 +57,7 @@ function normalCell(font: string) {
   } catch {
     // The host may only provide a canvas.
   } finally {
-    box.remove()
+    box?.remove()
   }
 }
 

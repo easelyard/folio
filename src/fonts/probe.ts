@@ -30,19 +30,22 @@ export function measureBounds(c: CanvasRenderingContext2D, text: string, unit = 
 export function fontAvailable(c: CanvasRenderingContext2D, primary: string, kana?: string) {
   const sample = kana ? kana + '0' : 'Wim03'
   c.save()
-  c.letterSpacing = '0px'
-  c.font = primary + (kana ? 'monospace, "Noto Sans CJK JP"' : 'monospace')
-  const a = c.measureText(sample)
-  c.font = primary + (kana ? 'sans-serif, "Noto Serif CJK JP"' : 'serif')
-  const b = c.measureText(sample)
-  c.restore()
-  return (
-    a.width > 0 &&
-    a.width === b.width &&
-    (!kana ||
-      (a.actualBoundingBoxLeft === b.actualBoundingBoxLeft &&
-        a.actualBoundingBoxRight === b.actualBoundingBoxRight &&
-        a.actualBoundingBoxAscent === b.actualBoundingBoxAscent &&
-        a.actualBoundingBoxDescent === b.actualBoundingBoxDescent))
-  )
+  try {
+    c.letterSpacing = '0px'
+    c.font = primary + (kana ? 'monospace, "Noto Sans CJK JP"' : 'monospace')
+    const a = c.measureText(sample)
+    c.font = primary + (kana ? 'sans-serif, "Noto Serif CJK JP"' : 'serif')
+    const b = c.measureText(sample)
+    return (
+      a.width > 0 &&
+      a.width === b.width &&
+      (!kana ||
+        (a.actualBoundingBoxLeft === b.actualBoundingBoxLeft &&
+          a.actualBoundingBoxRight === b.actualBoundingBoxRight &&
+          a.actualBoundingBoxAscent === b.actualBoundingBoxAscent &&
+          a.actualBoundingBoxDescent === b.actualBoundingBoxDescent))
+    )
+  } finally {
+    c.restore()
+  }
 }
