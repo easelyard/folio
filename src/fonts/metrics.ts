@@ -28,6 +28,7 @@ export interface MeasuredFont {
   readonly spacing: number
   readonly widthScale: number
   readonly kerning?: CanvasFontKerning
+  readonly forceLargeEm?: boolean
 }
 
 function metricFamily(name: string, bold: boolean) {
@@ -114,7 +115,7 @@ const notoSerif = { ...cell(1151, 286, 1000), unitsPerEm: 1000 }
 // even when their cells coincide. The default is 2048 design units.
 export const asianDesignCells = {
   HGPSoeiKakugothicUB: fullEm,
-  Batang: { ...fullEm, unitsPerEm: 1024 },
+  Batang: { ...cell(879, 145, 1024), unitsPerEm: 1024 },
   'Noto Sans JP': notoSans,
   'Noto Sans SC': notoSans,
   'Noto Serif JP': notoSerif,

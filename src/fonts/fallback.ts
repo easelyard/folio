@@ -2,6 +2,7 @@ import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
 import type { LatinWidths } from './latinWidths.js'
+import { aptosDisplay, aptosDisplayBold } from './latinWidthData.js'
 import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
 import { metricFace, textCell, type FontIdentity, type MeasuredFont } from './metrics.js'
 
@@ -425,14 +426,27 @@ class DocumentCells {
   // Keep CSS subsets and inconclusive probes on the browser path.
   missingLatin(identity: FontIdentity) {
     const name = identity.name.trim()
-    if (this.available(name) !== false || !this.layout.context) return false
+    const present = this.available(name)
+    const c = this.layout.context
+    if (present === undefined || !c) return false
+    if (present && (identity.family !== 'Aptos' || identity.alias || identity.embedded))
+      return false
     const font = primaryFont(name, identity.bold, identity.italic)
     const key = font.toLowerCase()
     if (this.missing.has(key)) return this.missing.get(key)
     if (this.missing.size >= limit) return false
     let missing = false
     try {
-      missing = absent(this.layout.context, font + ', ') && !this.cssFamily(name)
+      if (this.cssFamily(name)) return false
+      if (present) {
+        // Some systems group Aptos Display under Aptos. Require an
+        // exact match to the Display cut before using Aptos advances.
+        const { widths } = identity.bold ? aptosDisplayBold : aptosDisplay
+        c.font = font
+        missing = [...'Wim0p'].every(
+          (ch) => c.measureText(ch).width === (widths[ch.charCodeAt(0) - 32] * em) / 2048,
+        )
+      } else missing = absent(c, font + ', ')
     } catch {
       // Unavailable diagnostics keep the browser-selected face.
     }

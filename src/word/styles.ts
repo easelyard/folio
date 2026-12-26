@@ -965,6 +965,14 @@ export class WordStyles {
       noLigatures,
       features,
       openTypePairs,
+      // Local BatangChe bitmap strikes round half-width letters up at odd
+      // pixel sizes. Use the same design scale for layout and painting.
+      forceLargeEm:
+        local &&
+        !key &&
+        /^(BatangChe|바탕체)$/i.test(name.trim()) &&
+        !!this.fonts &&
+        documentCells(this.fonts).localFamily(name),
       modernKerning: modern && shapeLatin && !identity.embedded?.legacyKern,
       unscaledKern:
         shapeLatin &&

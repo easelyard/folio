@@ -123,7 +123,7 @@ export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont, force
       ui.weight + ' $1 ' + (face.includes(ui.stack) ? '' : ui.stack),
     )
   }
-  return setTextFont(c, face, font.spacing - extra, forceLargeEm || strikes)
+  return setTextFont(c, face, font.spacing - extra, forceLargeEm || strikes || font.forceLargeEm)
 }
 
 // Resolve once per active font, outside the glyph loop. A proportional
