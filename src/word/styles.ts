@@ -101,7 +101,7 @@ const highlights = new Map(
 )
 
 type FontRequest = { name: string; declared: boolean }
-type ResolvedFace = { name: string; charset?: string }
+type ResolvedFace = { name: string; charset?: string; stack?: string[] }
 
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
@@ -220,6 +220,10 @@ function asianMetrics(identity: FontIdentity) {
   return asianCells.get(family) ?? familyCell(identity)
 }
 
+function paintFamily(face: string) {
+  return '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
+}
+
 function family(
   face: string,
   east: boolean,
@@ -228,7 +232,7 @@ function family(
   alternates = '',
   office?: LatinWidths['office'],
 ) {
-  const name = '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
+  const name = paintFamily(face)
   if (east && face === 'Batang' && !substitute(fonts, face))
     return name + '"바탕", "Noto Serif CJK KR", serif'
   if (east && face === 'Malgun Gothic' && !substitute(fonts, face))
@@ -380,7 +384,19 @@ export class WordStyles {
     if ((!alt && !fallback) || substitute(this.fonts, name)) return { name }
     const present = this.available(name)
     if (present) return { name }
-    if (alt && (substitute(this.fonts, alt) || this.available(alt))) return { name: alt }
+    const altPresent = alt && (substitute(this.fonts, alt) || this.available(alt))
+    // A CSS subset may cover the text but omit the Latin probe.
+    // Keep each such face ahead of Word's ordinary fallback.
+    const cells = this.fonts && documentCells(this.fonts)
+    const primary = present === undefined && cells?.loadedCss(name)
+    const secondary = !altPresent && alt && cells?.loadedCss(alt)
+    if (primary || secondary) {
+      const stack = primary ? [name] : []
+      if (alt && (altPresent || secondary)) stack.push(alt)
+      if (fallback && !altPresent) stack.push(fallback)
+      return { name: stack[0], stack }
+    }
+    if (alt && altPresent) return { name: alt }
     // The charset suggests a script. A known East Asian face still
     // supplies its own grid pitch and advances when CSS substitutes ink.
     // Retain the FFN choice for the existing availability diagnostic.
@@ -757,7 +773,8 @@ export class WordStyles {
         if (this.alternates) {
           const first = this.resolveFace(ascii.name)
           const next = this.resolveFace(high.name)
-          if (first.name === next.name) {
+          // Equal CSS subsets can still have different charset fallbacks.
+          if (first.name === next.name && !first.stack && !next.stack) {
             if (latin.declaredPreset !== undefined)
               latin.highPreset = this.preset(high, next, latin.identity) ?? null
             return (ansi = latin)
@@ -985,13 +1002,17 @@ export class WordStyles {
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = cells?.missingWordLatin(identity)
     const office = missingLatin && name === authored ? widths?.office : undefined
+    const { stack } = resolved
+    const target = stack?.at(-1) ?? name
+    const paintAlias = stack ? substitute(this.fonts, target) : alias
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
       size +
       'px ' +
-      (alias ? '"' + alias + '", ' : '') +
-      family(name, east, japanese, this.pkg.fonts, alternates, office)
+      (stack?.slice(0, -1).map(paintFamily).join('') ?? '') +
+      (paintAlias ? '"' + paintAlias + '", ' : '') +
+      family(target, east, japanese, this.pkg.fonts, alternates, office)
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
     const background =

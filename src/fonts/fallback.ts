@@ -314,14 +314,17 @@ class DocumentCells {
 
   // A loaded CSS subset can cover the text but omit the Latin probe.
   // Keep its paint stack without treating it as a verified local face.
-  private presence(name: string, present: boolean | undefined) {
-    if (present !== false) return present
+  loadedCss(name: string) {
     try {
-      if (this.cssFamily(name.trim(), true)) return
+      return this.cssFamily(name.trim(), true)
     } catch {
-      // The host need not expose its font registry.
+      return false
     }
-    return false
+  }
+
+  private presence(name: string, present: boolean | undefined) {
+    if (present === false && this.loadedCss(name)) return
+    return present
   }
 
   // Missing fontBoundingBox metrics are not evidence of a missing face.
