@@ -141,6 +141,20 @@ function lineMetrics(data: Uint8Array): LineMetrics | undefined {
   }
 }
 
+// PowerPoint ignores GPOS-only kerning on embedded faces. Check just the
+// validated SFNT directory and leave all other positioning features intact.
+function gposOnly(data: Uint8Array) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const end = 12 + 16 * view.getUint16(4)
+  let gpos = false
+  for (let i = 12; i < end; i += 16) {
+    const tag = view.getUint32(i)
+    if (tag === 0x6b65726e) return false // kern
+    if (tag === 0x47504f53) gpos = true // GPOS
+  }
+  return gpos
+}
+
 // Only construct an in-memory FontFace after the rights checks. The browser
 // validates the remaining SFNT structures before registering the face.
 export function previewFace(
@@ -168,6 +182,7 @@ export function previewFace(
     }
   }
   if (!binary) return
+  if (!word && gposOnly(binary)) descriptors = { ...descriptors, featureSettings: '"kern" 0' }
   const face = new FontFace(family, binary, descriptors)
   return { face, metrics: word ? lineMetrics(binary) : undefined }
 }
