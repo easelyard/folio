@@ -46,9 +46,12 @@ export function eastLanguage(lang?: string, alt?: string) {
 
 // Equivalent family names only. UI, proportional and named weights
 // have their own faces. Keep metric-compatible substitutes out of this set.
+const ui = ['Yu Gothic UI', '游ゴシック UI'] as const
+const light = ['Yu Gothic UI Semilight', '游ゴシック UI Semilight', 'YuGothicUI-Semilight'] as const
 const japaneseNames = [
   ['Yu Gothic', '游ゴシック'],
-  ['Yu Gothic UI', '游ゴシック UI'],
+  ui,
+  light,
   ['Yu Gothic Light', '游ゴシック Light'],
   ['Yu Gothic Medium', '游ゴシック Medium'],
   ['Yu Gothic Bold', '游ゴシック Bold'],
@@ -72,6 +75,20 @@ for (const pair of japaneseNames) for (const name of pair) japanese.set(faceKey(
 
 export function japaneseFamily(name: string) {
   return name.length <= 100 ? japanese.get(faceKey(name)) : undefined
+}
+
+// These are separate family identities. The UI family can also supply
+// Semilight when requested by weight, after explicit names and aliases.
+const semilight = {
+  name: light[0],
+  weight: '350',
+  names: light,
+  base: ui,
+  stack: '"' + [...light, ...ui].join('", "') + '", ',
+} as const
+
+export function uiSemilight(name: string) {
+  return japaneseFamily(name) === light ? semilight : undefined
 }
 
 // Index only known equivalents, once per document's completed registration.

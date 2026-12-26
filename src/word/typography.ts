@@ -30,7 +30,7 @@ export function displayText(text: string, font: Font) {
 
 const reduced = /[\p{Ll} ]/u
 const latin = /^[\x20-\x7e\p{Script=Latin}]+$/u
-const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS P?(?:Gothic|Mincho))$/
+const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
 
 function plainLatin(font: Font) {
   return (
@@ -126,7 +126,9 @@ export class WordMeasure {
     const { family, bold, alias, embedded } = font.identity
     if (!bold || alias || embedded || !family || !singleWeight.test(family)) return 0
     const japanese =
-      (font.fixedJapanese || font.pgothic) &&
+      (font.fixedJapanese ||
+        font.pgothic ||
+        (family === 'MS UI Gothic' && this.installed(family))) &&
       ((font.japanese && east.test(text)) ||
         (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
     if (

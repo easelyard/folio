@@ -1,5 +1,12 @@
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
-import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
+import {
+  applyFont,
+  bitmapFamily,
+  fontAvailable,
+  installedFace,
+  layoutAdvance,
+  measureAdvance,
+} from '../render/advances.js'
 import type { GlyphWidths, Row, Run, TextFrame } from './typography.js'
 
 // Only use the installed Meiryo family. A missing UI face can fall
@@ -30,6 +37,7 @@ export function keepStop(c: TextFrame['c'], run: Run) {
 export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
   if (
     !left.kernFace ||
+    simulation(frame.c, left.font) ||
     left.kernFace !== right.kernFace ||
     left.font.face !== right.font.face ||
     !/^[ぁ-ゖゝゞァ-ヺーヽヾ]$/u.test(left.text) ||
@@ -111,7 +119,12 @@ function designFont(font: MeasuredFont): MeasuredFont {
 // Tokenization splits words, spaces, punctuation and formatted runs.
 // Keep pair positioning across those boundaries only on the same line.
 export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: GlyphWidths) {
-  if (left.font.kerning !== 'normal' || left.font.face !== right.font.face) return 0
+  if (
+    left.font.kerning !== 'normal' ||
+    left.font.face !== right.font.face ||
+    simulation(frame.c, left.font)
+  )
+    return 0
   const a = (left.displayText ?? left.text).at(-1)!
   const b = (right.displayText ?? right.text)[0]
   const first = widths.get(a),
@@ -128,6 +141,22 @@ export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: Gl
   return delta
 }
 
+// PowerPoint simulates bold before rounding to master units. A light
+// face contracts by 40 of its 2048 design units. The older bitmap
+// families keep their design em. Both add one native unit per glyph.
+function simulation(c: TextFrame['c'], font: MeasuredFont) {
+  const { family, bold, alias, embedded } = font.identity
+  if (!bold || alias || embedded || !family) return
+  const light =
+    family === 'Yu Gothic UI Light' ||
+    family === 'Yu Gothic UI Semilight' ||
+    family === 'Yu Gothic Light'
+  if ((light || bitmapFamily.test(family)) && installedFace(c, font))
+    return light ? 'light' : 'legacy'
+}
+
+const simulatedWidths = new WeakMap<MeasuredFont, GlyphWidths>()
+
 // PowerPoint rounds each nominal advance to an eighth of a point,
 // then adds the unrounded pair adjustments.
 function roundedAdvance(
@@ -138,6 +167,7 @@ function roundedAdvance(
   isolated = false,
 ) {
   const { font } = style
+  const mode = simulation(c, font)
   const probe = designFont(font)
   const scale = applyFont(c, probe)
   const measure = (s: string) => measureAdvance(c, s, probe, undefined, scale).advance
@@ -151,14 +181,17 @@ function roundedAdvance(
     let glyph = widths.get(ch)
     if (!glyph) {
       const raw = measure(ch)
-      const advance = Math.round(raw * toEighths) / 6
+      const nominal = mode === 'light' ? Math.round(raw * (2008 / 2048)) + 1 : mode ? raw + 8 : raw
+      const advance = Math.round(nominal * toEighths) / 6
       glyph = { raw, advance }
       if (widths.size < 256) widths.set(ch, glyph)
     }
     units += Math.round(glyph.advance * 6)
     natural += glyph.raw
   }
-  const shaped = text.length === 1 || font.kerning === 'none' ? natural : measure(text)
+  // The simulated face uses isolated positions even above the authored
+  // kerning threshold. Preserve the requested glyphs for painting.
+  const shaped = mode || text.length === 1 || font.kerning === 'none' ? natural : measure(text)
   if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
   const advance = units / 6 + (shaped - natural) * ratio
   return layoutAdvance(text, font, advance, undefined, shaped * ratio)
@@ -190,6 +223,18 @@ function advance(
   asian = false,
   approximate = false,
 ) {
+  const { font } = style
+  if (
+    asian &&
+    !style.shift &&
+    !style.upright &&
+    !font.spacing &&
+    text.length === 1 &&
+    simulation(c, font)
+  ) {
+    widths = simulatedWidths.get(font)
+    if (!widths) simulatedWidths.set(font, (widths = new Map()))
+  }
   if (widths) {
     const rounded = roundedAdvance(c, text, style, widths)
     if (rounded) return rounded

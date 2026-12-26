@@ -1,9 +1,11 @@
+import { uiSemilight } from '../fonts/family.js'
 import {
   calibratedWidth,
   sourceMetrics,
   type Calibration,
   type MeasuredFont,
 } from '../fonts/metrics.js'
+import { fontAvailable } from '../fonts/probe.js'
 export { fontAvailable, measureBounds, type TextBounds } from '../fonts/probe.js'
 
 export interface AdvanceOptions {
@@ -58,19 +60,70 @@ export function setTextFont(
   return scale
 }
 
+// Bitmap strikes round glyph advances independently of the canvas backend.
+// At design size each of these faces has full-em Han and half-em digits.
+export const bitmapFamily = /^(?:N?SimSun|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
+const synthetic = new WeakMap<MeasuredFont['identity'], number>()
+const installed = new WeakMap<MeasuredFont['identity'], 'named' | 'weight' | null>()
+
+// A named Semilight face can be hidden even when the UI family exposes
+// weight 350. Leave the original stack and weight alone if neither exists.
+export function installedFace(c: CanvasRenderingContext2D, { identity }: MeasuredFont) {
+  const prior = installed.get(identity)
+  if (prior !== undefined) return prior
+  const { family, alias, embedded } = identity
+  if (!family || alias || embedded) return null
+  const ui = uiSemilight(family)
+  const names = ui?.names ?? [family]
+  const face = fontAvailable(c, '512px "' + names.join('", "') + '", ')
+    ? 'named'
+    : ui && fontAvailable(c, ui.weight + ' 512px "' + ui.base.join('", "') + '", ')
+      ? 'weight'
+      : null
+  installed.set(identity, face)
+  return face
+}
+
+// Some backends widen every visible glyph when synthesizing bold. Keep
+// the heavier outlines but remove only a verified, uniform advance. Word
+// adds its own simulation spacing and PowerPoint rounds its own positions.
+function boldExpansion(c: CanvasRenderingContext2D, font: MeasuredFont) {
+  const prior = synthetic.get(font.identity)
+  if (prior !== undefined) return prior
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    c.font = font.face.replace(/[\d.]+px/, '512px')
+    const extra = c.measureText('山').width - 512
+    const expansion =
+      extra > 0 && c.measureText('0').width === 256 + extra && installedFace(c, font)
+        ? extra / 512
+        : 0
+    synthetic.set(font.identity, expansion)
+    return expansion
+  } finally {
+    c.restore()
+  }
+}
+
 // The returned precision scale can be reused until the canvas font changes.
 export function applyFont(c: CanvasRenderingContext2D, font: MeasuredFont, forceLargeEm = false) {
-  const { family, alias, embedded } = font.identity
+  const { family, alias, embedded, bold } = font.identity
   // Some hosts set their own kerning while probing shaped and isolated
   // advances. Only override it when the run supplies an explicit mode.
   if (font.kerning !== undefined) c.fontKerning = font.kerning
-  // Bitmap strikes can round MS PGothic even on fractional backends.
-  return setTextFont(
-    c,
-    font.face,
-    font.spacing,
-    forceLargeEm || (!alias && !embedded && family === 'MS PGothic'),
-  )
+  const local = !alias && !embedded
+  const strikes = local && !!family && bitmapFamily.test(family)
+  const extra = strikes && bold ? boldExpansion(c, font) * font.size : 0
+  let face = font.face
+  if (local && family === 'Yu Gothic UI Semilight' && installedFace(c, font) === 'weight') {
+    const ui = uiSemilight(family)!
+    face = face.replace(
+      /(?:(?:bold|350) )?([\d.]+px) /,
+      ui.weight + ' $1 ' + (face.includes(ui.stack) ? '' : ui.stack),
+    )
+  }
+  return setTextFont(c, face, font.spacing - extra, forceLargeEm || strikes)
 }
 
 // Resolve once per active font, outside the glyph loop. A proportional
@@ -125,7 +178,11 @@ export function measureAdvance(
   options?: AdvanceOptions,
   scale = applyFont(c, font),
 ): TextAdvance {
-  const width = c.measureText(text).width / scale
+  let width = c.measureText(text).width / scale
+  // Synthetic bold expands only visible glyphs, while letter spacing
+  // applies to every character. Canvas can ignore wordSpacing entirely.
+  const extra = font.identity.bold && synthetic.get(font.identity)
+  if (extra && text.includes(' ')) width += (text.match(/ /g)?.length ?? 0) * extra * font.size
   const em = font.size + font.spacing
   const natural = (options?.fullEm && Math.abs(width - em) < 1 / 64 ? em : width) * font.widthScale
   return layoutAdvance(text, font, natural, options, width)
@@ -167,11 +224,23 @@ export function paintAdvance(
   const left = x + (advance?.start ?? 0)
   const stretch = advance?.inkScale ?? font.widthScale
   if (stretch === 0) return
-  if (stretch === 1) return paintText(c, text, left, baseline, scale)
+  // A weight-selected Semilight has no CSS slot left for a synthetic
+  // bold. Thicken its own outline so the UI Bold face's wider kana
+  // cannot move the pen or change the shape of the selected glyphs.
+  const { family, bold } = font.identity
+  const simulate =
+    bold && family === 'Yu Gothic UI Semilight' && installedFace(c, font) === 'weight'
+  if (stretch === 1 && !simulate) return paintText(c, text, left, baseline, scale)
   c.save()
-  c.translate(left, 0)
-  c.scale(stretch, 1)
-  paintText(c, text, 0, baseline, scale)
+  c.translate(left, baseline)
+  c.scale(stretch / scale, 1 / scale)
+  c.fillText(text, 0, 0)
+  if (simulate) {
+    c.strokeStyle = c.fillStyle
+    c.lineJoin = 'round'
+    c.lineWidth = (font.size * scale) / 32
+    c.strokeText(text, 0, 0)
+  }
   c.restore()
 }
 
