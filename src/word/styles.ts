@@ -431,10 +431,11 @@ export class WordStyles {
       const asian = asianMetrics(identity)
       if (asian) return east || !this.legacy ? asian : undefined
       if (east || family === 'Wingdings' || family === 'Symbol') return
-      // A missing Cambria Math face uses the same WordprocessingML
-      // line cell as a standalone display, including in ordinary runs.
+      // WordprocessingML keeps the nominal cell of missing Georgia and
+      // Cambria Math. Retain the availability check for binary documents.
       if (
-        (family === 'Georgia' || (this.legacy && family === 'Cambria Math')) &&
+        this.legacy &&
+        (family === 'Georgia' || family === 'Cambria Math') &&
         !this.available(family)
       )
         return
