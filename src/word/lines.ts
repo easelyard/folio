@@ -139,6 +139,8 @@ export function finishLine(
   // localized name. Its larger CHPX size needs separate top clearance.
   const raisedMarker =
     marker?.legacyCell &&
+    rule === 'auto' &&
+    !grid &&
     !marker.eastAsianCell &&
     !marker.shift &&
     items.some(
@@ -223,14 +225,17 @@ export function finishLine(
     above = Math.max(above, selectionBaseline(size))
     below = Math.max(below, size * 0.2)
   }
-  const auto = rule === 'auto' && !grid && !above && !below && !imageHeight
+  const textOnly = !above && !below && !imageHeight
   const font = dominant ?? base
   // Combine actual run extents. A smaller East Asian run must not
   // lend its larger line-spacing ratio to a larger Latin neighbour.
-  const useCells = auto && hasEastAsianCell
-  let natural = useCells
-    ? ascent + descent
-    : Math.max(auto ? cellHeight(font, size) : size * 1.2, above + below)
+  const useCells = textOnly && hasEastAsianCell
+  // For minimum or grid spacing, don't scale the body font's metrics to
+  // a different run's size (for instance, an oversized symbol marker).
+  const useFont =
+    textOnly && ((rule === 'auto' && !grid) || (font.ascent !== undefined && font.size === size))
+  const pitch = useCells ? ascent + descent : useFont ? cellHeight(font, size) : size * 1.2
+  let natural = Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
@@ -247,19 +252,23 @@ export function finishLine(
   const snapPicture = pictureAbove > 0 && pictureTwips > Math.round(line * 15)
   if (snapPicture) imageHeight = Math.ceil(pictureTwips / Math.max(1, Math.round(grid * 15))) * grid
   let height = Math.max(1, line, imageHeight, above + below)
-  // Automatic spacing changes the distance to the next line, while the
-  // first baseline stays at the font's cell ascent.
-  let baseline = useCells
+  // Exact spacing sets its own baseline. A grid centers the natural
+  // cell, whereas a minimum height puts the spare space above it.
+  const textAscent = useCells
     ? ascent
-    : auto && font.ascent !== undefined
+    : useFont && font.ascent !== undefined
       ? size * font.ascent
-      : Math.max(
-          above,
-          Math.min(
-            height - below,
-            imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36,
-          ),
-        )
+      : undefined
+  let baseline: number
+  if (textOnly && rule === 'exact') baseline = height * 0.8
+  else if (textOnly && textAscent !== undefined) {
+    if (grid) baseline = textAscent + (height - pitch) / 2
+    else if (rule === 'atLeast') baseline = textAscent + height - pitch
+    else baseline = textAscent * Math.min(1, height / pitch)
+  } else {
+    const center = imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36
+    baseline = Math.max(above, Math.min(height - below, center))
+  }
   const pictureBottom = snapPicture ? (height + pictureAbove - pictureBelow) / 2 : height
   if (snapPicture)
     baseline = Math.max(above, Math.min(pictureBottom, height - Math.max(descent, below)))

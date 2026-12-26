@@ -115,17 +115,20 @@ function capitalization(layers: NodeRef[], legacy: boolean): Font['caps'] {
   if (result) return result === 'caps' ? 'all' : 'small'
 }
 
-// Word adds 15% of the family pitch on each side of an East Asian cell.
-function eastAsianCell({ ascent, leading }: LineMetrics) {
+// Word adds 15% of the family pitch on each side of an East Asian
+// cell, rounded in the typeface's design units before scaling.
+function eastAsianCell({ ascent, leading }: LineMetrics, units = 2048) {
+  const pad = Math.round(0.15 * leading * units) / units
   return {
-    ascent: ascent + 0.15 * leading,
+    ascent: ascent + pad,
     descent: leading - ascent,
-    leading: 1.3 * leading,
+    leading: leading + 2 * pad,
     eastAsianCell: true,
   }
 }
 const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
 const meiryo = eastAsianCell(sourceMetrics.Meiryo)
+const msJapanese = eastAsianCell({ ascent: 220 / 256, leading: 1 }, 256)
 const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu ${string}`> =>
   key.startsWith('Yu ') && Object.hasOwn(sourceMetrics, key)
 
@@ -143,15 +146,18 @@ export function markerAscent(font: Font) {
     return font.size * sourceMetrics[family].ascent
 }
 
-function cellMetrics(identity: FontIdentity, east: boolean, noLeading: boolean) {
+function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean, noLeading: boolean) {
   const { family, embedded, alias } = identity
   if (embedded) return embedded
-  if (east) {
-    // Automatic spacing follows the source cell even when CSS substitutes
-    // the glyphs. An explicit replacement has its own metrics.
-    if (alias || !family) return
-    return yuFamily(family) ? eastAsianCell(sourceMetrics[family]) : familyCell(identity)
+  // WordprocessingML uses the source family's cell for either font slot,
+  // including digits and the paragraph mark. Keep binary Word's slot rules.
+  if (!alias && family && (east || !legacy)) {
+    if (!legacy && /^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
+    if (yuFamily(family)) return eastAsianCell(sourceMetrics[family])
+    const cell = familyCell(identity)
+    if (cell) return cell
   }
+  if (east) return
   switch (family) {
     case 'Arial':
     case 'Aptos':
@@ -531,7 +537,7 @@ export class WordStyles {
             : face.endsWith(', serif')
               ? 1.125
               : 1.05,
-      ...cellMetrics(identity, east, this.noLeading),
+      ...cellMetrics(identity, east, this.legacy, this.noLeading),
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       background,
       spacing: twips(setting(props, 'spacing')),

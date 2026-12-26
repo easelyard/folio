@@ -38,10 +38,6 @@ export class Layout {
     const prefix = this.notes.get(p)
     if (prefix) add(prefix.label + ' ', base)
 
-    // Fixed Japanese note text uses the visible runs' cell extents. A
-    // larger paragraph mark still supplies the height of an empty line.
-    const noteCells =
-      !this.styles.legacy && !metrics.grid && metrics.rule === 'auto' && p.closest('*|footnote')
     let trailingBreak: 'page' | 'line' | undefined
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
     const fitted = fitRuns(inline, measure)
@@ -101,8 +97,7 @@ export class Layout {
           break
         }
         case 'content': {
-          const asian =
-            noteCells && run.asian.fixedJapanese ? { ...run.asian, eastAsianCell: true } : run.asian
+          const { asian } = run
           if (run.latin.vertical) {
             add(run.text, east.test(run.text) ? asian : run.latin)
             break
