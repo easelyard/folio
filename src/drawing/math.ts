@@ -44,9 +44,9 @@ function largeOperator(symbol: Formula, axis: number, minHeight: number): Formul
 // STIX Two Math, normalized by unitsPerEm. Canvas cannot expose MATH
 // tables, so use the fallback face's vertical advances for the drawn surd.
 const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
-// Approximate Word's discrete display surds in control ems. Large
-// variants grow by an extender, then give way to continuous assembly.
-const displaySurds = [1.25, 1.6, 2.22, 3.33]
+// Word display math has two short surds, followed by large variants
+// spaced one extender apart. Approximate their heights in control ems.
+const displaySurds = [0.945, 1.245, 2.225, 3.33, 4.44]
 
 function radical(
   body: Formula,
@@ -58,14 +58,18 @@ function radical(
   wordDisplay: boolean,
 ) {
   const gap = em * (wordDisplay ? 0.12 : display ? 0.17 : 0.085)
-  let above = Math.max(body.above, em * 0.5) + gap + 2 * rule.above
+  let above = Math.max(body.above, em * (wordDisplay ? 0.56 : 0.5)) + gap + 2 * rule.above
   const target = above + body.below
   // Keep the base on its original baseline. Word shares the spare
   // variant height above and below the radicand. Beyond the last
   // variant use a continuous assembly (MathML Core §3.3.3).
-  const advance = (wordDisplay ? displaySurds : radicalAdvances).find((h) => h * em >= target)
+  // Allow half a rule for the join on the short signs. Larger signs
+  // include that join in their advance and sit lower around the base.
+  const advance = wordDisplay
+    ? displaySurds.find((h) => h * em >= target + (h < 2 ? rule.above : 0))
+    : radicalAdvances.find((h) => h * em >= target)
   const height = advance ? advance * em : target
-  if (wordDisplay) above += (height - target) / 2
+  if (wordDisplay) above += (height - target) / 2 - (height > 2 * em ? rule.above : 0)
   const top = above - rule.above
   const below = height - above
   const root = delimiter('√', { ...body, above, below }, em, ink)
@@ -78,7 +82,7 @@ function radical(
     [body, x, 0],
     [rule, x - rule.above, -top],
   ])
-  return { ...box, above: Math.max(box.above, above + em * 0.078) }
+  return { ...box, above: Math.max(box.above, above + em * (wordDisplay ? 0.08 : 0.078)) }
 }
 
 interface MathOptions {
@@ -164,11 +168,18 @@ export function formula(
     const props = get(e, tag + 'Pr')
     // MS-OI29500 §2.1.1655. Object controls have their own character
     // properties. Run sizes in the arguments remain independently authored.
-    const explicit = props && children(get(props, 'ctrlPr'), 'rPr').map(runSize).find(Boolean)
+    // Display radicals use the document's math size for the sign and
+    // rule, even when the radical's control properties specify a size.
+    const explicit =
+      props &&
+      !(wordDisplay && tag === 'rad') &&
+      children(get(props, 'ctrlPr'), 'rPr').map(runSize).find(Boolean)
     const em = ((explicit ? explicit * fontScale : control) * n) / size
-    // Word rounds its script and script-script sizes to half-points.
+    // Word truncates the first script size to a half-point and rounds
+    // script-script sizes independently from the original run.
+    const halfPoints = n === size ? Math.floor(size * 0.73 * 1.5) : Math.round(size * 0.59 * 1.5)
     const small = wordDisplay
-      ? Math.min(n, Math.max(1, Math.round(size * (n === size ? 0.73 : 0.59) * 1.5)) / 1.5)
+      ? Math.min(n, Math.max(1, halfPoints) / 1.5)
       : Math.min(n, Math.max(size * 0.55, n * 0.7))
     const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1)
     const items = (key: string) => children(e, key).map((item) => parse(item, n, depth + 1))
@@ -191,14 +202,15 @@ export function formula(
       const x = (script: Formula) => (before ? extra - script.width : base.width)
       const parts: Piece[] = [[base, before ? extra : 0, 0]]
       const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
+      // Script shifts use the control em. A tall base can push the
+      // superscript higher to keep its baseline near the top of the ink.
       const rise = Math.max(
-        (cramped ? 0.3 : 0.36) * n,
-        base.above - n * 0.38,
+        wordDisplay ? (cramped ? 0.3125 : 0.37) * em : 0.36 * n,
+        base.above - (wordDisplay ? em * 0.23 : n * 0.38),
         above.below + 0.2 * em,
-        cramped ? 0.5 * n + axis : 0,
       )
       const drop = Math.max(
-        0.21 * n,
+        0.21 * (wordDisplay ? em : n),
         base.below + 0.04 * n,
         wordDisplay ? below.above - em * 0.36 : 0,
       )

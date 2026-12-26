@@ -104,7 +104,10 @@ export function symbols(
     // Reserve line height at the row, never at each fragment in a stack.
     c.font = style + '256px ' + family
     const { advance: width, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
-    const above = Math.max(0, inkAscent ?? n * 0.82)
+    // Reserve a lining figure's height in display math. A fallback
+    // face's short digits can otherwise shrink a whole stack or surd.
+    const minimum = control && /[0-9]/.test(text) ? (n * 2) / 3 : 0
+    const above = Math.max(minimum, inkAscent ?? n * 0.82)
     const below = inkDescent ?? n * 0.23
     return {
       width,
