@@ -70,20 +70,28 @@ function mergePerimeter(parts: MergePart[]) {
 // Measure the winning horizontal rules, including every segment where
 // unequal spans meet. Only shared seams split their extent between rows.
 function reserveBorders(row: TableRow) {
-  if (row.exact) return
   let top = 0,
-    bottom = 0
+    bottom = 0,
+    sharedTop = 0
   const depth = (rule: Edge) => extent(rule) / (rule.shared ? 2 : 1)
   function consider(borders: Borders, omitTop = false, omitBottom = false) {
-    if (!omitTop && borders.top?.width) top = Math.max(top, depth(borders.top))
+    if (!omitTop && borders.top?.width) {
+      const inset = depth(borders.top)
+      top = Math.max(top, inset)
+      if (borders.top.shared) sharedTop = Math.max(sharedTop, inset)
+    }
     if (!omitBottom && borders.bottom?.width) bottom = Math.max(bottom, depth(borders.bottom))
   }
   for (const cell of row.cells) {
     consider(cell.borders, cell.omitTop, cell.omitBottom)
     for (const segment of cell.seams ?? []) consider(segment.borders)
   }
-  row.height += top + bottom
-  if (row.minimum) row.minimum += top + bottom
+  // Exact height runs from the start of the top rule to the start of the
+  // bottom rule. The preceding row already owns half of a shared top rule.
+  const included = row.exact ? Math.min(row.height, top + sharedTop) : 0
+  const extra = top + bottom - included
+  row.height += extra
+  if (row.minimum) row.minimum += extra
   for (const cell of row.cells) {
     if (!cell.omitTop) cell.lines[0].height += top
     if (!cell.omitBottom) cell.lines.at(-1)!.height += bottom
@@ -193,7 +201,6 @@ export function tableRows(
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = children(table, 'tr')
-  const sharedFlow = !layout.styles.legacy || linePitch > 0
   const { base, cellStyle } = tableStyles(props, rows, layout.styles)
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
@@ -306,12 +313,6 @@ export function tableRows(
             !block.getElementsByTagNameNS('*', 'cr').length
           )
             continue
-          if (!sharedFlow) {
-            if (para.before) lines.push({ items: [], height: para.before })
-            lines.push(...para.lines)
-            if (para.after) lines.push({ items: [], height: para.after })
-            continue
-          }
           // Only a marker before the first cell's opening text can signal a
           // row boundary. Word ignores widowControl and keepLines in cells
           // (MS-OI29500 §§2.1.46, 2.1.66).
@@ -381,10 +382,8 @@ export function tableRows(
     }
     // The content minimum excludes padding. Word adds only the largest
     // bottom padding to an exact row (MS-OI29500 §2.1.180).
-    if (sharedFlow && minimum) {
-      current.minimum = layout.styles.legacy
-        ? minimum
-        : minimum + bottomPadding + (current.exact ? 0 : topPadding)
+    if (minimum) {
+      current.minimum = minimum + bottomPadding + (current.exact ? 0 : topPadding)
       current.height = Math.max(current.height, current.minimum)
     }
     if (rtl) cells.reverse()
@@ -400,7 +399,7 @@ export function tableRows(
     }
     if (i) joinRows(result[i - 1].cells, cells)
   }
-  if (sharedFlow) for (const row of result) reserveBorders(row)
+  for (const row of result) reserveBorders(row)
   const measured = merges.map(measureMerge)
   for (const group of measured) mergeColumn(group)
   return result
@@ -408,9 +407,9 @@ export function tableRows(
 
 // Margins and horizontal rules frame every fragment. Vertically merged
 // cells have already been distributed across physical rows by mergeColumn.
-function cellFlow(cell: CellLayout, legacy = false) {
+function cellFlow(cell: CellLayout) {
   const { lines } = cell
-  const inset = !legacy && !cell.omitTop && !cell.omitBottom && lines.length >= 2
+  const inset = !cell.omitTop && !cell.omitBottom && lines.length >= 2
   return {
     cell,
     next: inset ? 1 : 0,
@@ -481,7 +480,7 @@ export function* splitRow(
     return
   }
   const flow = row.cells.map((cell) => ({
-    ...cellFlow(cell, legacy),
+    ...cellFlow(cell),
     remaining: lineHeight(cell.lines),
   }))
   let minimum = row.minimum ?? 0

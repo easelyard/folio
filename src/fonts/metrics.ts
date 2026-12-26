@@ -31,6 +31,7 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
+  if (/^Century$/i.test(name)) return 'Century'
   if (/^Courier New$/i.test(name)) return 'Courier New'
   if (/^Aptos$/i.test(name)) return 'Aptos'
   if (/^Aptos Display$/i.test(name)) return 'Aptos Display'
@@ -84,6 +85,7 @@ export const sourceMetrics = {
     averageWidth: 1067 / 2048,
   },
   Cambria: { ...cell(1946, 455), averageWidth: 1260 / 2048 },
+  Century: cell(2019, 442),
   'Courier New': { ...cell(1705, 615), averageWidth: 1229 / 2048 },
   Aptos: { ...aptos, digit: 1094 / 2048, averageWidth: 1148 / 2048 },
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },

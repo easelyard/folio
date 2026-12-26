@@ -151,7 +151,7 @@ function familyCell({ family }: FontIdentity) {
 // inside it. Word rounds OS/2 superscript metrics to half points. Fixed
 // MS faces and Yu Gothic instead use the Office 60% size and the rest
 // of the em for the rise.
-function referenceInk({ family, alias, embedded, name }: FontIdentity, base: number) {
+function referenceInk({ family, alias, embedded }: FontIdentity, base: number) {
   if (alias || embedded) return
   const rounded = (ratio: number) => (Math.round(base * 1.5 * ratio) * 2) / 3
   function ink(scale: number, rise?: number) {
@@ -175,8 +175,9 @@ function referenceInk({ family, alias, embedded, name }: FontIdentity, base: num
       return ink(1331 / 2048)
     case 'Cambria':
       return ink(1331 / 2048, 503 / 2048)
+    case 'Century':
+      return ink(1331 / 2048, 527 / 2048)
   }
-  if (/^Century$/i.test(name)) return ink(1331 / 2048, 527 / 2048)
 }
 
 // A symbol bullet may be painted with a Unicode substitute. Its top
@@ -213,6 +214,8 @@ function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean, noL
   }
   if (east) return
   switch (family) {
+    case 'Century':
+      return identity.alias ? undefined : sourceMetrics.Century
     case 'Arial':
     case 'Aptos':
     case 'Aptos Display':
