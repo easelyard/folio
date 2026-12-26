@@ -121,7 +121,9 @@ export function paragraphStyle(
   const punctuationSpacing =
     styles.compressPunctuation && !(gridEnabled && styles.noGridCompression)
   const compress = punctuationSpacing && (align === 'both' || align === 'distribute')
-  const allowHang = !(gridEnabled && styles.noGridHanging)
+  // A table cell keeps punctuation inside its text area even when the
+  // paragraph requests hanging punctuation (w:overflowPunct).
+  const allowHang = !(gridEnabled && styles.noGridHanging) && !p.closest('*|tc')
   const overflow = allowHang && enabled(property(props, 'overflowPunct'))
   const legacyWords =
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)

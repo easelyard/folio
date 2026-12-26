@@ -62,8 +62,11 @@ function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boo
   const bearing = tail.shrink
   if (middleDot.test(tail.text)) return { trim: Math.min(bearing / 2, excess), overhang: 0 }
   if (!trailingMark.test(tail.text)) return { trim: 0, overhang: 0 }
+  // Without hanging, reduce the trailing white space just enough to
+  // reach the margin before distributing any remaining excess.
+  if (!hang) return { trim: Math.min(bearing, excess), overhang: 0 }
   const keepFull = excess > bearing + 0.01 && excess <= capacity - bearing + 0.01
-  const overhang = hang && japaneseHang.test(tail.text) && excess > capacity + 0.01
+  const overhang = japaneseHang.test(tail.text) && excess > capacity + 0.01
   return { trim: keepFull ? 0 : bearing, overhang: overhang ? bearing : 0 }
 }
 

@@ -77,6 +77,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (item.kind !== 'text') return
     if (item.text === '\t') return resetSpacing()
     if (style.wrapping.punctuationSpacing && item.font.japanese) japanese = true
+    // An opening mark at the start of a line keeps its leading bearing.
+    // Keep it eligible for pair spacing with a following opening mark.
+    if (
+      item.shrink &&
+      (!previous || (previous.kind === 'text' && previous.text === '\t')) &&
+      leadingMark.test(item.text)
+    )
+      item.shrink = 0
     // Carrying a group can place its opening character at the line start.
     // A closing mark added next must stay with the carried text.
     if (!previous && japanese) group = { index: 0, room: end - item.x, stretch: 0 }

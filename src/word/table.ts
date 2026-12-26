@@ -281,11 +281,13 @@ export function tableRows(
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
         : columns / count
       const w = Math.max(1, size * fraction)
-      // Word compatibility before mode 15 aligns the leading cell text
-      // with the indent. Only offset by an authored cell margin.
+      // Mode 15 aligns the outside of the leading border with the
+      // indent. Earlier modes align the text using the authored margin.
       const mode = layout.styles.compatibilityMode
-      if (i === 0 && column === 0 && leading && !depth && mode >= 11 && mode < 15) {
-        const delta = rtl ? inset : -inset
+      if (i === 0 && column === 0 && leading && !depth && mode >= 11 && !layout.styles.legacy) {
+        const border = rtl ? style.borders.right : style.borders.left
+        const shift = mode < 15 ? -inset : border ? extent(border) / 2 : 0
+        const delta = rtl ? -shift : shift
         dims.origin += delta
         x += delta
       }
