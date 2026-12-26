@@ -232,6 +232,20 @@ export class DocProperties {
   ) {
     this.fonts = fontNames(fontTable)
   }
+
+  // MS-DOC §§2.6.1, 2.9.47: CSymbolOperand selects an FFN and a
+  // Unicode code unit. Preserve the code for the shared w:sym decoder.
+  symbol(props: Properties, piece?: Properties) {
+    const data = piece?.get(0x6a09) ?? props.get(0x6a09)
+    if (!data) return
+    const special = (piece?.get(0x0855) ?? props.get(0x0855))?.u8(0)
+    if (special !== undefined && special !== 1 && special !== 0x81) return
+    const font = this.fonts[data.u16(0)]
+    const code = data.u16(2)
+    if (!font || code < 0x20 || (code >= 0xd800 && code <= 0xdfff) || code >= 0xfffe) return
+    return { font, char: code.toString(16).padStart(4, '0') }
+  }
+
   paragraph(node: Element, props: Properties, style?: number) {
     const add = this.parts.add.bind(this.parts)
     if (style !== undefined) add(node, 'pStyle', { val: style })

@@ -22,6 +22,14 @@ interface Piece {
   text: string
 }
 
+// Prm0 encodes a single property by index (MS-DOC §2.9.215).
+const pieceToggles = new Map([
+  [0x41, 0x0800],
+  [0x5a, 0x083a],
+  [0x5b, 0x083b],
+  [0x75, 0x0855],
+])
+
 // MS-DOC Clx/Pcdt. CPs index UTF-16 code units in logical story order.
 // File offsets can move backwards, and compressed offsets are stored doubled.
 function pieces(doc: Binary, clx: Binary) {
@@ -54,10 +62,10 @@ function pieces(doc: Binary, clx: Binary) {
         ? western.decode(doc.slice(offset, end - start).data)
         : doc.utf16(offset, end - start)
     let props = prm & 1 ? prcs[prm >>> 1] : undefined
-    // Prm0 can store a single case toggle directly on a piece.
-    const index = (prm >>> 1) & 0x7f
-    if (!(prm & 1) && (index === 0x5a || index === 0x5b))
-      props = new Map([[index === 0x5a ? 0x083a : 0x083b, plc.slice(pcd + 7, 1)]])
+    if (!(prm & 1)) {
+      const op = pieceToggles.get((prm >>> 1) & 0x7f)
+      if (op) props = new Map([[op, plc.slice(pcd + 7, 1)]])
+    }
     result.push({ start, end, offset, step, text, props })
   }
   return result
@@ -281,6 +289,8 @@ export function binaryWord(
         const fc = piece.offset + (cp - piece.start) * piece.step
         const ch = chars(fc)
         const props = ch?.props ?? empty
+        const symbol = properties.symbol(props, piece.props)
+        const deleted = (piece.props?.get(0x0800) ?? props.get(0x0800))?.u8(0)
         const stop = ch
           ? Math.min(end, cp + Math.max(1, Math.floor((ch.end - fc) / piece.step)))
           : end
@@ -323,7 +333,7 @@ export function binaryWord(
           }
           if (field && !field.result && field.instruction.length < 512)
             field.instruction += String.fromCharCode(code)
-          if (fields.some((f) => !f.result || f.dynamic) || props.get(0x0800)?.u8(0) === 1) {
+          if (fields.some((f) => !f.result || f.dynamic) || deleted === 1 || deleted === 0x81) {
             cp++
             continue
           }
@@ -361,9 +371,14 @@ export function binaryWord(
             add(current(), 'footnoteReference', { id: refs.get(cp) })
           else if (code === 2 && parent.localName === 'footnote') add(current(), 'footnoteRef')
           else if (code === 30) add(current(), 'noBreakHyphen')
+          else if (symbol && code === 0x28) add(current(), 'sym', symbol)
           else if (code >= 32) {
             const begin = cp++
-            while (cp < stop && piece.text.charCodeAt(cp - piece.start) >= 32) cp++
+            while (cp < stop) {
+              const next = piece.text.charCodeAt(cp - piece.start)
+              if (next < 32 || (symbol && next === 0x28)) break
+              cp++
+            }
             add(current(), 't').textContent = piece.text.slice(
               begin - piece.start,
               cp - piece.start,
