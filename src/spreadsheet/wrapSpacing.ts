@@ -1,5 +1,6 @@
 import type { Cell } from '../api.js'
 import { embeddedFaces } from '../fonts/family.js'
+import { gridWidths, probes } from '../fonts/gridWidthData.js'
 import type { MeasuredFont } from '../fonts/metrics.js'
 import { fontAvailable } from '../render/advances.js'
 import {
@@ -12,8 +13,46 @@ import {
   type CellRun,
 } from './typography.js'
 
-// Cell styles already contain the resolved CSS family. Match it only against
-// this workbook's loaded faces and the final upright weight of the cell.
+// The caller has selected the upright face at 2048 ppem, without kerning.
+// Metric-compatible substitutes can share every ASCII advance. Also require
+// matching ink, allowing for a canvas that rounds bounds to 1/64 em.
+function installedGrid(
+  c: CanvasRenderingContext2D,
+  { identity }: MeasuredFont,
+  em: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const { name, family, bold, alias, embedded, italic } = identity
+  const key = name.toLowerCase()
+  if (alias || embedded || italic || family?.toLowerCase() !== key || aliases?.has(key)) return
+  const data = gridWidths.get((bold ? 'bold ' : '') + key)
+  if (!data) return
+  if (aliases) for (const face of aliases.values()) if (face.toLowerCase() === key) return
+  for (let i = 0; i < probes.length; i++) {
+    const m = c.measureText(probes[i])
+    if (
+      m.width !== data.check[2 * i] ||
+      !(Math.abs(m.actualBoundingBoxRight - data.check[2 * i + 1]) <= 32)
+    )
+      return
+  }
+
+  // The profile starts at 18 ppem. Decode only as far as the selected
+  // size, one pair of base-nine deltas at a time. NBSP shares space's width.
+  const widths = data.profiles.map((profile) => {
+    let value = profile.charCodeAt(0) - 42
+    for (let i = 0; i < em - 18; i++) {
+      const pair = profile.charCodeAt(1 + (i >> 1)) - 42
+      value += (i & 1 ? pair % 9 : Math.floor(pair / 9)) - 2
+    }
+    return value
+  })
+  return (ch: string) =>
+    widths[data.index.charCodeAt(ch === '\u00a0' ? 0 : ch.charCodeAt(0) - 32) - 42]
+}
+
+// Cell styles already contain the resolved CSS family. A document face
+// takes precedence even if it lacks advances for the selected weight.
 function deviceGrid(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
@@ -21,16 +60,21 @@ function deviceGrid(
   aliases?: ReadonlyMap<string, string>,
 ) {
   const faces = aliases && embeddedFaces.get(aliases)
-  if (!faces) return
-  for (const [key, variants] of faces) {
-    if (aliases.get(key) !== font.identity.name) continue
-    const advance = variants.get(font.identity.bold ? 'embedBold' : 'embedRegular')?.deviceAdvance
-    if (!advance) return
-    const digits = Array.from('0123456789', (ch) => advance(em, ch) ?? 0)
-    if (digits.some((width) => !width)) return
-    const margin = Math.ceil(Math.max(...digits) / 4)
-    return { margin, offset: gridOffset(c, font, (ch) => advance(em, ch)) }
-  }
+  let supplied: ((ch: string) => number | undefined) | undefined
+  if (faces)
+    for (const [key, variants] of faces) {
+      if (aliases.get(key) !== font.identity.name) continue
+      const read = variants.get(font.identity.bold ? 'embedBold' : 'embedRegular')?.deviceAdvance
+      if (!read) return
+      supplied = (ch) => read(em, ch)
+      break
+    }
+  const advance = supplied ?? installedGrid(c, font, em, aliases)
+  if (!advance) return
+  const digits = Array.from('0123456789', (ch) => advance(ch) ?? 0)
+  if (digits.some((width) => !width)) return
+  const margin = Math.ceil(Math.max(...digits) / 4)
+  return { margin, offset: gridOffset(c, font, advance) }
 }
 
 // Convert worksheet units to CSS spacing once per font and glyph.
@@ -65,7 +109,8 @@ function gridRuns(
   text: string,
   offset: (ch: string) => number | undefined,
   budget: number,
-  hyphen?: { advance: number; blank: number; correction: number; precision: number },
+  precision?: number,
+  hyphen?: { advance: number; blank: number; correction: number },
 ) {
   const runs: CellRun[] = []
   const labels = hyphen ? / +|\n|-|[^ \n-]+/g : / +|\n|[^ \n]+/g
@@ -87,9 +132,9 @@ function gridRuns(
         sum += d
         // Each prefix constrains the range of spacing available to the run.
         // Intersect the ranges as it grows, keeping this scan linear.
-        if (hyphen) {
-          min = Math.max(min, (sum - hyphen.precision) / count)
-          max = Math.min(max, (sum + hyphen.precision) / count)
+        if (precision) {
+          min = Math.max(min, (sum - precision) / count)
+          max = Math.min(max, (sum + precision) / count)
         }
       }
       const spacing = label === '\n' ? 0 : sum / (end - start) + (hyphen?.correction ?? 0)
@@ -237,7 +282,11 @@ export function wrapSpacing(
       const label = displayText(cell.text)
       let average = 0
       const device = metrics.device
-      const runs = device && gridRuns(label, device.offset, Math.min(4096, budget))
+      const hyphen = /[ A-Za-z0-9-]-/.test(label)
+      // Keep plain device-width text within a quarter pixel of the grid.
+      // Hyphens get their own finer pass and independent run allowance.
+      const runs =
+        device && gridRuns(label, device.offset, Math.min(4096, budget), hyphen ? undefined : 0.25)
       if (device && runs) {
         margin = device.margin
         const first = runs[0].style.letterSpacing
@@ -264,7 +313,7 @@ export function wrapSpacing(
       if (
         breaks &&
         metrics.offset &&
-        /[ A-Za-z0-9-]-/.test(label) &&
+        hyphen &&
         (hanging ??= hangHyphens(document.createElement('span')))
       ) {
         canvas.font = font.face
@@ -272,21 +321,21 @@ export function wrapSpacing(
         const blank = canvas.measureText(' ').width
         // A single letter spacing can make part of a word fit too soon.
         // Keep the original total width when estimating individual parts.
-        const supplied = device && runs
-        const offset = supplied ? device.offset : metrics.offset
+        const exact = device && runs
+        const offset = exact ? device.offset : metrics.offset
         let correction = 0
-        if (!supplied) {
+        if (!exact) {
           for (const ch of text) correction += offset(ch) ?? 0
           correction = average - correction / text.length
         }
         // A line may begin and end inside runs. Split the quarter-pixel
         // rounding allowance between both ends for exact device advances.
         // Estimates already have grid uncertainty, so use a wider range.
-        const precision = supplied ? 0.125 : 0.25
+        const precision = exact ? 0.125 : 0.25
         const parts =
           advance > 0 &&
           blank > 0 &&
-          gridRuns(label, offset, Math.min(4096, breaks), { advance, blank, correction, precision })
+          gridRuns(label, offset, Math.min(4096, breaks), precision, { advance, blank, correction })
         if (parts) {
           breaks -= parts.length
           richCells.set(cell, parts)
