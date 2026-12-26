@@ -88,7 +88,7 @@ const aptosItalic = [
 ]
 
 // Only a few letters change width in the italic Verdana faces.
-function slant(base: number[], changes: Record<string, number>) {
+export function slant(base: readonly number[], changes: Record<string, number>) {
   const widths = base.slice()
   for (const [ch, units] of Object.entries(changes)) widths[ch.charCodeAt(0) - 32] = units
   return widths
@@ -130,7 +130,7 @@ const verdanaBoldItalic = slant(verdanaBold, { o: 1404, v: 1329 })
 
 // Each string stores consecutive pairs sharing a signed adjustment.
 // Expand each fixed set only when a missing face needs kerning.
-function pairTable(groups: [number, string][]) {
+export function pairTable(groups: [number, string][]) {
   let cache: Map<string, number> | undefined
   return () => {
     if (!cache) {
@@ -755,6 +755,10 @@ const notoSerifBold = [
   645, 648, 523, 488, 405, 667, 606, 856, 646, 579, 529, 442, 559, 442, 559, 400,
 ]
 
+export function aptosAdjustments(bold: boolean) {
+  return bold ? aptosBoldPairs : aptosPairs
+}
+
 // Keep rounding and synthetic weight policies with the layout host.
 export function romanMetrics(
   fonts: ReadonlyMap<string, string>,
@@ -767,7 +771,7 @@ export function romanMetrics(
   let adjustments: (() => ReadonlyMap<string, number>) | undefined
   if (family === 'Aptos') {
     widths = bold ? (italic ? aptosBoldItalic : aptosBold) : italic ? aptosItalic : aptos
-    if (!italic) adjustments = bold ? aptosBoldPairs : aptosPairs
+    if (!italic) adjustments = aptosAdjustments(bold)
   } else if (family === 'Microsoft YaHei') {
     widths = bold ? yaheiBold : yahei
     adjustments = bold ? yaheiBoldPairs : yaheiPairs
@@ -785,7 +789,7 @@ export function romanMetrics(
     if (
       serif
         ? !cells.notoSerifCut(bold)
-        : kern || widths !== aptosItalic || !cells.aptosHeavyItalic()
+        : kern || widths !== aptosItalic || !cells.aptosItalicFallback()
     )
       return
   }

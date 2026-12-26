@@ -63,6 +63,13 @@ function plainLatin(font: Font, allowSpacing = false) {
   )
 }
 
+function supportedLatin(text: string, widths?: Font['latinWidths']) {
+  if (/^[\x20-\x7e]+$/.test(text)) return true
+  if (!widths?.symbols || !text) return false
+  for (const ch of text) if (!/[ -~¥]/.test(ch) && !widths.symbols[ch]) return false
+  return true
+}
+
 function classicText(text: string, font: Font) {
   return (
     !font.caps &&
@@ -71,7 +78,7 @@ function classicText(text: string, font: Font) {
     (!font.eastAsianCell || !!font.latinWidths) &&
     !font.pgothic &&
     !font.fixedJapanese &&
-    /^[\x20-\x7e]+$/.test(text)
+    supportedLatin(text, font.latinWidths ?? font.localLatin)
   )
 }
 
@@ -216,10 +223,15 @@ export class WordMeasure {
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
     const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
+    const widths = font.latinWidths ?? font.localLatin
+    // Combining tracking and horizontal scaling selects classic pairs.
+    const modernPairs = font.modernKerning && (!font.spacing || font.widthScale === 1)
     const classicPair =
       embedded?.classicPair ??
       font.latinWidths?.substitutePair ??
-      (font.openTypePairs ? undefined : (font.latinWidths ?? font.localLatin)?.classicPair)
+      (font.openTypePairs || (modernPairs && widths?.legacyPairsOnly)
+        ? undefined
+        : widths?.classicPair)
     if ((classicPair || font.localLatin) && font.kerning === 'normal' && classicText(text, font)) {
       const known = this.pairFonts.get(font)
       if (known) return known
@@ -354,16 +366,14 @@ export class WordMeasure {
       // Retain browser shaping for any unsupported cluster. Keep a distinct
       // ink font so adjacent non-ASCII text cannot absorb a measured span.
       if (!text || font.caps || font.vertical) return
-      if (!/^[\x20-\x7e]+$/.test(text)) {
-        if (!latin.symbols) return
-        for (const ch of text) if (!/[ -~¥]/.test(ch) && !latin.symbols[ch]) return
-      }
+      if (!supportedLatin(text, latin)) return
       let profile = this.cells.get(font)
       if (!profile) {
         profile = {
           scale: scaledAverage(latin.average, font.widthScale) / latin.average,
           extra: Number(font.identity.bold && !!latin.simulatedBold),
           letters: new Map(),
+          ligatures: !font.noLigatures && !font.spacing ? latin.ligatures : undefined,
           em: latin.em,
           ink: { ...font, kerning: 'none' },
           substitute: true,
@@ -438,7 +448,7 @@ export class WordMeasure {
 
   private substituteWidth(text: string, font: Font, profile: CellProfile) {
     const { table, em, ligatures } = profile
-    const glyph = text.startsWith('f') && text.length > 1 ? ligatures?.get(text) : undefined
+    const glyph = text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
       (text === '¥' || (text === '\\' && displayText(text, font) === '¥')
@@ -458,6 +468,7 @@ export class WordMeasure {
   // Use the same glyph groups for measurement and paint. Contiguous Han
   // stay together and each standard ligature receives a single advance.
   private substitutePieces(text: string, { table, ligatures }: CellProfile) {
+    if (ligatures && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
     const pieces =
       ligatures && text.includes('f')
         ? /[\u3400-\u9fff\uf900-\ufaff]+|ff[il]|f[fil]|./gu
@@ -565,7 +576,7 @@ export class WordMeasure {
     const simple = latin.test(text)
     if (profile?.substitute) {
       let width = 0
-      if (profile.ligatures && text.length > 1 && text.includes('f')) {
+      if (profile.ligatures && text.length > 1 && /[ft]/.test(text)) {
         for (const part of this.substitutePieces(text, profile))
           width += this.substituteWidth(part[0], font, profile)
       } else for (const ch of text) width += this.substituteWidth(ch, font, profile)

@@ -387,6 +387,19 @@ export class WordStyles {
 
   private missingFace(identity: FontIdentity, east: boolean) {
     const { name, family, alias } = identity
+    // Word uses the Aptos text cell for its Narrow cuts too. Only
+    // supply it for an absent face, leaving local and CSS variants intact.
+    if (
+      !east &&
+      !this.legacy &&
+      family === 'Aptos Narrow' &&
+      !alias &&
+      this.fonts &&
+      documentCells(this.fonts).missingLatin(identity)
+    ) {
+      const { ascent, leading } = sourceMetrics.Aptos
+      return { ascent, leading }
+    }
     if (alias || family || name.length > 256 || textCell(identity) || localCjkFallback(name)) return
     // An Office face can have a known design cell even when the browser
     // has to paint a substitute. Prefer real local measurements if present.
@@ -972,10 +985,10 @@ export class WordStyles {
     if (shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12) {
       // Word 2007–2010 also uses nominal advances for a missing Latin
       // face. Only apply the modern classic-pair probe to installed text.
-      const widths = latinWidths(identity, this.fonts, kerning === 'normal')
+      const widths = latinWidths(identity, this.fonts, kerning === 'normal', modern)
       if (widths) {
         const cells = documentCells(this.fonts)
-        if (cells.missingLatin(identity)) {
+        if (cells.missingWordLatin(identity)) {
           font.latinWidths = widths
           // Modern Word scales the named face's OpenType pairs with
           // its glyphs. Keep classic and inferred faces on the base em.
