@@ -225,22 +225,14 @@ function wrapParagraph(
   const row = finish()
   const endMark = get(para, 'endParaRPr')
   const endStyle = runStyle(endMark, false)
+  // Only an empty line takes its size from the paragraph mark.
+  // After a manual break a populated line still uses its own runs,
+  // even if the mark inherits a larger size from the slide master.
   if (!row.runs.length)
     row.height = !endMark && breakSize && (presentation || frame.cell) ? breakSize : endStyle.size
   else if (endMark) closeLine(row, endStyle)
   const base = lines[0].runs[0] ?? endStyle
-
-  // A size inherited solely from the master can still set the final
-  // advance of a soft-broken placeholder with a language-only mark.
-  const sizeSource = ps.find((p) => attr(get(p, 'defRPr'), 'sz') !== undefined)
-  const endSize =
-    breakSize &&
-    endMark &&
-    !attr(endMark, 'sz') &&
-    sizeSource?.parentElement?.parentElement?.localName === 'txStyles'
-      ? endStyle.size
-      : 0
-  return { lines, base, right, endSize, equationAlign }
+  return { lines, base, right, equationAlign }
 }
 
 // PowerPoint uses the font cell's ascent fraction. Canvas can report
@@ -374,7 +366,7 @@ export function layoutText(frame: TextFrame, scale: number) {
     const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
     const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
     const list = listLayout(frame, ps, level, counters, presentation)
-    const { lines, base, right, endSize, equationAlign } = wrapParagraph(
+    const { lines, base, right, equationAlign } = wrapParagraph(
       frame,
       para,
       ps,
@@ -417,10 +409,7 @@ export function layoutText(frame: TextFrame, scale: number) {
         : undefined
     for (const line of lines) {
       const size = line.height || base.size
-      // The mark has no ink. It can increase the advance without resizing
-      // the visible glyphs, their descent or their selection rectangles.
-      const em = line === lines.at(-1) ? Math.max(size, endSize) : size
-      const natural = em * singleSpacing
+      const natural = size * singleSpacing
       const advance =
         relative === undefined
           ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
@@ -440,9 +429,8 @@ export function layoutText(frame: TextFrame, scale: number) {
       } else if (!frame.vertical || frame.vertical === 'horz') {
         const ratio = baselineRatio(frame, line, metrics, presentation)
         if (ratio !== undefined) {
-          const cell = size * singleSpacing
-          const descent = cell * (1 - ratio)
-          line.inkCenter = cell * (ratio - 0.5)
+          const descent = natural * (1 - ratio)
+          line.inkCenter = natural * (ratio - 0.5)
           if (presentation) {
             // In expanded lines Office reserves at least a quarter of the
             // pitch below the baseline. In compressed lines it reserves at
@@ -453,7 +441,7 @@ export function layoutText(frame: TextFrame, scale: number) {
               (advance > natural + 1e-9 && quarter > descent) ||
               (advance < natural - 1e-9 && quarter < descent)
             )
-              endAdjustment = Math.min(descent, cell / 4) - quarter
+              endAdjustment = Math.min(descent, natural / 4) - quarter
             below = Math.min(advance / 2, descent - endAdjustment)
           } else {
             const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
