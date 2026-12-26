@@ -1,5 +1,5 @@
 import type { Cell } from '../api.js'
-import { measureBox, richCells } from './typography.js'
+import { measureBox, richCells, substituteLabels } from './typography.js'
 import { wrapSpacing } from './wrapSpacing.js'
 
 // Blank columns participate in the automatic row height, including
@@ -120,7 +120,7 @@ export class WrappedRows {
       }
     }
     const measured = new Set<number>()
-    const boxes: { row: number; box: HTMLElement; wrap: boolean }[] = []
+    const boxes: { row: number; box: HTMLElement; wrap: boolean; substitute?: Cell }[] = []
     for (const [i, index] of pending.entries()) {
       const cell = cells.get(index)
       const row = Math.floor(index / this.stride)
@@ -147,7 +147,7 @@ export class WrappedRows {
       const box = document.createElement('div')
       // The host reset clears the locale used for font fallback.
       if (lang) box.lang = lang
-      if (wrap && !runs) this.spacing(cell)
+      const substitute = wrap && !runs ? this.spacing(cell) : undefined
       measureBox(box, cell, width)
       if (root === host) {
         box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText
@@ -155,7 +155,7 @@ export class WrappedRows {
           span.style.cssText = 'all:unset;' + span.style.cssText
       }
       root.appendChild(box)
-      boxes.push({ row, box, wrap })
+      boxes.push({ row, box, wrap, substitute })
       if (wrap) measured.add(row)
       budget.characters -= cell.text.length
       budget.runs -= runs
@@ -163,7 +163,7 @@ export class WrappedRows {
     if (!boxes.length) return
     try {
       document.body.appendChild(host)
-      for (const { row, box, wrap } of boxes) {
+      for (const { row, box, wrap, substitute } of boxes) {
         // The resolved border-box height stays in layout pixels even
         // when the embedding page scales the document.
         const style = document.defaultView.getComputedStyle(box)
@@ -176,6 +176,11 @@ export class WrappedRows {
         // shared baseline adjustment and the row's thick edges.
         const rounded = Math.ceil(height * 2) / 2
         const required = wrap ? Math.min(546 + parseFloat(style.paddingBottom), rounded) : rounded
+        if (substitute) {
+          const content = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+          if (content >= 2 * parseFloat(style.lineHeight))
+            substituteLabels.set(substitute, { width: box.style.width, height: content })
+        }
         const floor = reflow?.get(row)
         if (floor !== undefined && required > floor) reflow?.set(row, required)
         const grow = required > rowHeight(row)

@@ -270,6 +270,90 @@ export function hangHyphens(inline: HTMLElement) {
   }
 }
 
+// Paint only a measured multiline label at its fitted size. The natural
+// measurement box has no explicit height and retains its original pitch.
+export const substituteLabels = new WeakMap<Cell, { width: string; height: number }>()
+
+function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
+  const fit = substituteLabels.get(cell)
+  if (
+    !fit ||
+    box.style.width !== fit.width ||
+    parseFloat(box.style.height) !== fit.height ||
+    box.style.alignContent === 'start' ||
+    box.style.alignContent === 'end'
+  )
+    return
+  const pitch = parseFloat(cell.style?.lineHeight ?? ''),
+    count = fit.height / pitch
+  if (!(count >= 2 && Number.isInteger(count))) return
+  try {
+    const c = (context ??= document.createElement('canvas').getContext('2d'))
+    if (!c) return
+    c.save()
+    try {
+      const font = cellFont(cell.style)
+      c.font = font.face
+      c.fontKerning = 'none'
+      c.letterSpacing = '0px'
+      c.textRendering = 'auto'
+      // With hard breaks use the actual first and last lines. For soft
+      // wraps, bound both edges without another DOM layout.
+      const lines = text.split('\n')
+      const hard = lines.length === count
+      const top = c.measureText(hard ? lines[0] : text)
+      const bottom = hard ? c.measureText(lines[count - 1]) : top
+      const a = top.fontBoundingBoxAscent,
+        d = top.fontBoundingBoxDescent
+      const up = top.actualBoundingBoxAscent,
+        down = bottom.actualBoundingBoxDescent
+      // CSS splits leading and floors the space above the baseline.
+      const baseline = (p: number) => a + Math.floor((p - a - d) / 2)
+      if (!(up > 0 && down > pitch - baseline(pitch))) return
+      // Reserve both one-pixel cell insets and a pixel for rounding.
+      // Borrow at most a pixel per gap. For hard lines that still spill
+      // or whose bold ink already exceeds the pitch, keep lines apart.
+      const gaps = count - 1,
+        excess = up + down - pitch
+      const reduction = Math.max(0, excess + 3) / gaps
+      const shrink = hard && (excess + 2 > gaps || (excess > 0 && font.identity.bold))
+      const line = shrink
+        ? pitch + Number(font.identity.bold)
+        : Math.max(font.size, pitch - Math.min(1, reduction))
+      const ink = up + down + gaps * line
+      const scale = shrink ? (fit.height - 3) / ink : 1
+      if (!(scale > 0 && scale <= 1 && ink * scale <= fit.height)) return
+      const span = document.createElement('span')
+      span.style.lineHeight = line + 'px'
+      const dy = (line + up - down) / 2 - baseline(line)
+      span.style.translate = '0 ' + dy * scale + 'px'
+      if (scale < 1) {
+        // Scale both axes and restore each hard line's measured advance.
+        // Keep the text and its line feeds intact for copy and search.
+        span.style.transform = 'scale(' + scale + ')'
+        span.style.transformOrigin = 'left center'
+        span.style.width = 100 / scale + '%'
+        span.style.whiteSpace = 'pre'
+        for (const [i, value] of lines.entries()) {
+          const part = document.createElement('span')
+          if (value) {
+            const width = c.measureText(value).width
+            part.style.letterSpacing = (width / scale - width) / value.length + 'px'
+          }
+          part.textContent = value + (i < gaps ? '\n' : '')
+          span.append(part)
+        }
+      } else span.textContent = text
+      box.replaceChildren(span)
+      return true
+    } finally {
+      c.restore()
+    }
+  } catch {
+    // A blocked or incomplete canvas retains normal text.
+  }
+}
+
 // A single grid item keeps adjacent runs in the same inline formatting
 // context. Suppress the parent font strut so small lines can shrink.
 export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: string) {
@@ -278,6 +362,7 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
   if (cell?.style?.lineBreak === 'anywhere') box.style.setProperty('text-spacing-trim', 'space-all')
   const runs = cell && !cell.numberKind && richCells.get(cell)
   if (!runs || text !== displayText(cell.text)) {
+    if (cell && !runs && box.style.height && paintSubstitute(box, cell, text)) return
     box.textContent = text
     return
   }

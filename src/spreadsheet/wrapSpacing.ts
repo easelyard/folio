@@ -206,7 +206,12 @@ function gridFont(
     const em = Math.round((2 * font.size) / wrapScale(mdw))
     const half = Math.round(em / 2)
     const extra = Number(bold)
-    return { margin: Math.ceil((half + extra) / 4), advance: () => 2 * half + extra, fullCells }
+    return {
+      margin: Math.ceil((half + extra) / 4),
+      advance: () => 2 * half + extra,
+      fullCells,
+      substitute: !installed,
+    }
   }
 
   const em = Math.round(2 * font.size)
@@ -312,7 +317,12 @@ export function wrapSpacing(
     const supported = fixed
       ? /^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/
       : /^[ -~\u00a0]+$/
-    if (!text.trim() || !supported.test(text)) return
+    const mixed =
+      fixed &&
+      cell.text.length <= 4096 &&
+      /[a-z\u00c0-\u00ff]/i.test(text) &&
+      /^[ -~\u00a0-\u00ff\u3000-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/.test(text)
+    if (!text.trim() || (!mixed && !supported.test(text))) return
 
     let margin, spacing, fullCells
     try {
@@ -324,6 +334,9 @@ export function wrapSpacing(
         cache.set(primary, gridFont(canvas, font, primary, mdw, aliases))
       const metrics = cache.get(primary)
       if (!metrics) return
+      // Keep browser shaping. Return only a confirmed substitute to
+      // let the row fitter qualify its label for an ink check at paint.
+      if (mixed) return metrics.substitute ? cell : undefined
       // The fixed Japanese grid permits a break after any full cell,
       // including punctuation. Mixed-width text keeps browser shaping.
       fullCells = metrics.fullCells
