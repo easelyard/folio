@@ -11,8 +11,13 @@ let serial = 0
 
 function fontList(pkg: Package, main: string) {
   const source = pkg.xml(main)
-  if (source?.localName === 'presentation')
+  if (source?.localName === 'presentation') {
+    // PowerPoint ignores retained font parts unless embedding is enabled.
+    // saveSubsetFonts only controls how much of a face is saved.
+    const enabled = attr(source, 'embedTrueTypeFonts')?.trim()
+    if (enabled !== '1' && enabled !== 'true') return
     return { list: get(source, 'embeddedFontLst'), base: main, word: false }
+  }
   if (source?.localName !== 'document') return
   const base = pkg.link(main, 'fontTable')
   if (base) return { list: pkg.xml(base), base, word: true }
