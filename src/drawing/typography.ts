@@ -239,7 +239,7 @@ export interface TextFrame {
   meiryoWidths?: Map<string, GlyphWidths | null>
   theme: Theme
   bodies: NodeRef[]
-  slide?: { number: number; standalone: boolean }
+  slide?: { number: number; ordinary: boolean; standalone: boolean }
   styles: NodeRef[]
   ref: NodeRef
   w: number

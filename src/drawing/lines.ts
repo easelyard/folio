@@ -120,14 +120,18 @@ function wrapParagraph(
     })
   let inheritedKern = 0
   if (advances) {
-    // MS-OI29500 §2.1.1399. A matching master text level ends the
-    // kerning cascade. Without a threshold there, Office leaves kerning
-    // off, even if the presentation enables it for ordinary shapes.
-    const master = ps.some((p) => p?.parentElement?.parentElement?.localName === 'txStyles')
-    const sources = master
-      ? defs.filter((_, i) => ps[i]?.parentElement?.localName !== 'defaultTextStyle')
-      : defs
-    inheritedKern = number(sources, 'kern')
+    // MS-OI29500 §2.1.1399. Ordinary shapes use presentation defaults.
+    // Placeholders use the master. Only matching list levels contribute
+    // kerning, never defPPr. A present style without a threshold leaves
+    // kerning off. A missing XML style implies a 12 pt threshold.
+    const [master, defaults] = frame.styles
+    const ordinary = frame.slide?.ordinary
+    const style = ordinary ? defaults : master
+    const sources = defs.filter((_, i) => {
+      const p = ps[i]
+      return p?.localName !== 'defPPr' && (ordinary || p?.parentElement !== defaults)
+    })
+    inheritedKern = number(sources, 'kern', para.namespaceURI && !style ? 1200 : 0)
   }
   let equationAlign: string | undefined
   let breakSize = 0

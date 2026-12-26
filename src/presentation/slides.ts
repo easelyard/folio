@@ -259,6 +259,7 @@ async function render(
           hidden && id ? hiddenParagraphs(hidden, id) : undefined,
           {
             number: slideNumber,
+            ordinary,
             standalone: ordinary && !shape.closest('*|grpSp'),
           },
         )
