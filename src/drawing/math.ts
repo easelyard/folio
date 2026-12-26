@@ -48,12 +48,12 @@ function largeOperator(symbol: Formula, axis: number, minHeight: number): Formul
 // STIX Two Math, normalized by unitsPerEm. Canvas cannot expose MATH
 // tables, so use the fallback face's vertical advances for the drawn surd.
 const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
-// Word display math has two short surds, followed by large variants
+// Office display math has two short surds, followed by large variants
 // spaced one extender apart. Approximate their heights in control ems.
 const displaySurds = [0.9625, 1.242, 2.23, 3.334, 4.46]
 
-function ruleWeight(em: number, wordDisplay: boolean) {
-  return em * (wordDisplay ? ruleThickness : 0.068)
+function ruleWeight(em: number, controlled: boolean) {
+  return em * (controlled ? ruleThickness : 0.068)
 }
 
 function radical(
@@ -61,47 +61,58 @@ function radical(
   degree: Formula,
   bar: (width: number, n: number) => Formula,
   em: number,
-  display: boolean,
   ink: string,
-  wordDisplay: boolean,
+  {
+    display,
+    controlled,
+    presentation,
+    outer,
+  }: { display: boolean; controlled: boolean; presentation: boolean; outer: boolean },
 ) {
   // Use the MATH vertical gap for the argument style. Even a small
   // variable reserves a minimum ascent beneath the overbar in Word.
-  const gap = em * (wordDisplay ? (display ? 0.1685 : 0.081) : display ? 0.17 : 0.085)
-  const ascent = Math.max(body.above, em * (wordDisplay ? 0.61 : 0.5))
-  const thickness = ruleWeight(em, wordDisplay)
+  const gap = em * (controlled ? (display ? 0.1685 : 0.081) : display ? 0.17 : 0.085)
+  const ascent = Math.max(body.above, em * (presentation ? 0.48 : controlled ? 0.61 : 0.5))
+  const thickness = ruleWeight(em, controlled)
   let above = ascent + gap + thickness
   const target = above + body.below
   // The variant includes the rule. Center its stem around the operand
   // while preserving the minimum gap. Extra ascender belongs outside.
-  const variants = wordDisplay ? displaySurds : radicalAdvances
-  const advance = variants.find((h) => h * em >= target)
+  const variants = controlled ? displaySurds : radicalAdvances
+  // Allow for rounding of the substitute face near a variant boundary.
+  const tolerance = presentation ? em * 0.015 : 0
+  const advance = variants.find((h) => h * em + tolerance >= target)
   const height = advance ? advance * em : target
-  if (wordDisplay) above = Math.max(above, (height + ascent - body.below) / 2 + thickness)
+  if (controlled) above = Math.max(above, (height + ascent - body.below) / 2 + thickness)
   const below = height - above
   // The small display variant occupies about two thirds of a control
   // em. Larger variants need the full width of the extensible radical.
-  const small = wordDisplay && advance === displaySurds[0]
-  // Only the compact overbar ends flush with the operand.
-  const rule = bar(body.width + (small ? thickness / 2 : em * 0.1), em)
+  const small = controlled && advance === displaySurds[0]
+  // Slide overbars and the small Word overbar end flush with the operand.
+  const rule = bar(body.width + (small || presentation ? thickness / 2 : em * 0.1), em)
   const top = above - rule.above
-  const root = delimiter('√', { ...body, above, below }, small ? (em * 5) / 6 : em, ink)
+  const slideScale = small ? (outer ? 0.86 : 0.82) : 0.98
+  const rootEm = presentation ? em * slideScale : small ? (em * 5) / 6 : em
+  const root = delimiter('√', { ...body, above, below }, rootEm, ink, { presentation })
   const before = degree.width ? em * 0.065 : 0
   const start = Math.max(0, before + degree.width - em * 0.335)
   const x = start + root.width
   const box = combine(x + rule.width - rule.above, [
-    [degree, before, below - height * (wordDisplay ? 0.65 : 0.55) - degree.below],
+    [degree, before, below - height * (controlled ? 0.65 : 0.55) - degree.below],
     [root, start, 0],
     [body, x, 0],
     [rule, x - rule.above, -top],
   ])
-  return { ...box, above: Math.max(box.above, above + (wordDisplay ? thickness : em * 0.078)) }
+  const compact = presentation && outer && advance !== undefined && advance <= displaySurds[1]
+  const extra = compact ? thickness / 2 : controlled ? thickness : em * 0.078
+  return { ...box, above: Math.max(box.above, above + extra) }
 }
 
 interface MathOptions {
   fontScale?: number
   controlSize?: number
-  mode?: 'inline' | 'display' | 'slideDisplay'
+  mode?: 'inline' | 'display'
+  presentation?: boolean
   mathProperties?: NodeRef
   fonts?: ReadonlyMap<string, string>
 }
@@ -116,11 +127,11 @@ export function formula(
     controlSize,
     mode = node.localName === 'oMathPara' ? 'display' : 'inline',
     mathProperties,
+    presentation = false,
     fonts,
   }: MathOptions = {},
 ): Formula {
-  const display = mode !== 'inline'
-  const slideDisplay = mode === 'slideDisplay'
+  const display = mode === 'display'
   for (const props of node.getElementsByTagNameNS('*', 'rPr')) {
     if (props.parentElement?.localName === 'ctrlPr') continue
     const authored = runSize(props)
@@ -138,25 +149,29 @@ export function formula(
   if (nativeTracking(c)) c.letterSpacing = '0px'
   c.textBaseline = 'alphabetic'
   c.textAlign = 'left'
-  const wordDisplay = mode === 'display' && (controlSize !== undefined || !!mathProperties)
-  const control = wordDisplay ? (controlSize ?? size) : size
+  const wordDisplay = display && (controlSize !== undefined || !!mathProperties)
+  // Slide equations, including inline ones, use the same control em
+  // and MATH metrics as a Word display. Slide scripts retain precision.
+  const controlled = wordDisplay || presentation
+  const control = controlled ? (controlSize ?? size) : size
   let objectSize = 0,
     textSize = 0
   function authoredSize(parent: NodeRef) {
     const value = children(parent, 'rPr').map(runSize).find(Boolean)
     return value && value * fontScale
   }
-  // Script and script-script sizes are truncated independently in half-points.
-  const scriptSize = (ratio: number) => Math.max(1, Math.floor(size * 1.5 * ratio)) / 1.5
-  const fallback = !!(wordDisplay && preset && fonts && documentCells(fonts).missingLatin(identity))
+  // Word truncates script and script-script sizes independently in half-points.
+  const scriptSize = (ratio: number) =>
+    presentation ? size * ratio : Math.max(1, Math.floor(size * 1.5 * ratio)) / 1.5
+  const fallback = !!(controlled && preset && fonts && documentCells(fonts).missingLatin(identity))
   const { glyph, mathRun } = symbols(
     c,
     family,
     ink,
     size,
     fontScale,
-    slideDisplay,
-    wordDisplay ? control : undefined,
+    presentation,
+    controlled ? control : undefined,
     fallback,
   )
   // Use the nominal display axis for a missing default face. Small
@@ -164,7 +179,7 @@ export function formula(
   let axisHeight = 0.258
   let displayScale = 1.35,
     integralScale = 1.35
-  if (wordDisplay) {
+  if (controlled) {
     // Keep the same probe size as the glyphs. Chromium uses coarser
     // ink bounds for larger fonts, affecting the measured math axis.
     c.font = '256px ' + family
@@ -187,7 +202,7 @@ export function formula(
   // Relative OpenType MATH defaults for the fallback face. Keep rules
   // and script offsets in em units through the canvas transformation.
   function bar(width: number, n: number): Formula {
-    const weight = ruleWeight(n, wordDisplay)
+    const weight = ruleWeight(n, controlled)
     return {
       width,
       above: weight / 2,
@@ -209,17 +224,17 @@ export function formula(
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
     const props = get(e, tag + 'Pr')
-    // Word uses the outer object's control em throughout its arguments.
+    // Controlled math uses the outer object's control em throughout its arguments.
     // The runs within them retain their own authored character sizes.
-    const outer = wordDisplay && e.parentElement?.localName === 'oMath'
-    const explicit = props && (!wordDisplay || outer) && authoredSize(get(props, 'ctrlPr'))
+    const outer = controlled && e.parentElement?.localName === 'oMath'
+    const explicit = props && (!controlled || outer) && authoredSize(get(props, 'ctrlPr'))
     if (outer) {
       if (explicit) inherited = explicit
       if (tag === 'r') textSize = Math.max(textSize, authoredSize(e) ?? size)
       else objectSize = Math.max(objectSize, inherited)
     }
     const em = ((explicit || inherited) * n) / size
-    const small = wordDisplay
+    const small = controlled
       ? Math.min(n, scriptSize(n === size ? 0.73 : 0.6))
       : Math.min(n, Math.max(size * 0.55, n * 0.7))
     const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1, inherited)
@@ -253,7 +268,7 @@ export function formula(
       return combine(width, parts)
     }
     function scripts(base: Formula, above: Formula, below: Formula, before = false) {
-      const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
+      const cramped = controlled && !!e?.closest('*|rad,*|den,*|sub')
       // Single glyphs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
       function atControlSize(key: string) {
@@ -262,7 +277,7 @@ export function formula(
         if (!run || (authoredSize(run) ?? size) !== inherited) return ''
         return get(run, 't')?.textContent ?? ''
       }
-      const simple = wordDisplay && tag !== 'nary' && /^.$/u.test(atControlSize('e'))
+      const simple = controlled && tag !== 'nary' && /^.$/u.test(atControlSize('e'))
       // Canvas cannot request OpenType ssty. A first-level script at
       // the control size uses shorter ascenders and descenders. Keep
       // the drawn glyph and its selection bounds at the authored size.
@@ -287,14 +302,14 @@ export function formula(
       const x = (script: Formula) => (before ? extra - script.width : base.width)
       const parts: Piece[] = [[base, before ? extra : 0, 0]]
       const rise = Math.max(
-        wordDisplay ? (cramped ? 0.3 : 0.366) * em : 0.36 * n,
-        simple ? 0 : base.above - (wordDisplay ? em * 0.225 : n * 0.38),
+        controlled ? (cramped ? 0.3 : presentation ? 0.34 : 0.366) * em : 0.36 * n,
+        simple ? 0 : base.above - (controlled ? em * 0.225 : n * 0.38),
         above.below + 0.2 * em,
       )
       const drop = Math.max(
-        wordDisplay ? 0.204 * em : 0.21 * n,
-        simple ? 0 : base.below + (wordDisplay ? em * 0.15625 : n * 0.04),
-        wordDisplay ? below.above - em * 0.37 : 0,
+        controlled ? 0.204 * em : 0.21 * n,
+        simple ? 0 : base.below + (controlled ? em * 0.15625 : n * 0.04),
+        controlled ? below.above - em * 0.37 : 0,
       )
       const clearance =
         above.width && below.width
@@ -303,7 +318,13 @@ export function formula(
       if (above.width) parts.push([above, x(above) + upper, -rise - clearance])
       if (below.width) parts.push([below, x(below) + lower, drop + clearance])
       // Side limits share the operator's following space.
-      const trailing = wordDisplay && tag !== 'nary' && extra ? em * (simple ? 0.06 : 0.04) : 0
+      const slideGap = (above.width && !cramped) || (below.width && n < size) ? em * 0.05 : 0
+      const trailing =
+        !controlled || tag === 'nary' || !extra
+          ? 0
+          : presentation
+            ? slideGap
+            : em * (simple ? 0.06 : 0.04)
       return combine(base.width + extra + trailing, parts)
     }
     function stretch(text: string, body: Formula) {
@@ -313,14 +334,10 @@ export function formula(
         '{}[]()√⟨⟩〈〉|‖'.includes(text) &&
         text.length === 1
       )
-        return delimiter(
-          text,
-          body,
-          em,
-          ink,
-          wordDisplay ? axis : undefined,
-          prop(props, 'shp') === 'match',
-        )
+        return delimiter(text, body, em, ink, {
+          axis: wordDisplay ? axis : undefined,
+          match: prop(props, 'shp') === 'match',
+        })
       return glyph(text, em)
     }
     switch (tag) {
@@ -333,26 +350,34 @@ export function formula(
         const nested = !!e.parentElement?.closest('*|num,*|den')
         const large = display && n === size && !nested
         // Word reduces nested fractions only with smallFrac enabled
-        // (MS-OI29500 §2.1.1700). The rule and gaps use the control em.
-        const fractionSize = wordDisplay
-          ? nested && on(mathProperties, 'smallFrac')
-            ? small
-            : n
-          : large
-            ? n
-            : n * 0.85
-        const a = child('num', fractionSize),
-          b = child('den', fractionSize)
+        // (MS-OI29500 §2.1.1700). PowerPoint reduces inline arguments
+        // one script level, preserving the parent rule and gap sizes.
+        const reduce = presentation ? !display : nested && on(mathProperties, 'smallFrac')
+        const fractionSize = controlled ? (reduce ? small : n) : large ? n : n * 0.85
+        let a = child('num', fractionSize)
+        const b = child('den', fractionSize)
+        // At script sizes optical forms have a taller x-height and
+        // shorter ascenders. Stacks retain their own vertical metrics.
+        if (presentation && fractionSize < n && a.above < fractionSize * 0.75) {
+          const scale = a.above < fractionSize * 0.55 ? 1.06 : 0.938
+          a = { ...a, above: a.above * scale }
+        }
         if (type === 'lin' || type === 'skw') return row([a, glyph('⁄', n), b], 0.08 * n)
-        const width = Math.max(a.width, b.width) + (wordDisplay ? 0 : 0.32 * em)
+        // A nested slide fraction extends the outer rule on both sides.
+        // Only the right projection adds to the advance.
+        const overhang = presentation && (get(e, 'num', 'f') || get(e, 'den', 'f')) ? em / 10 : 0
+        const span = Math.max(a.width, b.width)
+        // Allow a small side bearing for narrow slide fractions.
+        const bearing = presentation && !overhang && span > 0 && span < em ? em / 40 : 0
+        const width = span + (controlled ? overhang + bearing : 0.32 * em)
         if (!width) return empty
-        const rule = bar(width, em)
+        const rule = bar(width + overhang, em)
         // OpenType MATH measures the numerator and denominator gaps
         // from the edge of the rule. The baseline shifts are minima.
         const shift = em * (large ? 0.64 : 0.585)
-        const up = wordDisplay ? em * (large ? 0.757 : type === 'noBar' ? 0.459 : 0.586) : shift
-        const down = wordDisplay ? em * (large ? 0.669 : type === 'noBar' ? 0.376 : 0.503) : shift
-        if (type === 'noBar' && wordDisplay) {
+        const up = controlled ? em * (large ? 0.757 : type === 'noBar' ? 0.459 : 0.586) : shift
+        const down = controlled ? em * (large ? 0.669 : type === 'noBar' ? 0.376 : 0.503) : shift
+        if (type === 'noBar' && controlled) {
           // A stack without a rule shares the minimum gap equally.
           const clearance =
             Math.max(0, a.below + b.above + em * (large ? 0.322 : 0.195) - up - down) / 2
@@ -362,7 +387,7 @@ export function formula(
           ])
         }
         const gap = large
-          ? rule.above + em * (wordDisplay ? displayFractionGap : 0.15)
+          ? rule.above + em * (controlled ? displayFractionGap : 0.15)
           : 3 * rule.above
         const parts: Piece[] = [
           [a, (width - a.width) / 2, Math.min(-up, axis - gap - a.below)],
@@ -370,9 +395,9 @@ export function formula(
         ]
         if (type === 'noBar') return combine(width, parts)
         const withRule = (line: Formula, x: number) => combine(width, [...parts, [line, x, axis]])
-        // Word separates adjacent fractions in the row. Elsewhere inset
+        // Separate adjacent display fractions in the row. Elsewhere inset
         // facing ends of the rules without changing the overall advance.
-        if (wordDisplay) return { ...withRule(rule, 0), fraction: em }
+        if (controlled) return { ...withRule(rule, -overhang), fraction: em }
         return {
           ...withRule(rule, 0),
           trimRule(left, right) {
@@ -391,9 +416,9 @@ export function formula(
         const body = child('e')
         const deg = on(props, 'degHide')
           ? empty
-          : child('deg', wordDisplay ? scriptSize(0.6) : small * 0.8)
-        const large = display && !(wordDisplay && e.closest('*|num,*|den'))
-        return radical(body, deg, bar, em, large, ink, wordDisplay)
+          : child('deg', controlled ? scriptSize(0.6) : small * 0.8)
+        const large = display && !(controlled && e.closest('*|num,*|den'))
+        return radical(body, deg, bar, em, ink, { display: large, controlled, presentation, outer })
       }
       case 'nary': {
         const ch = prop(props, 'chr') ?? '∫'
@@ -529,12 +554,10 @@ export function formula(
         )
       }
     }
-    if (!wordDisplay && !slideDisplay) return box
-    // Add MathLeading once at the top of a display equation.
-    const above = box.above + (wordDisplay ? (objectSize || control) * 0.1465 : control * 0.15)
-    if (wordDisplay)
-      return { ...box, above, displaySize: Math.max(objectSize, textSize) || control }
-    return { ...box, above }
+    if (!controlled) return box
+    // Add MathLeading once, outside the expression.
+    const above = box.above + (objectSize || control) * 0.1465
+    return { ...box, above, displaySize: Math.max(objectSize, textSize) || control }
   } finally {
     c.restore()
   }

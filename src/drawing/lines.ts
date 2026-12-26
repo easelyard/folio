@@ -143,10 +143,12 @@ function wrapParagraph(
       }
       const box = formula(c, expression, style.size, style.ink, {
         fontScale: scale,
-        mode: mathOnly && presentation ? 'slideDisplay' : display ? 'display' : 'inline',
+        mode: display ? 'display' : 'inline',
+        presentation,
         fonts: frame.theme.fonts,
       })
       if (!box.width) continue
+      if (box.displaySize) style.size = box.displaySize
       addEquation(style, box)
       continue
     }
@@ -381,11 +383,19 @@ export function layoutText(frame: TextFrame, scale: number) {
       presentation,
       advances,
     )
+    // Standalone slide math owns its justification, even if the text
+    // paragraph has an explicit alignment of its own.
+    const paragraphAlign = prop(
+      [pp, get(bodies[0], 'lstStyle', key), get(bodies[0], 'lstStyle', 'defPPr')],
+      'algn',
+    )
     const align =
-      prop([pp, get(bodies[0], 'lstStyle', key), get(bodies[0], 'lstStyle', 'defPPr')], 'algn') ??
-      equationAlign ??
+      (presentation && equationAlign ? equationAlign : (paragraphAlign ?? equationAlign)) ??
       prop(ps, 'algn') ??
       'l'
+    // When both are centered, PowerPoint includes a trailing blank
+    // of about .224 em in the centering width, outside the formula.
+    const centeredEquation = presentation && equationAlign === 'ctr' && paragraphAlign === 'ctr'
     // A centered, unbulleted RTL block includes the separator at its
     // first word wrap when centering all lines of the paragraph.
     const wrapEnd =
@@ -416,9 +426,10 @@ export function layoutText(frame: TextFrame, scale: number) {
           ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
           : natural * relative
       endAdjustment = 0
-      let below = size * 0.24
+      const hasEquation = line.runs.some((r) => r.box)
+      let below = size * (presentation && hasEquation ? 0.25 : 0.24)
       let above = advance - below
-      if (line.runs.some((r) => r.box)) {
+      if (hasEquation) {
         // Formula boxes have explicit ascent/descent; keep their own baseline.
         for (const r of line.runs)
           if (r.box) {
@@ -456,7 +467,7 @@ export function layoutText(frame: TextFrame, scale: number) {
       alignLine(
         line,
         align,
-        width - right - separator,
+        width - right - separator - (centeredEquation ? size * 0.224 : 0),
         line === lines.at(-1),
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',

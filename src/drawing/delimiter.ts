@@ -8,8 +8,7 @@ export function delimiter(
   body: Formula,
   em: number,
   ink: string,
-  axis?: number,
-  match = false,
+  { axis, match, presentation }: { axis?: number; match?: boolean; presentation?: boolean } = {},
 ): Formula {
   let { above, below } = body
   const angle = '⟨⟩〈〉'.includes(symbol)
@@ -64,7 +63,8 @@ export function delimiter(
         c.moveTo(0, h - em * 0.4)
         c.lineTo(w * 0.18, h - em * 0.48)
         c.lineTo(w * 0.42, h)
-        c.lineTo(w * 0.85, 0)
+        // The slide surd joins the overbar closer to its argument.
+        c.lineTo(w * (presentation ? 0.92 : 0.85), 0)
         c.lineTo(w, 0)
       } else if (symbol === '|' || symbol === '‖') {
         for (const offset of symbol === '|' ? [0.5] : [0.3, 0.7]) {

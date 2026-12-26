@@ -12,7 +12,7 @@ export interface Formula {
   width: number
   above: number
   below: number
-  /** Minimum text cell for a standalone Word display, in logical pixels. */
+  /** Minimum text cell for Word display or PowerPoint math, in logical pixels. */
   displaySize?: number
   trimRule?(left: boolean, right: boolean): Formula
   fence?: number

@@ -1,3 +1,4 @@
+import { sourceMetrics } from '../../fonts/metrics.js'
 import { attr, children, get, yes } from '../../container/package.js'
 import { measureBounds, paintText } from '../../render/advances.js'
 import { record } from '../../render/pages.js'
@@ -153,7 +154,7 @@ export function symbols(
   ink: string,
   size: number,
   fontScale: number,
-  slideDisplay: boolean,
+  presentation: boolean,
   control?: number,
   fallback = false,
 ) {
@@ -191,10 +192,17 @@ export function symbols(
         if (nominal) width = Math.max(advance - n * 0.08, nominal * n)
       }
     }
+    // Slide advances are rounded to eighths of a point, before
+    // optical script bearings and the spaces around operators.
+    if (presentation) {
+      if (fallback && /^ +$/.test(display)) width = display.length * n * 0.22
+      width = Math.round(width * 6) / 6
+    }
     const overhang = Math.max(0, advance - width)
     if (math?.optical) {
       if (figures) width += (text.length * n) / 36
-      else if (/^[A-Za-zα-ωΑ-Ω]$/.test(text)) width += n / 18
+      else if ((presentation || text.length === 1) && /^[A-Za-zα-ωΑ-Ω]+$/.test(text))
+        width += (text.length * n) / 18
     }
     const count = width > advance ? Array.from(display).length : 0
     const spread = count > 1 ? (width - advance) / count : 0
@@ -282,10 +290,12 @@ export function symbols(
     const color = rgb && /^[a-f0-9]{6}$/i.test(rgb) ? '#' + rgb : ink
     // Word uses math styles for variables, even on literal runs. Only
     // normal text inherits the word processor's bold and italic switches.
-    const normal = properties.some((p) => on(p, 'nor') || (!control && on(p, 'lit')))
+    // DrawingML keeps its run switches when using display metrics.
+    const word = !!control && !presentation
+    const normal = properties.some((p) => on(p, 'nor') || (!word && on(p, 'lit')))
     const math = !!control && !normal
-    const bold = style ? style === 'b' || style === 'bi' : !math && enabled('b', false)
-    const italic = style ? style === 'i' || style === 'bi' : math || enabled('i', true)
+    const bold = style ? style === 'b' || style === 'bi' : (!word || normal) && enabled('b', false)
+    const italic = style ? style === 'i' || style === 'bi' : (word && !normal) || enabled('i', true)
     if (!text || text.length > 4096 || normal) {
       const literal = (enabled('i', !!style && italic) ? 'italic ' : '') + (bold ? 'bold ' : '')
       return glyph(text, run, text, color, literal)
@@ -302,9 +312,9 @@ export function symbols(
             ? '−'
             : token === '*'
               ? '∗'
-              : Array.from(token, (ch) =>
-                  variant(ch, script, bold, variable && italic, !!control),
-                ).join('')
+              : Array.from(token, (ch) => variant(ch, script, bold, variable && italic, word)).join(
+                  '',
+                )
         // Optical script bearings apply when the control and run sizes agree.
         const box = glyph(
           token,
@@ -340,7 +350,9 @@ export function symbols(
         // A script is already tightly set. Within a display object Word
         // measures spaces in the outer control em, even for smaller runs.
         if (control && n < size) return box
-        const gap = (relation ? 5 : 4) / 18
+        // Slide operators use twentieths of the math face's line cell.
+        const unit = presentation ? sourceMetrics['Cambria Math'].leading / 20 : 1 / 18
+        const gap = (relation ? 5 : 4) * unit
         const space = (neighbor: string) =>
           gap *
           (control && (neighbor === '\ufffc' || e.parentElement?.localName !== 'oMath')
@@ -349,13 +361,9 @@ export function symbols(
         // In standalone math, ordinary spaces are authored content
         // in addition to operator spacing. Respect explicit math spaces.
         const left =
-          before && (!/\s$/.test(before) || ((slideDisplay || control) && before.endsWith(' ')))
-            ? space(before)
-            : 0
+          before && (!/\s$/.test(before) || (control && before.endsWith(' '))) ? space(before) : 0
         const right =
-          after && (!/^\s/.test(after) || ((slideDisplay || control) && after.startsWith(' ')))
-            ? space(after)
-            : 0
+          after && (!/^\s/.test(after) || (control && after.startsWith(' '))) ? space(after) : 0
         return combine(left + box.width + right, [[box, left, 0]])
       }),
     )
