@@ -365,6 +365,9 @@ export class DocProperties {
     // MS-DOC §2.6.1 sprmCHpsKern, including an explicit zero override.
     const kern = props.get(0x484b)?.i16(0)
     if (kern !== undefined && kern >= 0 && kern <= 3276) add(node, 'kern', { val: kern })
+    // MS-DOC §2.6.1 sprmCCharScale is an unsigned width percentage.
+    const scale = props.get(0x4852)?.u16(0)
+    if (scale !== undefined && scale >= 1 && scale <= 600) add(node, 'w', { val: scale })
     const family = (op: number) => this.fonts[props.get(op)?.u16(0) ?? -1]
     const ascii = family(0x4a4f),
       eastAsia = family(0x4a50),

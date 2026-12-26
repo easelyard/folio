@@ -104,6 +104,8 @@ export interface Font extends MeasuredFont, LineFont {
   legacyTextCell?: LineMetrics
   fixedJapanese?: boolean
   pgothic?: boolean
+  noLigatures?: boolean
+  unscaledKern?: boolean
   strike: boolean
   background?: string
   shift: number
@@ -642,6 +644,20 @@ export class WordStyles {
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'
+    const spacing = twips(setting(props, 'spacing'))
+    let noLigatures: boolean | undefined
+    const shapeLatin = !east && (!alias || !!identity.embedded)
+    if (shapeLatin) {
+      // Word 2013 enables standard ligatures by default. Character
+      // spacing and older layout modes also use legacy kern pairs.
+      const modern = !this.legacy && this.compatibilityMode >= 15
+      const ligatures = setting(props, 'ligatures')
+      noLigatures = ligatures
+        ? !(ligatures.startsWith('standard') || ligatures === 'all')
+        : !modern && (this.legacy || this.compatibilityMode >= 12)
+      if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
+      else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
+    }
     const vertical = setting(props, 'vertAlign')
     const ref = reference && !this.legacy ? referenceInk(identity, base) : undefined
     const shift =
@@ -663,6 +679,7 @@ export class WordStyles {
       (alias ? '"' + alias + '", ' : '') +
       family(name, east, japanese, this.pkg.fonts, alternates)
     const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
+    const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
     const background =
@@ -677,6 +694,12 @@ export class WordStyles {
       face,
       size,
       kerning,
+      noLigatures,
+      unscaledKern:
+        shapeLatin &&
+        widthScale !== 1 &&
+        kerning === 'normal' &&
+        (this.legacy || identity.embedded?.legacyKern),
       caps: capitalization(props, this.legacy),
       referenceSize: ref ? base : undefined,
       shift: shift + (number(setting(props, 'position')) * 2) / 3,
@@ -708,8 +731,8 @@ export class WordStyles {
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
       legacyTextCell,
       background,
-      spacing: twips(setting(props, 'spacing')),
-      widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,
+      spacing,
+      widthScale,
     }
     if (!cell && !sourceCell(selected)) return this.unprofiled(font, east, authored, false)
     // Word can save an inferred substitute as an FFN alternate or

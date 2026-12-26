@@ -74,6 +74,10 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
     const inkX = x + (item.inkOffset ?? 0)
+    if (font.noLigatures) {
+      c.save()
+      c.textRendering = 'optimizeSpeed'
+    }
     if (text === '\t') {
       if (item.leader && item.leaderCount)
         paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
@@ -83,6 +87,7 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>) {
         paintAdvance(c, glyphs, span.font, inkX + span.x, y + offset)
       }
     } else paintAdvance(c, displayText(text, font), font, inkX, y + offset)
+    if (font.noLigatures) c.restore()
     if (item.underlineSpans) {
       for (const [start, length] of item.underlineSpans)
         underline(c, font, x + start, y + height * 0.98, length)

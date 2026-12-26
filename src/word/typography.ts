@@ -62,6 +62,10 @@ export class WordMeasure {
 
   private activate(font: Font, precise = false) {
     if (font !== this.activeFont || precise !== this.precise) {
+      // Canvas can suppress optional ligatures independently of pair
+      // kerning. Restore normal shaping before measuring the next face.
+      if (!!font.noLigatures !== !!this.activeFont?.noLigatures)
+        this.c.textRendering = font.noLigatures ? 'optimizeSpeed' : 'auto'
       this.fontScale = applyFont(this.c, font, precise)
       this.activeFont = font
       this.precise = precise
@@ -90,29 +94,37 @@ export class WordMeasure {
 
   latinFont(text: string, font: Font) {
     const { family, name, bold, alias, embedded } = font.identity
-    if (alias || embedded || font.vertical || font.japanese) return font
+    if ((alias && !embedded) || font.vertical || font.japanese) return font
     // Word does not use the legacy kern pairs in these Latin slots
     // even when the run meets the kerning threshold.
     const unkerned =
+      !embedded &&
       font.kerning === 'normal' &&
       (family === 'Microsoft YaHei' ||
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
-    const simulated = bold && family === 'Yu Mincho Demibold' && font.caps !== 'small'
+    const simulated =
+      bold &&
+      font.caps !== 'small' &&
+      (embedded ? embedded.syntheticBold : family === 'Yu Mincho Demibold')
     if ((!unkerned && !simulated) || !latin.test(text)) return font
     const prior = this.latinFonts.get(font)
     if (prior) return prior
-    // Word simulates bold on Regular for Yu Mincho. Explicit Demibold
-    // uses its own advances. Keep the browser's bold ink for painting.
+    // Measure the regular outlines when Word simulates bold. A supplied
+    // real weight or explicit Yu Mincho Demibold keeps its own advances.
     let resolved = font
     if (unkerned && this.installed(family)) resolved = { ...font, kerning: 'none' }
     else if (
       simulated &&
-      japaneseFamily(name)?.[0] === 'Yu Mincho' &&
-      this.installed('Yu Mincho')
+      (embedded || (japaneseFamily(name)?.[0] === 'Yu Mincho' && this.installed('Yu Mincho')))
     ) {
       resolved = { ...font, face: font.face.replace(/^(italic )?bold /, '$1') }
-      this.boldInk.set(resolved, font)
+      this.boldInk.set(
+        resolved,
+        embedded?.unitsPerEm
+          ? { ...font, spacing: font.spacing + font.size / embedded.unitsPerEm }
+          : font,
+      )
       this.latinFonts.set(resolved, resolved)
     }
     this.latinFonts.set(font, resolved)
@@ -194,21 +206,31 @@ export class WordMeasure {
     // for simple Latin even when the face has an East Asian line cell.
     const precise =
       (font.kerning === 'normal' || font.kerning === 'none') &&
-      !font.identity.alias &&
-      plainLatin(font) &&
+      (font.identity.embedded || font.unscaledKern
+        ? !font.vertical && !font.japanese
+        : !font.identity.alias && plainLatin(font)) &&
       latin.test(text)
     this.activate(font, precise)
-    const { advance } = measureAdvance(
+    let { advance } = measureAdvance(
       this.c,
       text,
       font,
       normalize ? fullEm : undefined,
       this.fontScale,
     )
+    // Classic Word scales the glyphs before applying the pair adjustment.
+    // Read the same run without kerning to isolate the unscaled delta.
+    if (font.unscaledKern && precise && text.length > 1 && font.kerning === 'normal') {
+      this.c.fontKerning = 'none'
+      const plain = this.c.measureText(text).width / this.fontScale
+      this.c.fontKerning = 'normal'
+      const delta = advance / font.widthScale - plain
+      advance = Math.max(0, advance + delta * (1 - font.widthScale))
+    }
     // Keep the simulated weight's extra design unit out of authored tracking.
-    return this.boldInk.has(font)
-      ? advance + (text.length * font.size * font.widthScale) / 2048
-      : advance
+    if (!this.boldInk.has(font)) return advance
+    const em = font.identity.embedded?.unitsPerEm ?? 2048
+    return advance + (text.length * font.size * font.widthScale) / em
   }
 
   // Spaces and punctuation may be measured separately for wrapping.
@@ -216,6 +238,12 @@ export class WordMeasure {
   pairKerning(left: string, right: string, font: Font) {
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
+    const spaces = font.identity.embedded?.spacePairs
+    if (spaces && source.includes(' ') && font.caps !== 'small') {
+      // Canvas shapes each word separately, dropping kern pairs with
+      // the space glyph. Like other classic pairs these follow scaling.
+      return (spaces.get(displayText(source, font)) ?? 0) * font.size
+    }
     const punctuation = /^[a-z][.,/-]$/i.test(source)
     if (punctuation) {
       // Proportional East Asian faces also kern Latin punctuation.
@@ -237,7 +265,7 @@ export class WordMeasure {
     if (!letters && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
       return 0
     // Only normal, untracked pairs enter this document-local cache.
-    const key = pair + font.face
+    const key = (font.noLigatures ? '-' : '') + pair + font.face
     const prior = this.kernPairs.get(key)
     if (prior !== undefined) return prior
     const first = this.advance(pair[0], font)
@@ -251,6 +279,54 @@ export class WordMeasure {
     return adjustment
   }
 
+  // Match small-size ink to the resolved advance, including fractional
+  // ems and browser-dependent synthetic bold expansion.
+  private fittedInk(text: string, font: Font, width: number) {
+    this.activate(font)
+    const natural = measureAdvance(this.c, displayText(text, font), font, undefined, this.fontScale)
+    return natural.advance > 0 && natural.advance !== width
+      ? { ...font, widthScale: (font.widthScale * width) / natural.advance }
+      : font
+  }
+
+  private finishInk(item: TextItem) {
+    const { text, font, width } = item
+    if (width <= 0 || font.vertical || font.caps === 'small' || !latin.test(text)) return
+    const ink = this.boldInk.get(font) ?? font
+    if (ink === font && !font.identity.embedded && !font.unscaledKern) return
+    // Preserve one searchable run but place the ink on either side of
+    // adjusted spaces separately. Stretching the whole line moves letters.
+    if (font.identity.embedded?.spacePairs && font.kerning === 'normal') {
+      let start = 0,
+        x = 0
+      const spans: CaseSpan[] = []
+      for (let i = text.indexOf(' '); i >= 0; i = text.indexOf(' ', i + 1)) {
+        const before = i ? this.pairKerning(text[i - 1], ' ', font) : 0
+        const after = i + 1 < text.length ? this.pairKerning(' ', text[i + 1], font) : 0
+        if (!before && !after) continue
+        const part = text.slice(start, i + 1)
+        const length = this.advance(part, font)
+        spans.push({ start, end: i + 1, x, font: this.fittedInk(part, ink, length) })
+        start = i + 1
+        x += length + before + after
+      }
+      if (start < text.length) {
+        // A pair across a colour change contributes to the previous
+        // box's width, but must not stretch the preceding letter.
+        const tail = text.slice(start)
+        const fitted = this.fittedInk(tail, ink, this.advance(tail, font))
+        if (!start) {
+          item.font = fitted
+          return
+        }
+        spans.push({ start, end: text.length, x, font: fitted })
+      }
+      item.caseSpans = spans
+      return
+    }
+    item.font = this.fittedInk(text, ink, width)
+  }
+
   // Repeated decorations already have their final field advances.
   finishText(item: TextItem, values: Readonly<Record<string, string>>, aligned = false) {
     const { field, font } = item
@@ -260,18 +336,7 @@ export class WordMeasure {
       item.field = undefined
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
     }
-    const ink = this.boldInk.get(font)
-    if (ink && item.width > 0) {
-      this.activate(ink)
-      const natural = measureAdvance(
-        this.c,
-        displayText(item.text, ink),
-        ink,
-        undefined,
-        this.fontScale,
-      ).advance
-      if (natural > 0) item.font = { ...ink, widthScale: (ink.widthScale * item.width) / natural }
-    }
+    this.finishInk(item)
     if (field) return
     if (item.leader && item.leaderCount === undefined) {
       const step = Math.max(1, this.advance(item.leader, font))
