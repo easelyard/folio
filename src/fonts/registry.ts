@@ -15,6 +15,15 @@ const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FACES = 32
 let serial = 0
 
+// Word's fallback families for explicit Shift JIS, Hangul, GB2312 and
+// Big5 charset bytes. MS-OI29500 §2.1.263 ignores w:characterSet.
+const charsetFaces = new Map([
+  ['80', 'Yu Gothic'],
+  ['81', 'Malgun Gothic'],
+  ['86', 'Microsoft YaHei'],
+  ['88', 'Microsoft JhengHei'],
+])
+
 function fontList(pkg: Package, main: string) {
   const source = pkg.xml(main)
   if (source?.localName === 'presentation') {
@@ -111,6 +120,7 @@ export async function prepareFonts(
   if (!pkg || !source?.list) return bundledCount ? dispose : undefined
   const { list, base, word } = source
   const alternates = new Map<string, string>()
+  const charsets = new Map<string, string>()
   const output = { remaining: MAX_BYTES }
   let bytesLeft = MAX_BYTES,
     attempts = 0
@@ -122,12 +132,15 @@ export async function prepareFonts(
         ?.trim()
         .toLowerCase()
       if (!name || name.length > 256 || aliases.has(name)) continue
-      if (word) {
+      if (word && !/["\\\r\n]/.test(name)) {
         // MS-OI29500 §2.1.262: one family name, at most 31 characters.
         const node = get(entry, 'altName')
         const alt = node && wordAttr(node, 'val')?.trim()
-        if (alt && alt.length <= 31 && !/["\\\r\n]/.test(name + alt) && !alternates.has(name))
+        if (alt && alt.length <= 31 && !/["\\\r\n]/.test(alt) && !alternates.has(name))
           alternates.set(name, alt)
+        const charset = get(entry, 'charset')
+        const fallback = charset && charsetFaces.get(wordAttr(charset, 'val')?.trim() ?? '')
+        if (fallback && !charsets.has(name)) charsets.set(name, fallback)
       }
       if (options.embeddedFonts === false) continue
       const family = 'FolioLocal' + ++serial
@@ -186,18 +199,18 @@ export async function prepareFonts(
         wordMetrics.set(aliases, catalog)
       }
     }
-    if (alternates.size) {
+    if (alternates.size || charsets.size) {
       // An embedded face can also be requested by its alternate name.
       // Register this fallback only after all primary faces are known.
       for (const name of wordMetrics.get(aliases)?.keys() ?? []) {
         const alt = alternates.get(name)?.toLowerCase()
         if (alt && !alternates.has(alt)) alternates.set(alt, name)
       }
-      wordAlternates.set(aliases, alternates)
+      wordAlternates.set(aliases, { names: alternates, charsets })
     }
   } catch (error) {
     dispose()
     throw error
   }
-  if (loaded.length || alternates.size) return dispose
+  if (loaded.length || alternates.size || charsets.size) return dispose
 }

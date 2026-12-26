@@ -153,10 +153,11 @@ export const wordMetrics = new WeakMap<ReadonlyMap<string, string>, Map<string, 
 
 // Unlike a caller alias, a Word alternate is only considered if the
 // requested family is unavailable. Keep that choice local to the document.
-export const wordAlternates = new WeakMap<
-  ReadonlyMap<string, string>,
-  ReadonlyMap<string, string>
->()
+export interface WordAlternates {
+  readonly names: ReadonlyMap<string, string>
+  readonly charsets: ReadonlyMap<string, string>
+}
+export const wordAlternates = new WeakMap<ReadonlyMap<string, string>, WordAlternates>()
 
 // CSS face matching chooses style before weight. A missing bold or
 // italic face can use a synthesized variant of a registered face.

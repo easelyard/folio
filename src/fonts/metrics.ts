@@ -28,6 +28,8 @@ function metricFamily(name: string, bold: boolean) {
   if (bold && family === 'Yu Mincho') return 'Yu Mincho Demibold'
   if (family) return family
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
+  if (/^(Microsoft JhengHei|微軟正黑體)$/i.test(name)) return 'Microsoft JhengHei'
+  if (/^(Malgun Gothic|맑은 고딕)$/i.test(name)) return 'Malgun Gothic'
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
   if (/^Cambria$/i.test(name)) return 'Cambria'
@@ -98,6 +100,8 @@ export const sourceMetrics = {
   'Aptos Display': { ...aptos, digit: 1071 / 2048 },
   'Times New Roman': { ...cell(1825, 443), externalLeading: 87 / 2048, averageWidth: 821 / 2048 },
   'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
+  'Microsoft JhengHei': { ...cell(2203, 521), digit: 1187 / 2048 },
+  'Malgun Gothic': { ...cell(2229, 495), digit: 1128 / 2048, boldDigit: 1187 / 2048 },
   SimSun: { ...cell(220, 36, 256), externalLeading: 36 / 256, digit: 0.5 },
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
   'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
@@ -133,6 +137,7 @@ export function digitEm(identity: FontIdentity) {
   const key = family === 'Meiryo UI' ? 'Meiryo' : family
   if (!key || !hasProfile(key)) return
   const profile = sourceMetrics[key]
+  if (identity.bold && 'boldDigit' in profile) return profile.boldDigit
   if ('digit' in profile) return profile.digit
 }
 

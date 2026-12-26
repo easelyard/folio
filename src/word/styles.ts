@@ -12,6 +12,7 @@ import {
   themeFace,
   wordAlternates,
   type LineMetrics,
+  type WordAlternates,
 } from '../fonts/family.js'
 import {
   fontIdentity,
@@ -141,6 +142,8 @@ function eastAsianCell({ ascent, leading }: LineMetrics, units = 2048) {
   }
 }
 const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
+const jhenghei = eastAsianCell(sourceMetrics['Microsoft JhengHei'])
+const malgun = eastAsianCell(sourceMetrics['Malgun Gothic'])
 const meiryo = eastAsianCell(sourceMetrics.Meiryo)
 const msJapanese = eastAsianCell({ ascent: 220 / 256, leading: 1 }, 256)
 const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu ${string}`> =>
@@ -148,6 +151,8 @@ const yuFamily = (key: string): key is Extract<keyof typeof sourceMetrics, `Yu $
 
 function familyCell({ family }: FontIdentity) {
   if (family === 'Microsoft YaHei') return yahei
+  if (family === 'Microsoft JhengHei') return jhenghei
+  if (family === 'Malgun Gothic') return malgun
   if (family === 'Meiryo') return meiryo
 }
 
@@ -264,7 +269,7 @@ export class WordStyles {
   readonly legacy: boolean
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
-  private readonly alternates?: ReadonlyMap<string, string>
+  private readonly alternates?: WordAlternates
   private readonly installed = new Map<string, boolean>()
   private probe?: CanvasRenderingContext2D | null
 
@@ -351,9 +356,12 @@ export class WordStyles {
   }
 
   private resolveFace(name: string) {
-    const alt = substitute(this.alternates, name)
-    if (!alt || substitute(this.fonts, name) || this.available(name)) return name
-    return substitute(this.fonts, alt) || this.available(alt) ? alt : name
+    if (!this.alternates) return name
+    const alt = substitute(this.alternates.names, name)
+    const fallback = substitute(this.alternates.charsets, name)
+    if ((!alt && !fallback) || substitute(this.fonts, name) || this.available(name)) return name
+    if (alt && (substitute(this.fonts, alt) || this.available(alt))) return alt
+    return fallback ?? name
   }
 
   private cellMetrics(identity: FontIdentity, east: boolean) {
