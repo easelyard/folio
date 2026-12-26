@@ -6,10 +6,12 @@ import type { PaintContext } from '../render/pages.js'
 import {
   arrayCells,
   combine,
+  displayFractionGap,
   empty,
   on,
   prop,
   row,
+  ruleThickness,
   stackRows,
   type Formula,
   type Piece,
@@ -46,7 +48,7 @@ function largeOperator(symbol: Formula, axis: number, minHeight: number): Formul
 const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
 // Word display math has two short surds, followed by large variants
 // spaced one extender apart. Approximate their heights in control ems.
-const displaySurds = [0.945, 1.245, 2.225, 3.33, 4.44]
+const displaySurds = [0.9625, 1.242, 2.23, 3.334, 4.46]
 
 function radical(
   body: Formula,
@@ -57,22 +59,19 @@ function radical(
   ink: string,
   wordDisplay: boolean,
 ) {
-  // In a fraction the MATH radical gap shrinks by about 0.09 em.
-  // Account for this before selecting the surd's height variant.
-  const gap = em * (wordDisplay ? (display ? 0.12 : 0.03) : display ? 0.17 : 0.085)
-  let above = Math.max(body.above, em * (wordDisplay ? 0.56 : 0.5)) + gap + 2 * rule.above
+  // Use the MATH vertical gap for the argument style. Even a small
+  // variable reserves a minimum ascent beneath the overbar in Word.
+  const gap = em * (wordDisplay ? (display ? 0.1685 : 0.081) : display ? 0.17 : 0.085)
+  const ascent = Math.max(body.above, em * (wordDisplay ? 0.61 : 0.5))
+  const thickness = 2 * rule.above
+  let above = ascent + gap + thickness
   const target = above + body.below
-  // Keep the base on its original baseline. Word shares the spare
-  // variant height above and below the radicand. Beyond the last
-  // variant use a continuous assembly (MathML Core §3.3.3).
-  // Allow half a rule for the join on the short signs. Larger signs
-  // include that join in their advance and sit lower around the base.
-  const advance = wordDisplay
-    ? displaySurds.find((h) => h * em >= target + (h < 2 ? rule.above : 0))
-    : radicalAdvances.find((h) => h * em >= target)
+  // The variant includes the rule. Center its stem around the operand
+  // while preserving the minimum gap. Extra ascender belongs outside.
+  const variants = wordDisplay ? displaySurds : radicalAdvances
+  const advance = variants.find((h) => h * em >= target)
   const height = advance ? advance * em : target
-  if (wordDisplay)
-    above += (height - target) / 2 - (height > 2 * em ? Math.min(rule.above, gap) : 0)
+  if (wordDisplay) above = Math.max(above, (height + ascent - body.below) / 2 + thickness)
   const top = above - rule.above
   const below = height - above
   const root = delimiter('√', { ...body, above, below }, em, ink)
@@ -85,7 +84,7 @@ function radical(
     [body, x, 0],
     [rule, x - rule.above, -top],
   ])
-  return { ...box, above: Math.max(box.above, above + em * (wordDisplay ? 0.08 : 0.078)) }
+  return { ...box, above: Math.max(box.above, above + (wordDisplay ? thickness : em * 0.078)) }
 }
 
 interface MathOptions {
@@ -148,19 +147,21 @@ export function formula(
   let axisHeight = 0.258
   let displayScale = 1.35
   if (wordDisplay) {
-    c.font = '1024px ' + family
+    // Keep the same probe size as the glyphs. Chromium uses coarser
+    // ink bounds for larger fonts, affecting the measured math axis.
+    c.font = '256px ' + family
     // The display sum is about 4/3 control ems wide. Normalize the
     // face's much smaller inline glyph, retaining relative sign widths.
-    const sum = measureBounds(c, '∑', 1 / 1024).advance
+    const sum = measureBounds(c, '∑', 1 / 256).advance
     if (sum > 0) displayScale = Math.min(2, 4 / 3 / sum)
-    const equal = measureBounds(c, '=', 1 / 1024)
+    const equal = measureBounds(c, '=', 1 / 256)
     const middle = ((equal.inkAscent ?? 0) - (equal.inkDescent ?? 0)) / 2
     if (middle > 0 && middle < 0.5) axisHeight = middle
   }
   // Relative OpenType MATH defaults for the fallback face. Keep rules
   // and script offsets in em units through the canvas transformation.
   function bar(width: number, n: number): Formula {
-    const weight = n * 0.068
+    const weight = n * (wordDisplay ? ruleThickness : 0.068)
     return {
       width,
       above: weight / 2,
@@ -202,11 +203,13 @@ export function formula(
     function limits(body: Formula, upper: Formula, lower: Formula, operator = false) {
       const width = Math.max(body.width, upper.width, lower.width)
       const parts: Piece[] = [[body, (width - body.width) / 2, 0]]
+      // MATH limit rise and drop are measured from the operator's
+      // respective edges. Both limits also need a minimum ink gap.
       const rise = operator
-        ? Math.max(em * 1.49, body.above + upper.below + em * 0.12)
+        ? body.above + Math.max(em * 0.244, upper.below + em * 0.065)
         : body.above + upper.below + em * 0.08
       const drop = operator
-        ? Math.max(em * 1.29, body.below + lower.above + em * 0.06)
+        ? body.below + Math.max(em * 0.6055, lower.above + em * 0.065)
         : body.below + lower.above + em * 0.08
       if (upper.width) parts.push([upper, (width - upper.width) / 2, -rise])
       if (lower.width) parts.push([lower, (width - lower.width) / 2, drop])
@@ -219,19 +222,35 @@ export function formula(
       const cramped = wordDisplay && !!e?.closest('*|rad,*|den,*|sub')
       // Single glyphs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
-      const arg = wordDisplay && tag !== 'nary' && get(e, 'e')
-      const run = arg && arg.childElementCount === 1 && get(arg, 'r')
-      const simple =
-        run &&
-        /^.$/u.test(get(run, 't')?.textContent ?? '') &&
-        (authoredSize(run) ?? size) === inherited
+      function atControlSize(key: string) {
+        const arg = get(e, key)
+        const run = arg?.childElementCount === 1 && get(arg, 'r')
+        if (!run || (authoredSize(run) ?? size) !== inherited) return ''
+        return get(run, 't')?.textContent ?? ''
+      }
+      const simple = wordDisplay && tag !== 'nary' && /^.$/u.test(atControlSize('e'))
+      // Canvas cannot request OpenType ssty. A first-level script at
+      // the control size uses shorter ascenders and descenders. Keep
+      // the drawn glyph and its selection bounds at the authored size.
+      if (simple && n === size) {
+        const optical = (part: Formula, key: string) => {
+          if (!part.width || !/^[\p{L}\p{N}]$/u.test(atControlSize(key))) return part
+          return {
+            ...part,
+            above: part.above > small * 0.6 ? part.above * 0.938 : part.above,
+            below: part.below * 0.9,
+          }
+        }
+        above = optical(above, 'sup')
+        below = optical(below, 'sub')
+      }
       const rise = Math.max(
-        wordDisplay ? (cramped ? 0.3125 : 0.37) * em : 0.36 * n,
+        wordDisplay ? (cramped ? 0.3 : 0.366) * em : 0.36 * n,
         simple ? 0 : base.above - (wordDisplay ? em * 0.225 : n * 0.38),
         above.below + 0.2 * em,
       )
       const drop = Math.max(
-        wordDisplay ? 0.205 * em : 0.21 * n,
+        wordDisplay ? 0.204 * em : 0.21 * n,
         simple ? 0 : base.below + (wordDisplay ? em * 0.15625 : n * 0.04),
         wordDisplay ? below.above - em * 0.37 : 0,
       )
@@ -284,20 +303,23 @@ export function formula(
         const width = Math.max(a.width, b.width) + (wordDisplay ? 0 : 0.32 * em)
         if (!width) return empty
         const rule = bar(width, em)
-        // STIX Two Math has equal numerator and denominator minimum
-        // gaps, measured from the edge of the rule rather than its axis.
-        const gap = rule.above + em * (large ? 0.15 : 0.068)
+        // OpenType MATH measures the numerator and denominator gaps
+        // from the edge of the rule. The baseline shifts are minima.
         const shift = em * (large ? 0.64 : 0.585)
-        const up = wordDisplay ? em * (large ? 0.76 : 0.53) : shift
-        const down = wordDisplay ? em * (large ? 0.68 : 0.56) : shift
+        const up = wordDisplay ? em * (large ? 0.757 : type === 'noBar' ? 0.459 : 0.586) : shift
+        const down = wordDisplay ? em * (large ? 0.669 : type === 'noBar' ? 0.376 : 0.503) : shift
         if (type === 'noBar' && wordDisplay) {
           // A stack without a rule shares the minimum gap equally.
-          const clearance = Math.max(0, a.below + b.above + em / 3 - up - down) / 2
+          const clearance =
+            Math.max(0, a.below + b.above + em * (large ? 0.322 : 0.195) - up - down) / 2
           return combine(width, [
             [a, (width - a.width) / 2, -up - clearance],
             [b, (width - b.width) / 2, down + clearance],
           ])
         }
+        const gap = large
+          ? rule.above + em * (wordDisplay ? displayFractionGap : 0.15)
+          : 3 * rule.above
         const parts: Piece[] = [
           [a, (width - a.width) / 2, Math.min(-up, axis - gap - a.below)],
           [b, (width - b.width) / 2, Math.max(down, axis + gap + b.above)],
@@ -335,7 +357,7 @@ export function formula(
         const integral = /[∫-∳]/u.test(ch)
         const wide = large && wordDisplay && !integral
         const operator = glyph(ch, em * (wide ? displayScale : large ? 1.35 : 1))
-        const height = wordDisplay ? (integral ? 2.15 : 1.9) : 1.8
+        const height = wordDisplay ? (integral ? 2.15 : 1.909) : 1.8
         const sign = largeOperator(operator, axis, em * (large ? height : 1))
         const hideTop = on(props, 'supHide'),
           hideBottom = on(props, 'subHide')

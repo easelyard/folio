@@ -104,11 +104,20 @@ export function symbols(
     // Reserve line height at the row, never at each fragment in a stack.
     c.font = style + '256px ' + family
     const { advance: width, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
-    // Reserve a lining figure's height in display math. A fallback
-    // face's short digits can otherwise shrink a whole stack or surd.
-    const minimum = control && /[0-9]/.test(text) ? (n * 2) / 3 : 0
-    const above = Math.max(minimum, inkAscent ?? n * 0.82)
-    const below = inkDescent ?? n * 0.23
+    // Keep Word's nominal cap height, lining figures and x-height variables
+    // across fallback faces. Small differences can change radical variants.
+    const top = inkAscent ?? n * 0.82
+    const bottom = inkDescent ?? n * 0.23
+    let above = top,
+      below = bottom
+    if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
+    else if (control && /^\d+$/.test(text)) {
+      above = Math.max(top, n * 0.67)
+      below = Math.min(bottom, n * 0.008)
+    } else if (control && /^[a-z]$/.test(text) && top < n / 2) {
+      above = Math.min(top, n * 0.475)
+      below = Math.min(bottom, n * 0.213)
+    }
     return {
       width,
       above,
@@ -120,7 +129,7 @@ export function symbols(
         paintText(ctx, display, x, y, 1)
         // A selection em can cross a fraction rule or the next script in
         // tightly stacked display math. Use the actual vertical ink there.
-        if (control && above + below > 0) record(page, text, x, y - above, width, above + below)
+        if (control && top + bottom > 0) record(page, text, x, y - top, width, top + bottom)
         else {
           const ascent = Math.max(above, n * 0.82)
           record(page, text, x, y - ascent, width, ascent + Math.max(below, n * 0.23))

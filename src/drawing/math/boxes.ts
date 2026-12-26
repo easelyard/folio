@@ -1,6 +1,11 @@
 import { attr, children, get, yes, type NodeRef } from '../../container/package.js'
 import type { PaintContext } from '../../render/pages.js'
 
+// Word display defaults in control ems. Single-spaced arrays use the
+// same clearance as two operands facing a fraction rule.
+export const ruleThickness = 0.065
+export const displayFractionGap = 0.127
+
 // Office Math (ECMA-376 §22.1). All offsets are relative to the math baseline.
 // Rows align baselines, while stacks explicitly position their child baselines.
 export interface Formula {
@@ -124,7 +129,7 @@ export function stackRows(
   const step =
     rule === 3 && authored
       ? authored / 15
-      : (wordDisplay ? 1.17 : 1.2) *
+      : (wordDisplay ? 1.1724 : 1.2) *
         n *
         (rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 && authored ? authored / 2 : 1)
   const widths: number[] = []
@@ -139,12 +144,10 @@ export function stackRows(
       above = Math.max(above, cell.above)
       below = Math.max(below, cell.below)
     }
-    // Use the control font for the minimum pitch. In Word's single-spaced
-    // arrays, also reserve math leading on both sides of the row boundary.
     const tall = above + below > n
     const clearance =
       wordDisplay && rule === 0
-        ? n * 0.3125
+        ? n * (2 * displayFractionGap + ruleThickness)
         : !isMatrix && rule === 0 && (tall || previousTall)
           ? n / 3
           : n * 0.1

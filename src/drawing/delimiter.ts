@@ -21,7 +21,7 @@ export function delimiter(
     const reach = Math.max(above + axis, below - axis)
     // Approximate the discrete display variants in control ems. Allow
     // for leading on each side, then use extenders beyond the last size.
-    const sizes = angle ? [1.92, 2.9, 4.2] : [1.7, 2.05, 2.5, 2.9, 3.75]
+    const sizes = angle ? [1.92, 2.9, 4.2] : [1.7, 2.05, 2.5, 2.9, 3.717]
     const target = Math.max(extent - 0.3 * em, 2 * reach - em / 2)
     const variant = sizes.find((k) => k * em >= target)
     const half = variant ? (variant * em) / 2 : reach + em / 6
