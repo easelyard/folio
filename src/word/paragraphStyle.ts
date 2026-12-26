@@ -210,6 +210,7 @@ export function paragraphStyle(
       legacy: styles.legacy,
       kinsoku,
       overflow,
+      westernWords: automatic && body && styles.compatibilityMode >= 12,
       wrapWords,
       compressSpaces,
       strictBreaks: styles.strictBreaks,

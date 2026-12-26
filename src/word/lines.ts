@@ -52,6 +52,26 @@ function startsWithNote(items: Item[]) {
   return items[0]?.kind === 'text' && items[0].font.noteMark
 }
 
+// Slashes and formatting boundaries can split an ASCII word into
+// several items. Try moving the word before breaking inside it.
+const westernWord = /^[\x21-\x7e]+$/
+export function westernStart(items: Item[], text: string, room: number) {
+  if (!westernWord.test(text)) return -1
+  let start = items.length
+  while (start) {
+    const item = items[start - 1]
+    if (!plainText(item)) return -1
+    if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
+    if (!westernWord.test(item.text)) return -1
+    if (item.text.endsWith('-')) break
+    // A hanging indent can make the following line narrower.
+    room -= item.width
+    if (room < -0.01) return -1
+    start--
+  }
+  return start
+}
+
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
 // Hyphens and slashes still give the following fragment a break opportunity.
 export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,;:!?'‘’“”"()/‑-]+$/u

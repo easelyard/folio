@@ -10,7 +10,7 @@ import {
   trailingMark,
   trimMark,
 } from './japanese.js'
-import { finishLine, fitInterwordSpaces, latinToken, wordStart } from './lines.js'
+import { finishLine, fitInterwordSpaces, latinToken, westernStart, wordStart } from './lines.js'
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -302,6 +302,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     next?: string
     naturalSpace?: number
     japaneseRun?: boolean
+    breakAnywhere?: boolean
   }
   const add = (text: string, font: Font, options: TextOptions = {}) => {
     const { field, split = true, note, next = '', naturalSpace, japaneseRun } = options
@@ -617,19 +618,27 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       )
     }
     if (exceeds && overhang === undefined) {
+      const start =
+        plain && style.wrapping.westernWords && !japanese
+          ? westernStart(cursor.items, text, end - left)
+          : -1
+      if (start > 0) carryFrom(start)
       if (
         split &&
         !vertical &&
-        length + 2 * pad > end - left &&
+        (start >= 0 ? exceedsWidth() : length + 2 * pad > end - left) &&
         text.length > 1 &&
         !field &&
         !note
       ) {
-        for (const ch of text) add(ch, original, { split: false, japaneseRun })
+        // A forced break inside a Western word may precede punctuation.
+        const breakAnywhere = start >= 0
+        for (const ch of text) add(ch, original, { split: false, japaneseRun, breakAnywhere })
         return
       }
       let boundary = savedAt
       if (
+        start < 0 &&
         plain &&
         !group &&
         (linked || latinToken.test(text) || (ordinary && /^\p{Script=Latin}/u.test(text)))
@@ -670,6 +679,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           !plainJapanese &&
           cursor.items.length > 1 &&
           last.kind === 'text' &&
+          !options.breakAnywhere &&
+          start < 0 &&
           (note || noBreak(last.text, text, !!japaneseClosing, font.legacyLid)) &&
           // A wide Western token can fill a narrow column on its own.
           // Moving an opening mark with it must not overflow the new line.
