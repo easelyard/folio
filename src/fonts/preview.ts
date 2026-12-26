@@ -160,6 +160,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
   if (em < 16 || em > 16384) return
   const vdmx = deviceHeights(table(data, 0x56444d58))
   const script = os2 !== undefined ? scriptMetrics(v, os2, em) : undefined
+  const average = os2 !== undefined ? v.getInt16(os2 + 2) / em : 0
   function cell(ascent: number, descent: number, gap = 0): DesignCell | undefined {
     const leading = ascent + descent + gap
     if (ascent > 0 && descent >= 0 && leading >= em / 2 && leading <= 3 * em)
@@ -167,6 +168,7 @@ function lineMetrics(data: Uint8Array): DesignCell | undefined {
         ascent: ascent / em,
         leading: leading / em,
         unitsPerEm: em,
+        averageWidth: average > 0 && average <= 2 ? average : undefined,
         script,
         vdmx,
         eastAsianUnits: eastAsian ? em : undefined,

@@ -129,7 +129,8 @@ export function paragraphStyle(
   const compressSpaces =
     automatic &&
     body &&
-    styles.compatibilityMode === 14 &&
+    styles.compatibilityMode >= 11 &&
+    styles.compatibilityMode < 15 &&
     punctuationSpacing &&
     (!align || align === 'left' || align === 'start' || align === 'both')
   const hangClosing = compress && allowHang && (!punct || enabled(punct))

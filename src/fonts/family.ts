@@ -188,6 +188,8 @@ export interface ScriptMetrics {
 
 export interface DesignCell extends FontBounds {
   readonly script?: ScriptMetrics
+  /** OS/2.xAvgCharWidth of the selected face, in em. */
+  readonly averageWidth?: number
   /** Distinct Windows bounds when the text cell uses typographic metrics. */
   readonly windows?: FontBounds
   /** Bold requested from a supplied single-weight regular or italic face. */

@@ -14,7 +14,7 @@ import { finishLine, fitInterwordSpaces, latinToken, wordStart } from './lines.j
 import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
-import { balancedAdvance, east, type WordMeasure } from './typography.js'
+import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
 
 const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛゜ゝゞヽヾ］｝,.!?:;)]$/u
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
@@ -484,7 +484,21 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     } else numberStart = -1
     const exceedsWidth = () => {
       const adjustment = kern && cursor.items.at(-1) === prev ? kern : 0
-      const need = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad) - end
+      const position = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad)
+      const need = position - end
+      if (need <= 0) return false
+      // Test the word against the rounded line boundary before any
+      // interword adjustment. Script gaps and bearings have their own fit.
+      if (
+        horizontal &&
+        !japanese &&
+        !font.japanese &&
+        !gap &&
+        !capacity &&
+        !middleSpace &&
+        latinToken.test(text)
+      )
+        return wordUnits(position) > wordUnits(end)
       if (need <= 0.01) return false
       if (plainJapanese) {
         // Older DOCX also permits a terminal closing mark to hang before
@@ -591,7 +605,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         cursor.items,
         text,
         excess,
-        compressSpace,
+        compressSpace ? measurement.averageWidth : undefined,
         kern,
         latin ? end : undefined,
         hanging,

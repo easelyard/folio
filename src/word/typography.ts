@@ -6,6 +6,8 @@ import {
   measureAdvance,
 } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
+import { asianDesignCells, averageWidthEm, textCell } from '../fonts/metrics.js'
+import { syntheticBold } from '../fonts/probe.js'
 import type { TextItem } from './characters.js'
 import type { CaseSpan, Item } from './model.js'
 import type { Inline } from './runs.js'
@@ -15,6 +17,10 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
 const fullEm = { fullEm: true }
+
+// Word's Latin fit decisions use 4096 subdivisions of a point.
+const unitsPerPixel = (4096 * 3) / 4
+export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
 
 // Case is a display property (§17.3.2.5). Word keeps one-to-one mappings,
 // so a letter such as sharp s retains its original code point and offset.
@@ -49,11 +55,14 @@ export class WordMeasure {
   private activeFont?: Font
   private fontScale = 1
   private precise = false
+  private fractionalEm = 0
+  private readonly glyphUnits = new Map<string, number>()
   private kana?: boolean
   private readonly kernPairs = new Map<string, number>()
   private readonly present = new Map<string, boolean>()
+  private readonly synthesized = new Map<string, boolean>()
   private readonly latinFonts = new WeakMap<Font, Font>()
-  private readonly boldInk = new WeakMap<Font, Font>()
+  private readonly boldInk = new WeakMap<Font, { font: Font; advance: number }>()
   private readonly smallFonts = new WeakMap<Font, Font>()
   private readonly boldFonts = new WeakMap<Font, Font>()
   private readonly originalFonts = new WeakMap<Font, Font>()
@@ -67,6 +76,20 @@ export class WordMeasure {
       if (!!font.noLigatures !== !!this.activeFont?.noLigatures)
         this.c.textRendering = font.noLigatures ? 'optimizeSpeed' : 'auto'
       this.fontScale = applyFont(this.c, font, precise)
+      this.fractionalEm = 0
+      if (font.face !== this.activeFont?.face) this.glyphUnits.clear()
+      if (precise && plainLatin(font)) {
+        const { embedded, family, name } = font.identity
+        const em = textCell(font.identity)?.unitsPerEm
+        if (
+          em &&
+          wordUnits(font.size) % em &&
+          !embedded?.eastAsianUnits &&
+          !(family && Object.hasOwn(asianDesignCells, family)) &&
+          (embedded || this.installed(name))
+        )
+          this.fractionalEm = em
+      }
       this.activeFont = font
       this.precise = precise
       this.kana = undefined
@@ -81,15 +104,44 @@ export class WordMeasure {
 
   readonly measure = (text: string, font: Font) => this.advance(text, font, east.test(text))
 
+  readonly averageWidth = (font: Font) => {
+    const average = averageWidthEm(font.identity, this.boldInk.has(font))
+    if (average && (font.identity.embedded || this.installed(font.identity.name))) return average
+  }
+
   // Apply installed-face rules only to the requested family. A browser
   // substitute may have its own kerning pairs and a real bold weight.
   private installed(family: string) {
+    if (family.length > 256) return false
+    family = family.toLowerCase()
     let found = this.present.get(family)
     if (found === undefined) {
       found = fontAvailable(this.c, '256px "' + family + '", ')
       this.present.set(family, found)
     }
     return found
+  }
+
+  private browserBold(font: Font) {
+    const { name, family, italic } = font.identity
+    if (
+      !name ||
+      name.length > 256 ||
+      /["\\\p{Cc}]/u.test(name) ||
+      font.legacyCell ||
+      family === 'Symbol' ||
+      family === 'Wingdings' ||
+      (family && (singleWeight.test(family) || Object.hasOwn(asianDesignCells, family)))
+    )
+      return false
+    const primary = (italic ? 'italic ' : '') + '512px "' + name + '", '
+    let found = this.synthesized.get(primary)
+    if (found === undefined) {
+      if (this.synthesized.size >= 256) return false
+      found = syntheticBold(this.c, primary)
+      this.synthesized.set(primary, found)
+    }
+    return found && !font.eastAsianCell
   }
 
   latinFont(text: string, font: Font) {
@@ -103,28 +155,31 @@ export class WordMeasure {
       (family === 'Microsoft YaHei' ||
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
-    const simulated =
-      bold &&
-      font.caps !== 'small' &&
-      (embedded ? embedded.syntheticBold : family === 'Yu Mincho Demibold')
-    if ((!unkerned && !simulated) || !latin.test(text)) return font
+    const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
+    if ((!unkerned && !canSimulate) || !latin.test(text)) return font
     const prior = this.latinFonts.get(font)
     if (prior) return prior
+    const cssBold = canSimulate && !embedded && this.browserBold(font)
     // Measure the regular outlines when Word simulates bold. A supplied
     // real weight or explicit Yu Mincho Demibold keeps its own advances.
     let resolved = font
     if (unkerned && this.installed(family)) resolved = { ...font, kerning: 'none' }
     else if (
-      simulated &&
-      (embedded || (japaneseFamily(name)?.[0] === 'Yu Mincho' && this.installed('Yu Mincho')))
+      canSimulate &&
+      (embedded ||
+        cssBold ||
+        (family === 'Yu Mincho Demibold' &&
+          japaneseFamily(name)?.[0] === 'Yu Mincho' &&
+          this.installed('Yu Mincho')))
     ) {
       resolved = { ...font, face: font.face.replace(/^(italic )?bold /, '$1') }
-      this.boldInk.set(
-        resolved,
-        embedded?.unitsPerEm
-          ? { ...font, spacing: font.spacing + font.size / embedded.unitsPerEm }
-          : font,
-      )
+      // One design unit per glyph. Prefer the decoded or verified em
+      // of the selected face before the usual Windows TrueType em.
+      const unit = font.size / (textCell(font.identity)?.unitsPerEm ?? 2048)
+      this.boldInk.set(resolved, {
+        font: cssBold || embedded?.unitsPerEm ? { ...font, spacing: font.spacing + unit } : font,
+        advance: unit * font.widthScale,
+      })
       this.latinFonts.set(resolved, resolved)
     }
     this.latinFonts.set(font, resolved)
@@ -228,9 +283,30 @@ export class WordMeasure {
       advance = Math.max(0, advance + delta * (1 - font.widthScale))
     }
     // Keep the simulated weight's extra design unit out of authored tracking.
-    if (!this.boldInk.has(font)) return advance
-    const em = font.identity.embedded?.unitsPerEm ?? 2048
-    return advance + (text.length * font.size * font.widthScale) / em
+    const simulation = this.boldInk.get(font)
+    if (simulation) advance += text.length * simulation.advance
+    if (!this.fractionalEm) return advance
+
+    // Truncate each glyph after the weight adjustment. The usual
+    // 2048-unit face at half-point sizes already scales exactly. Keep
+    // the shaped run intact if kerning or substitutions change its sum.
+    const em = this.fractionalEm
+    const size = wordUnits(font.size)
+    let design = 0,
+      width = 0
+    for (const ch of text) {
+      let glyph = this.glyphUnits.get(ch)
+      if (glyph === undefined) {
+        if (--this.budget < 0) throw Error('Document layout too large')
+        const measured = measureAdvance(this.c, ch, font, undefined, this.fontScale)
+        glyph = Math.round((measured.advance * em) / font.size)
+        this.glyphUnits.set(ch, glyph)
+      }
+      const units = glyph + (simulation ? 1 : 0)
+      design += units
+      width += Math.floor((units * size) / em)
+    }
+    return design === Math.round((advance * em) / font.size) ? width / unitsPerPixel : advance
   }
 
   // Spaces and punctuation may be measured separately for wrapping.
@@ -292,7 +368,7 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small' || !latin.test(text)) return
-    const ink = this.boldInk.get(font) ?? font
+    const ink = this.boldInk.get(font)?.font ?? font
     if (ink === font && !font.identity.embedded && !font.unscaledKern) return
     // Preserve one searchable run but place the ink on either side of
     // adjusted spaces separately. Stretching the whole line moves letters.

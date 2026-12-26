@@ -49,3 +49,37 @@ export function fontAvailable(c: CanvasRenderingContext2D, primary: string, kana
     c.restore()
   }
 }
+
+// Synthetic emboldening can expand the ink on every side without
+// changing the advance. Test several proportional glyphs individually:
+// quantized bounds and angled strokes can grow by different amounts.
+export function syntheticBold(c: CanvasRenderingContext2D, primary: string) {
+  c.save()
+  try {
+    c.letterSpacing = '0px'
+    c.fontKerning = 'none'
+    c.textRendering = 'auto'
+    if (!fontAvailable(c, primary)) return false
+    const sample = ['h', 'i', 'W', '0']
+    c.font = primary + 'monospace'
+    const regular = sample.map((ch) => c.measureText(ch))
+    if (regular.every((m) => m.width === regular[0].width)) return false
+    c.font = 'bold ' + primary + 'serif'
+    return sample.every((ch, i) => {
+      const a = regular[i]
+      const b = c.measureText(ch)
+      return (
+        a.width > 0 &&
+        a.width === b.width &&
+        b.actualBoundingBoxLeft > a.actualBoundingBoxLeft &&
+        b.actualBoundingBoxRight > a.actualBoundingBoxRight &&
+        b.actualBoundingBoxAscent > a.actualBoundingBoxAscent &&
+        b.actualBoundingBoxDescent > a.actualBoundingBoxDescent
+      )
+    })
+  } catch {
+    return false
+  } finally {
+    c.restore()
+  }
+}

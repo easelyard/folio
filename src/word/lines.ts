@@ -1,5 +1,5 @@
 import { get, num } from '../container/package.js'
-import { averageWidthEm, sourceMetrics } from '../fonts/metrics.js'
+import { sourceMetrics } from '../fonts/metrics.js'
 import {
   ascent as cellAscent,
   cellHeight,
@@ -12,6 +12,7 @@ import {
 import { adjustJapaneseLine, fitsGroup } from './japanese.js'
 import type { Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
+import { wordUnits } from './typography.js'
 
 interface LineMetrics {
   base: Font
@@ -82,7 +83,7 @@ export function fitInterwordSpaces(
   items: Item[],
   next: string,
   excess: number,
-  mode14 = false,
+  classicAverage?: (font: Font) => number | undefined,
   kern = 0,
   end?: number,
   hanging = 0,
@@ -95,12 +96,12 @@ export function fitInterwordSpaces(
     stretch = 0
   // Only spaces between actual words can shrink. The reference and
   // indent still count towards the occupied width.
-  const start = mode14 ? 0 : afterSpaces(items, startsWithNote(items) ? 1 : 0)
+  const start = classicAverage ? 0 : afterSpaces(items, startsWithNote(items) ? 1 : 0)
   function allowance(item: TextItem) {
-    if (!mode14) return item.width / 4
+    if (!classicAverage) return item.width / 4
     const { font } = item
-    // Mode 14 compression stops at half the font's average advance.
-    const average = averageWidthEm(font.identity)
+    // Word 2003–2010 stops at half the selected face's average advance.
+    const average = classicAverage(font)
     // The pair with the incoming word is committed only if it fits.
     const width = item.width + (item === items.at(-1) ? kern : 0)
     return average ? Math.max(0, width - (font.size * average) / 2) : 0
@@ -108,7 +109,7 @@ export function fitInterwordSpaces(
   for (let i = start; i < items.length; i++) {
     const item = items[i]
     if (!plainText(item)) return
-    if (mode14 && (item.font.spacing || item.font.widthScale !== 1)) return
+    if (classicAverage && (item.font.spacing || item.font.widthScale !== 1)) return
     if (item.text === ' ') {
       if (!word || item.width <= 0 || item.font.spacing) return
       // The shorter line ends before this space. Its previous spaces
@@ -129,13 +130,13 @@ export function fitInterwordSpaces(
     }
   }
   const need = excess - hanging
-  if (!latin || boundary < 0) return
+  if (!latin || boundary < 0 || wordUnits(need - available) > 0) return
   if (end !== undefined && stretch > 0) {
     // Limit both alternatives to their full budget at the same precision.
     const room = end - items[boundary].x
     const shorter = { index: boundary, room: Math.min(room, stretch), stretch }
     if (!fitsGroup(shorter, need, available)) return
-  } else if (available < need) return
+  }
   for (let i = start; i < items.length; i++) {
     const item = items[i]
     if (item.kind === 'text' && item.text === ' ') item.shrink = allowance(item) || undefined

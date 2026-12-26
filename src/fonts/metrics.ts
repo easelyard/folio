@@ -181,7 +181,7 @@ export const sourceMetrics = {
   },
   Cambria: { ...cambria, averageWidth: 1260 / 2048 },
   'Cambria Math': cambria,
-  Georgia: cell(1878, 449),
+  Georgia: { ...cell(1878, 449), averageWidth: 901 / 2048 },
   Century: cell(2019, 442),
   'Courier New': { ...cell(1705, 615), averageWidth: 1229 / 2048 },
   Aptos: { ...aptos, digit: 1094 / 2048, averageWidth: 1148 / 2048 },
@@ -205,12 +205,19 @@ export const sourceMetrics = {
 
 // These regular-face averages belong to the exact family. Faces with
 // equivalent vertical metrics can have different average character widths.
-const averages = new Map<string, number>()
+const averages = new Map<string, number>([
+  ['consolas', 1126 / 2048],
+  ['ink free', 557 / 1000],
+])
 for (const [name, profile] of Object.entries(sourceMetrics))
   if ('averageWidth' in profile) averages.set(name.toLowerCase(), profile.averageWidth)
 
-export function averageWidthEm({ name, alias, embedded, bold, italic }: FontIdentity) {
-  if (!alias && !embedded && !bold && !italic) return averages.get(name.trim().toLowerCase())
+export function averageWidthEm(
+  { name, alias, embedded, bold, italic }: FontIdentity,
+  simulated = false,
+) {
+  if (embedded) return embedded.averageWidth
+  if (!alias && (!bold || simulated) && !italic) return averages.get(name.trim().toLowerCase())
 }
 
 function hasProfile(name: string): name is keyof typeof sourceMetrics {
@@ -248,7 +255,7 @@ const designCells = new Map<string, DesignCell>([
   ['corbel light', calibri],
   ['ebrima', { ...segoeUI, externalLeading: 57 / 2048 }],
   ['franklin gothic medium', cell(1877, 445)],
-  ['gabriola', cell(2800 + 2867, 1296, 4096)],
+  ['gabriola', { ...cell(2800 + 2867, 1296, 4096), unitsPerEm: 4096 }],
   ['impact', cell(2066, 432)],
   ['ink free', { ...cell(910, 328, 1000), unitsPerEm: 1000 }],
   ['leelawadee ui', segoeUI],
@@ -273,7 +280,7 @@ const designCells = new Map<string, DesignCell>([
 // USE_TYPO_METRICS incorporates the line gap above the baseline.
 // For Bahnschrift this also matches the Windows cell. Gabriola and
 // Sitka Text have distinct text and grid metrics.
-const sitkaText = cell(1703 + 563, 547, 2250)
+const sitkaText = { ...cell(1703 + 563, 547, 2250), unitsPerEm: 2250 }
 const ebrimaBold = { ...cell(2056, 498), externalLeading: 59 / 2048 }
 const scriptBold = { ...segoeScript, externalLeading: 45 / 2048 }
 const semiboldItalic = { ...segoeUI, externalLeading: 9 / 2048 }
