@@ -28,7 +28,8 @@ function metricFamily(name: string, bold: boolean) {
   if (family) return family
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^Calibri(?: Light)?$/i.test(name)) return 'Calibri'
-  if (/^Aptos(?: Display)?$/i.test(name)) return 'Aptos'
+  if (/^Aptos$/i.test(name)) return 'Aptos'
+  if (/^Aptos Display$/i.test(name)) return 'Aptos Display'
   if (/^(Times New Roman|Liberation Serif)$/i.test(name)) return 'Times New Roman'
   if (/^Aptos Narrow$/i.test(name)) return 'Aptos Narrow'
   if (/^Arial$/i.test(name)) return 'Arial'
@@ -54,20 +55,23 @@ export function fontIdentity(
 
 // Nominal source metrics in em, before a host adds line spacing. Aptos
 // uses OS/2 typo metrics. The East Asian cells use the Windows bounds.
+// Keep measured digit advances at design precision until host rounding.
 const cell = (ascent: number, descent: number): Readonly<LineMetrics> => ({
   ascent: ascent / 2048,
   leading: (ascent + descent) / 2048,
 })
+const aptos = cell(1923, 577)
 export const sourceMetrics = {
   Arial: { digit: 0.556 },
   Verdana: { digit: 0.636 },
   'Aptos Narrow': { digit: 0.506 },
-  Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048 },
-  Aptos: cell(1923, 577),
+  Calibri: { ascent: 1950 / 2048, leading: 2500 / 2048, digit: 1038 / 2048 },
+  Aptos: { ...aptos, digit: 1094 / 2048 },
+  'Aptos Display': { ...aptos, digit: 1071 / 2048 },
   'Times New Roman': { leading: 2355 / 2048 },
-  'Microsoft YaHei': cell(2167, 536),
+  'Microsoft YaHei': { ...cell(2167, 536), digit: 1201 / 2048 },
   Meiryo: { ...cell(2171, 901), digit: 0.621 },
-  'Yu Gothic': cell(2017, 619),
+  'Yu Gothic': { ...cell(2017, 619), digit: 1139 / 2048 },
   'Yu Gothic Light': cell(2026, 610),
   'Yu Gothic Medium': cell(2028, 608),
   'Yu Gothic Bold': cell(2024, 612),
@@ -76,6 +80,10 @@ export const sourceMetrics = {
   'Yu Mincho Demibold': cell(2005, 631),
 } as const
 
+function hasProfile(name: string): name is keyof typeof sourceMetrics {
+  return Object.hasOwn(sourceMetrics, name)
+}
+
 // Fallback only. A registered alias supplies the digits ahead of the
 // requested family. Host-specific rounding follows conversion from em.
 export function digitEm(identity: FontIdentity) {
@@ -83,14 +91,10 @@ export function digitEm(identity: FontIdentity) {
   const family = identity.alias
     ? metricFamily(identity.alias.trim(), identity.bold)
     : identity.family
-  if (family === 'Meiryo UI') return sourceMetrics.Meiryo.digit
-  if (
-    family === 'Arial' ||
-    family === 'Verdana' ||
-    family === 'Aptos Narrow' ||
-    family === 'Meiryo'
-  )
-    return sourceMetrics[family].digit
+  const key = family === 'Meiryo UI' ? 'Meiryo' : family
+  if (!key || !hasProfile(key)) return
+  const profile = sourceMetrics[key]
+  if ('digit' in profile) return profile.digit
 }
 
 // Natural pitch and baseline are independent of canvas ink bounds and

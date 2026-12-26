@@ -118,8 +118,11 @@ function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean) {
     if (alias || !family) return
     return yuFamily(family) ? eastAsianCell(sourceMetrics[family]) : familyCell(identity)
   }
-  if (family === 'Calibri' || (!legacy && (family === 'Aptos' || family === 'Times New Roman')))
-    return sourceMetrics[family]
+  if (family === 'Calibri' || (!legacy && (family === 'Aptos' || family === 'Aptos Display'))) {
+    const { ascent, leading } = sourceMetrics[family]
+    return { ascent, leading }
+  }
+  if (!legacy && family === 'Times New Roman') return sourceMetrics[family]
 }
 
 function family(
