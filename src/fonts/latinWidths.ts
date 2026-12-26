@@ -561,8 +561,10 @@ const ebrima = [
 ]
 let consolas: LatinWidths | undefined
 
-// Share each Aptos cut and its pair function across styled runs.
+// Reuse the measured Roman advances from DrawingML. Share each
+// cut and its pair function across styled runs.
 const aptosWidths: LatinWidths[] = []
+const verdanaWidths: LatinWidths[] = []
 
 export function latinWidths(
   identity: FontIdentity,
@@ -605,20 +607,37 @@ export function latinWidths(
       }))
     }
   }
-  if (family !== 'Aptos') {
+  if (family !== 'Aptos' && family !== 'Verdana') {
     const widths = measuredOffice(name, cut)
     // Lato positions pairs only in the modern shaping path.
     if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
     return widths
   }
   const metrics = romanMetrics(fonts, identity, kern)
-  if (!metrics || (kern && !metrics.adjustments)) return
+  if (!metrics || (family === 'Aptos' && kern && !metrics.adjustments)) return
   const pairs = metrics.adjustments
-  return (aptosWidths[cut] ??= {
+  const widths = family === 'Verdana' ? verdanaWidths : aptosWidths
+  if (widths[cut]) return widths[cut]
+  const ascii = Array.from({ length: 95 }, (_, i) => metrics.units(String.fromCharCode(i + 32)))
+  const pair = pairs
+    ? (a: number, b: number) => pairs().get(String.fromCharCode(a, b)) ?? 0
+    : undefined
+  if (family === 'Verdana') {
+    // The slanted cuts share their weight's GDI average. Yen, middle
+    // dot and the remaining punctuation use the digit, period and
+    // measured Roman symbol advances respectively.
+    const average = bold ? 1163 : sourceMetrics.Verdana.averageWidth * metrics.em
+    const symbols = Array.from('‘’“”–—…', (ch) => metrics.units(ch))
+    return (widths[cut] = officeWidths(
+      { average, widths: [...ascii, metrics.units('0'), metrics.units('.'), ...symbols] },
+      pair,
+    ))
+  }
+  return (widths[cut] = {
     em: metrics.em,
     average: sourceMetrics.Aptos.averageWidth * metrics.em,
-    ascii: Array.from({ length: 95 }, (_, i) => metrics.units(String.fromCharCode(i + 32))),
+    ascii,
     yen: sourceMetrics.Aptos.digit * metrics.em,
-    substitutePair: pairs ? (a, b) => pairs().get(String.fromCharCode(a, b)) ?? 0 : undefined,
+    substitutePair: pair,
   })
 }

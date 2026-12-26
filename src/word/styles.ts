@@ -966,8 +966,7 @@ export class WordStyles {
         : undefined
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = cells?.missingWordLatin(identity)
-    const office =
-      missingLatin && name === authored && typeof inferred === 'object' ? widths?.office : undefined
+    const office = missingLatin && name === authored ? widths?.office : undefined
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
@@ -1060,7 +1059,9 @@ export class WordStyles {
         // Modern runs with standard ligatures ignore classic-only pairs.
         // When not kerning, still round the scaled glyphs in design units.
         if (
-          (kerning !== 'normal' && widthScale !== 1) ||
+          // Georgia has no kerning pairs. Keep per-glyph rounding even
+          // when a scaled run meets the kerning threshold.
+          (widthScale !== 1 && (kerning !== 'normal' || key === 'Georgia')) ||
           (modern && openTypePairs && !widths.substitutePair && !spacing) ||
           // Lato has no classic pairs. For classic faces, only restore
           // space kerning after checking both the cut and two pairs.

@@ -24,6 +24,7 @@ const families = new Map([
   ['Dubai', 'sans'],
   ['Elephant', 'serif'],
   ['Garamond', 'serif'],
+  ['Georgia', 'serif'],
   ['Gill Sans MT', 'sans'],
   ['Haettenschweiler', 'sans'],
   ['Kristen ITC', 'sans'],
@@ -138,7 +139,7 @@ function verifyPairs(name, { pairs }) {
 function shaping(name, cut, { widths }) {
   const lato = name === 'Lato'
   if (!lato && !kerned.has(name)) return []
-  const classic = !lato && name !== 'Bell MT' && name !== 'Dubai'
+  const shared = lato || name === 'Dubai'
   // Approximate Dubai's two weights with a sample for each slant,
   // and Lato's four styles with the upright OpenType measurements.
   const style = lato ? 0 : name === 'Dubai' ? cut % 2 : cut
@@ -152,9 +153,10 @@ function shaping(name, cut, { widths }) {
       if (!Number.isInteger(change) || Math.abs(change) >= emSize(name) / 2)
         throw Error('Invalid pair for ' + name)
       // Keep running text and the AV/To probes used to verify local
-      // classic faces. Reserve less common capitals for larger adjustments.
+      // classic faces. Include all initials for cuts with their own pair
+      // measurements. Limit the remaining capitals to larger adjustments.
       const common = /^(?:AV|To|[a-z][ a-z.,]| [A-Za-z]|[.,:;] |[0-9/.,-][0-9/.,-])$/.test(word)
-      const initial = classic && /^[A-Z][a-z]$/.test(word)
+      const initial = !shared && /^[A-Z][a-z]$/.test(word)
       const large = /^[A-Z][ A-Za-z.,]$/.test(word) && Math.abs(change) * 25 >= emSize(name)
       if (!common && !initial && !large) continue
       if (change) grouped.set(change, (grouped.get(change) ?? '') + word)
@@ -164,7 +166,7 @@ function shaping(name, cut, { widths }) {
     groups.push([...grouped].sort(([a], [b]) => a - b))
   }
   const group = cache.get(id)
-  if (classic) return [group]
+  if (!shared && name !== 'Bell MT') return [group]
   // Dubai italics are synthesized from the upright style by browsers.
   // Estimate fi and fl using six repetitions of fi#, fl#, ffi# and ffl#
   // in Word at 20 and 50pt, standard ligatures on and kerning off.
