@@ -11,6 +11,8 @@ const chinese =
   /[\u00e0\u00e1\u00e8-\u00ea\u00ec\u00ed\u00f2\u00f3\u00f9\u00fa\u00fc\u1e00-\u1eff]/u
 const extended = /[\u0100-\u02af]/u
 
+const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
+
 export function fontSelector(
   latin: Font,
   asian: Font,
@@ -21,7 +23,7 @@ export function fontSelector(
 ) {
   return (segment: string) => {
     const ch = segment[0]
-    if (segment.charCodeAt(0) < 128 || ascii.test(ch)) return latin
+    if (usesAscii(segment)) return latin
     if (
       east.test(ch) ||
       (eastHint &&
@@ -35,6 +37,28 @@ export function fontSelector(
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// Distinct ASCII and high ANSI requests can share a single shaped run.
+export function reportSlots(font: Font, text: string, report: (face: Font['identity']) => void) {
+  if (!font.declaredPreset && !font.highPreset) return
+  if (font.highPreset === undefined) {
+    if (font.declaredPreset && text.trim()) report(font.declaredPreset)
+    return
+  }
+  let low = font.declaredPreset,
+    high = font.highPreset
+  for (const { segment } of graphemes.segment(text)) {
+    if (!segment.trim()) continue
+    if (usesAscii(segment)) {
+      if (low) report(low)
+      low = undefined
+    } else {
+      if (high) report(high)
+      high = null
+    }
+    if (!low && !high) break
+  }
+}
 
 // Split after tokenization so a change of face does not create a
 // word boundary. Shape consecutive graphemes using the same face together.

@@ -3,7 +3,7 @@ import { wordMode } from '../fonts/registry.js'
 import { fontSelector } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { browserTextCell, documentCells, fallbackCell } from '../fonts/fallback.js'
+import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
 import { officeCell, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
@@ -95,6 +95,7 @@ const highlights = new Map(
 )
 
 type FontRequest = { name: string; declared: boolean }
+type ResolvedFace = { name: string; charset?: string }
 
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
@@ -120,7 +121,9 @@ export interface Font extends MeasuredFont, LineFont {
   shift: number
   referenceSize?: number
   noteMark?: boolean
-  declaredPreset?: boolean
+  // Undefined keeps unprofiled metrics on their own diagnostic path.
+  declaredPreset?: FontIdentity | null
+  highPreset?: FontIdentity | null
 }
 
 // The case effects are mutually exclusive. Character styles toggle;
@@ -262,6 +265,7 @@ export class WordStyles {
   readonly fonts?: ReadonlyMap<string, string>
   private readonly alternates?: WordAlternates
   private readonly generated?: NodeRef
+  private readonly reportPresets: boolean
 
   constructor(
     private pkg: Parts,
@@ -293,6 +297,7 @@ export class WordStyles {
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
+    this.reportPresets = !!warningCells(pkg.fonts)
     this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
     this.compressPunctuation = [
       'compressPunctuation',
@@ -336,17 +341,30 @@ export class WordStyles {
     return this.fonts && documentCells(this.fonts).available(name.trim())
   }
 
-  private resolveFace(name: string): { name: string; charset?: string } {
+  private resolveFace(name: string): ResolvedFace {
     if (!this.alternates) return { name }
     const alt = substitute(this.alternates.names, name)
     const fallback = substitute(this.alternates.charsets, name)
-    if ((!alt && !fallback) || substitute(this.fonts, name) || this.available(name)) return { name }
+    if ((!alt && !fallback) || substitute(this.fonts, name)) return { name }
+    const present = this.available(name)
+    if (present) return { name }
     if (alt && (substitute(this.fonts, alt) || this.available(alt))) return { name: alt }
     // The charset suggests a script. A known East Asian face still
     // supplies its own grid pitch and advances when CSS substitutes ink.
     // Retain the FFN choice for the existing availability diagnostic.
     if (fallback && asianMetrics(fontIdentity(name))) return { name, charset: fallback }
-    return { name: fallback ?? name }
+    return {
+      name: fallback ?? name,
+      charset: !this.legacy && present === false ? fallback : undefined,
+    }
+  }
+
+  private preset(request: FontRequest, resolved: ResolvedFace, identity: FontIdentity) {
+    if (!request.declared || substitute(this.fonts, resolved.charset)) return
+    if (resolved.name === request.name) return identity
+    // A charset supplies metrics, but the missing face is the authored one.
+    if (!this.legacy && resolved.charset)
+      return fontIdentity(request.name, this.fonts, identity.bold, identity.italic)
   }
 
   private missingFace(identity: FontIdentity, east: boolean) {
@@ -661,15 +679,25 @@ export class WordStyles {
     // Decorations applied to the run after resolution carry over too.
     let ansi: Font | undefined = same ? latin : undefined
     const highAnsi = () => {
-      // A declared hAnsi can share an implicitly selected ASCII face.
-      if (same && high.declared && !ascii.declared && latin.identity.name === ascii.name)
-        latin.declaredPreset = true
+      if (
+        same &&
+        high.declared !== ascii.declared &&
+        latin.declaredPreset !== undefined &&
+        latin.highPreset === undefined
+      )
+        latin.highPreset = high.declared
+          ? (this.preset(high, this.resolveFace(high.name), latin.identity) ?? null)
+          : null
       if (!ansi) {
-        if (
-          this.alternates &&
-          this.resolveFace(ascii.name).name === this.resolveFace(high.name).name
-        )
-          return (ansi = latin)
+        if (this.alternates) {
+          const first = this.resolveFace(ascii.name)
+          const next = this.resolveFace(high.name)
+          if (first.name === next.name) {
+            if (latin.declaredPreset !== undefined)
+              latin.highPreset = this.preset(high, next, latin.identity) ?? null
+            return (ansi = latin)
+          }
+        }
         const { ink, underline, underlineColor, border } = latin
         ansi = Object.assign(make(high), { ink, underline, underlineColor, border })
       }
@@ -696,7 +724,7 @@ export class WordStyles {
 
   private createFont(
     props: NodeRef[],
-    { name, declared }: FontRequest,
+    request: FontRequest,
     east: boolean,
     japanese: boolean,
     link: boolean,
@@ -714,9 +742,9 @@ export class WordStyles {
       : east && japanese
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
-    const authored = name
-    const resolved = this.resolveFace(name)
-    name = resolved.name
+    const authored = request.name
+    const resolved = this.resolveFace(authored)
+    let name = resolved.name
     let identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const inferred = name === authored && this.missingFace(identity, east)
     if (typeof inferred === 'string') {
@@ -869,8 +897,7 @@ export class WordStyles {
         !substitute(this.fonts, resolved.charset) &&
         this.available(authored) === false)
     if (missing) return this.unprofiled(font, east, authored, true)
-    if (declared && name === authored && !substitute(this.fonts, resolved.charset))
-      font.declaredPreset = true
+    if (this.reportPresets) font.declaredPreset = this.preset(request, resolved, identity) ?? null
     return font
   }
 }

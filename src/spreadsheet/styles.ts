@@ -155,8 +155,8 @@ export function styles(
     const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
     if (named && family) {
       style.fontFamily = family
-      if (report && !box?.estimated && attr(get(font, 'name') ?? get(font, 'rFont'), 'val'))
-        report.faces.set(style, display)
+      if (report && attr(get(font, 'name') ?? get(font, 'rFont'), 'val'))
+        report.faces.set(style, box?.warning ?? display)
     }
     if (named && weight) style.fontWeight = weight
     if (sized) style.fontSize = size + 'pt'

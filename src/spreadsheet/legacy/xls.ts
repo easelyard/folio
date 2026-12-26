@@ -262,7 +262,8 @@ function fontStyle(
   if (ink) style.color = '#' + ink
   const script = font.u16(8)
   if (script === 1 || script === 2) style.verticalAlign = script === 1 ? 'super' : 'sub'
-  if (report && family && !metrics?.estimated && display === name) report.faces.set(style, name)
+  if (report && family && (display === name || metrics?.warning))
+    report.faces.set(style, metrics?.warning ?? name)
   return { name: display, size, style, pitch, below: metrics?.below, estimated: metrics?.estimated }
 }
 
@@ -276,7 +277,8 @@ function xfStyle(
 ): XF {
   const font = xfFont(fonts, xf.u16(0))
   const style: Style = { ...font?.style }
-  if (report && font && !font.estimated && font.style.fontFamily) report.faces.set(style, font.name)
+  const warning = font && report?.faces.get(font.style)
+  if (warning) report?.faces.set(style, warning)
   if (style.fontWeight === 'normal') delete style.fontWeight
   if (style.fontStyle === 'normal') delete style.fontStyle
   const name = font?.name ?? ''

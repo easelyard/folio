@@ -370,7 +370,13 @@ class DocumentCells {
     this.report(family, present, present === undefined ? 'estimate' : 'browser')
   }
 
-  private report(
+  // Use the exact weighted request from the preceding fallback measurement.
+  // Looking up a deferred warning must not spend another layout probe.
+  measuredPresence({ alias, name, bold, italic }: FontIdentity) {
+    return this.layout.known.get(primaryFont(alias ?? name.trim(), bold, italic).toLowerCase())
+  }
+
+  report(
     family: string,
     present: boolean | undefined,
     provenance: FontMetricWarning['provenance'],
@@ -412,11 +418,16 @@ export function clearCells(fonts: Fonts) {
   cells.delete(fonts)
 }
 
+export function warningCells(fonts?: Fonts) {
+  const state = fonts && cells.get(fonts)
+  if (state?.listener) return state
+}
+
 // Some faces supply glyph advances without setting the line's baseline.
 // Report only after the host has selected the glyphs to paint.
 export function fontWarnings(fonts: Fonts | undefined, profile = textCell) {
-  const state = fonts && cells.get(fonts)
-  if (!state?.listener) return
+  const state = warningCells(fonts)
+  if (!state) return
   let previous: FontIdentity | undefined
   return (font: MeasuredFont, preset = false) => {
     const { identity } = font
@@ -428,8 +439,8 @@ export function fontWarnings(fonts: Fonts | undefined, profile = textCell) {
 }
 
 export function presetWarnings(fonts?: Fonts) {
-  const state = fonts && cells.get(fonts)
-  if (state?.listener) return (identity: FontIdentity) => state.preset(identity)
+  const state = warningCells(fonts)
+  if (state) return (identity: FontIdentity) => state.preset(identity)
 }
 
 export function fallbackCell(

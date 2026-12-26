@@ -1,6 +1,6 @@
-import type { Cell, Sheet } from '../api.js'
+import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
-import { documentCells, fallbackCell, presetWarnings } from '../fonts/fallback.js'
+import { documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
 import { uiSemilight } from '../fonts/family.js'
 import {
   fontIdentity,
@@ -85,6 +85,13 @@ function fontPitch(selected: FontIdentity, em: number) {
   return gridPitch(em, units(ascent), descent, units(externalLeading))
 }
 
+// A row can use a format for height without painting any of its text.
+type RowWarning = {
+  family: string
+  present: boolean | undefined
+  provenance: FontMetricWarning['provenance']
+}
+
 export function rowMetrics(
   name: string,
   points: number,
@@ -93,7 +100,9 @@ export function rowMetrics(
   italic = false,
   family?: string,
   fallback?: string,
-): { pitch: number; below?: number; estimated?: true; fallback?: string } | undefined {
+):
+  | { pitch: number; below?: number; estimated?: true; fallback?: string; warning?: RowWarning }
+  | undefined {
   if (name.length > 100) return
   const identity = fontIdentity(name, aliases, bold, italic)
   const selected = metricFace(identity)
@@ -107,14 +116,24 @@ export function rowMetrics(
   if (present === false && fallback && cells?.available(fallback)) {
     const substitute = fontPitch(fontIdentity(fallback, undefined, bold, italic), em)
     if (substitute) {
-      cells.warn(name, 'font-unavailable', 'preset')
-      return { ...substitute, estimated: true, fallback }
+      const warning: RowWarning | undefined = cells.listener
+        ? { family: name, present, provenance: 'preset' }
+        : undefined
+      return { ...substitute, estimated: true, fallback, warning }
     }
   }
   // CSS normal can include part of the Windows ascender in its gap.
   // Treat it as part of the measured cell, not a second external margin.
   const stack = family && sheetFont(identity, family, em).face
-  const browser = fallbackCell(aliases, identity, stack)
+  const browser = fallbackCell(aliases, identity, stack, null)
+  const warning: RowWarning | undefined =
+    cells?.listener && name.trim()
+      ? {
+          family: name.trim(),
+          present: cells.measuredPresence(identity),
+          provenance: browser ? 'browser' : 'estimate',
+        }
+      : undefined
   if (browser) {
     const units = (ratio: number) => Math.round(em * ratio)
     const pitch = gridPitch(
@@ -122,9 +141,10 @@ export function rowMetrics(
       units(browser.ascent + browser.externalLeading),
       units(browser.leading - browser.ascent),
     )
-    return present ? pitch : { ...pitch, estimated: true }
+    if (!present) return { ...pitch, estimated: true, warning }
+    return warning ? { ...pitch, warning } : pitch
   }
-  return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true }
+  return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true, warning }
 }
 
 // A subsequent manual auto-fit uses the original single-line floor even
@@ -190,21 +210,22 @@ export const richCells = new WeakMap<Cell, readonly CellRun[]>()
 // Keep only explicit font declarations on styles. A format can supply
 // grid dimensions without ever supplying a glyph to a populated cell.
 export function sheetWarnings(aliases?: ReadonlyMap<string, string>) {
-  const report = presetWarnings(aliases)
-  if (!report) return
-  const faces = new WeakMap<Style, string>()
+  const cells = warningCells(aliases)
+  if (!cells) return
+  const faces = new WeakMap<Style, string | RowWarning>()
   const shared = new WeakMap<readonly CellRun[], boolean>()
   const check = (style: Style) => {
     const name = faces.get(style)
     if (!name) return
     faces.delete(style)
+    if (typeof name !== 'string') return cells.report(name.family, name.present, name.provenance)
     const id = fontIdentity(
       name,
       aliases,
       style.fontWeight === 'bold',
       style.fontStyle === 'italic',
     )
-    if (windowsCell(metricFace(id))) report(id)
+    if (windowsCell(metricFace(id))) cells.preset(id)
   }
   // A shared string can inherit its cell's font on just some spans.
   function cell(text: string, style?: Style, runs?: readonly CellRun[]) {

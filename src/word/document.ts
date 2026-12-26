@@ -1,4 +1,5 @@
 import { presetWarnings } from '../fonts/fallback.js'
+import { reportSlots } from './fontSlots.js'
 import { FeatureHost } from './features.js'
 import { paintShape } from '../drawing/shape.js'
 import { applyFont, paintText } from '../render/advances.js'
@@ -194,7 +195,7 @@ async function draw(
           drawBorders(c, item)
         } else {
           drawRun(paint, item, host)
-          if (report && item.font.declaredPreset && item.text.trim()) report(item.font.identity)
+          if (report) reportSlots(item.font, item.text, report)
         }
       }
     } finally {
