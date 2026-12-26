@@ -58,14 +58,23 @@ const families = [
 // Additional styles verified only for the worksheet grid.
 const sheetFamilies = [
   'Arial Narrow',
+  'Bodoni MT',
   'Book Antiqua',
   'Century Gothic',
+  'Century Schoolbook',
+  'Freestyle Script',
+  'Gill Sans MT',
+  'Juice ITC',
   'Kristen ITC',
+  'Lucida Bright',
   'Lucida Handwriting',
+  'Lucida Sans Typewriter',
   'MS Reference Sans Serif',
+  'Mistral',
   'Monotype Corsiva',
   'Papyrus',
   'Pristina',
+  'Rockwell',
 ]
 
 // Returned tmWeight in regular, italic, bold and bold italic order.
@@ -73,6 +82,8 @@ const sheetFamilies = [
 const ordinary = [400, 400, 700, 700]
 const light = [290, 290, 700, 700]
 const namedWeights = new Map([
+  ['Lucida Bright', [400, 400, 600, 600]],
+  ['Lucida Sans Typewriter', [400, 400, 600, 600]],
   ['Microsoft JhengHei Light', light],
   ['Microsoft JhengHei UI Light', light],
   ['Microsoft YaHei Light', light],
@@ -156,7 +167,8 @@ for (const [name, variants] of grid) {
 // Two three-bit codes per character. Code 7 consumes a full index in
 // the suffix for a less frequent delta. Only the suffix can address
 // characters beyond the first 64. Ties sort by numeric value.
-const digits = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.~!#$%()*+,/:;=?@'
+const digits =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.~!#$%()*+,/:;=?@[]^{}|'
 const deltas = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a - b)
 if (deltas.length > digits.length) throw Error('Too many distinct device deltas')
 const packed = profiles.map((steps) => {

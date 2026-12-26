@@ -69,15 +69,15 @@ function gridPitch(em: number, ascent: number, descent: number, external = 0) {
 
 // Private and installed faces use the same grid. Resolve the selected
 // face's device bounds first, then its own Windows design cell.
-function fontPitch(selected: FontIdentity, em: number) {
-  const device = deviceMetrics(selected, em)
+function fontPitch(selected: FontIdentity, em: number, sheet?: readonly number[]) {
+  const device = deviceMetrics(selected, em, sheet)
   if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
   const face = windowsCell(selected)
   if (!face) return
   const { ascent, leading, externalLeading = 0 } = face
   const units = (ratio: number) => Math.round(em * ratio)
   const descent = units(leading - ascent)
-  // The typewriter face has no verified Windows device profile.
+  // Keep the previous estimate for unverified typewriter substitutes.
   if (!selected.embedded && selected.family === 'Lucida Sans Typewriter')
     return {
       pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
@@ -91,9 +91,13 @@ function fontPitch(selected: FontIdentity, em: number) {
 export function localSheetStyles(name: string, aliases?: ReadonlyMap<string, string>) {
   const key = name.trim().toLowerCase()
   const variants = sheetStyles.get(key)
-  if (!variants || !aliases || !documentCells(aliases).localFamily(name)) return
+  if (!variants || !aliases) return
+  const cells = documentCells(aliases)
+  if (!cells.localFamily(name)) return
   for (const face of aliases.values()) if (face.trim().toLowerCase() === key) return
-  return variants
+  // A system substitute such as regular Arial for Arial Narrow
+  // can pass the browser's family presence check.
+  return cells.officeAvailable(name) ? variants : false
 }
 
 // A row can use a format for height without painting any of its text.
@@ -118,13 +122,11 @@ export function rowMetrics(
   const identity = fontIdentity(name, aliases, bold, italic)
   const selected = metricFace(identity)
   const em = gridEm(points)
-  const metrics = fontPitch(selected, em)
+  const variants = identity.alias ? undefined : localSheetStyles(selected.name, aliases)
+  const metrics = fontPitch(selected, em, variants || undefined)
   if (metrics) return metrics
   const cells = aliases && documentCells(aliases)
-  const present = cells?.available(selected.name)
-  const variants = !identity.alias && localSheetStyles(selected.name, aliases)
-  const device = variants && deviceMetrics(selected, em, variants)
-  if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
+  const present = variants !== false && cells?.available(selected.name)
   // A substitute can supply the actual pitch without authorizing a
   // reduction in a cached row height.
   if (present === false && fallback && cells?.available(fallback)) {
@@ -329,7 +331,9 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
       // CSS splits leading and floors the space above the baseline.
       const baseline = (p: number) => a + Math.floor((p - a - d) / 2)
       const start = baseline(pitch)
-      if (!(up > 0 && (down > pitch - start || (local && up > start)))) return
+      // A hard line touching the upper edge can lose ink to pixel rounding.
+      const high = local && (up > start || (hard && up === start))
+      if (!(up > 0 && (high || down > pitch - start))) return
       // Reserve both one-pixel cell insets and a pixel for rounding.
       // Allow half the rounding pixel per edge in a soft wrap.
       // For hard lines that still spill
@@ -337,14 +341,15 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
       const gaps = count - 1,
         excess = up + down - pitch
       const reduction = gaps ? Math.max(0, excess + 3) / gaps : 0
-      // A single label has no interline space to redistribute.
       const shrink = !local && hard && (excess + 2 > gaps || (excess > 0 && font.identity.bold))
       const line = shrink
         ? pitch + Number(font.identity.bold)
         : Math.max(font.size, pitch - Math.min(local && !hard ? 1.5 : 1, reduction))
       const ink = up + down + gaps * line
+      // A single label has no interline gap. Keep its size through
+      // half-pixel rounding when centering the ink is sufficient.
       const scale =
-        !gaps && excess > 0 && !font.spacing
+        !gaps && excess > 0.5 && !font.spacing
           ? Math.min(1, (height - 0.5) / ink)
           : shrink
             ? (fit.height - 3) / ink
