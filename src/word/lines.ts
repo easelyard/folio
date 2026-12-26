@@ -207,7 +207,6 @@ export function finishLine(
     marker &&
     !marker.shift &&
     rule === 'auto' &&
-    !grid &&
     items.length > 1 &&
     items[0].kind === 'text' &&
     items[0].font === marker &&
@@ -215,9 +214,13 @@ export function finishLine(
       (item) =>
         item.kind === 'text' &&
         !item.font.vertical &&
-        !item.font.eastAsianCell &&
-        !item.font.japanese,
-    )
+        (grid > 0 || (!item.font.eastAsianCell && !item.font.japanese)),
+    ) &&
+    (!grid ||
+      items.some(
+        (item, i) =>
+          i > 0 && item.kind === 'text' && item.font.ascent !== undefined && item.text.trim(),
+      ))
       ? markerAscent(marker)
       : undefined
   let dominant: Font | undefined
@@ -286,6 +289,12 @@ export function finishLine(
   }
   const textOnly = !above && !below && !imageHeight
   const font = dominant ?? base
+  // On the grid the marker can raise the ascent before snapping. Only
+  // the body contributes descent, even when the marker is larger.
+  if (grid && labelTop !== undefined) {
+    ascent = Math.max(ascent, labelTop)
+    useRunCells = true
+  }
   // Combine actual run extents. A smaller East Asian run must not
   // lend its larger line-spacing ratio to a larger Latin neighbour.
   const useCells = textOnly && useRunCells
@@ -335,7 +344,7 @@ export function finishLine(
   // East Asian markers also reserve room for the actual marker descent.
   const legacyCell = useCells && raisedMarker ? marker?.legacyCell : undefined
   const top = legacyCell && marker ? marker.size * legacyCell.ascent : labelTop
-  if (top !== undefined) {
+  if (!grid && top !== undefined) {
     const extra = Math.max(0, top - baseline)
     baseline += extra
     height += extra

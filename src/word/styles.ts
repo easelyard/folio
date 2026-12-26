@@ -183,6 +183,14 @@ function referenceInk({ family, alias, embedded, name }: FontIdentity, base: num
 export function markerAscent(font: Font) {
   if (font.ascent !== undefined) return font.size * font.ascent
   const { family, alias } = font.identity
+  // For Japanese numbering in Latin-only faces, Word substitutes an
+  // East Asian cell. SimSun and MS Gothic share the same ascent.
+  if (
+    !alias &&
+    font.japanese &&
+    (family === 'Arial' || family === 'Calibri' || family === 'Times New Roman')
+  )
+    return font.size * msJapanese.ascent
   if (!alias && (family === 'Wingdings' || family === 'Symbol'))
     return font.size * sourceMetrics[family].ascent
 }
