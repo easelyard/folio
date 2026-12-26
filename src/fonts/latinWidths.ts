@@ -1,3 +1,4 @@
+import { clusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
 import { aptosAdjustments, pairTable, romanMetrics, slant } from './romanAdvances.js'
@@ -6,6 +7,7 @@ import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 // Printable ASCII in native design units, independent of the substitute
 // used to paint the glyphs. The first entry is an ordinary space.
 export interface LatinWidths {
+  readonly office?: 'serif' | 'sans' | 'script'
   readonly em: number
   readonly ascii: readonly number[]
   readonly average: number
@@ -462,10 +464,11 @@ function officeWidths(
   { widths, average }: { widths: number[]; average: number },
   substitutePair?: Pair,
   simulatedBold = false,
+  units = 2048,
 ): LatinWidths {
   const [yen, dot, ls, rs, ld, rd, en, em, ellipsis] = widths.slice(95)
   return {
-    em: 2048,
+    em: units,
     average,
     ascii: widths.slice(0, 95),
     yen,
@@ -473,6 +476,47 @@ function officeWidths(
     simulatedBold,
     substitutePair,
   }
+}
+
+// Build each measured cut and its pair function once. Some italic
+// requests use the same advances as an existing upright or bold cut.
+const officeCache: LatinWidths[] = []
+const officeKerning: Pair[] = []
+function measuredOffice(name: string, cut: number) {
+  const face = officeCuts.get(name)
+  if (!face) return
+  const index = face.cuts[cut]
+  if (officeCache[index]) return officeCache[index]
+  const [em, average, simulated, widths, group, liga] = officeRows[index]
+  const kern =
+    group === undefined
+      ? undefined
+      : (officeKerning[group] ??= pair(pairTable(officePairs[group]), 2048 / em))
+  return (officeCache[index] = {
+    ...officeWidths({ widths, average }, liga ? kern : undefined, simulated, em),
+    office: face.style,
+    classicPair: liga ? undefined : kern,
+    ligatures: liga && new Map(clusters.map((s, i) => [s, liga[i]])),
+  })
+}
+
+// A partial installation may resolve an italic request to its upright
+// cut. When Windows slants bold, browsers can instead embolden italic.
+export function officeStyle(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  widths: LatinWidths,
+) {
+  if (!widths.office) return
+  const cells = documentCells(fonts)
+  if (cells.matchesOffice(identity, widths)) return 'exact'
+  if (!identity.italic) return
+  const name = identity.name.trim().toLowerCase()
+  const upright = identity.bold ? 2 : 0
+  const cuts = officeCuts.get(name)?.cuts
+  if (!cuts) return
+  const other = measuredOffice(name, cuts[upright] === cuts[upright + 1] ? 1 : upright)
+  if (other && other !== widths && cells.matchesOffice(identity, other)) return 'fallback'
 }
 
 // Synthetic bold adds one design unit per shaped glyph.
@@ -539,7 +583,8 @@ export function latinWidths(
   if (family === 'Aptos Display') return bold ? displayBold : display
   if (family === 'Aptos Narrow')
     return bold ? (italic ? narrowBoldItalic : narrowBold) : italic ? narrowItalic : narrow
-  switch (identity.name.trim().toLowerCase()) {
+  const name = identity.name.trim().toLowerCase()
+  switch (name) {
     case 'calibri light':
       return italic ? lightItalic : lightBody
     case 'segoe ui':
@@ -560,7 +605,12 @@ export function latinWidths(
       }))
     }
   }
-  if (family !== 'Aptos') return
+  if (family !== 'Aptos') {
+    const widths = measuredOffice(name, cut)
+    // Lato positions pairs only in the modern shaping path.
+    if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
+    return widths
+  }
   const metrics = romanMetrics(fonts, identity, kern)
   if (!metrics || (kern && !metrics.adjustments)) return
   const pairs = metrics.adjustments

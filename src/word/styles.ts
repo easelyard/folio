@@ -1,6 +1,11 @@
 import type { Edge } from './model.js'
 import { wordMode } from '../fonts/registry.js'
-import { latinWidths, missingBatangChe, type LatinWidths } from '../fonts/latinWidths.js'
+import {
+  latinWidths,
+  missingBatangChe,
+  officeStyle,
+  type LatinWidths,
+} from '../fonts/latinWidths.js'
 import { fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -221,12 +226,21 @@ function family(
   japanese: boolean,
   fonts?: ReadonlyMap<string, string>,
   alternates = '',
+  office?: LatinWidths['office'],
 ) {
   const name = '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
   if (east && face === 'Batang' && !substitute(fonts, face))
     return name + '"바탕", "Noto Serif CJK KR", serif'
   if (east && face === 'Malgun Gothic' && !substitute(fonts, face))
     return name + '"맑은 고딕", "Noto Sans CJK KR", sans-serif'
+  // A foundry name such as Monotype does not imply fixed pitch.
+  if (office === 'script')
+    return (
+      name + '"URW Chancery L", "Apple Chancery", "Times New Roman", "Liberation Serif", cursive'
+    )
+  if (office === 'serif') return name + '"Times New Roman", "Liberation Serif", serif'
+  if (office === 'sans')
+    return name + latinFallback(fonts, face, 'sans') + '"Liberation Sans", sans-serif'
   if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
@@ -946,13 +960,21 @@ export class WordStyles {
       east && japanese && !this.legacy && !alias && key === 'HGPSoeiKakugothicUB'
         ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
         : ''
+    const widths =
+      shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12
+        ? (fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern))
+        : undefined
+    const cells = widths && this.fonts && documentCells(this.fonts)
+    const missingLatin = cells?.missingWordLatin(identity)
+    const office =
+      missingLatin && name === authored && typeof inferred === 'object' ? widths?.office : undefined
     const face =
       (italic ? 'italic ' : '') +
       (bold ? 'bold ' : '') +
       size +
       'px ' +
       (alias ? '"' + alias + '", ' : '') +
-      family(name, east, japanese, this.pkg.fonts, alternates)
+      family(name, east, japanese, this.pkg.fonts, alternates, office)
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
     const background =
@@ -1022,25 +1044,39 @@ export class WordStyles {
       spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
       widthScale,
     }
-    if (shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12) {
-      // Word 2007–2010 also uses nominal advances for a missing Latin
-      // face. Only apply the modern classic-pair probe to installed text.
-      const widths = fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern)
-      if (widths) {
-        const cells = documentCells(this.fonts)
-        if (cells.missingWordLatin(identity)) {
-          font.latinWidths = widths
-          // Modern Word scales the named face's OpenType pairs with
-          // its glyphs. Keep classic and inferred faces on the base em.
-          if (modern && name === authored && widths.substitutePair && widthScale !== 1)
-            font.pairSize = size * widthScale
-        } else if (
-          modern &&
-          (kerning === 'normal' || widthScale !== 1) &&
-          cells.matchesClassic(identity, widths)
+    if (widths && cells && this.fonts) {
+      const local =
+        !missingLatin &&
+        name === authored &&
+        (italic || kerning === 'normal' || widthScale !== 1) &&
+        officeStyle(identity, this.fonts, widths)
+      if (missingLatin || local === 'fallback') {
+        font.latinWidths = widths
+        // Modern Word scales the named face's OpenType pairs with
+        // its glyphs. Keep classic and inferred faces on the base em.
+        if (modern && name === authored && widths.substitutePair && widthScale !== 1)
+          font.pairSize = size * widthScale
+      } else if (local === 'exact') {
+        // Modern runs with standard ligatures ignore classic-only pairs.
+        // When not kerning, still round the scaled glyphs in design units.
+        if (
+          (kerning !== 'normal' && widthScale !== 1) ||
+          (modern && openTypePairs && !widths.substitutePair && !spacing) ||
+          // Lato has no classic pairs. For classic faces, only restore
+          // space kerning after checking both the cut and two pairs.
+          (kerning === 'normal' &&
+            !openTypePairs &&
+            ((!modern && widths.ligatures && !widths.substitutePair) ||
+              cells.matchesClassic(identity, widths)))
         )
           font.localLatin = widths
-      }
+      } else if (
+        !widths.office &&
+        modern &&
+        (kerning === 'normal' || widthScale !== 1) &&
+        cells.matchesClassic(identity, widths)
+      )
+        font.localLatin = widths
     }
     if (measure) return this.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or

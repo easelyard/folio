@@ -467,7 +467,10 @@ export class WordMeasure {
 
   // Use the same glyph groups for measurement and paint. Contiguous Han
   // stay together and each standard ligature receives a single advance.
-  private substitutePieces(text: string, { table, ligatures }: CellProfile) {
+  private substitutePieces(
+    text: string,
+    { table, ligatures }: Pick<CellProfile, 'table' | 'ligatures'>,
+  ) {
     if (ligatures && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
     const pieces =
       ligatures && text.includes('f')
@@ -489,7 +492,13 @@ export class WordMeasure {
     const { widthScale, size, spacing } = font
     let design = 0,
       units = 0
-    for (const ch of text) {
+    // A standard ligature rounds as a single installed glyph. Preserve
+    // the shaped advance below when a different substitution occurred.
+    const ligatures = !spacing && !font.noLigatures && font.localLatin?.ligatures
+    const pieces =
+      ligatures && /[ft]/.test(text) ? this.substitutePieces(text, { ligatures }) : text
+    for (const part of pieces) {
+      const ch = typeof part === 'string' ? part : part[0]
       let glyph = this.glyphUnits.get(ch)
       if (glyph === undefined) {
         if (--this.budget < 0) throw Error('Document layout too large')

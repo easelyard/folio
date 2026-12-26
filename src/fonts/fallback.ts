@@ -454,6 +454,36 @@ class DocumentCells {
     return missing
   }
 
+  private readonly office = new Map<string, number[]>()
+
+  matchesOffice(identity: FontIdentity, widths: LatinWidths) {
+    const name = identity.name.trim()
+    if (identity.alias || identity.embedded || !this.localFamily(name) || !this.layout.context)
+      return false
+    const font = primaryFont(name, identity.bold, identity.italic)
+    let sample = this.office.get(font)
+    const chars = 'Wim03AVTo'
+    if (!sample) {
+      const c = this.layout.context
+      if (this.office.size >= limit) return false
+      c.save()
+      try {
+        c.letterSpacing = '0px'
+        c.fontKerning = 'none'
+        c.font = font
+        sample = Array.from(chars, (ch) => c.measureText(ch).width / em)
+        this.office.set(font, sample)
+      } catch {
+        return false
+      } finally {
+        c.restore()
+      }
+    }
+    return sample.every(
+      (v, i) => Math.round(v * widths.em) === widths.ascii[chars.charCodeAt(i) - 32],
+    )
+  }
+
   // Canvas does not expose the source of pair positioning. Require the
   // requested cut's advances and pair adjustments before using its measured
   // classic pairs. Keep CSS overrides and uncertain probes on browser shaping.

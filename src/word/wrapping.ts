@@ -601,9 +601,22 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       else if (prev.font.face !== font.face || prev.font.widthScale !== font.widthScale)
         numberStart = -1
     } else numberStart = -1
+    // Classic punctuation pairs adjust the mark itself. The following
+    // space can trail the line, so include its pair before testing fit.
+    const trailingPair =
+      next === ' ' &&
+      (font.latinWidths ?? font.localLatin)?.office &&
+      horizontal &&
+      !style.bidi &&
+      !japanese &&
+      !tabField &&
+      font.classicPair &&
+      /[.,:;]$/.test(text)
+        ? measurement.pairKerning(text, ' ', font)
+        : 0
     const exceedsWidth = () => {
       const adjustment = kern && cursor.items.at(-1) === prev ? kern : 0
-      const position = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad)
+      const position = cursor.x + gap + adjustment + length + trailingPair + (joined ? 0 : 2 * pad)
       const need = position - end
       if (need <= 0) return false
       // Use Word's layout units when no bearings or gaps can compress.
