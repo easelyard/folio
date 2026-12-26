@@ -476,7 +476,7 @@ export class WordStyles {
     return [direct, ...style.map((n) => get(n, 'rPr')), ...inherited]
   }
 
-  font(props: NodeRef[], east: boolean, link = false, reference = false): Font {
+  font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
     const script = scriptFor(
       setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang'),
     )
@@ -522,7 +522,7 @@ export class WordStyles {
       italic = enabled(property(props, 'i'))
     const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const { alias, family: key } = identity
-    const { halfPoints, em: base } = runSize(props)
+    const { halfPoints, em: base } = runSize(sizeProps)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const kern = number(setting(props, 'kern'), -1)

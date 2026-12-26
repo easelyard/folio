@@ -153,7 +153,15 @@ export function paragraphStyle(
         suffix,
         justification,
         numberingIndent: styles.numberingIndent,
-        font: styles.font([markerStyle, ...inherited], east.test(marker)),
+        // The paragraph mark supplies a missing numbering size without
+        // carrying its other direct formatting into the label (§17.3.1.29).
+        font: styles.font(
+          [markerStyle, ...inherited],
+          east.test(marker),
+          false,
+          false,
+          styles.legacy || !mark ? undefined : [markerStyle, mark, ...runs],
+        ),
       }
     : undefined
   const space = (key: 'before' | 'after') => {
