@@ -54,7 +54,7 @@ function tabStops(props: NodeRef[]) {
 }
 
 export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measurement: WordMeasure) {
-  const { left, first, label, metrics, scriptGap } = style
+  const { left, first, label, metrics, scriptBoundary } = style
   const { end, align, hangClosing, compress: adjustJapanese } = metrics
   const { compress, overflow, wrapWords, kinsoku, strictBreaks, balanceWidths, legacy } =
     style.wrapping
@@ -308,7 +308,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     font = measurement.latinFont(text, font)
     let length = options.length ?? measurement.measure(text, font)
     const original = font
-    if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note)
+    const profile = measurement.cellProfile(font, text)
+    if ((font.pgothic ? measurement.fullKana(font) : balanceWidths) && !field && !note && !profile)
       ({ font, length } = balancedAdvance(text, font, length))
     const vertical = font.vertical && !field && !note
     const itemHeight = vertical ? length : font.size
@@ -325,8 +326,14 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? (prev.text.at(-1) ?? '')
         : ''
     let gap =
-      prior && text && !note && !font.shift && prev?.kind === 'text' && prev.font !== label?.font
-        ? scriptGap(prior, text[0], prev.font, font)
+      prior &&
+      text &&
+      !note &&
+      !font.shift &&
+      prev?.kind === 'text' &&
+      prev.font !== label?.font &&
+      scriptBoundary(prior, text[0])
+        ? measurement.scriptGap(prev.font)
         : 0
     const horizontal = !field && !note && !vertical && !pad && !font.shift
     const unspaced = horizontal && !font.spacing && !style.bidi
@@ -356,7 +363,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ? pairReduction(prev, text, shrink)
         : 0
     const boldAdvance =
-      horizontal && length > 0 ? measurement.boldAdvance(text, original, !!japaneseRun) : 0
+      horizontal && length > 0 && !profile
+        ? measurement.boldAdvance(text, original, !!japaneseRun)
+        : 0
     length += boldAdvance * text.length
     const mandatory = Math.abs(pair)
     // A run or a slash may split the measured pieces of an address or
@@ -512,7 +521,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         // tracking after script spaces and punctuation are exhausted.
         const canTrack = western
           ? group?.tracking && /[a-z0-9]$/i.test(text)
-          : gap && scriptGap(text, next, font, font)
+          : gap && scriptBoundary(text, next)
         const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
         // A centered mark in older Word versions only contributes compression once
         // another character follows it onto the same line.
@@ -611,7 +620,6 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       )
     }
     if (exceeds && overhang === undefined) {
-      gap = 0
       if (
         split &&
         !vertical &&
@@ -681,6 +689,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       }
     }
     const retained = cursor.items.at(-1) === prev
+    // The second fit test still needs the script gap when both
+    // neighbours remain together. Only a break separates them.
+    if (!retained) gap = 0
     // The adjustment belongs to the first glyph's advance. Commit it
     // only if the two neighbours stayed on this line.
     if (retained && kern && prev?.kind === 'text') {
@@ -701,7 +712,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const item: Item = {
       kind: 'text',
       text,
-      font: boldAdvance ? measurement.withBoldSpacing(font, boldAdvance) : font,
+      font: boldAdvance ? measurement.withBoldSpacing(font, boldAdvance) : (profile?.ink ?? font),
       field,
       note,
       autoGap:

@@ -91,11 +91,8 @@ export function paragraphStyle(
   const letters = defaultOn('autoSpaceDE'),
     digits = defaultOn('autoSpaceDN')
   const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
-  const scriptGap = (prior: string, next: string, from: Font, to: Font) => {
-    if (ideograph.test(prior) && autoSpace(next)) return from.size / 4
-    if (ideograph.test(next) && autoSpace(prior)) return to.size / 4
-    return 0
-  }
+  const scriptBoundary = (prior: string, next: string) =>
+    (ideograph.test(prior) && autoSpace(next)) || (ideograph.test(next) && autoSpace(prior))
   const { left, right, first } = paragraphIndents(styles, p, props, runs, base, legacyIndents)
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
@@ -200,7 +197,7 @@ export function paragraphStyle(
     right,
     first,
     metrics,
-    scriptGap,
+    scriptBoundary,
     legacyWords,
     defaultTabTwips: styles.defaultTabTwips,
     hangingTab: styles.hangingTab,

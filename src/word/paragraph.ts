@@ -78,16 +78,16 @@ export class Layout {
     const cache = this.decoration?.styles
     const style = cache?.get(p) ?? paragraphStyle(this.styles, p, width, grid, table)
     cache?.set(p, style)
-    const { props, runs, left, right, metrics, scriptGap, legacyWords } = style
+    const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, end, align } = metrics
     const { cursor, lines, add, addToken, finish, hint, tab } = lineBuilder(style, this.measurement)
     const floats: Item[] = []
-    const { measure } = this.measurement
+    const { measure, scriptGap } = this.measurement
     function prepareWord(parts: { text: string; font: Font; width?: number }[]) {
       let width = 0
       for (const [i, part] of parts.entries()) {
         const prev = parts[i - 1]
-        if (prev) width += scriptGap(prev.text.at(-1)!, part.text[0], prev.font, part.font)
+        if (prev && scriptBoundary(prev.text.at(-1)!, part.text[0])) width += scriptGap(prev.font)
         part.width = measure(part.text, part.font)
         width += part.width
         if (width > end - left + 0.01) break
