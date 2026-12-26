@@ -5,7 +5,6 @@ import {
   type CellRun,
   rowFloors,
   rowPixels,
-  rowMetrics,
   setRowPitch,
 } from '../typography.js'
 import { WrappedRows } from '../rowHeight.js'
@@ -21,7 +20,7 @@ import {
   basePixels,
   columnPixels,
   digitWidth,
-  cellFamily,
+  cellProfile,
   alignmentStyles,
   validIndex,
   indexed,
@@ -239,10 +238,14 @@ function fontStyle(
   const size = Math.max(1, Math.min(400, font.u16(0) / 20))
   const bold = font.u16(6) >= 600,
     italic = !!(font.u16(2) & 2)
-  const metrics = rowMetrics(name, size, aliases, bold, italic)
+  const {
+    display,
+    family,
+    box: metrics,
+  } = cellProfile({ name, size, bold, italic, charset: font.u8(12) }, aliases)
   const pitch = metrics?.pitch
   const style: Style = {
-    fontFamily: cellFamily(name, aliases),
+    fontFamily: family,
     fontSize: size + 'pt',
     fontWeight: bold ? 'bold' : 'normal',
     fontStyle: italic ? 'italic' : 'normal',
@@ -256,7 +259,7 @@ function fontStyle(
   if (ink) style.color = '#' + ink
   const script = font.u16(8)
   if (script === 1 || script === 2) style.verticalAlign = script === 1 ? 'super' : 'sub'
-  return { name, size, style, pitch, below: metrics?.below, estimated: metrics?.estimated }
+  return { name: display, size, style, pitch, below: metrics?.below, estimated: metrics?.estimated }
 }
 
 function xfStyle(
@@ -446,7 +449,7 @@ export function binaryWorkbook(
     const rowHeight = (i: number) => heights.get(i) ?? defaultHeight
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
-    const richHeights = new Map<number, number>()
+    const labelHeights = new Map<number, number>()
     const drawing = new DrawingStream()
     const conditional = new ConditionalFills(color)
     function put(row: number, col: number, index: number, value: string | number | boolean | null) {
@@ -494,28 +497,26 @@ export function binaryWorkbook(
           const label =
             type === 0xfd ? strings[p.u32(6)] : new Strings(parts, 6).label(table, type === 0xd6)
           const target = cell(label?.text ?? '')
-          if (target && label?.formats) Strings.formats(label, faces)
-          if (target && label?.runs) {
-            richCells.set(target, label.runs)
-            const xf = xfs[p.u16(4)]
-            if (!xf || xf.u8(7) || xf.u8(8) & 16) break
-            if (label.pitch) richHeights.set(p.u16(0) * 256 + p.u16(2), label.pitch)
-            // The last line shares its baseline with the rest of the row.
-            if (
-              label.below &&
-              label.lastPitch &&
-              normal?.pitch &&
-              label.lastPitch < normal.pitch &&
-              normal.below &&
-              label.below < normal.below &&
-              target.style?.whiteSpace === 'pre-wrap'
-            )
-              target.style = {
-                ...target.style,
-                paddingBottom:
-                  Math.min(normal.below - label.below, normal.pitch - label.lastPitch) + 'px',
-              }
-          }
+          if (!target || !label?.text) break
+          if (label.formats) Strings.formats(label, faces)
+          if (label.runs) richCells.set(target, label.runs)
+          else if (heights.has(p.u16(0))) break
+          const xf = xfs[p.u16(4)]
+          if (!xf || xf.u8(7) || xf.u8(8) & 16) break
+          // Without a ROW record the cell font also supplies the single-line
+          // floor. Only the final wrapped line shares its baseline with Normal.
+          const font = label.runs ? label : xfFont(faces, xf.u16(0))
+          if (!font?.pitch) break
+          let extra = normal?.below && font.below ? Math.max(0, normal.below - font.below) : 0
+          if (label.runs)
+            extra = label.lastPitch
+              ? Math.min(extra, Math.max(0, (normal?.pitch ?? 0) - label.lastPitch))
+              : 0
+          const floor = label.runs ? font.pitch : font.pitch + extra
+          if (label.runs || floor > defaultHeight)
+            labelHeights.set(p.u16(0) * 256 + p.u16(2), floor)
+          if (extra && target.style?.whiteSpace === 'pre-wrap')
+            target.style = { ...target.style, paddingBottom: extra + 'px' }
           break
         }
         case 0x203:
@@ -617,8 +618,7 @@ export function binaryWorkbook(
         }
       }
     }
-    // A single rich line can be taller than the cell's base XF.
-    for (const [index, pitch] of richHeights) {
+    for (const [index, pitch] of labelHeights) {
       const row = index >>> 8
       const cell = cells.get(index)
       if (!cell || cell.covered || cell.colSpan || fixed.has(row) || !columnWidth(index & 255))

@@ -1,7 +1,7 @@
 import { calibriStack, japaneseFamily, localCjkFallback, substitute } from '../fonts/family.js'
 import { digitEm, fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance } from '../render/advances.js'
-import { gridEm, sheetFont } from './typography.js'
+import { gridEm, rowMetrics, sheetFont } from './typography.js'
 
 // MS-XLS §2.4.326 identifies the built-in Office theme. The earlier
 // Office 2007 identifier selects the same preset in BIFF and SpreadsheetML.
@@ -37,6 +37,39 @@ export function cellFamily(
       .map((n) => '"' + n + '", ')
       .join('') + tail
   )
+}
+
+// These families expose Shift-JIS to the Windows font mapper. An ANSI
+// request selects Arial with regional fallback for Japanese glyphs.
+function shiftJisOnly(name: string) {
+  return japaneseFamily(name)?.[0].startsWith('UD Digi Kyokasho ')
+}
+
+export function cellProfile(
+  font: { name: string; size: number; bold: boolean; italic: boolean; charset: number },
+  aliases?: ReadonlyMap<string, string>,
+  display = font.name,
+  tail = 'sans-serif',
+) {
+  const { size, bold, italic, charset } = font
+  let name = font.name
+  let fallback: string | undefined
+  if (name === display && !substitute(aliases, name)) {
+    if (charset === 0 && shiftJisOnly(name)) {
+      name = display = 'Arial'
+      tail = '"MS Gothic", "Noto Sans CJK JP", sans-serif'
+    } else if (!localCjkFallback(name)) {
+      if (charset === 0) fallback = 'Arial'
+      if (charset === 128) fallback = 'MS PGothic'
+    }
+  }
+  let family = cellFamily(display, aliases, tail)
+  const box = rowMetrics(name, size, aliases, bold, italic, family, fallback)
+  if (box?.fallback) {
+    name = display = box.fallback
+    family = cellFamily(display, undefined, tail)
+  }
+  return { name, display, size, family, box }
 }
 
 // The workbook grid has two units per CSS pixel, independent of the
@@ -97,7 +130,7 @@ export function wrapCell(
   style.paddingTop = style.paddingBottom = '0px'
   // The observed Japanese wrap em is slightly wider, in proportion
   // to the Normal grid unit. CSS shapes and breaks the adjusted face.
-  if (style.fontSize && japaneseFamily(name) && !substitute(aliases, name)) {
+  if (style.fontSize && japaneseFamily(name) && !shiftJisOnly(name) && !substitute(aliases, name)) {
     style.fontSize = parseFloat(style.fontSize) * (1 + 1 / (8 * mdw)) + 'pt'
     style.fontKerning = 'none'
   }

@@ -1,6 +1,6 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { substitute, themeFace } from '../fonts/family.js'
-import { cellFamily, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
+import { cellFamily, cellProfile, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
 import { gridEm, indexedLookup, rowMetrics, setRowPitch } from './typography.js'
 import { tint } from './tint.js'
 
@@ -61,6 +61,7 @@ export function styles(
     )
   }
   const elements = get(theme, 'themeElements')
+  const tail = '"Microsoft YaHei", sans-serif'
   const on = (font: NodeRef, key: string) =>
     !!get(font, key) && !['0', 'false', 'none'].includes(attr(get(font, key), 'val') ?? '')
   function profile(
@@ -70,11 +71,13 @@ export function styles(
   ): {
     name: string
     display: string
+    family?: string
     size: number
     box: ReturnType<typeof rowMetrics>
     digit?: number
   } {
     const role = attr(get(font, 'scheme'), 'val')
+    const charset = num(get(font, 'charset'), 'val')
     const size = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val', defaultSize)))
     const stored = attr(get(font, 'name') ?? get(font, 'rFont'), 'val') || defaultName
     let name = stored,
@@ -89,7 +92,6 @@ export function styles(
       // Theme pitch and Normal digits generally follow the Latin face.
       // For Aptos, a regional charset can select another metric family.
       if (/^Aptos(?: Narrow)?$/i.test(name) && !substitute(aliases, name)) {
-        const charset = num(get(font, 'charset'), 'val')
         if (charset === 128) {
           // Shift-JIS distinguishes Roman, modern fixed-width and
           // proportional faces, even with the same cached font name.
@@ -105,6 +107,7 @@ export function styles(
           return {
             name,
             display,
+            family: cellFamily(display, aliases, tail),
             size,
             box: { pitch: (Math.round(em * 1.23) + 1) / 2, below: undefined },
             digit: Math.round(em * 0.54) / 2,
@@ -112,12 +115,12 @@ export function styles(
         }
       }
     }
-    return {
-      name,
+    return cellProfile(
+      { name, size, bold: on(font, 'b'), italic: on(font, 'i'), charset },
+      aliases,
       display,
-      size,
-      box: rowMetrics(name, size, aliases, on(font, 'b'), on(font, 'i')),
-    }
+      tail,
+    )
   }
   const normalProfile = profile(normalFont)
   const normalHeight = normalProfile.box?.pitch
@@ -140,11 +143,10 @@ export function styles(
     if (on(font, 'u') || on(font, 'strike'))
       style.textDecoration =
         (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
-    const { display, size, box } = profile(font, normalProfile.name, normalProfile.size)
+    const { display, size, box, family } = profile(font, normalProfile.name, normalProfile.size)
     const pitch = named && sized ? box?.pitch : undefined
     // With no verified baseline, compare whole pitches only.
     const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
-    const family = cellFamily(display, aliases, '"Microsoft YaHei", sans-serif')
     if (named && family) style.fontFamily = family
     if (sized) style.fontSize = size + 'pt'
     if (run && (named || sized)) style.lineHeight = pitch ? pitch + 'px' : '1.2'

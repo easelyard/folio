@@ -1,6 +1,6 @@
 import type { Cell, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
-import { fallbackCell } from '../fonts/fallback.js'
+import { documentCells, fallbackCell } from '../fonts/fallback.js'
 import {
   fontIdentity,
   metricFace,
@@ -41,13 +41,32 @@ function gridPitch(em: number, ascent: number, descent: number, external = 0) {
   return { pitch: (em + descent + 2 * pad + 1) / 2, below: (descent + pad) / 2 }
 }
 
+function presetPitch(selected: FontIdentity, em: number) {
+  const device = deviceMetrics(selected, em)
+  if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
+  const face = windowsCell(selected)
+  if (!face) return
+  const { ascent, leading, externalLeading = 0 } = face
+  const units = (ratio: number) => Math.round(em * ratio)
+  const descent = units(leading - ascent)
+  // The typewriter face has no verified Windows device profile.
+  if (selected.family === 'Lucida Sans Typewriter')
+    return {
+      pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
+      below: descent / 2,
+    }
+  return gridPitch(em, units(ascent), descent, units(externalLeading))
+}
+
 export function rowMetrics(
   name: string,
   points: number,
   aliases?: ReadonlyMap<string, string>,
   bold = false,
   italic = false,
-): { pitch: number; below?: number; estimated?: true } | undefined {
+  family?: string,
+  fallback?: string,
+): { pitch: number; below?: number; estimated?: true; fallback?: string } | undefined {
   if (name.length > 100) return
   const identity = fontIdentity(name, aliases, bold, italic)
   const selected = metricFace(identity)
@@ -59,29 +78,31 @@ export function rowMetrics(
     const below = units(leading - ascent)
     return { pitch: (units(ascent) + below + 1) / 2, below: below / 2 }
   }
-  const device = deviceMetrics(selected, em)
-  if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
-  const face = windowsCell(selected)
-  if (face) {
-    const { ascent, leading, externalLeading = 0 } = face
-    const descent = units(leading - ascent)
-    // The typewriter face has no verified Windows device profile.
-    if (selected.family === 'Lucida Sans Typewriter')
-      return {
-        pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
-        below: descent / 2,
-      }
-    return gridPitch(em, units(ascent), descent, units(externalLeading))
+  const preset = presetPitch(selected, em)
+  if (preset) return preset
+  const cells = aliases && documentCells(aliases)
+  const present = cells?.available(selected.name)
+  // A substitute can supply the actual pitch without authorizing a
+  // reduction in a cached row height.
+  if (present === false && fallback && cells?.available(fallback)) {
+    const metrics = presetPitch(fontIdentity(fallback, undefined, bold, italic), em)
+    if (metrics) {
+      cells.warn(name, 'font-unavailable', 'preset')
+      return { ...metrics, estimated: true, fallback }
+    }
   }
   // CSS normal can include part of the Windows ascender in its gap.
   // Treat it as part of the measured cell, not a second external margin.
-  const browser = fallbackCell(aliases, identity)
-  if (browser)
-    return gridPitch(
+  const stack = family && sheetFont(identity, family, em).face
+  const browser = fallbackCell(aliases, identity, stack)
+  if (browser) {
+    const pitch = gridPitch(
       em,
       units(browser.ascent + browser.externalLeading),
       units(browser.leading - browser.ascent),
     )
+    return present ? pitch : { ...pitch, estimated: true }
+  }
   return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true }
 }
 
