@@ -80,6 +80,10 @@ function measure(c: CanvasRenderingContext2D | null | undefined, font: string) {
   return normal
 }
 
+function validFamily(name: string) {
+  return name.length > 0 && name.length <= 256 && !/["\\\p{Cc}]/u.test(name)
+}
+
 function primaryFont(name: string, bold = false, italic = false) {
   const faces = japaneseFamily(name) ?? [name]
   return (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + faces.join('", "') + '"'
@@ -116,43 +120,49 @@ function coversCjk(c: CanvasRenderingContext2D, primary: string) {
   if (!matches && fallback) return false
 }
 
+class PresenceProbe {
+  readonly known = new Map<string, boolean>()
+  context?: CanvasRenderingContext2D | null
+
+  present(font: string) {
+    if (typeof document === 'undefined') return
+    const key = font.toLowerCase()
+    const prior = this.known.get(key)
+    if (prior !== undefined) return prior
+    if (this.known.size >= limit) return
+    try {
+      if (this.context === undefined)
+        this.context = document.createElement('canvas').getContext('2d')
+      if (!this.context) return
+      const present = fontAvailable(this.context, font + ', ')
+      this.known.set(key, present)
+      return present
+    } catch {
+      this.context = null
+    }
+  }
+}
+
 class DocumentCells {
-  private readonly presence = new Map<string, boolean>()
+  private readonly layout = new PresenceProbe()
+  private diagnostics?: PresenceProbe
   private readonly coverage = new Map<string, boolean | undefined>()
   private readonly cache = new Map<string, BrowserCell | undefined>()
   private readonly warned = new Set<string>()
-  private probe?: CanvasRenderingContext2D | null
   listener?: OpenOptions['onWarning']
 
   // Word's alternate-name choice depends only on the width probe.
   // Missing fontBoundingBox metrics are not evidence of a missing face.
   available(name: string) {
-    if (!name || name.length > 256 || /["\\\p{Cc}]/u.test(name)) return
-    return this.present(primaryFont(name))
-  }
-
-  private present(font: string) {
-    if (typeof document === 'undefined') return
-    const key = font.toLowerCase()
-    const prior = this.presence.get(key)
-    if (prior !== undefined) return prior
-    if (this.presence.size >= limit) return
-    try {
-      if (this.probe === undefined) this.probe = document.createElement('canvas').getContext('2d')
-      if (!this.probe) return
-      const present = fontAvailable(this.probe, font + ', ')
-      this.presence.set(key, present)
-      return present
-    } catch {
-      this.probe = null
-    }
+    if (!validFamily(name)) return
+    return this.layout.present(primaryFont(name))
   }
 
   private read(font: string) {
     const key = font.toLowerCase()
     if (this.cache.has(key)) return this.cache.get(key)
     if (this.cache.size >= limit) return
-    const cell = measure(this.probe, font)
+    const cell = measure(this.layout.context, font)
     this.cache.set(key, cell)
     return cell
   }
@@ -162,15 +172,15 @@ class DocumentCells {
     const requested = primaryFont(alias ?? name.trim(), bold, italic)
     // Include the authored face and its local alternatives only if the
     // requested face was unavailable. Never probe the generic paint stack.
-    const primary = this.presence.get(requested.toLowerCase())
+    const primary = this.layout.known.get(requested.toLowerCase())
       ? requested + ', '
       : primaryFont(name.trim(), bold, italic) + ', ' + localCjkFallback(name)
     const key = primary.toLowerCase()
     if (this.coverage.has(key)) return this.coverage.get(key)
-    if (!this.probe || this.coverage.size >= limit) return
+    if (!this.layout.context || this.coverage.size >= limit) return
     let covered
     try {
-      covered = coversCjk(this.probe, primary)
+      covered = coversCjk(this.layout.context, primary)
     } catch {
       // Leave the result unknown when the browser cannot measure glyphs.
     }
@@ -190,22 +200,52 @@ class DocumentCells {
     invokeWarning(this.listener, { code: 'font-metrics-fallback', family, reason, provenance })
   }
 
+  // Painted runs may supply only glyph advances. An independent width
+  // probe cannot exhaust layout slots or disable the layout canvas.
+  painted({ identity, face }: MeasuredFont, preset: boolean) {
+    if (this.warned.size >= limit) return
+    const { alias, name, bold, italic } = identity
+    const family = name.trim()
+    if (!validFamily(family)) return
+    const requested = primaryFont(alias ?? family, bold, italic)
+    const key = requested.toLowerCase()
+    const known = this.layout.known.get(key)
+    if (preset) return this.report(family, known, 'preset')
+    const measured = known ? key : face.replace(/[\d.]+px/, em + 'px').toLowerCase()
+    if (this.cache.has(measured))
+      return this.report(family, known, this.cache.get(measured) ? 'browser' : 'estimate')
+    const present = known ?? (this.diagnostics ??= new PresenceProbe()).present(requested)
+    this.report(family, present, present === undefined ? 'estimate' : 'browser')
+  }
+
+  private report(
+    family: string,
+    present: boolean | undefined,
+    provenance: FontMetricWarning['provenance'],
+  ) {
+    const reason =
+      present === false
+        ? 'font-unavailable'
+        : provenance === 'browser'
+          ? 'missing-profile'
+          : 'metrics-unavailable'
+    this.warn(family, reason, provenance)
+  }
+
   fallback(
     { alias, name, bold, italic }: FontIdentity,
     stack?: string,
     authored: string | null = name,
   ) {
     const family = name.trim()
-    if (!family || family.length > 256 || /["\\\p{Cc}]/u.test(family)) return
+    if (!validFamily(family)) return
     const requested = primaryFont(alias ?? family, bold, italic)
-    const present = this.present(requested)
+    const present = this.layout.present(requested)
     // A missing family can still be measured through the host's actual
     // paint stack, with the size normalized before caching.
     const font = present ? requested : stack?.replace(/[\d.]+px/, em + 'px')
     const cell = font ? this.read(font) : undefined
-    const reason =
-      present === false ? 'font-unavailable' : cell ? 'missing-profile' : 'metrics-unavailable'
-    if (authored !== null) this.warn(authored.trim(), reason, cell ? 'browser' : 'estimate')
+    if (authored !== null) this.report(authored.trim(), present, cell ? 'browser' : 'estimate')
     return cell
   }
 }
@@ -221,15 +261,16 @@ export function clearCells(fonts: Fonts) {
 }
 
 // Some faces supply glyph advances without setting the line's baseline.
-// Probe those faces only for diagnostics, using the same document cache.
+// Report only after the host has selected the glyphs to paint.
 export function fontWarnings(fonts: Fonts | undefined, profile = textCell) {
   const state = fonts && cells.get(fonts)
   if (!state?.listener) return
   let previous: FontIdentity | undefined
-  return ({ identity, face }: MeasuredFont) => {
+  return (font: MeasuredFont, preset = false) => {
+    const { identity } = font
     if (identity === previous) return
     previous = identity
-    if (!profile(metricFace(identity))) state.fallback(identity, face)
+    if (!profile(metricFace(identity))) state.painted(font, preset)
   }
 }
 

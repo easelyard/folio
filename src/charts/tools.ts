@@ -88,6 +88,7 @@ export function chartContext(
   )
   const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
   const report = fontWarnings(theme.fonts)
+  const presets = report && new WeakMap<Element, string>()
   const font = (n: number, bold = false, style?: NodeRef, fallback?: string): MeasuredFont => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface') ?? fallback
@@ -117,11 +118,14 @@ export function chartContext(
   // Share the requested face's measured cell with label(), which reports
   // only painted labels. Missing faces use the chart's Calibri default.
   function lineCell(n: number, bold: boolean, style?: NodeRef) {
-    const { identity } = font(n, bold, style)
+    const { identity, face } = font(n, bold, style)
     const known = textCell(metricFace(identity))
     if (known) return known
     const cell = fallbackCell(theme.fonts, identity, undefined, null)
-    if (!cell) return sourceMetrics.Calibri
+    if (!cell) {
+      presets?.set(style ?? space, face)
+      return sourceMetrics.Calibri
+    }
     // Canvas can expose just the em box for typographic metrics. If the
     // CSS line reaches the usual 1.15 em chart pitch, include its gap
     // above the baseline. Smaller external gaps stay outside the cell.
@@ -148,16 +152,16 @@ export function chartContext(
     fallback?: string,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    const face = font(n, bold, style, fallback)
-    // Layout also measures candidate labels that may never be painted.
-    if (report && text.trim()) report(face)
-    const measured = measureAdvance(layout, text, face, { maxWidth: limit })
+    const selected = font(n, bold, style, fallback)
+    const measured = measureAdvance(layout, text, selected, { maxWidth: limit })
     const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
     c.fillStyle = fill
-    paintAdvance(c, text, face, left, y, measured)
+    paintAdvance(c, text, selected, left, y, measured)
     record(page, text, left, y - n / 2, width, n)
+    // Layout also measures candidate labels that may never be painted.
+    if (report && text.trim()) report(selected, presets?.get(style ?? space) === selected.face)
   }
   function line(x: number, y: number, x2: number, y2: number, stroke: string, width = 1) {
     c.strokeStyle = stroke
