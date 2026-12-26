@@ -497,16 +497,15 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const position = cursor.x + gap + adjustment + length + (joined ? 0 : 2 * pad)
       const need = position - end
       if (need <= 0) return false
-      // Test the word against the rounded line boundary before any
-      // interword adjustment. Script gaps and bearings have their own fit.
+      // Use Word's layout units when no bearings or gaps can compress.
+      // A fixed pixel tolerance can admit the next cell past the margin.
       if (
         horizontal &&
         !japanese &&
-        !font.japanese &&
-        !gap &&
         !capacity &&
         !middleSpace &&
-        latinToken.test(text)
+        ((!font.japanese && !gap && latinToken.test(text)) ||
+          (wrapWords && !adjustJapanese && !punctuationSpacing && east.test(text)))
       )
         return wordUnits(position) > wordUnits(end)
       if (need <= 0.01) return false

@@ -314,10 +314,10 @@ export class WordMeasure {
       const em = widths?.em ?? 256
       const local =
         this.installed(name.trim()) || japaneseFamily(family)?.some((n) => this.installed(n))
-      // The installed 256-unit faces retain their own measured advances.
-      // Higher-resolution faces only use a profile when substituted.
+      // An installed single-weight face still needs the simulated
+      // weight's extra design unit before scaling.
       profile = null
-      if (!local || em === 256) {
+      if (!local || em === 256 || font.identity.bold) {
         // Separate calibrated runs from complex scripts and punctuation
         // when the line coalesces adjacent searchable fragments.
         const ink = local
@@ -342,7 +342,7 @@ export class WordMeasure {
     if (!profile) return
     if (text !== undefined) {
       if (
-        (!profile.substitute && font.widthScale === 1) ||
+        (!profile.substitute && profile.em === 256 && font.widthScale === 1) ||
         font.caps ||
         font.vertical ||
         font.shift
@@ -365,9 +365,9 @@ export class WordMeasure {
     return Math.max(0, (scaled * font.size) / em + font.spacing * font.widthScale)
   }
 
-  // These installed single-weight faces use a 256-unit em. Round each
-  // glyph with simulated bold before applying the run's tracking.
-  private scaledAdvance(text: string, font: Font, scale: number, natural: number) {
+  // Round each installed glyph in its native design units before
+  // applying the run's tracking. Keep the browser's shaped advance.
+  private scaledAdvance(text: string, font: Font, { scale, em }: CellProfile, natural: number) {
     const { widthScale, size, spacing } = font
     const extra = Number(font.identity.bold)
     let design = 0,
@@ -377,16 +377,16 @@ export class WordMeasure {
       if (glyph === undefined) {
         if (--this.budget < 0) throw Error('Document layout too large')
         const { advance } = measureAdvance(this.c, ch, font, undefined, this.fontScale)
-        glyph = Math.round(((advance / widthScale - spacing) * 256) / size)
+        glyph = Math.round(((advance / widthScale - spacing) * em) / size)
         this.glyphUnits.set(ch, glyph)
       }
       design += glyph
       units += Math.round((glyph + extra) * scale)
     }
     // Preserve shaping if isolated glyphs differ from their run.
-    if (design !== Math.round(((natural / widthScale - spacing * text.length) * 256) / size))
-      return natural + ((size * widthScale * extra) / 256) * text.length
-    return Math.max(0, (size * units) / 256 + spacing * widthScale * text.length)
+    if (design !== Math.round(((natural / widthScale - spacing * text.length) * em) / size))
+      return natural + ((size * widthScale * extra) / em) * text.length
+    return Math.max(0, (size * units) / em + spacing * widthScale * text.length)
   }
 
   // Fit the paint on a merged run or a grapheme before fitText
@@ -462,14 +462,16 @@ export class WordMeasure {
       for (const ch of text) width += this.substituteWidth(ch, font, profile)
       return width
     }
-    const scale = profile?.scale
+    // At small sizes a fractional CSS em can accumulate rounding
+    // error across tracked words before the horizontal transform.
     const precise =
       (font.kerning === 'normal' || font.kerning === 'none') &&
       (font.identity.embedded || font.unscaledKern
         ? !font.vertical && !font.japanese
-        : !font.identity.alias && plainLatin(font)) &&
+        : !font.identity.alias &&
+          plainLatin(font, !!font.spacing && font.widthScale !== 1 && !!font.eastAsianCell)) &&
       simple
-    this.activate(font, !!scale || precise, simple)
+    this.activate(font, !!profile || precise, simple)
     let { advance } = measureAdvance(
       this.c,
       text,
@@ -477,7 +479,7 @@ export class WordMeasure {
       normalize ? fullEm : undefined,
       this.fontScale,
     )
-    if (scale) return this.scaledAdvance(text, font, scale, advance)
+    if (profile) return this.scaledAdvance(text, font, profile, advance)
     // Classic Word scales the glyphs before applying the pair adjustment.
     // Read the same run without kerning to isolate the unscaled delta.
     const pair = font.classicPair
