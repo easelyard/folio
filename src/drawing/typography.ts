@@ -3,9 +3,9 @@ import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import {
-  calibriStack,
   drawingFace,
   eastLanguage,
+  latinFallback,
   localCjkFallback,
   scriptFor,
   themeFace,
@@ -179,7 +179,7 @@ function fallbackFamily(
   )
     return quote(name) + ', "Liberation Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace'
   if (japanese || /Meiryo|メイリオ|ゴシック|明朝|Yu Gothic|MS P?Gothic/i.test(name ?? ''))
-    return preferred + japaneseFamily(name)
+    return preferred + (ea ? '' : latinFallback(fonts, name)) + japaneseFamily(name)
   if (name && yahei.test(name))
     return (
       quote(name) +
@@ -189,11 +189,7 @@ function fallbackFamily(
   const fallback = serif
     ? '"Noto Serif CJK SC", SimSun, serif'
     : '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
-  return (
-    preferred +
-    (ea ? '' : serif ? '"Times New Roman", ' : calibriStack(fonts, name) + 'Arial, ') +
-    fallback
-  )
+  return preferred + (ea ? '' : latinFallback(fonts, name, serif ? 'serif' : 'sans')) + fallback
 }
 
 export function percentage(node: NodeRef, key: string, fallback: number) {

@@ -148,6 +148,22 @@ export function calibriStack(fonts: ReadonlyMap<string, string> | undefined, nam
   return 'Calibri, Carlito, ' + (bundled ? '"' + bundled + '", ' : '')
 }
 
+// Prefer metric-compatible Latin faces before a regional glyph fallback.
+// The caller has already placed any private alias and the authored name first.
+export function latinFallback(
+  fonts: ReadonlyMap<string, string> | undefined,
+  name: string | undefined,
+  generic?: 'sans' | 'serif',
+) {
+  const key = name?.trim().toLowerCase()
+  if (key === 'times new roman') return '"Times New Roman", "Liberation Serif", '
+  if (generic === 'serif') return '"Times New Roman", '
+  if (key === 'arial')
+    return 'Arial, "Liberation Sans", ' + (generic === 'sans' ? calibriStack(fonts, name) : '')
+  if (generic === 'sans') return calibriStack(fonts, name) + 'Arial, '
+  return key === 'calibri' ? calibriStack(fonts) : ''
+}
+
 export const bundledMath = new WeakMap<ReadonlyMap<string, string>, string>()
 
 export function mathStack(fonts?: ReadonlyMap<string, string>, authored?: string) {

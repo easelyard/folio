@@ -7,7 +7,7 @@ import { officeCell, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
-  calibriStack,
+  latinFallback,
   localCjkFallback,
   scriptFor,
   substitute,
@@ -211,6 +211,7 @@ function family(
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
       name +
+      (east ? '' : latinFallback(fonts, face)) +
       alternates +
       (/Mincho|明朝|Serif/i.test(face)
         ? '"Yu Mincho", "Noto Serif CJK JP", serif'
@@ -224,7 +225,7 @@ function family(
   if (east) return name + fallback
   return (
     name +
-    (serif ? '"Times New Roman", "Liberation Serif", ' : calibriStack(fonts, face) + 'Arial, ') +
+    (serif ? '"Times New Roman", "Liberation Serif", ' : latinFallback(fonts, face, 'sans')) +
     fallback
   )
 }
