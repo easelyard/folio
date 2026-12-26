@@ -20,6 +20,15 @@ const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛�
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
 const hangable = /^[、。，．]$/u
+// MS-DOC §2.7.16. Chinese permits the Japanese iteration marks and
+// middle dot at line start. An English LID uses Western break rules.
+function closingMark(text: string, lid?: number) {
+  if (!closing.test(text)) return false
+  if (!lid) return true
+  const primary = lid & 0x3ff
+  if (primary === 0x09 && east.test(text)) return false
+  return primary !== 0x04 || !/^[々・゛゜ゝゞヽヾ]$/u.test(text)
+}
 const leaders = new Map([
   ['dot', '.'],
   ['hyphen', '-'],
@@ -66,10 +75,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   let group:
     | { index: number; room: number; stretch: number; tracking?: boolean; afterSpace?: boolean }
     | undefined
-  const noBreak = (before: string, after: string, japaneseClosing: boolean) =>
+  const noBreak = (before: string, after: string, japaneseClosing: boolean, lid?: number) =>
     kinsoku &&
     (opening.test(before) ||
-      closing.test(after) ||
+      closingMark(after, lid) ||
       japaneseClosing ||
       (strictBreaks && strictClosing.test(after)))
 
@@ -153,7 +162,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const anchored = !!tabField
     alignTab()
 
-    const line = finishLine(cursor.items, cursor.x, last, breakHint, metrics, markerFont, anchored)
+    // A hanging Japanese mark in binary Word starts at the margin,
+    // even on a left-aligned line. Distribute the remaining space.
+    const tail = cursor.items.at(-1)
+    let layout = metrics
+    if (
+      legacy &&
+      !compress &&
+      overflow &&
+      cursor.x > end + 0.01 &&
+      tail?.kind === 'text' &&
+      tail.font.legacyLid === 0x0411 &&
+      tail.x <= end + 0.01 &&
+      hangable.test(tail.text)
+    ) {
+      tail.overhang = tail.width
+      layout = { ...metrics, align: 'distribute' }
+    }
+    const line = finishLine(cursor.items, cursor.x, last, breakHint, layout, markerFont, anchored)
     markerFont = undefined
     lines.push(line)
     cursor.top += line.height
@@ -409,7 +435,10 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     if (!plainJapanese) group = undefined
     else if (
       !group ||
-      (!continuation && !linked && !noBreak(prior, text, !!japaneseClosing) && !hangingBeforeOpen)
+      (!continuation &&
+        !linked &&
+        !noBreak(prior, text, !!japaneseClosing, font.legacyLid) &&
+        !hangingBeforeOpen)
     )
       group = {
         index: cursor.items.length,
@@ -513,8 +542,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !compress &&
       overflow &&
       cursor.items.length > 0 &&
-      cursor.x <= end &&
-      (font.japanese ? japaneseClosing : hangable.test(text))
+      cursor.x <= end + 0.01 &&
+      (!legacy || font.legacyLid === 0x0411) &&
+      (!legacy && font.japanese ? japaneseClosing : hangable.test(text))
     const exceeds = (hangingBeforeOpen || exceedsWidth()) && !hanging && !/^\s+$/.test(text)
     const plain = exceeds && split && horizontal && !tabField && savedAt < 0
     const ordinary = plain && wrapWords
@@ -589,6 +619,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       )
         boundary = numberStart
       if (boundary < 0 && group) boundary = group.index
+      // Keep a sequence of closing marks with its preceding character
+      // when only the first mark could have hung outside the line.
+      if (
+        boundary < 0 &&
+        plain &&
+        !compress &&
+        kinsoku &&
+        font.legacyLid &&
+        closingMark(text, font.legacyLid)
+      ) {
+        let i = cursor.items.length
+        while (i > 0) {
+          const item = cursor.items[i - 1]
+          if (item.kind !== 'text' || !closingMark(item.text, item.font.legacyLid)) break
+          i--
+        }
+        if (i < cursor.items.length && i > 1) boundary = i - 1
+      }
       if (boundary > 0 && boundary <= cursor.items.length && !tabField) carryFrom(boundary)
       if (cursor.items.length && exceedsWidth()) {
         const last = cursor.items.at(-1)!
@@ -598,7 +646,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           !plainJapanese &&
           cursor.items.length > 1 &&
           last.kind === 'text' &&
-          (note || noBreak(last.text, text, !!japaneseClosing)) &&
+          (note || noBreak(last.text, text, !!japaneseClosing, font.legacyLid)) &&
           // A wide Western token can fill a narrow column on its own.
           // Moving an opening mark with it must not overflow the new line.
           (!last.font.japanese || last.width + length <= end - left + 0.01)

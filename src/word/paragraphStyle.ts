@@ -115,7 +115,10 @@ export function paragraphStyle(
   // A table cell keeps punctuation inside its text area even when the
   // paragraph requests hanging punctuation (w:overflowPunct).
   const allowHang = !(gridEnabled && styles.noGridHanging) && !p.closest('*|tc')
-  const overflow = allowHang && enabled(property(props, 'overflowPunct'))
+  // MS-DOC §2.6.2 defaults sprmPFOverflowPunct to one hanging mark
+  // even when character spacing compression is disabled.
+  const punct = property(props, 'overflowPunct')
+  const overflow = allowHang && (punct ? enabled(punct) : styles.legacy)
   const legacyWords =
     styles.legacy && !grid && !marker && !bidi && legacyWordLayout(p, props, runs, styles)
   const footnote = !styles.legacy && p.parentElement?.localName === 'footnote'
@@ -129,7 +132,7 @@ export function paragraphStyle(
     styles.compatibilityMode === 14 &&
     punctuationSpacing &&
     (!align || align === 'left' || align === 'start' || align === 'both')
-  const hangClosing = compress && allowHang && defaultOn('overflowPunct')
+  const hangClosing = compress && allowHang && (!punct || enabled(punct))
 
   const end = width - right
   // A lone binary picture still has a character run. Use its font for

@@ -129,7 +129,7 @@ export class WordMeasure {
       (font.fixedJapanese ||
         font.pgothic ||
         (family === 'MS UI Gothic' && this.installed(family))) &&
-      ((font.japanese && east.test(text)) ||
+      (((font.japanese || font.legacyLid === 0x0411) && east.test(text)) ||
         (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
     if (
       japanese ||

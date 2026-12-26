@@ -99,6 +99,7 @@ export interface Font extends MeasuredFont, LineFont {
   underlineColor?: string
   eastAsianCell?: boolean
   japanese?: boolean
+  legacyLid?: number
   legacyCell?: ReturnType<typeof eastAsianCell>
   legacyTextCell?: LineMetrics
   fixedJapanese?: boolean
@@ -382,8 +383,8 @@ export class WordStyles {
   // Both script slots are prepared for a run. Only a slot that actually
   // contributes a cell should trigger measurement or a diagnostic.
   private unprofiled(font: Font, east: boolean, authored: string, missing: boolean): Font {
-    const { fonts, noLeading } = this
-    let resolved: LineFont | LineMetrics | undefined
+    const { fonts, noLeading, alternates, legacy } = this
+    let resolved: Pick<Font, 'ascent' | 'leading' | 'eastAsianCell'> | undefined
     function metrics() {
       if (resolved) return resolved
       if (missing) {
@@ -393,6 +394,14 @@ export class WordStyles {
       const cell = fallbackCell(fonts, font.identity, font.face, authored)
       if (!cell) return (resolved = font)
       if (east) return (resolved = eastAsianCell(cell))
+      // Word uses the selected face's East Asian cell for Latin text too.
+      // A caller alias takes precedence over the document's charset.
+      if (!legacy && fonts) {
+        const { name, alias } = font.identity
+        const measured = documentCells(fonts).coversCjk(font.identity)
+        if (measured ?? (!alias && substitute(alternates?.charsets, name)))
+          return (resolved = eastAsianCell(cell))
+      }
       const gap = noLeading ? 0 : cell.externalLeading
       return (resolved = { ascent: cell.ascent + gap, leading: cell.leading + gap })
     }
@@ -405,7 +414,7 @@ export class WordStyles {
         return metrics().ascent
       },
       get eastAsianCell() {
-        return east && metrics() !== font
+        return !!metrics().eastAsianCell
       },
     }
   }
@@ -547,10 +556,12 @@ export class WordStyles {
     const japanese = script === 'Jpan'
     // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
     // inherited CHPX without changing the font selected for the run.
+    const legacyLid =
+      this.legacy && east
+        ? Number(props.find((p) => p?.hasAttribute('lid1'))?.getAttribute('lid1')) || undefined
+        : undefined
     const japaneseText = this.legacy
-      ? east &&
-        this.compressPunctuation &&
-        Number(props.find((p) => p?.hasAttribute('lid1'))?.getAttribute('lid1')) === 0x0411
+      ? this.compressPunctuation && legacyLid === 0x0411
       : east && japanese
     let name: string | undefined
     for (const p of props) {
@@ -671,6 +682,7 @@ export class WordStyles {
       underlineColor: this.paint(underline, 'color'),
       fixedJapanese,
       japanese: japaneseText,
+      legacyLid,
       pgothic,
       // Fixed MS Gothic and MS Mincho have a one-em cell before Word's
       // East Asian leading. Explicit grids and fixed lines override this.

@@ -1,7 +1,7 @@
 import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
-import { japaneseFamily, type LineMetrics } from './family.js'
+import { japaneseFamily, localCjkFallback, type LineMetrics } from './family.js'
 import type { FontIdentity } from './metrics.js'
 
 type Fonts = ReadonlyMap<string, string>
@@ -85,8 +85,40 @@ function primaryFont(name: string, bold = false, italic = false) {
   return (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + faces.join('", "') + '"'
 }
 
+// CJK fallback glyphs often have identical advances. Require two glyphs
+// whose ink is independent of the fallback, and check that the fallback
+// stacks actually produce different glyphs without the selected face.
+function coversCjk(c: CanvasRenderingContext2D, primary: string) {
+  const style = primary.slice(0, primary.indexOf('"'))
+  function same(prefix: string, glyph: string) {
+    c.font =
+      prefix + '"MS Gothic", "Microsoft YaHei", "Malgun Gothic", "Noto Sans CJK JP", sans-serif'
+    const a = measureBounds(c, glyph)
+    c.font = prefix + '"MS Mincho", "SimSun", "Batang", "Noto Serif CJK JP", serif'
+    const b = measureBounds(c, glyph)
+    return (
+      a.advance === b.advance &&
+      a.inkLeft === b.inkLeft &&
+      a.inkRight === b.inkRight &&
+      a.inkAscent === b.inkAscent &&
+      a.inkDescent === b.inkDescent
+    )
+  }
+  // A subset may only include one script. Stop at two independent
+  // matches, without depending on the text in the current paragraph.
+  let matches = 0,
+    fallback = false
+  for (const glyph of '中文日本あア한글') {
+    if (!same(primary, glyph)) fallback = true
+    else if (!same(style, glyph) && ++matches === 2) return true
+  }
+  // Indistinguishable fallbacks cannot establish coverage either way.
+  if (!matches && fallback) return false
+}
+
 class DocumentCells {
   private readonly presence = new Map<string, boolean>()
+  private readonly coverage = new Map<string, boolean | undefined>()
   private readonly cache = new Map<string, BrowserCell | undefined>()
   private readonly warned = new Set<string>()
   private probe?: CanvasRenderingContext2D | null
@@ -123,6 +155,27 @@ class DocumentCells {
     const cell = measure(this.probe, font)
     this.cache.set(key, cell)
     return cell
+  }
+
+  // Only Word asks about coverage, after the run has used a local cell.
+  coversCjk({ alias, name, bold, italic }: FontIdentity) {
+    const requested = primaryFont(alias ?? name.trim(), bold, italic)
+    // Include the authored face and its local alternatives only if the
+    // requested face was unavailable. Never probe the generic paint stack.
+    const primary = this.presence.get(requested.toLowerCase())
+      ? requested + ', '
+      : primaryFont(name.trim(), bold, italic) + ', ' + localCjkFallback(name)
+    const key = primary.toLowerCase()
+    if (this.coverage.has(key)) return this.coverage.get(key)
+    if (!this.probe || this.coverage.size >= limit) return
+    let covered
+    try {
+      covered = coversCjk(this.probe, primary)
+    } catch {
+      // Leave the result unknown when the browser cannot measure glyphs.
+    }
+    this.coverage.set(key, covered)
+    return covered
   }
 
   warn(
