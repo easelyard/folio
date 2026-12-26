@@ -1,7 +1,7 @@
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import { metricFace, sourceCell, textCell } from '../fonts/metrics.js'
-import { fallbackCell } from '../fonts/fallback.js'
+import { fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, type NodeRef } from '../container/package.js'
@@ -292,6 +292,7 @@ export function layoutText(frame: TextFrame, scale: number) {
   const body = bodies[0]
   const rows: Row[] = []
   const presentation = isSlideShape(frame)
+  const report = fontWarnings(frame.theme.fonts, presentation ? textCell : sourceCell)
   // Keep measurements local to this layout and its resolved font aliases.
   const advances =
     presentation && (!frame.vertical || frame.vertical === 'horz')
@@ -403,6 +404,12 @@ export function layoutText(frame: TextFrame, scale: number) {
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',
       )
+      // Only the finished runs reveal which script slots were selected.
+      // Include shifted and vertical text even without a baseline face.
+      if (report) {
+        if (line.bullet && !line.bullet.symbolHeight) report(line.bullet.font)
+        for (const run of line.runs) if (run.text.trim()) report(run.font)
+      }
       line.paragraph = paragraph
       rows.push(line)
     }

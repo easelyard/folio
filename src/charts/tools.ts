@@ -1,4 +1,5 @@
 import { measureAdvance, paintAdvance } from '../render/advances.js'
+import { fontWarnings } from '../fonts/fallback.js'
 import { fontIdentity, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
 import {
   calibriStack,
@@ -76,6 +77,7 @@ export function chartContext(
     classic ? slideColor(theme, 'tx1') : '#454545',
   )
   const defaults = get(space, 'txPr', 'p', 'pPr', 'defRPr')
+  const report = fontWarnings(theme.fonts)
   const font = (n: number, bold = false, style?: NodeRef): MeasuredFont => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface')
@@ -119,6 +121,8 @@ export function chartContext(
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
     const face = font(n, bold, style)
+    // Layout also measures candidate labels that may never be painted.
+    if (report && text.trim()) report(face)
     const measured = measureAdvance(layout, text, face, { maxWidth: limit })
     const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)

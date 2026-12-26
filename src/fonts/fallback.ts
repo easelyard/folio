@@ -2,7 +2,7 @@ import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
 import { japaneseFamily, localCjkFallback, type LineMetrics } from './family.js'
-import type { FontIdentity } from './metrics.js'
+import { metricFace, textCell, type FontIdentity, type MeasuredFont } from './metrics.js'
 
 type Fonts = ReadonlyMap<string, string>
 type BrowserCell = LineMetrics & { externalLeading: number }
@@ -214,6 +214,19 @@ export function documentCells(fonts: Fonts) {
 
 export function clearCells(fonts: Fonts) {
   cells.delete(fonts)
+}
+
+// Some faces supply glyph advances without setting the line's baseline.
+// Probe those faces only for diagnostics, using the same document cache.
+export function fontWarnings(fonts: Fonts | undefined, profile = textCell) {
+  const state = fonts && cells.get(fonts)
+  if (!state?.listener) return
+  let previous: FontIdentity | undefined
+  return ({ identity, face }: MeasuredFont) => {
+    if (identity === previous) return
+    previous = identity
+    if (!profile(metricFace(identity))) state.fallback(identity, face)
+  }
 }
 
 export function fallbackCell(
