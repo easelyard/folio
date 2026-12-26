@@ -404,8 +404,12 @@ export function lineBuilder(
       if (inAddress) inAddress = !/^\s/.test(token)
       else if (token.includes('://')) inAddress = true
       if (token === '\n') newline()
-      else if (token === '\t') tabs.insert(row, latin)
-      else if (vertical === 'wordArtVert') {
+      else if (token === '\t') {
+        tabs.insert(row, latin)
+        // PowerPoint uses the stop for width and the tab's run size
+        // for line height, including percentage paragraph spacing.
+        if (slideHorizontal) row.height = Math.max(row.height, latin.size)
+      } else if (vertical === 'wordArtVert') {
         for (const glyph of token) add(glyph, asian)
       } else if (vertical === 'eaVert' && latin.upright && !east.test(token)) {
         // A raised reference can share a column with upright Japanese glyphs.
