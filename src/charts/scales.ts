@@ -1,4 +1,4 @@
-import { attr, get, num, yes, type NodeRef } from '../container/package.js'
+import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { formatted, percentFormat, scale, val, type Group, maxAutoIntervals } from './model.js'
 import { clamp, type ChartContext } from './tools.js'
 import { axisAngle, tickText } from './wrapping.js'
@@ -88,10 +88,14 @@ export function automaticScale(
   const magnitude = bars && ctx.autoPlot && !ctx.classic && !percentage
   let intervals: number
   if (magnitude) {
-    // Budget 7.5 digits per rounded interval before reserving category
-    // labels. Round the wider advance to 1/200 pt (1/150 CSS px).
-    const digit = Math.round(Math.max(measure('0'), measure('8')) * 150) / 150
-    const target = preferredLength / (7.5 * digit || size * 4.5)
+    // Measure at an integral em to avoid fractional CSS font-size rounding.
+    // Round the wider digit to 1/200 pt, then to a whole EMU. Budget
+    // six cells per interval, rounding each padded cell outwards.
+    const probe = tickText(ctx, axis, 512).measure
+    const digit = Math.round((Math.max(probe('0'), probe('8')) * size * 150) / 512)
+    const advance = Math.round((digit * 12700) / 200)
+    const cell = Math.ceil(advance * 1.25)
+    const target = preferredLength / (px(6 * cell) || size * 4.5)
     intervals = Math.max(2, Math.min(maxAutoIntervals, Math.floor(target + 1e-10)))
   } else {
     const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
