@@ -168,6 +168,47 @@ export function sourceCell({ family, embedded, alias }: FontIdentity) {
   }
 }
 
+type WindowsCell = Readonly<LineMetrics & { externalLeading?: number }>
+
+// Nominal Windows design cells in em. Keep them separate from the typo
+// metrics used by other hosts and from size-specific rasterizer adjustments.
+const aptosWindows = cell(2068, 563)
+const windowsCells = new Map<string, WindowsCell>([
+  ['aptos', aptosWindows],
+  ['aptos display', aptosWindows],
+  ['aptos narrow', aptosWindows],
+  ['arial black', cell(2254, 634)],
+  ['bahnschrift', cell(2036, 422)],
+  ['candara', cell(1950, 550)],
+  ['consolas', cell(1884, 514)],
+  ['constantia', cell(1950, 550)],
+  ['corbel', cell(1950, 550)],
+  ['lucida console', cell(1616, 432)],
+  ['palatino linotype', cell(2150, 613)],
+  ['sitka text', cell(2580, 670, 2250)],
+  ['tahoma', cell(2049, 423)],
+])
+for (const family of [
+  'Yu Gothic',
+  'Yu Gothic Light',
+  'Yu Gothic Medium',
+  'Yu Gothic Bold',
+  'Yu Mincho',
+  'Yu Mincho Light',
+  'Yu Mincho Demibold',
+] as const)
+  windowsCells.set(family.toLowerCase(), { ...sourceMetrics[family], externalLeading: 645 / 2048 })
+
+export function windowsCell(selected: FontIdentity): WindowsCell | undefined {
+  if (selected.embedded || selected.alias) return selected.embedded
+  let name = selected.family ?? selected.name.trim()
+  // Bold on the base Yu Mincho family keeps the regular Windows cell.
+  // Only a named Demibold face takes the Demibold bounds.
+  if (name === 'Yu Mincho Demibold' && japaneseFamily(selected.name)?.[0] === 'Yu Mincho')
+    name = 'Yu Mincho'
+  return windowsCells.get(name.toLowerCase()) ?? sourceCell(selected)
+}
+
 // Fallback only. A registered alias supplies the digits ahead of the
 // requested family. Host-specific rounding follows conversion from em.
 export function digitEm(identity: FontIdentity) {

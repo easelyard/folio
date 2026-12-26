@@ -1,4 +1,4 @@
-// node scripts/device.mjs Device.tsv
+// node scripts/device.mjs Extended.tsv
 //
 // Capture on Windows with CreateCompatibleDC(NULL). For every family, style
 // and integer ppem 8..255, SelectObject the result of
@@ -10,7 +10,8 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { format, resolveConfig } from 'prettier'
 import { fileURLToPath } from 'node:url'
 
-// Only grid faces whose device cells differ from simple design rounding.
+// Each family has at least one style whose measurements cannot be
+// reproduced by rounding a single design cell across the ppem range.
 const families = [
   'Arial',
   'Comic Sans MS',
@@ -21,14 +22,34 @@ const families = [
   'Malgun Gothic',
   'Meiryo UI',
   'Microsoft JhengHei',
+  'Microsoft JhengHei UI',
+  'Microsoft Sans Serif',
   'Microsoft YaHei',
+  'Microsoft YaHei UI',
   'Palatino Linotype',
+  'Segoe Print',
+  'Segoe Script',
   'Segoe UI',
+  'Segoe UI Black',
+  'Segoe UI Light',
+  'Segoe UI Semibold',
+  'Segoe UI Semilight',
+  'Segoe UI Symbol',
+  'Sylfaen',
   'Times New Roman',
   'Trebuchet MS',
   'Verdana',
   'Yu Gothic UI',
 ]
+
+// Measured tmWeight for regular and bold requests. Named faces can
+// retain their own weight for both requests, even below 700.
+const namedWeights = new Map([
+  ['Segoe UI Black', [900, 900]],
+  ['Segoe UI Light', [300, 700]],
+  ['Segoe UI Semibold', [600, 600]],
+  ['Segoe UI Semilight', [350, 700]],
+])
 
 const input = await readFile(process.argv[2], 'utf8')
 const grid = new Map(families.map((name) => [name, Array.from({ length: 4 }, () => [])]))
@@ -48,7 +69,7 @@ for (const row of input
   if (
     fields.length !== 14 ||
     !/^[01]$/.test(bold) ||
-    weight !== (bold === '1' ? 700 : 400) ||
+    weight !== (namedWeights.get(name)?.[Number(bold)] ?? (bold === '1' ? 700 : 400)) ||
     !/^[01]$/.test(fields[12]) ||
     ![size, ...fields.slice(4, 9), fields[13]].every((n) => /^\d+$/.test(n)) ||
     !!italic !== !!slant ||

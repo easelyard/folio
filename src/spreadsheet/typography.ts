@@ -4,7 +4,7 @@ import { fallbackCell } from '../fonts/fallback.js'
 import {
   fontIdentity,
   metricFace,
-  sourceCell,
+  windowsCell,
   type FontIdentity,
   type MeasuredFont,
 } from '../fonts/metrics.js'
@@ -51,7 +51,6 @@ export function rowMetrics(
   if (name.length > 100) return
   const identity = fontIdentity(name, aliases, bold, italic)
   const selected = metricFace(identity)
-  const family = selected.family
   const em = gridEm(points)
   const units = (ratio: number) => Math.round(em * ratio)
   // A private face supplies its own decoded line metrics.
@@ -62,28 +61,17 @@ export function rowMetrics(
   }
   const device = deviceMetrics(selected, em)
   if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
-  // Aptos advertises typo metrics for text, but Excel uses the Windows cell.
-  if (family === 'Aptos' || family === 'Aptos Narrow' || family === 'Aptos Display')
-    return gridPitch(em, units(2068 / 2048), units(563 / 2048))
-
-  const face: { ascent: number; leading: number; externalLeading?: number } | undefined =
-    sourceCell(selected)
+  const face = windowsCell(selected)
   if (face) {
     const { ascent, leading, externalLeading = 0 } = face
     const descent = units(leading - ascent)
     // The typewriter face has no verified Windows device profile.
-    if (family === 'Lucida Sans Typewriter')
+    if (selected.family === 'Lucida Sans Typewriter')
       return {
         pitch: (units(ascent) + descent + units(externalLeading + 0.035) + 1) / 2,
         below: descent / 2,
       }
-    // Yu Gothic UI has a different cell from the text family.
-    const yuGothic =
-      family === 'Yu Gothic' ||
-      family === 'Yu Gothic Light' ||
-      family === 'Yu Gothic Medium' ||
-      family === 'Yu Gothic Bold'
-    return gridPitch(em, units(ascent), descent, units(yuGothic ? 645 / 2048 : externalLeading))
+    return gridPitch(em, units(ascent), descent, units(externalLeading))
   }
   // CSS normal can include part of the Windows ascender in its gap.
   // Treat it as part of the measured cell, not a second external margin.
