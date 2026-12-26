@@ -326,7 +326,7 @@ export class WordMeasure {
     if (latin) {
       // Retain browser shaping for any unsupported cluster. Keep a distinct
       // ink font so adjacent non-ASCII text cannot absorb a measured span.
-      if (!text || font.caps || font.vertical || font.shift || !/^[\x20-\x7e]+$/.test(text)) return
+      if (!text || font.caps || font.vertical || !/^[\x20-\x7e]+$/.test(text)) return
       let profile = this.cells.get(font)
       if (!profile) {
         profile = {
@@ -394,7 +394,7 @@ export class WordMeasure {
         (!profile.substitute && profile.em === 256 && font.widthScale === 1) ||
         font.caps ||
         font.vertical ||
-        font.shift
+        (font.shift && !profile.substitute)
       )
         return
       if (profile.table) {
