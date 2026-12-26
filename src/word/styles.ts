@@ -91,6 +91,7 @@ export interface Font extends MeasuredFont, LineFont {
   eastAsianCell?: boolean
   japanese?: boolean
   legacyCell?: ReturnType<typeof eastAsianCell>
+  legacyTextCell?: LineMetrics
   fixedJapanese?: boolean
   pgothic?: boolean
   strike: boolean
@@ -195,15 +196,19 @@ export function markerAscent(font: Font) {
     return font.size * sourceMetrics[family].ascent
 }
 
+function asianMetrics(identity: FontIdentity) {
+  const { family, alias } = identity
+  if (alias || !family) return
+  if (/^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
+  if (yuFamily(family)) return eastAsianCell(sourceMetrics[family])
+  return familyCell(identity)
+}
+
 function cellMetrics(identity: FontIdentity, east: boolean, legacy: boolean, noLeading: boolean) {
-  const { family, embedded, alias } = identity
+  const { family, embedded } = identity
   if (embedded) return embedded
-  // WordprocessingML uses the source family's cell for either font slot,
-  // including digits and the paragraph mark. Keep binary Word's slot rules.
-  if (!alias && family && (east || !legacy)) {
-    if (/^MS P?(Gothic|Mincho)$/.test(family)) return msJapanese
-    if (yuFamily(family)) return eastAsianCell(sourceMetrics[family])
-    const cell = familyCell(identity)
+  if (east || !legacy) {
+    const cell = asianMetrics(identity)
     if (cell) return cell
   }
   if (east) return
@@ -525,6 +530,17 @@ export class WordStyles {
       italic = enabled(property(props, 'i'))
     const identity = fontIdentity(name, this.pkg.fonts, bold, italic)
     const { alias, family: key } = identity
+    // Binary runs may name the same face in different languages. Keep
+    // its shared cell separate from the font used for glyph advances.
+    let legacyTextCell: LineMetrics | undefined
+    if (this.legacy && !east) {
+      const cell = asianMetrics(identity)
+      const ea = cell && setting(props, 'rFonts', 'eastAsia')
+      if (ea) {
+        const other = fontIdentity(ea, this.pkg.fonts, bold, italic)
+        if (!other.alias && other.family === key) legacyTextCell = cell
+      }
+    }
     const { halfPoints, em: base } = runSize(sizeProps)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
@@ -596,6 +612,7 @@ export class WordStyles {
               : 1.05,
       ...cellMetrics(identity, east, this.legacy, this.noLeading),
       legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
+      legacyTextCell,
       background,
       spacing: twips(setting(props, 'spacing')),
       widthScale: percent >= 1 && percent <= 600 ? percent / 100 : 1,

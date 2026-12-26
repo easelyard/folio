@@ -225,6 +225,7 @@ export function finishLine(
       : undefined
   let dominant: Font | undefined
   let useRunCells = false
+  let plainLine: boolean | undefined
   // Only the field after the last typed tab can absorb spacing adjustments.
   let start = 0
   let ascent = 0,
@@ -238,11 +239,27 @@ export function finishLine(
       size = Math.max(size, font.referenceSize ?? font.size + Math.abs(font.shift))
       if (item.text.trim()) {
         if (!dominant || font.leading > dominant.leading) dominant = font
-        // A nonempty note takes its automatic pitch from the visible
-        // runs. The paragraph mark supplies the cell only on empty lines.
+        // In automatic text lines the visible runs supply the ascent and
+        // descent. An empty line still uses its paragraph mark.
+        const cell = font.legacyTextCell
+        if (
+          cell &&
+          rule === 'auto' &&
+          !grid &&
+          !marker &&
+          !font.shift &&
+          !font.vertical &&
+          !font.border &&
+          (plainLine ??= items.every((part) => part.kind === 'text'))
+        ) {
+          useRunCells = true
+          ascent = Math.max(ascent, font.size * cell.ascent)
+          descent = Math.max(descent, font.size * (cell.leading - cell.ascent))
+          continue
+        }
         if (
           font.eastAsianCell ||
-          (metrics.footnote && rule === 'auto' && font.ascent !== undefined)
+          ((!grid || metrics.footnote) && rule === 'auto' && font.ascent !== undefined)
         )
           useRunCells = true
         if (raisedMarker && font === marker) continue
