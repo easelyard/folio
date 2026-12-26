@@ -26,6 +26,8 @@ export function rowMetrics(
   name: string,
   points: number,
   aliases?: ReadonlyMap<string, string>,
+  bold = false,
+  italic = false,
 ): { pitch: number; below?: number } | undefined {
   if (name.length > 100) return
   const identity = fontIdentity(name, aliases)
@@ -46,13 +48,27 @@ export function rowMetrics(
         em + units(sourceMetrics.SimSun.externalLeading) + 2 * units(0.05),
       )
     case 'Calibri':
-      return bounds(sourceMetrics.Calibri, 0.05)
+      return bounds(sourceMetrics.Calibri, 1 - sourceMetrics.Calibri.ascent)
     case 'Aptos':
     case 'Aptos Narrow':
     case 'Aptos Display':
       return measured(sourceMetrics.Aptos, units(sourceMetrics.Aptos.leading + 0.05))
-    case 'Arial':
-      return bounds(sourceMetrics[family], 0.105)
+    case 'Arial': {
+      const face = sourceMetrics.Arial
+      // The design bounds are common to all four faces. Approximate
+      // their separately rounded bottom leading from the measured
+      // spreadsheet pitches. One grid unit sits above the shared em.
+      const descent = face.leading - face.ascent
+      const gap = face.externalLeading
+      const below = italic
+        ? bold
+          ? units(descent - gap / 2) + units(gap)
+          : units(descent + 0.75 * gap)
+        : bold
+          ? units(4 * gap) + units(descent / 2)
+          : units(descent + 2 * gap) - units(descent / 4)
+      return { pitch: (em + below + 1) / 2, below: below / 2 }
+    }
     case 'Verdana':
       return measured(sourceMetrics[family], units(sourceMetrics[family].leading - 0.015), -0.015)
     case 'Times New Roman':
@@ -133,6 +149,47 @@ export function cellPadding(style: Style | undefined, side: 'paddingLeft' | 'pad
 export const displayText = (text: string) =>
   text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text
 
+// Store only parsed properties. Shared string runs can be reused by many
+// cells without retaining the worksheet DOM or changing the public Cell.
+export type CellRun = { text: string; style: Style }
+export const richCells = new WeakMap<Cell, readonly CellRun[]>()
+
+// A single grid item keeps adjacent runs in the same inline formatting
+// context. Suppress the parent font strut so small lines can shrink.
+export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: string) {
+  const runs = cell && !cell.numberKind && richCells.get(cell)
+  if (!runs || text !== displayText(cell.text)) {
+    box.textContent = text
+    return
+  }
+  const inline = document.createElement('span')
+  inline.style.lineHeight = '0'
+  // The containing block's font supplies the eight-space tab stops.
+  if (!text.includes('\t')) inline.style.fontSize = '0'
+  for (const run of runs) {
+    const span = document.createElement('span')
+    span.style.fontSize = cell?.style?.fontSize ?? '14px'
+    span.style.lineHeight = cell?.style?.lineHeight ?? '1.2'
+    Object.assign(span.style, run.style)
+    let label = run.text
+    // The break belongs to its own run and can raise the previous line.
+    // Give it that run's pitch without adding a second font baseline.
+    if (label.startsWith('\n') && inline.lastChild) {
+      const newline = document.createElement('span')
+      newline.style.lineHeight = span.style.lineHeight
+      newline.style.verticalAlign = 'bottom'
+      newline.textContent = '\n'
+      inline.append(newline)
+      label = label.slice(1)
+    }
+    if (label) {
+      span.textContent = label
+      inline.append(span)
+    }
+  }
+  box.replaceChildren(inline)
+}
+
 let context: CanvasRenderingContext2D | null
 export function cellMetrics(cell: Cell) {
   const { style } = cell
@@ -151,26 +208,46 @@ export function cellMetrics(cell: Cell) {
     if (c.canvas && c.canvas.lang !== lang) c.canvas.lang = lang ?? ''
     // Canvas auto can omit kerning between adjacent kana that the grid retains.
     c.textRendering = 'optimizeLegibility'
-    c.fontKerning = style?.fontKerning === 'none' ? 'none' : 'auto'
-    const scale = setTextFont(c, font.face, font.spacing)
-    const measure = (s: string) => measureAdvance(c, s, font, undefined, scale).advance
-    if (!/[\t\r\n]/.test(text)) return measure(text)
-    let result = 0
-    for (const line of displayText(text).split('\n')) {
-      let advance = 0
-      if (!line.includes('\t')) advance = measure(line)
-      else {
-        // CSS Text §4.2 defaults to eight-space tab stops. Skip a stop
-        // less than half a space from the current position.
-        const space = measure(' ')
-        for (const [i, run] of line.split('\t').entries()) {
-          if (i && space) advance = (Math.floor((advance / space + 0.5) / 8) + 1) * 8 * space
-          advance += measure(run)
+    let result = 0,
+      advance = 0
+    const runs = !cell.numberKind && text === cell.text && richCells.get(cell)
+    let tab: number | undefined
+    if (runs && text.includes('\t')) {
+      const scale = setTextFont(c, font.face, font.spacing)
+      tab = measureAdvance(c, ' ', font, undefined, scale).advance
+    }
+    const append = (label: string, face: MeasuredFont, runStyle?: Style) => {
+      c.fontKerning = runStyle?.fontKerning === 'none' ? 'none' : 'auto'
+      const scale = setTextFont(c, face.face, face.spacing)
+      const measure = (s: string) => measureAdvance(c, s, face, undefined, scale).advance
+      if (!/[\t\n]/.test(label)) {
+        advance += measure(label)
+        return
+      }
+      for (const [i, line] of label.split('\n').entries()) {
+        if (i) {
+          result = Math.max(result, advance)
+          advance = 0
+        }
+        if (!line.includes('\t')) advance += measure(line)
+        else {
+          // CSS Text §4.2 defaults to eight-space tab stops. Skip a stop
+          // less than half a space from the current position.
+          const space = tab ?? measure(' ')
+          for (const [j, run] of line.split('\t').entries()) {
+            if (j && space) advance = (Math.floor((advance / space + 0.5) / 8) + 1) * 8 * space
+            advance += measure(run)
+          }
         }
       }
-      result = Math.max(result, advance)
     }
-    return result
+    if (runs) {
+      for (const run of runs) {
+        const resolved = { ...style, ...run.style }
+        append(run.text, cellFont(resolved), resolved)
+      }
+    } else append(displayText(text), font, style)
+    return Math.max(result, advance)
   }
   return { inset, width }
 }
@@ -205,5 +282,5 @@ export function measureBox(
   }
   // Excel draws top and bottom rules inside the available height. They
   // do not add space to an automatically sized row.
-  box.textContent = text
+  paintCellText(box, cell, text)
 }

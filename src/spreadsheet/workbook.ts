@@ -1,5 +1,5 @@
 import { SheetLinks } from './links.js'
-import { rowFloors, rowPixels } from './typography.js'
+import { displayText, richCells, rowFloors, rowPixels, type CellRun } from './typography.js'
 import { columnPitches, WrappedRows } from './rowHeight.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, sheetRules, type Value } from './conditional.js'
@@ -29,35 +29,51 @@ import {
 import { drawings } from './drawings.js'
 import { styles } from './styles.js'
 
-function richString(node: NodeRef) {
-  return children(node)
-    .filter(
-      (n) => n.namespaceURI === node?.namespaceURI && (n.localName === 't' || n.localName === 'r'),
-    )
-    .map((n) =>
-      n.localName === 't'
-        ? n.textContent
-        : children(n, 't')
-            .filter((t) => t.namespaceURI === n.namespaceURI)
-            .map((t) => t.textContent)
-            .join(''),
-    )
-    .join('')
-    .replace(/_x([a-f\d]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+// SpreadsheetML stores formatting on shared and inline strings. Phonetic
+// guides are independent annotations, never part of the displayed value.
+function richString(node: NodeRef, book: ReturnType<typeof styles>) {
+  const decode = (s: string) =>
+    s.replace(/_x([a-f\d]{4})_/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+  const parts = children(node).filter(
+    (n) => n.namespaceURI === node?.namespaceURI && (n.localName === 'r' || n.localName === 't'),
+  )
+  const raw = parts.map((n) =>
+    n.localName === 't'
+      ? (n.textContent ?? '')
+      : children(n, 't')
+          .filter((t) => t.namespaceURI === n.namespaceURI)
+          .map((t) => t.textContent)
+          .join(''),
+  )
+  const text = decode(raw.join(''))
+  if (!parts.some((n) => n.localName === 'r')) return { text }
+  // Bound the span count even when a shared value is referenced repeatedly.
+  if (parts.length > 4096) return { text, measurable: false }
+  const runs: CellRun[] = []
+  let measurable = true,
+    up = 0,
+    down = 0
+  for (const [i, part] of parts.entries()) {
+    const label = displayText(decode(raw[i]))
+    if (!label) continue
+    const { style, pitch, below, inherits } = book.fontStyle(get(part, 'rPr'), true)
+    if ((!pitch && !inherits) || style.verticalAlign) measurable = false
+    runs.push({ style, text: label })
+    if (label.includes('\n')) down = 0
+    if (pitch) {
+      up = Math.max(up, pitch - below)
+      down = Math.max(down, below)
+    }
+  }
+  // An escape sequence or a CRLF can straddle two XML runs.
+  if (runs.map((r) => r.text).join('') !== displayText(text)) return { text, measurable: false }
+  return { text, runs, measurable, up: up || undefined, down: down || undefined }
 }
 
 export function workbook(pkg: Package, path: string) {
   const book = pkg.xml(path)
   const part = (type: string) => pkg.xml(pkg.link(path, type))
   const date1904 = yes(attr(get(book, 'workbookPr'), 'date1904'))
-  // Flattened rich text does not retain individual run sizes.
-  const rich = new Set<number>()
-  const strings = children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si').map(
-    (item, i) => {
-      if (get(item, 'r')) rich.add(i)
-      return richString(item)
-    },
-  )
   const aligned = alignmentStyles()
   const activeTab = num(get(book, 'bookViews', 'workbookView'), 'activeTab', 0)
   let activeSheet = 0
@@ -67,6 +83,9 @@ export function workbook(pkg: Package, path: string) {
     part('theme'),
     pkg.fonts,
     num(get(book, 'workbookPr'), 'defaultThemeVersion'),
+  )
+  const strings = children(pkg.sheetPart(pkg.link(path, 'sharedStrings'), 'sst'), 'si').map(
+    (item) => richString(item, bookStyles),
   )
   const { formats, mdw } = bookStyles
   const sheets: Sheet[] = []
@@ -179,6 +198,14 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
     }
+    // Vertical anchors span several baselines. They must not contribute
+    // their descent to the other cells on their first row.
+    const merges = children(get(root, 'mergeCells'), 'mergeCell').map((merge) =>
+      (attr(merge, 'ref') ?? '').split(':', 2).map(position),
+    )
+    const vertical = new Set<number>()
+    for (const [a, b] of merges)
+      if (a && b && a.row < b.row && a.col <= b.col) vertical.add(key(a.row, a.col))
     const wrappedCells = new Map<Cell, number>()
     for (const [i, line] of lines.entries()) {
       const row = indices[i]
@@ -192,6 +219,7 @@ export function workbook(pkg: Package, path: string) {
       let down = rowStyle ? (rowXF?.below ?? below.height) : 0
       let up = rowStyle ? (rowXF?.pitch ?? automatic) - down : 0
       let hasWrap = false
+      let hasRich = false
       let col = -1
       for (const node of children(line, 'c')) {
         if (--budget < 0) throw Error('Workbook too large')
@@ -220,10 +248,21 @@ export function workbook(pkg: Package, path: string) {
             : { text: value }
         // Empty shared formulas and cached empty strings still carry content.
         if (type === 'n' && !expression && !cached && !get(node, 'is')) cell.blank = true
+        let label
         if (uncached) cell.text = '=' + formula
-        else if (type === 'inlineStr') cell.text = richString(get(node, 'is'))
-        else if (type === 's') cell.text = /^\d+$/.test(value) ? (strings[Number(value)] ?? '') : ''
-        else if (type === 'b')
+        else if (type === 'inlineStr' || type === 's') {
+          label =
+            type === 'inlineStr'
+              ? richString(get(node, 'is'), bookStyles)
+              : /^\d+$/.test(value)
+                ? strings[Number(value)]
+                : undefined
+          cell.text = label?.text ?? ''
+          if (label?.runs?.length) {
+            richCells.set(cell, label.runs)
+            if (label.measurable && xf?.measurable && columnWidth(col)) hasRich = true
+          }
+        } else if (type === 'b')
           cell.text = /^(1|true)$/i.test(value) ? 'TRUE' : /^(0|false)$/i.test(value) ? 'FALSE' : ''
         const align = uncached
           ? undefined
@@ -242,25 +281,24 @@ export function workbook(pkg: Package, path: string) {
         const index = key(row, col)
         cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
-        if (xf?.pitch && xf.measurable) {
+        const descent = label?.down ?? xf?.below
+        if (xf?.pitch && xf.measurable && !vertical.has(index)) {
           if (!rowStyle) {
             above.replace(col)
             below.replace(col)
           }
-          up = Math.max(up, xf.pitch - xf.below)
-          down = Math.max(down, xf.below)
+          up = Math.max(up, label?.up ?? xf.pitch - xf.below)
+          down = Math.max(down, descent)
         }
-        if ((text || numeric) && resize && columnWidth(col)) {
-          if (
-            canShrink &&
-            (type === 's' ? rich.has(Number(value)) : type === 'inlineStr' && get(node, 'is', 'r'))
-          )
+        if ((text || numeric) && columnWidth(col)) {
+          if (uncached || !xf?.measurable || !xf.pitch || label?.measurable === false)
             canShrink = false
-          if (uncached || !xf?.measurable || !xf.pitch) canShrink = false
           if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {
-            hasWrap = true
-            if (!wrapped.consider(index)) canShrink = false
-            else if (xf.pitch) wrappedCells.set(cell, xf.below)
+            if (resize) {
+              hasWrap = true
+              if (!wrapped.consider(index)) canShrink = false
+            }
+            if (xf.pitch) wrappedCells.set(cell, descent)
           }
         }
         // Preserve formatted numeric inputs for charts on other worksheets.
@@ -296,7 +334,11 @@ export function workbook(pkg: Package, path: string) {
         if (hasDrawings && !hasWrap && !extra.has(row)) canShrink = false
         // A cached, taller single-line font can be more precise than its
         // estimated pitch. Discard stale caches for ordinary uniform rows.
-        if (!line.hasAttribute('ht') || (!hasWrap && canShrink && floor <= automatic))
+        if (
+          !line.hasAttribute('ht') ||
+          (hasRich && floor > rowHeight(row)) ||
+          (!hasWrap && canShrink && floor <= automatic)
+        )
           singleLines.set(row, floor)
         else if (hasWrap && canShrink && rowHeight(row) > floor) {
           reflow.set(row, floor)
@@ -307,17 +349,12 @@ export function workbook(pkg: Package, path: string) {
     const views = children(get(root, 'sheetViews'), 'sheetView')
     const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
     conditional(rules, values, bookStyles, yes(attr(view, 'rightToLeft')), date1904, rawNumbers)
-    for (const merge of children(get(root, 'mergeCells'), 'mergeCell')) {
-      const [a, b] = (attr(merge, 'ref') ?? '').split(':').map(position)
+    for (const [a, b] of merges) {
       if (!a || !b || a.row > b.row || a.col > b.col) continue
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
-        reflow.delete(y)
         singleLines.delete(y)
-        exceptions.delete(y)
-        extra.delete(y)
-        if (a.row !== b.row) fixed.add(y)
         for (let x = a.col; x <= b.col; x++) {
           if (--budget < 0) throw Error('Workbook too large')
           const k = key(y, x)

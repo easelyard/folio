@@ -2,6 +2,8 @@ import type { Cell, Sheet } from '../../api.js'
 import { cellMetrics, displayText, measureBox, rowFloors } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
+export { paintCellText } from '../../spreadsheet/typography.js'
+
 export type Axis = 'row' | 'column'
 type Overrides = Record<Axis, Map<number, number>>
 

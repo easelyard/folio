@@ -4,7 +4,7 @@ import type { Workbook, CellHit, Reader, Position } from '../app/reader.js'
 import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
 import { t } from '../app/labels.js'
-import { autoFit, sheetLayout, visibleValue, type Axis } from './layout.js'
+import { autoFit, paintCellText, sheetLayout, visibleValue, type Axis } from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
 import { separator } from './resize.js'
 
@@ -136,7 +136,7 @@ export function sheetReader(
           top + rows[row] + (row < fy ? dy : 0),
           w,
           h,
-          visibleValue(data, w),
+          '',
           data?.style?.whiteSpace === 'pre-wrap',
         )
         Object.assign(el.style, data?.style)
@@ -144,14 +144,15 @@ export function sheetReader(
         if (alignment)
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
+        let label: HTMLElement = el
         if (spill) {
-          const label = document.createElement('span')
+          label = document.createElement('span')
           label.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
           label.style.justifyContent = spill.align
-          label.textContent = el.textContent
           el.classList.add('spill')
           el.replaceChildren(label)
         }
+        paintCellText(label, data, visibleValue(data, w))
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.dataset.row = String(row)

@@ -66,7 +66,7 @@ export function styles(
   function profile(font: NodeRef, defaultName = 'Calibri', defaultSize = 11) {
     const role = attr(get(font, 'scheme'), 'val')
     const size = Math.min(400, Math.max(1, num(get(font, 'sz'), 'val', defaultSize)))
-    const stored = attr(get(font, 'name'), 'val') || defaultName
+    const stored = attr(get(font, 'name') ?? get(font, 'rFont'), 'val') || defaultName
     let name = stored,
       display = stored
     if (role === 'major' || role === 'minor') {
@@ -102,7 +102,12 @@ export function styles(
         }
       }
     }
-    return { name, display, size, box: rowMetrics(name, size, aliases) }
+    return {
+      name,
+      display,
+      size,
+      box: rowMetrics(name, size, aliases, on(font, 'b'), on(font, 'i')),
+    }
   }
   const normalProfile = profile(normalFont)
   const normalHeight = normalProfile.box?.pitch
@@ -116,6 +121,35 @@ export function styles(
       on(normalFont, 'b'),
       on(normalFont, 'i'),
     )
+  function fontStyle(font: NodeRef, run = false) {
+    const style: Partial<CSSStyleDeclaration> = {}
+    const named = !run || !!(get(font, 'rFont') || get(font, 'scheme'))
+    const sized = !run || !!get(font, 'sz')
+    if (get(font, 'b') || (run && named)) style.fontWeight = on(font, 'b') ? 'bold' : 'normal'
+    if (get(font, 'i') || (run && named)) style.fontStyle = on(font, 'i') ? 'italic' : 'normal'
+    if (on(font, 'u') || on(font, 'strike'))
+      style.textDecoration =
+        (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
+    const { display, size, box } = profile(font, normalProfile.name, normalProfile.size)
+    const pitch = named && sized ? box?.pitch : undefined
+    // With no verified baseline, compare whole pitches only.
+    const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
+    const family = cellFamily(display, aliases, '"Microsoft YaHei", sans-serif')
+    if (named && family) style.fontFamily = family
+    if (sized) style.fontSize = size + 'pt'
+    if (run && (named || sized)) style.lineHeight = pitch ? pitch + 'px' : '1.2'
+    if (run) {
+      const position = attr(get(font, 'vertAlign'), 'val')
+      if (position === 'subscript' || position === 'superscript')
+        style.verticalAlign = position === 'subscript' ? 'sub' : 'super'
+    }
+    const colorNode = get(font, 'color')
+    const ink = color(colorNode)
+    if (ink) style.color = ink
+    // A color or decoration alone keeps the cell's original metrics.
+    const inherits = !named && !sized && !style.fontStyle && !style.fontWeight
+    return { style, display, pitch, below, inherits }
+  }
   const formats = children(get(root, 'cellXfs'), 'xf').map((xf) => {
     const base = bases[num(xf, 'xfId')]
     const index = (name: string) => num(xf, name, num(base, name))
@@ -123,24 +157,9 @@ export function styles(
     const fill = get(fills[index('fillId')], 'patternFill')
     const border = borders[index('borderId')]
     const align = get(xf, 'alignment') ?? get(base, 'alignment')
-    const style: Partial<CSSStyleDeclaration> = {}
-    if (get(font, 'b')) style.fontWeight = on(font, 'b') ? 'bold' : 'normal'
-    if (on(font, 'i')) style.fontStyle = 'italic'
-    if (on(font, 'u') || on(font, 'strike'))
-      style.textDecoration =
-        (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
-    const { display, size, box } = profile(font, normalProfile.name, normalProfile.size)
-    const pitch = box?.pitch
-    // With no verified baseline, compare whole pitches only.
-    const below = pitch && normalBelow ? Math.min(pitch, box?.below ?? normalBelow) : 0
-    const family = cellFamily(display, aliases, '"Microsoft YaHei", sans-serif')
-    if (family) style.fontFamily = family
-    style.fontSize = size + 'pt'
+    const { style, display, pitch, below } = fontStyle(font)
     setRowPitch(style, pitch)
-    const colorNode = get(font, 'color')
-    const ink = color(colorNode)
-    const customInk = !!ink && !sameInk(colorNode)
-    if (ink) style.color = ink
+    const customInk = !!style.color && !sameInk(get(font, 'color'))
     const bg = color(get(fill, 'fgColor')) ?? color(get(fill, 'bgColor'))
     if (bg && attr(fill, 'patternType') !== 'none') style.backgroundColor = bg
     const ha = attr(align, 'horizontal'),
@@ -171,6 +190,7 @@ export function styles(
   })
   return {
     formats,
+    fontStyle,
     mdw,
     normalHeight,
     normalBelow,

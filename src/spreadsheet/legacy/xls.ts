@@ -134,7 +134,7 @@ function xfStyle(
     if (family) style.fontFamily = family
     const size = Math.max(1, Math.min(400, font.u16(0) / 20))
     style.fontSize = size + 'pt'
-    pitch = rowMetrics(name, size, aliases)?.pitch
+    pitch = rowMetrics(name, size, aliases, font.u16(6) >= 600, !!(font.u16(2) & 2))?.pitch
     setRowPitch(style, pitch)
     if (font.u16(6) >= 600) style.fontWeight = 'bold'
     if (font.u16(2) & 2) style.fontStyle = 'italic'
