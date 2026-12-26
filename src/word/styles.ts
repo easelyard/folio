@@ -1,6 +1,6 @@
 import type { Edge } from './model.js'
 import { wordMode } from '../fonts/registry.js'
-import { fontSelector } from './fontSlots.js'
+import { fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
@@ -215,6 +215,10 @@ function family(
   alternates = '',
 ) {
   const name = '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
+  if (east && face === 'Batang' && !substitute(fonts, face))
+    return name + '"바탕", "Noto Serif CJK KR", serif'
+  if (east && face === 'Malgun Gothic' && !substitute(fonts, face))
+    return name + '"맑은 고딕", "Noto Sans CJK KR", sans-serif'
   if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
@@ -382,7 +386,12 @@ export class WordStyles {
     const asian =
       unlisted &&
       /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
-    if ((east && !asian) || this.available(name) !== false) return
+    if (east) {
+      // A Latin width probe can miss a CJK-only local face.
+      if (this.legacy || !this.fonts || !documentCells(this.fonts).missingCjk(identity)) return
+      return asian ? 'Yu Gothic' : 'SimSun'
+    }
+    if (this.available(name) !== false) return
     if (asian) return 'Yu Gothic'
     return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
@@ -713,7 +722,34 @@ export class WordStyles {
       /^zh(?:-|$)/i.test(language ?? ''),
       charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
     )
-    return { latin, asian, slot }
+    const { family, alias } = asian.identity
+    if (alias || !family || asian.identity.embedded) return { latin, asian, slot }
+    const fallback = regionalFace(family)
+    if (!fallback) return { latin, asian, slot }
+
+    // Resolve only an East Asian grapheme that needs another face.
+    // Preserve the original request and any decorations applied later.
+    let first: Font | undefined
+    let second: Font | undefined
+    const select = (segment: string) => {
+      const chosen = slot(segment)
+      if (chosen !== asian) return chosen
+      const name = fallback(segment[0])
+      if (!name) return asian
+      if (first?.identity.name === name) return first
+      if (second?.identity.name === name) return second
+      const { ink, underline, underlineColor, declaredPreset } = asian
+      const face = Object.assign(make({ name, declared: false }, true), {
+        ink,
+        underline,
+        underlineColor,
+        declaredPreset,
+      })
+      if (first) second = face
+      else first = face
+      return face
+    }
+    return { latin, asian, slot: select }
   }
 
   font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
@@ -896,6 +932,11 @@ export class WordStyles {
         !alias &&
         !substitute(this.fonts, resolved.charset) &&
         this.available(authored) === false)
+    if (east && typeof inferred === 'string') {
+      if (this.reportPresets && request.declared)
+        font.declaredPreset = fontIdentity(authored, this.fonts, bold, italic)
+      return font
+    }
     if (missing) return this.unprofiled(font, east, authored, true)
     if (this.reportPresets) font.declaredPreset = this.preset(request, resolved, identity) ?? null
     return font

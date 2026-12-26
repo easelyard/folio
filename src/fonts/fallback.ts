@@ -253,6 +253,19 @@ class DocumentCells {
   private checked?: Set<string>
   private loaded?: Set<string>
 
+  private cssFamily(name: string) {
+    if (!this.loaded) {
+      if (document.fonts?.size > limit) return true
+      const loaded = new Set<string>()
+      document.fonts?.forEach((entry) => {
+        if (entry.status !== 'error' && entry.family.length <= 258)
+          loaded.add(entry.family.replace(/^["']|["']$/g, '').toLowerCase())
+      })
+      this.loaded = loaded
+    }
+    return this.loaded.has(name.toLowerCase())
+  }
+
   preset({ name, alias, embedded, bold, italic }: FontIdentity) {
     if (!this.listener || embedded || this.warned.size >= limit) return
     const family = name.trim()
@@ -272,17 +285,7 @@ class DocumentCells {
       if (!c || !absent(c, font)) return
       const ui = uiSemilight(face)
       if (ui && !absent(c, ui.weight + ' ' + em + 'px ' + ui.stack)) return
-      if (!this.loaded) {
-        if (document.fonts?.size > limit) return
-        const loaded = new Set<string>()
-        document.fonts?.forEach((entry) => {
-          if (entry.status !== 'error' && entry.family.length <= 258)
-            loaded.add(entry.family.replace(/^["']|["']$/g, '').toLowerCase())
-        })
-        this.loaded = loaded
-      }
-      for (const word of font.matchAll(/"([^"]+)"/g))
-        if (this.loaded.has(word[1].toLowerCase())) return
+      for (const word of font.matchAll(/"([^"]+)"/g)) if (this.cssFamily(word[1])) return
       this.warn(family, 'font-unavailable', 'preset')
     } catch {
       // Absence is uncertain when the host does not expose font diagnostics.
@@ -292,6 +295,7 @@ class DocumentCells {
   private readonly layout = new PresenceProbe()
   private substitutedNarrow?: boolean
   private diagnostics?: PresenceProbe
+  private readonly missing = new Map<string, boolean>()
   private readonly coverage = new Map<string, boolean | undefined>()
   private readonly cache = new Map<string, BrowserCell | undefined>()
   private readonly warned = new Set<string>()
@@ -317,6 +321,28 @@ class DocumentCells {
     const cell = measure(this.layout.context, font)
     this.cache.set(key, cell)
     return cell
+  }
+
+  // A missing Latin sample alone cannot establish missing East Asian
+  // coverage. Keep local subsets and inconclusive probes on the browser path.
+  missingCjk(identity: FontIdentity) {
+    const name = identity.name.trim()
+    if (this.available(name) !== false || !this.layout.context) return false
+    const font = primaryFont(name, identity.bold, identity.italic)
+    const key = font.toLowerCase()
+    if (this.missing.has(key)) return this.missing.get(key)
+    if (this.missing.size >= limit) return false
+    let missing = false
+    try {
+      missing =
+        absent(this.layout.context, font + ', ') &&
+        !this.cssFamily(name) &&
+        this.coversCjk(identity) === false
+    } catch {
+      // Unavailable diagnostics keep the browser-selected face.
+    }
+    this.missing.set(key, missing)
+    return missing
   }
 
   // Only Word asks about coverage, after the run has used a local cell.

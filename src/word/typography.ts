@@ -306,18 +306,22 @@ export class WordMeasure {
   cellProfile(font: Font, text?: string) {
     const { family, name, alias, embedded } = font.identity
     if (!family || alias || embedded) return
+    const korean = family === 'Batang' || family === 'Malgun Gothic'
+    if (korean && (!text || !/^[\uac00-\ud7a3]+$/u.test(text))) return
     let profile = this.cells.get(font)
     if (profile === undefined) {
       const widths = japaneseWidths.get(family)
-      if (!widths && !singleWeight.test(family)) return
-      const average = widths?.average ?? 128
-      const em = widths?.em ?? 256
+      if (!widths && !korean && !singleWeight.test(family)) return
+      const em = korean ? (family === 'Batang' ? 1024 : 2048) : (widths?.em ?? 256)
+      const average = widths?.average ?? em / 2
       const local =
-        this.installed(name.trim()) || japaneseFamily(family)?.some((n) => this.installed(n))
+        this.installed(name.trim()) ||
+        (korean && this.installed(family === 'Batang' ? '바탕' : '맑은 고딕')) ||
+        japaneseFamily(family)?.some((n) => this.installed(n))
       // An installed single-weight face still needs the simulated
       // weight's extra design unit before scaling.
       profile = null
-      if (!local || em === 256 || font.identity.bold) {
+      if (!local || em === 256 || (!korean && font.identity.bold)) {
         // Separate calibrated runs from complex scripts and punctuation
         // when the line coalesces adjacent searchable fragments.
         const ink = local
@@ -350,7 +354,7 @@ export class WordMeasure {
         return
       if (profile.table) {
         for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
-      } else if (!cellText.test(text)) return
+      } else if (!korean && !cellText.test(text)) return
     }
     return profile
   }
@@ -359,9 +363,11 @@ export class WordMeasure {
     const units = table
       ? (japaneseAdvance(ch, table) * em) / 256
       : ch.charCodeAt(0) < 128
-        ? 128
-        : 256
-    const scaled = Math.round((units + Number(font.identity.bold)) * scale)
+        ? em / 2
+        : em
+    const scaled = Math.round(
+      (units + Number(font.identity.bold && font.identity.family !== 'Malgun Gothic')) * scale,
+    )
     return Math.max(0, (scaled * font.size) / em + font.spacing * font.widthScale)
   }
 
@@ -394,9 +400,10 @@ export class WordMeasure {
   cellInk(text: string, font: Font, width: number) {
     const profile = this.cellProfile(font, text)
     if (width > 0 && profile) {
-      const ink = font.identity.bold
-        ? this.withBoldSpacing(font, (font.size * font.widthScale) / profile.em)
-        : font
+      const ink =
+        font.identity.bold && font.identity.family !== 'Malgun Gothic'
+          ? this.withBoldSpacing(font, (font.size * font.widthScale) / profile.em)
+          : font
       return this.fittedInk(text, ink, width)
     }
     return font

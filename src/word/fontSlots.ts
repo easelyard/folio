@@ -11,6 +11,40 @@ const chinese =
   /[\u00e0\u00e1\u00e8-\u00ea\u00ec\u00ed\u00f2\u00f3\u00f9\u00fa\u00fc\u1e00-\u1eff]/u
 const extended = /[\u0100-\u02af]/u
 
+// KS X 1001 rows 42–93 contain Hanja. Malgun Gothic covers this
+// repertoire. Other unified ideographs use a Chinese fallback.
+let hanja: Set<string> | null | undefined
+function koreanHan(ch: string) {
+  if (hanja === undefined) {
+    try {
+      const bytes = new Uint8Array(52 * 94 * 2)
+      for (let i = 0; i < 52 * 94; i++) {
+        bytes[2 * i] = 0xca + Math.floor(i / 94)
+        bytes[2 * i + 1] = 0xa1 + (i % 94)
+      }
+      hanja = new Set(new TextDecoder('euc-kr', { fatal: true }).decode(bytes))
+    } catch {
+      hanja = null
+    }
+  }
+  return hanja?.has(ch) ?? true
+}
+
+const hangul = /[\uac00-\ud7a3]/u
+const sans = (ch: string) => (hangul.test(ch) ? 'Malgun Gothic' : undefined)
+const serif = (ch: string) => (hangul.test(ch) ? 'Batang' : undefined)
+const korean = (ch: string) =>
+  /[\u4e00-\u9fff]/u.test(ch) && !koreanHan(ch) ? 'Microsoft YaHei' : undefined
+const western = (ch: string) => (/[\u3041-\u30ff\u3400-\u9fff]/u.test(ch) ? 'SimSun' : serif(ch))
+
+export function regionalFace(family: string) {
+  if (family === 'Malgun Gothic') return korean
+  if (family === 'SimSun') return serif
+  if (family === 'Arial') return western
+  if (/^(?:MS Gothic|Yu Gothic(?: Bold)?|Microsoft YaHei|Microsoft JhengHei)$/.test(family))
+    return sans
+}
+
 const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
 
 export function fontSelector(

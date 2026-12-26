@@ -38,6 +38,7 @@ function metricFamily(name: string, bold: boolean) {
   if (/^(Microsoft YaHei|微软雅黑)$/i.test(name)) return 'Microsoft YaHei'
   if (/^(Microsoft JhengHei|微軟正黑體)$/i.test(name)) return 'Microsoft JhengHei'
   if (/^(Malgun Gothic|맑은 고딕)$/i.test(name)) return 'Malgun Gothic'
+  if (name === '바탕') return 'Batang'
   if (/^MS UI Gothic$/i.test(name)) return 'MS UI Gothic'
   if (/^BIZ UDPゴシック$/i.test(name)) return 'BIZ UDPGothic'
   if (/^(SimSun|宋体)$/i.test(name)) return 'SimSun'
@@ -113,6 +114,7 @@ const notoSerif = { ...cell(1151, 286, 1000), unitsPerEm: 1000 }
 // even when their cells coincide. The default is 2048 design units.
 export const asianDesignCells = {
   HGPSoeiKakugothicUB: fullEm,
+  Batang: { ...fullEm, unitsPerEm: 1024 },
   'Noto Sans JP': notoSans,
   'Noto Sans SC': notoSans,
   'Noto Serif JP': notoSerif,
