@@ -368,6 +368,7 @@ interface GlyphOptions {
   color?: string
   style?: string
   inset?: number
+  joined?: boolean
   math?: { optical: boolean; nested: boolean; bold: boolean; blank?: number; grouped?: boolean }
 }
 
@@ -386,7 +387,7 @@ export function symbols(
   function glyph(
     text: string,
     n: number,
-    { display = text, color = ink, style = '', math, inset = 0 }: GlyphOptions = {},
+    { display = text, color = ink, style = '', math, inset = 0, joined }: GlyphOptions = {},
   ): Formula {
     if (!text) return empty
     const face = style + n + 'px ' + family
@@ -403,6 +404,7 @@ export function symbols(
     const substitute = math && fallback
     const figures = /^\d+$/.test(text)
     let width = advance
+    let cells: typeof alphabets | undefined
     // Measured advances in Word display equations. Keep wider substitutes
     // and spread consecutive figures without stretching their outlines.
     if (substitute) {
@@ -420,7 +422,10 @@ export function symbols(
       } else {
         const nominal = variableWidth(display)
         // Permit a small italic overhang. Preserve wider substitute ink.
-        if (nominal) width = Math.max(advance - n * 0.08, nominal * n)
+        if (nominal) {
+          width = Math.max(advance - n * 0.08, nominal * n)
+          if (joined && width === nominal * n) cells = alphabets
+        }
       }
     }
     // Slide advances are rounded to eighths of a point, before
@@ -441,10 +446,11 @@ export function symbols(
     const overhang = math?.blank || fit ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The printed script forms share one optical design per level.
+      const table = deep ? nestedVariables : scriptVariables
+      const letters = wordPreset && variableWidth(display, table)
+      cells = joined && letters ? table : undefined
       const optical =
-        wordPreset &&
-        (variableWidth(display, deep ? nestedVariables : scriptVariables) ||
-          (!math.bold && signWidth(figures ? text : display, deep)))
+        letters || (wordPreset && !math.bold && signWidth(figures ? text : display, deep))
       if (optical) width = n * optical
       else if (wordPreset && /^[+=−≠]$/.test(display)) width = n * (deep ? 0.744 : 0.73)
       else if (slidePreset && display === '𝑗') width = Math.max(width, n * 0.5)
@@ -521,6 +527,13 @@ export function symbols(
             paintText(ctx, display, inkLeft, 0, 1)
           } finally {
             ctx.restore()
+          }
+        } else if (cells) {
+          let pen = x
+          for (const ch of display) {
+            const cell = variableWidth(ch, cells) * n
+            paintText(ctx, ch, pen, y, 1, fit ? cell : undefined)
+            pen += cell
           }
         } else if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
         else if (nativeTracking(ctx)) {
@@ -624,6 +637,10 @@ export function symbols(
       !bold &&
       authored === inherited &&
       script === 'roman'
+    // A uniform spread works for repeated letters. Different variables
+    // can need different bearings. Leave mixed and combining runs intact.
+    const joined =
+      wordPreset && italic && !bold && /^[A-Za-zα-ωΑ-Ω]{2,}$/.test(text) && !/^(.)\1+$/.test(text)
     const tokens = text.split(target).filter(Boolean)
     const result = row(
       tokens.map((token, i) => {
@@ -646,6 +663,7 @@ export function symbols(
         const box = glyph(token, run, {
           display,
           color,
+          joined,
           math: math
             ? {
                 optical: n < size && authored === inherited,

@@ -860,6 +860,48 @@ test('Word fits runs with automatic spacing around numbers', async (t) => {
   )
 })
 
+test('Word uses the same optical positions for joined and separate script variables', async (t) => {
+  const page = await openPage(t)
+  const run = (text) => `<m:r><m:t>${text}</m:t></m:r>`
+  const term = (body) => `
+    <w:p><w:pPr><w:pageBreakBefore/><w:spacing w:line="900" w:lineRule="exact"/></w:pPr>
+      <m:oMathPara><m:oMath>
+        <m:sSub><m:e>${run('0')}</m:e><m:sub>${body}</m:sub></m:sSub>
+      </m:oMath></m:oMathPara>
+    </w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body>
+        ${term(run('jkμ'))}${term(run('j') + run('k') + run('μ'))}
+        <w:sectPr><w:pgSz w:w="3000" w:h="2000"/>
+          <w:pgMar w:top="100" w:bottom="100" w:left="100" w:right="100"/>
+        </w:sectPr>
+      </w:body></w:document>`),
+  })
+  const { items, same, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = 3 * width
+    canvas.height = 3 * height
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const pixels = () => ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    const items = await file.renderPage(0, canvas)
+    const joined = pixels()
+    await file.renderPage(1, canvas)
+    const split = pixels()
+    return {
+      items,
+      same: joined.every((v, i) => v === split[i]),
+      ink: joined.some((v, i) => i % 4 === 0 && v < 180),
+    }
+  })
+  assert.equal(selected(items), '0jkμ')
+  assert.equal(items[1].text, 'jkμ')
+  assert.ok(ink)
+  assert.ok(same)
+})
+
 test('Word restores math tracking after expanded spaces', async (t) => {
   const page = await openPage(t)
   const doc = zipSync({
