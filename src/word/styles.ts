@@ -118,6 +118,7 @@ export interface Font extends MeasuredFont, LineFont {
   yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
+  partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
   legacyCell?: ReturnType<typeof eastAsianCell>
   legacyTextCell?: LineMetrics
@@ -1093,7 +1094,8 @@ export class WordStyles {
         !missingLatin &&
         (name === authored || (key === 'Cambria' && !retained)) &&
         officeStyle(identity, this.fonts, widths, kerning === 'normal', modern, widthScale !== 1)
-      if (
+      if (typeof local === 'object') font.partialLatin = local
+      else if (
         missingLatin ||
         local === 'fallback' ||
         (local === 'verified' && (kerning === 'normal' || widthScale !== 1))

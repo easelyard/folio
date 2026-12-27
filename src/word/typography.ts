@@ -44,6 +44,7 @@ type CellProfile = {
   table?: JapaneseWidths
   extra: number
   ligatures?: ReadonlyMap<string, number>
+  latin?: Font['latinWidths']
   em: number
 }
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
@@ -379,7 +380,10 @@ export class WordMeasure {
   }
 
   cellProfile(font: Font, text?: string) {
-    const latin = font.latinWidths
+    // Apply a partial cut only to runs containing a verified gap.
+    const partial = font.partialLatin
+    if (partial && (!text || !partial.symbols.some((ch) => text.includes(ch)))) return
+    const latin = font.latinWidths ?? partial?.widths
     if (latin) {
       // Retain browser shaping for any unsupported cluster. Keep a distinct
       // ink font so adjacent non-ASCII text cannot absorb a measured span.
@@ -392,6 +396,7 @@ export class WordMeasure {
           extra: Number(font.identity.bold && !!latin.simulatedBold),
           letters: new Map(),
           ligatures: !font.noLigatures && !font.spacing ? latin.ligatures : undefined,
+          latin,
           em: latin.em,
           ink: { ...font, kerning: 'none' },
           substitute: true,
@@ -465,14 +470,13 @@ export class WordMeasure {
   }
 
   private substituteWidth(text: string, font: Font, profile: CellProfile) {
-    const { table, em, ligatures } = profile
+    const { table, em, ligatures, latin } = profile
     const glyph = text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
       (text === '¥' || (text === '\\' && displayText(text, font) === '¥')
-        ? font.latinWidths?.yen
-        : (font.latinWidths?.ascii[text.charCodeAt(0) - 32] ??
-          font.latinWidths?.symbols?.[text])) ??
+        ? latin?.yen
+        : (latin?.ascii[text.charCodeAt(0) - 32] ?? latin?.symbols?.[text])) ??
       (table
         ? (japaneseAdvance(text[0], table) * em) / 256
         : text.charCodeAt(0) < 128

@@ -241,10 +241,10 @@ class PresenceProbe {
 
 // The browser cannot enumerate installed faces. A loaded CSS subset can
 // cover the document's text while lacking the Latin sample entirely.
-function absent(c: CanvasRenderingContext2D, primary: string) {
+function absent(c: CanvasRenderingContext2D, primary: string, sample = 'Wim03') {
   const width = (tail: string) => {
     c.font = primary + tail
-    return c.measureText('Wim03').width
+    return c.measureText(sample).width
   }
   const a = width('monospace')
   const b = width('serif')
@@ -477,6 +477,27 @@ class DocumentCells {
     }
     this.missing.set(key, missing)
     return missing
+  }
+
+  // A verified local cut may still rely on fallback for a symbol.
+  missingSymbol(identity: FontIdentity, symbol: string) {
+    const font = primaryFont(identity.name.trim(), identity.bold, identity.italic)
+    const key = font.toLowerCase() + symbol
+    const prior = this.missing.get(key)
+    if (prior !== undefined) return prior
+    const c = this.layout.context
+    if (!c || this.missing.size >= limit) return
+    c.save()
+    try {
+      c.letterSpacing = '0px'
+      const fallback = absent(c, font + ', ', symbol)
+      this.missing.set(key, fallback)
+      return fallback
+    } catch {
+      // An inconclusive probe retains browser shaping.
+    } finally {
+      c.restore()
+    }
   }
 
   private readonly office = new Map<string, number[]>()

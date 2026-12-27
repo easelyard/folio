@@ -546,6 +546,15 @@ export function officeStyle(
     documentCells(fonts).matchesOffice({ ...identity, bold: false }, widths)
   )
     return 'fallback'
+  // Some hosts synthesize every Typewriter style from its regular
+  // cut. Preserve actual local glyphs and all CSS replacements.
+  if (identity.family === 'Lucida Sans Typewriter') {
+    const cells = documentCells(fonts)
+    if (!cells.matchesOffice(identity, widths)) return
+    const symbols = ['¯', '·', '№'].filter((ch) => cells.missingSymbol(identity, ch))
+    if (symbols.length) return { symbols, widths }
+    return
+  }
   if ((!identity.italic && !kern && !scaled) || widths.office === 'mono') return
   if (identity.family === 'Cambria' && modern && scaled) {
     const cells = documentCells(fonts)
@@ -596,17 +605,33 @@ const ebrima = [
   { ...ui, substitutePair: undefined },
   { ...uiBold, substitutePair: undefined },
 ]
-// Fixed-pitch Latin faces share a single advance for the nine symbols
-// and printable ASCII except for Word's Typewriter middle dot.
-function fixedLatin(advance: number, dot = advance) {
-  const widths = Array<number>(104).fill(advance)
-  widths[96] = dot
-  return { ...officeWidths({ widths, average: advance }), office: 'mono' as const }
+
+// All four styles keep a full cell for printable Latin-1 and the
+// punctuation they cover. Leave soft hyphens to the line breaker.
+function fixedLatin(advance: number, extra = '', overrides?: Record<string, number>): LatinWidths {
+  const symbols: Record<string, number> = {}
+  for (let n = 0xa1; n <= 0xff; n++) if (n !== 0xad) symbols[String.fromCharCode(n)] = advance
+  for (const ch of '–—‘’‚“”„†‡•…‰‹›€∙√∞≈≠≤≥' + extra) symbols[ch] = advance
+  return {
+    office: 'mono',
+    em: 2048,
+    average: advance,
+    ascii: Array<number>(95).fill(advance),
+    yen: advance,
+    symbols: Object.assign(symbols, overrides),
+  }
 }
-const cascadia = fixedLatin(1200)
-const lucida = fixedLatin(1234)
-const lucidaConsole = { ...lucida, simulatedBold: true }
-const typewriter = [fixedLatin(1234, 517), lucida, fixedLatin(1234, 548)]
+const codeMarks = '‐―‗‛․′″‼₩←↑→↓↔↕−■□▲○●◦№'
+const cascadia = fixedLatin(1200, codeMarks + '‑△◆◇✓')
+const lucidaConsole = { ...fixedLatin(1234, '―‗‼←↑→↓↔↕−■▲○№'), simulatedBold: true }
+// Only Typewriter Italic includes the macron and middle dot.
+// Word takes both from Calibri for the other three styles.
+// The numero sign comes from Cambria Math, with a simulated bold unit.
+const typewriter = [
+  fixedLatin(1234, '', { '¯': 807, '·': 517, '№': 2127 }),
+  fixedLatin(1234, '', { '№': 2127 }),
+  fixedLatin(1234, '', { '¯': 799, '·': 548, '№': 2128 }),
+]
 let consolas: LatinWidths | undefined
 
 const verdanaWidths: LatinWidths[] = []
@@ -652,7 +677,7 @@ export function latinWidths(
     case 'consolas': {
       const mono = romanMetrics(fonts, identity, kern)
       if (!mono) return
-      return (consolas ??= fixedLatin(mono.units('0')))
+      return (consolas ??= fixedLatin(mono.units('0'), codeMarks + '‒‖‟‽'))
     }
   }
   if (family !== 'Verdana') {
