@@ -226,7 +226,6 @@ export function symbols(
   family: string,
   ink: string,
   size: number,
-  fontScale: number,
   presentation: boolean,
   control?: number,
   fallback = false,
@@ -347,7 +346,14 @@ export function symbols(
     }
   }
 
-  function mathRun(e: Element, n: number, fragment?: string, inherited = size): Formula {
+  function mathRun(
+    e: Element,
+    n: number,
+    authored: number,
+    run: number,
+    inherited: number,
+    fragment?: string,
+  ): Formula {
     const text =
       fragment ??
       children(e, 't')
@@ -357,9 +363,6 @@ export function symbols(
     const setting = (key: string) => properties.map((p) => prop(p, key)).find(Boolean)
     const style = setting('sty')
     const script = setting('scr') ?? 'roman'
-    const explicit = properties.map(runSize).find(Boolean)
-    const authored = explicit ? explicit * fontScale : size
-    const run = explicit ? authored * (n / size) : n
     const enabled = (key: string, fallback: boolean) => {
       for (const p of properties) {
         const v = attr(p, key)

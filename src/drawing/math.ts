@@ -154,6 +154,7 @@ function radical(
 interface MathOptions {
   fontScale?: number
   controlSize?: number
+  wordStyleSize?: (props: Element) => number | undefined
   mode?: 'inline' | 'display'
   presentation?: boolean
   mathProperties?: NodeRef
@@ -168,6 +169,7 @@ export function formula(
   {
     fontScale = 1,
     controlSize,
+    wordStyleSize,
     mode = node.localName === 'oMathPara' ? 'display' : 'inline',
     mathProperties,
     presentation = false,
@@ -175,14 +177,19 @@ export function formula(
   }: MathOptions = {},
 ): Formula {
   const display = mode === 'display'
+  // The first authored size sets the reference em for the expression.
+  // In Word, runs without a size still inherit the paragraph style.
+  const paragraphSize = size
+  const resolveSize = (rp: Element) => runSize(rp) ?? wordStyleSize?.(rp)
   for (const props of node.getElementsByTagNameNS('*', 'rPr')) {
     if (props.parentElement?.localName === 'ctrlPr') continue
-    const authored = runSize(props)
+    const authored = resolveSize(props)
     if (authored) {
       size = authored * fontScale
       break
     }
   }
+  const defaultSize = wordStyleSize ? paragraphSize : size
   const requested = prop(mathProperties, 'mathFont')?.trim() || 'Cambria Math'
   const family = readyFont(mathStack(fonts, requested), c.canvas)
   const identity = fontIdentity(requested, fonts)
@@ -192,16 +199,18 @@ export function formula(
   if (nativeTracking(c)) c.letterSpacing = '0px'
   c.textBaseline = 'alphabetic'
   c.textAlign = 'left'
-  const wordDisplay = display && (controlSize !== undefined || !!mathProperties)
-  const wordPreset = wordDisplay && preset
+  const word = !!wordStyleSize || (display && (controlSize !== undefined || !!mathProperties))
+  const wordDisplay = word && display
+  const wordInline = word && !display
+  const wordPreset = word && preset
   // Slide equations, including inline ones, use the same control em
   // and MATH metrics as a Word display. Slide scripts retain precision.
-  const controlled = wordDisplay || presentation
+  const controlled = word || presentation
   const control = controlled ? (controlSize ?? size) : size
   let objectSize = 0,
     textSize = 0
   function authoredSize(parent: NodeRef) {
-    const value = children(parent, 'rPr').map(runSize).find(Boolean)
+    const value = children(parent, 'rPr').map(resolveSize).find(Boolean)
     return value && value * fontScale
   }
   // Word truncates script and script-script sizes independently in half-points.
@@ -213,7 +222,6 @@ export function formula(
     family,
     ink,
     size,
-    fontScale,
     presentation,
     controlled ? control : undefined,
     fallback,
@@ -269,8 +277,8 @@ export function formula(
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
     const props = get(e, tag + 'Pr')
-    // In a Word display the first item sets spacing for the entire
-    // equation. Individual runs retain their authored character sizes.
+    // In Word the first item sets spacing for the entire equation.
+    // Individual runs retain their authored character sizes.
     if (wordPreset && tag === 'oMath' && e.firstElementChild) {
       const first = e.firstElementChild
       const source = first.localName === 'r' ? first : get(first, first.localName + 'Pr', 'ctrlPr')
@@ -281,17 +289,17 @@ export function formula(
     const explicit = props && (!controlled || outer) && authoredSize(get(props, 'ctrlPr'))
     if (outer) {
       if (explicit) inherited = explicit
-      if (tag === 'r') textSize = Math.max(textSize, authoredSize(e) ?? size)
+      if (tag === 'r') textSize = Math.max(textSize, authoredSize(e) ?? defaultSize)
       else objectSize = Math.max(objectSize, inherited)
     }
     // Truncate the control em independently. Scaling the rounded run
     // proportionally loses precision at each level in mixed-size math.
+    const ratio = n === scriptSize(0.73) ? 0.73 : 0.6
+    const childRatio = n === size ? 0.73 : 0.6
     const em =
-      wordPreset && n < size
-        ? scriptSize(n === scriptSize(0.73) ? 0.73 : 0.6, inherited)
-        : ((explicit || inherited) * n) / size
+      wordPreset && n < size ? scriptSize(ratio, inherited) : ((explicit || inherited) * n) / size
     const small = controlled
-      ? Math.min(n, scriptSize(n === size ? 0.73 : 0.6))
+      ? Math.min(n, scriptSize(childRatio))
       : Math.min(n, Math.max(size * 0.55, n * 0.7))
     const child = (key: string, scale = n) => parse(get(e, key), scale, depth + 1, inherited)
     const items = (key: string) =>
@@ -333,7 +341,7 @@ export function formula(
     function atControlSize(key: string, italic = false) {
       const arg = get(e, key)
       const run = arg?.childElementCount === 1 && get(arg, 'r')
-      if (!run || (authoredSize(run) ?? size) !== inherited) return ''
+      if (!run || (authoredSize(run) ?? defaultSize) !== inherited) return ''
       if (
         italic &&
         children(run, 'rPr').some(
@@ -352,14 +360,15 @@ export function formula(
       if (!part.width) return part
       const text = atControlSize(key)
       if (wordPreset && /^[A-Za-z0-9]+$/.test(text)) {
-        let height = part.above > small * 0.6 ? 0.67 : 0.5
+        const opticalSize = wordStyleSize ? scriptSize(childRatio, inherited) : small
+        let height = part.above > opticalSize * 0.6 ? 0.67 : 0.5
         if (/^[0-9]+$/.test(text)) height = n === size ? 0.635 : 0.604
         else if (/[ij]/.test(text)) height = 0.695
         const depth = n === size ? 0.191 : 0.215
         return {
           ...part,
-          above: small * height,
-          below: part.below > 0.1 * small ? depth * small : part.below,
+          above: opticalSize * height,
+          below: part.below > 0.1 * opticalSize ? depth * opticalSize : part.below,
         }
       }
       if (n !== size || !/^[\p{L}\p{N}]$/u.test(text)) return part
@@ -374,8 +383,13 @@ export function formula(
       // Simple runs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
       const baseText = controlled && tag !== 'nary' ? atControlSize('e') : ''
-      const simple = /^.$/u.test(baseText) || (wordPreset && /^[A-Za-z0-9]+$/.test(baseText))
-      if (simple && (wordPreset || n === size)) {
+      const simple =
+        (wordInline && tag === 'nary') ||
+        /^.$/u.test(baseText) ||
+        (wordPreset && /^[A-Za-z0-9]+$/.test(baseText))
+      // A differently sized base can still have control-size script arguments.
+      const mixed = wordStyleSize && inherited !== size
+      if (wordPreset ? simple || mixed : simple && n === size) {
         above = optical(above, 'sup')
         below = optical(below, 'sub')
       }
@@ -473,19 +487,29 @@ export function formula(
     switch (tag) {
       case 't':
         return glyph(e.textContent ?? '', n)
-      case 'r':
-        return mathRun(e, n, fragment, inherited)
+      case 'r': {
+        const explicit = authoredSize(e)
+        const authored = explicit ?? defaultSize
+        let run = explicit ? authored * (n / size) : n
+        if (wordStyleSize) run = n < size ? scriptSize(ratio, authored) : authored
+        return mathRun(e, n, authored, run, inherited, fragment)
+      }
       case 'f': {
         const type = prop(props, 'type')
         const nested = !!e.parentElement?.closest('*|num,*|den')
         const large = display && n === size && !nested
-        // Word reduces nested fractions only with smallFrac enabled
-        // (MS-OI29500 §2.1.1700). PowerPoint reduces inline arguments
-        // one script level, preserving the parent rule and gap sizes.
-        const reduce = presentation ? !display : nested && on(mathProperties, 'smallFrac')
+        // Inline fractions use smaller arguments. Word display equations
+        // also reduce nested fractions with smallFrac (MS-OI29500 §2.1.1700).
+        const reduce = presentation
+          ? !display
+          : wordInline || (nested && on(mathProperties, 'smallFrac'))
         const fractionSize = controlled ? (reduce ? small : n) : large ? n : n * 0.85
         let a = child('num', fractionSize)
-        const b = child('den', fractionSize)
+        let b = child('den', fractionSize)
+        if (wordInline && wordPreset) {
+          a = optical(a, 'num')
+          b = optical(b, 'den')
+        }
         // At script sizes optical forms have a taller x-height and
         // shorter ascenders. Stacks retain their own vertical metrics.
         if (presentation && fractionSize < n && a.above < fractionSize * 0.75) {
@@ -583,10 +607,15 @@ export function formula(
         }
         const top = limit('sup', hideTop)
         const bottom = limit('sub', hideBottom)
-        const fallback =
+        const defaultLocation =
           prop(mathProperties, integral ? 'intLim' : 'naryLim') ??
           (!display || integral ? 'subSup' : 'undOvr')
-        const location = get(props, 'limLoc') ? (prop(props, 'limLoc') ?? 'undOvr') : fallback
+        // Word keeps limits beside the sign in running text.
+        const location = wordInline
+          ? 'subSup'
+          : get(props, 'limLoc')
+            ? (prop(props, 'limLoc') ?? 'undOvr')
+            : defaultLocation
         // MS-OI29500 §§2.1.1707, 2.1.1709. Nonempty hidden limits
         // rejoin the base argument in Word, at the normal run size.
         const base =
@@ -597,7 +626,7 @@ export function formula(
           wordPreset && on(props, 'grow')
             ? (2 * Math.max(base.above + axis, base.below - axis)) / em
             : 0
-        const variant = wordPreset ? operatorVariant(ch, span) : undefined
+        const variant = large && wordPreset ? operatorVariant(ch, span) : undefined
         const initial = integral ? 2.15 : 1.909
         const height = variant?.height ?? initial
         const scale = wide ? displayScale : large ? integralScale : 1
@@ -606,9 +635,10 @@ export function formula(
           operator,
           axis,
           em * (large ? (wordDisplay ? height : 1.8) : 1),
-          variant && em * variant.width,
+          // The substitute sum is much wider than the inline Cambria Math sign.
+          wordInline && fallback && ch === '∑' ? em * 0.709 : variant && em * variant.width,
         )
-        let gap = wordDisplay ? em / 6 : n * 0.14
+        let gap = word ? em / 6 : n * 0.14
         // Integral variants share the slant of one stem, including
         // double and triple signs. Approximate the offset in control ems.
         const correction =

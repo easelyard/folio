@@ -236,7 +236,8 @@ export function finishLine(
     pictureBelow = 0,
     above = 0,
     below = 0
-  let pictureCell = 0
+  let pictureCell = 0,
+    mathSize = 0
   let hasPicture: boolean | undefined
   let decorated = false,
     runAbove = 0,
@@ -343,6 +344,7 @@ export function finishLine(
         descent = Math.max(descent, cellHeight(font, font.referenceSize) - top)
       }
     } else if (item.kind === 'formula') {
+      mathSize = Math.max(mathSize, item.box.displaySize ?? 0)
       above = Math.max(above, item.box.above * item.scale)
       below = Math.max(below, item.box.below * item.scale)
     } else {
@@ -364,14 +366,13 @@ export function finishLine(
       }
     }
   }
-  // A standalone display uses its control cell. The paragraph mark and
-  // character sizes inside its arguments do not set the line minimum.
-  const display = items.length === 1 && items[0].kind === 'formula' && items[0].box.displaySize
+  // Equations contribute their control cell alongside visible text.
+  // Neither argument sizes nor the paragraph mark set the line minimum.
   const math = sourceMetrics['Cambria Math']
-  if (display) {
-    size = display
-    above = Math.max(above, size * math.ascent)
-    below = Math.max(below, size * (math.leading - math.ascent))
+  if (mathSize) {
+    size = mathSize
+    above = Math.max(above, ascent, size * math.ascent)
+    below = Math.max(below, descent, size * (math.leading - math.ascent))
   } else if (above || below) {
     // Keep text descenders and a tall inline equation in the same box.
     above = Math.max(above, selectionBaseline(size))
@@ -396,7 +397,7 @@ export function finishLine(
     ? ascent + descent
     : useFont
       ? cellHeight(font, size)
-      : size * (display ? math.leading : 1.2)
+      : size * (mathSize ? math.leading : 1.2)
   let natural = Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its

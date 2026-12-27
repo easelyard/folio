@@ -14,7 +14,7 @@ import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
 import { averageWidthEm } from '../fonts/metrics.js'
 import { get, type NodeRef } from '../container/package.js'
-import { value, type Font, type WordStyles } from './styles.js'
+import { runSize, value, type Font, type WordStyles } from './styles.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
 
@@ -142,8 +142,13 @@ export class Layout {
         }
         case 'math': {
           const r = run.node
-          const box = formula(this.c, r, base.size, base.ink, {
-            controlSize: this.styles.normalSize,
+          // Equations inherit the paragraph style, independently of the paragraph mark.
+          const size = runSize(runs).em
+          const box = formula(this.c, r, size, base.ink, {
+            mode: !lines.length && !cursor.items.length && next.done ? 'display' : undefined,
+            controlSize: size,
+            wordStyleSize: (rp) =>
+              get(rp, 'rStyle') ? runSize(this.styles.run(rp, runs)).em : undefined,
             mathProperties: this.styles.mathProperties,
             fonts: this.styles.fonts,
           })
