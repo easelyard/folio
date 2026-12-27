@@ -55,7 +55,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     format: 'esm',
     write: false,
   })
-  const [flat, rotated, reversed, negative, gaps, key, ink] = await page.evaluate(async (code) => {
+  const [flat, rotated, reversed, negative, gaps, legend] = await page.evaluate(async (code) => {
     const { drawChart } = await import(
       URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
     )
@@ -148,19 +148,28 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     const themed = text.some(
       (v, i) => i % 4 === 1 && text[i + 1] > text[i - 1] && text[i - 1] > v + 20,
     )
+    // The longest entry of a right legend ends ten points inside the chart.
+    area.querySelector('legendPos').setAttribute('val', 'r')
+    page.items = []
+    await drawChart(page, {}, area, { root }, 600, 300, {}, undefined, 'presentation')
+    const last = page.items.find((i) => i.text === 'Southeast')
     return [
       await render(0),
       await render(25),
       await render(25, true),
       negative,
       [b.x - a.x - a.width, c.x - b.x - b.width],
-      name.x - (green[0] + green.at(-1) + 1) / 2,
-      themed,
+      {
+        key: name.x - (green[0] + green.at(-1) + 1) / 2,
+        themed,
+        inset: (600 - last.x - last.width) * 0.75,
+      },
     ]
   }, outputFiles[0].text)
   assert.ok(gaps[0] > 0 && Math.abs(gaps[1] - gaps[0]) < 0.5)
-  assert.ok(key > 9 && key < 11)
-  assert.ok(ink)
+  assert.ok(legend.key > 9 && legend.key < 11)
+  assert.ok(legend.themed)
+  assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)
   assert.ok(rotated.x > 20)
   assert.ok(rotated.sides > 500)

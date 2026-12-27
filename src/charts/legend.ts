@@ -312,7 +312,10 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
           const left = cell ? center - side / 2 : x + (classic ? (n - side) / 2 : 0)
           ctx.c.fillRect(left, y - side / 2, side, side)
         }
-        label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
+        // In a slide's side legend the text begins one point inside
+        // the key slot. Keep the swatch and reserved width fixed.
+        const textX = x + key - (cell && vertical ? pt : 0)
+        label(entry.name, textX, y, width - key, 'left', n, foreground, bold, rp)
         x += width + layout.gap
       }
     }
