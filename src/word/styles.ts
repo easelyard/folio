@@ -2,6 +2,7 @@ import type { Edge } from './model.js'
 import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,
+  missingMingCell,
   localizedAsian,
   groupedMincho,
   type MeasuredAsian,
@@ -1129,6 +1130,10 @@ export class WordStyles {
       this.fonts &&
       !substitute(this.fonts, inferred)
     ) {
+      // Keep the existing substitute for ink and punctuation,
+      // but take the requested face's vertical cell.
+      const ming = missingMingCell(requested, this.fonts)
+      if (ming) missingPitch = eastAsianCell(ming)
       const pitch = !east && substitutePitch(requested, bare)
       if (pitch && documentCells(this.fonts).missingLatin(requested)) {
         missingPitch = pitch

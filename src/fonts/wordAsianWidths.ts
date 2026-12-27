@@ -17,6 +17,20 @@ export interface MeasuredAsian extends JapaneseWidths {
   readonly simulatedBold?: boolean
 }
 
+// These SimSun symbols keep their source cells under substitution.
+// In the compressed layout only the em dash needs a fixed advance.
+export function classicSymbolWidth(
+  text: string,
+  { family, alias, embedded }: FontIdentity,
+  compressed: boolean,
+) {
+  if (family !== 'SimSun' || alias || embedded) return
+  if (/^—+$/u.test(text)) return text.length
+  if (compressed) return
+  if (text === '•') return 0.5
+  if (/^(?:[“”‘’]|[”’]—+)$/u.test(text)) return text.length
+}
+
 // The localized name can have an independent registration. Preserve
 // caller-supplied faces and CSS subsets under either spelling.
 export function missingAsian(
@@ -203,6 +217,24 @@ const cuts = new Map<string, Cuts>([
   ['PMingLiU', ['新細明體', ming]],
 ])
 const yahei: MeasuredAsian[] = []
+
+// MingLiU and PMingLiU share the same vertical cell in all
+// WordprocessingML compatibility modes. Their Latin widths differ.
+export function missingMingCell(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  if (identity.alias || identity.embedded || identity.family) return
+  const name = identity.name.trim()
+  const proportional = /^(?:PMingLiU|新細明體)$/i.test(name)
+  if (!proportional && !/^(?:MingLiU|細明體)$/i.test(name)) return
+  if (
+    missingAsian(
+      identity,
+      fonts,
+      proportional ? 'PMingLiU' : 'MingLiU',
+      proportional ? '新細明體' : '細明體',
+    )
+  )
+    return ming.cell
+}
 
 const bizFamilies = ['BIZ UDMincho Medium', 'BIZ UDPMincho Medium', 'BIZ UDGothic'] as const
 const localized = new Map(bizFamilies.map((family) => [cuts.get(family)![0].toLowerCase(), family]))

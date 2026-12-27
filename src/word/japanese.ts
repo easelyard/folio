@@ -12,6 +12,18 @@ export const punctuationMark = (text: string) =>
 // MS-OI29500 §2.1.52 limits hanging to a subset of the closing marks.
 export const japaneseHang = /^[、。，．）」』】］｝]$/u
 
+// A box-drawing line can split between cells. Simplified Chinese
+// permits the same split between em dashes. Traditional Chinese
+// keeps an em dash sequence with the preceding character.
+export const dashRun = /^[─━—]+$/u
+export function splitDashRun(text: string, font: TextItem['font']) {
+  return (
+    text.length > 1 &&
+    font.chinese &&
+    (/^[─━]+$/u.test(text) || (font.markScript === 'Hans' && /^—+$/u.test(text)))
+  )
+}
+
 // East Asian layout uses the run language for the compressible
 // bearing, regardless of the font selected through the theme.
 export function bearingSide(text: string, font: TextItem['font']) {
@@ -74,6 +86,15 @@ export function pairReduction(
   return (leadingMark.test(left.text) || middleDot.test(left.text)) && leadingMark.test(right)
     ? -bearing
     : 0
+}
+
+// Classic layout compares the shorter line before an opening mark.
+// Traditional Chinese counts half of a removed trailing bearing,
+// or all of the opening mark's own removed leading bearing.
+export function openingAllowance(text: string, font: TextItem['font'], pair: number) {
+  if (!pair || !leadingMark.test(text)) return 0
+  if (font.markScript === 'Hant') return pair > 0 ? pair / 2 : -pair
+  return Math.max(0, pair)
 }
 
 // A genuine word space may shrink by a quarter or grow by half.

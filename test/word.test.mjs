@@ -4,14 +4,64 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
-test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
+const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const selected = (line) => line.map((item) => item.text).join('')
+const textLines = (items) => [...Map.groupBy(items, (item) => item.y).values()]
+
+function relationships(...names) {
+  return strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+    ${names.map((name) => `<Relationship Id="${name}" Type="${rel}/${name}" Target="${name}.xml"/>`).join('')}
+  </Relationships>`)
+}
+
+const compressed = {
+  'word/_rels/document.xml.rels': relationships('settings'),
+  'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+    <w:characterSpacingControl w:val="compressPunctuation"/>
+    <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
+  </w:settings>`),
+}
+
+async function openPage(t) {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
   t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  return browser.newPage({ offline: true })
+}
+
+async function renderPages(file) {
+  const canvas = document.createElement('canvas')
+  const pages = []
+  for (let i = 0; i < file.pageCount; i++) pages.push(await file.renderPage(i, canvas))
+  return pages
+}
+
+async function render(page, doc, inspect = renderPages, options) {
+  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const file = await page.evaluateHandle(
+    async ({ code, bytes, options }) => {
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+      try {
+        const api = await import(url)
+        return await api.openDocument(new Uint8Array(bytes), options)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    },
+    { code, bytes: [...doc], options },
+  )
+  try {
+    return await file.evaluate(inspect)
+  } finally {
+    await file.evaluate((file) => file.dispose?.())
+    await file.dispose()
+  }
+}
+
+test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
+  const page = await openPage(t)
   const part = (kind, ids) =>
     strToU8(
       `<w:${kind}s xmlns:w="${ns}">${ids
@@ -22,10 +72,7 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
         .join('')}</w:${kind}s>`,
     )
   const doc = zipSync({
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      ${['settings', 'footnotes', 'endnotes'].map((t) => `<Relationship Id="${t}" Type="${rel}/${t}" Target="${t}.xml"/>`).join('')}
-    </Relationships>`),
+    'word/_rels/document.xml.rels': relationships('settings', 'footnotes', 'endnotes'),
     'word/settings.xml': strToU8(
       `<w:settings xmlns:w="${ns}"><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:settings>`,
     ),
@@ -41,25 +88,8 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
       <w:p><w:r><w:t>Last</w:t></w:r></w:p><w:sectPr/>
     </w:body></w:document>`),
   })
-  const pages = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const canvas = document.createElement('canvas')
-      try {
-        const pages = []
-        for (let i = 0; i < file.pageCount; i++) pages.push(await file.renderPage(i, canvas))
-        return pages
-      } finally {
-        file.dispose?.()
-      }
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
-  assert.deepEqual(
-    pages.map((items) => items.map((i) => i.text).join('')),
-    ['OneATwoBAN1BN2', 'ThreeAFourIVIVN4AN3', 'Last'],
-  )
+  const pages = await render(page, doc)
+  assert.deepEqual(pages.map(selected), ['OneATwoBAN1BN2', 'ThreeAFourIVIVN4AN3', 'Last'])
   assert.equal(pages[0][0].y, pages[0][1].y)
   for (const items of pages.slice(0, 2)) {
     const gap = items.at(-1).y - items[0].y
@@ -70,11 +100,7 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
 // Five lines fit with a 12 pt gap before X. The bare section mark
 // absorbs 2 pt of the 6 pt space above X and adds no line of its own.
 test('Word balances newspaper columns before a continuous section and honors explicit breaks', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
+  const page = await openPage(t)
   const section = (contents = '') => `<w:sectPr>
     <w:pgSz w:w="12240" w:h="3480"/>
     <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>${contents}</w:sectPr>`
@@ -82,8 +108,7 @@ test('Word balances newspaper columns before a continuous section and honors exp
     <w:spacing w:line="360" w:lineRule="exact" ${spacing}/>${props}
     </w:pPr><w:r><w:t>${s}</w:t></w:r></w:p>`
   const doc = zipSync({
-    'word/document.xml':
-      strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}">
     <w:body>
       ${p('A')}${p('B')}${p('C')}${p('D')}${p('E', section('<w:cols w:num="2" w:space="480"/>'))}
       ${p('F', '', 'w:after="160"')}
@@ -97,30 +122,18 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ${p('K').repeat(14)}${p('K', section('<w:type w:val="continuous"/><w:cols w:num="3" w:space="540"/>'))}
       ${p('L', section('<w:type w:val="continuous"/>'))}
       <w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:widowControl w:val="0"/></w:pPr><w:r><w:rPr>
-        <w:rFonts w:eastAsia="SimSun"/><w:sz w:val="20"/>
+        <w:rFonts w:eastAsia="PMingLiU"/><w:sz w:val="20"/>
       </w:rPr><w:t>${'漢'.repeat(20)}</w:t></w:r></w:p>
       ${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="720" w:space="9780"/><w:col w:w="300"/></w:cols><w:docGrid w:type="lines" w:linePitch="345"/>')}
     </w:body></w:document>`),
   })
-  const pages = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const canvas = document.createElement('canvas')
-      const pages = []
-      try {
-        for (let i = 0; i < file.pageCount; i++) {
-          const items = await file.renderPage(i, canvas)
-          const top = items[0].y
-          pages.push(items.map(({ text, x, y }) => [text, Math.round(x), Math.round(y - top)]))
-        }
-        return pages
-      } finally {
-        file.dispose?.()
-      }
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  const rendered = await render(page, doc)
+  const lastTop = rendered.at(-1)[0].y
+  const pages = rendered.map((items) =>
+    items.map(({ text, x, y }) => [text, Math.round(x), Math.round(y - items[0].y)]),
   )
+  // PMingLiU's baseline sits 0.30 em below the grid center.
+  assert.ok(Math.abs(lastTop - 52.04) < 0.15)
   assert.deepEqual(pages, [
     [
       ['A', 48, 0],
@@ -157,17 +170,13 @@ test('Word balances newspaper columns before a continuous section and honors exp
 })
 
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
+  const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']
     .map((row) => '<m:e><m:r><m:t>' + row.replace('&', '&amp;') + '</m:t></m:r></m:e>')
     .join('')
   const doc = zipSync({
     'word/document.xml': strToU8(`<w:document
-      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:w="${ns}"
       xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
       xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
       xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
@@ -196,42 +205,36 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
         </m:d></m:oMath></m:oMathPara></w:p>
       </w:body></w:document>`),
   })
-  const result = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const canvas = document.createElement('canvas')
-      const { width, height } = file.pageSize(0)
-      canvas.width = width
-      canvas.height = height
-      const items = await file.renderPage(0, canvas)
-      const context = canvas.getContext('2d')
-      const bracket = (x) =>
-        context.getImageData(x, 18, 14, 44).data.some((v, i) => i % 4 === 0 && v < 180)
-      const fit = items.filter((r) => /[湾岸観測]/.test(r.text))
-      const end = fit.at(-1)
-      // Read successive red bands across the two borders, independent of the font metrics.
-      const column = context.getImageData(canvas.width / 2, 0, 1, canvas.height).data
-      const bands = []
-      let painting = false
-      for (let i = 0; i < column.length; i += 4) {
-        const red = column[i] - column[i + 1] > 127
-        if (red && !painting) bands.push(0)
-        if (red) bands[bands.length - 1]++
-        painting = red
-      }
-      file.dispose?.()
-      return {
-        bands,
-        span: Math.round(end.x + end.width - fit[0].x),
-        left: bracket(18),
-        right: bracket(209),
-        text: items.map((i) => i.text).join(''),
-        brace: items.find((i) => i.text === '{')?.height,
-      }
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
+  const result = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = width
+    canvas.height = height
+    const items = await file.renderPage(0, canvas)
+    const context = canvas.getContext('2d')
+    const bracket = (x) =>
+      context.getImageData(x, 18, 14, 44).data.some((v, i) => i % 4 === 0 && v < 180)
+    const fit = items.filter((r) => /[湾岸観測]/.test(r.text))
+    const end = fit.at(-1)
+    // Read successive red bands across the two borders, independent of the font metrics.
+    const column = context.getImageData(canvas.width / 2, 0, 1, canvas.height).data
+    const bands = []
+    let painting = false
+    for (let i = 0; i < column.length; i += 4) {
+      const red = column[i] - column[i + 1] > 127
+      if (red && !painting) bands.push(0)
+      if (red) bands[bands.length - 1]++
+      painting = red
+    }
+    return {
+      bands,
+      span: Math.round(end.x + end.width - fit[0].x),
+      left: bracket(18),
+      right: bracket(209),
+      text: items.map((i) => i.text).join(''),
+      brace: items.find((i) => i.text === '{')?.height,
+    }
+  })
   assert.equal(result.span, 160)
   assert.equal(result.bands.length, 3)
   assert.ok(result.bands[0] > result.bands[1])
@@ -242,19 +245,11 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
 })
 
 test('Word splits a table row on the section line grid when enabled', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')
   // The first paragraph leaves 90 pt. Two half-point rules leave room for four 18 pt lines.
   const doc = zipSync({
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-    </Relationships>`),
+    'word/_rels/document.xml.rels': relationships('settings'),
     'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
       <w:compat><w:adjustLineHeightInTable/></w:compat></w:settings>`),
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
@@ -267,38 +262,16 @@ test('Word splits a table row on the section line grid when enabled', async (t) 
         <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
     </w:body></w:document>`),
   })
-  const pages = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const canvas = document.createElement('canvas')
-      const text = []
-      for (let i = 0; i < file.pageCount; i++) {
-        const items = await file.renderPage(i, canvas)
-        text.push(items.map((item) => item.text).join(''))
-      }
-      file.dispose?.()
-      return text
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
+  const pages = (await render(page, doc)).map(selected)
   assert.deepEqual(pages, ['ABCD', 'EFGHI'])
 })
 
 test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const page = await openPage(t)
   const text = '桜と梅（「樹木」）、第３号。'
   // At seven ems the paired opening marks also lose their leading white space.
   const doc = zipSync({
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-    </Relationships>`),
+    'word/_rels/document.xml.rels': relationships('settings'),
     'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
       <w:characterSpacingControl w:val="compressPunctuation"/>
       <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="12"/></w:compat>
@@ -310,10 +283,10 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
       <w:sectPr><w:pgSz w:w="3120" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
-  const result = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes), { bundledFonts: false })
+  const result = await render(
+    page,
+    doc,
+    async (file) => {
       const canvas = document.createElement('canvas')
       const context = canvas.getContext('2d')
       const fill = context.fillText.bind(context)
@@ -323,7 +296,6 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
         fill(s, ...args)
       }
       const items = await file.renderPage(0, canvas)
-      file.dispose?.()
       return {
         painted,
         selected: items.map((item) => item.text).join(''),
@@ -333,7 +305,7 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
           .join(''),
       }
     },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+    { bundledFonts: false },
   )
   assert.equal(result.painted, text)
   assert.equal(result.selected, text)
@@ -341,12 +313,7 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
 })
 
 test('Word wraps superscript digits and terminal punctuation in classic Chinese text', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const page = await openPage(t)
   const prefix = '春風和煦，山綠水秋日斜，黃河長江花開滿園風雨如晦'
   const run = (s, extra = '', language = 'zh-CN') => `<w:r><w:rPr>
     <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
@@ -367,19 +334,14 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   const kerned = (threshold) => `<w:p><w:pPr><w:ind w:right="2392"/></w:pPr>
     ${run(pair, `<w:kern w:val="${threshold}"/>`)}
   </w:p>`
+  const citation = '漢「AAA」, pp.'
+  const quote = '“222漢漢”漢“222漢漢”'
   const question = '青山綠水秋日斜陽黃河長？'
   const ask = (ending) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="2440"/></w:pPr>
     ${run(question + ending)}
   </w:p>`
   const doc = zipSync({
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-    </Relationships>`),
-    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
-      <w:characterSpacingControl w:val="compressPunctuation"/>
-      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
-    </w:settings>`),
+    ...compressed,
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
       ${paragraph(run('1', raised) + run('2', raised))}
       ${paragraph(run('1', raised))}
@@ -387,21 +349,16 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
       ${kerned(2)}${kerned(0)}
       ${vertical('zh-TW')}${vertical('zh-CN')}
       ${interval('zh-TW')}${interval('zh-CN')}
+      <w:p><w:pPr><w:ind w:right="3652"/></w:pPr>${run(citation + ' 22')}</w:p>
+      <w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="2327"/></w:pPr><w:r><w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
+        <w:lang w:eastAsia="zh-CN"/><w:sz w:val="21"/></w:rPr><w:t>${quote}</w:t></w:r></w:p>
       <w:sectPr><w:pgSz w:w="6252" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
-  const items = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const items = await file.renderPage(0, document.createElement('canvas'))
-      file.dispose?.()
-      return items
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
+  const [items] = await render(page, doc)
   assert.equal(
-    items.map((item) => item.text).join(''),
+    selected(items),
     [
       prefix,
       '12。日月星辰',
@@ -416,6 +373,8 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
       leader,
       range,
       range,
+      citation + ' 22',
+      quote,
     ].join(''),
   )
   // A multi-digit number needs room for its first digit at the
@@ -431,11 +390,8 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   assert.ok(items.findLast((item) => item.text.startsWith('。')).x > single.x)
   // A full-width question mark may hang only when more text follows.
   const questions = items.filter((item) => item.text.includes('？'))
-  const line = ({ y }) =>
-    items
-      .filter((item) => item.y === y)
-      .map((item) => item.text)
-      .join('')
+  const lines = Map.groupBy(items, (item) => item.y)
+  const line = ({ y }) => selected(lines.get(y))
   assert.deepEqual(questions.map(line), ['長？', question])
   // Kerning the adjacent closing marks frees half a cell before
   // Word chooses how much more punctuation to compress.
@@ -445,15 +401,20 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   assert.deepEqual(leaders.map(line), ['漢︰甲乙', '︰甲乙'])
   const tildes = items.filter((item) => item.text.includes('～'))
   assert.deepEqual(tildes.map(line), ['～00甲乙', range.slice(0, -4)])
+  // A ragged line can tighten both brackets and hang the final period.
+  assert.equal(line(items.find((item) => item.text.includes('AAA'))).trim(), citation)
+  // The opening quote keeps its left bearing. Three balanced digits
+  // and a quarter-em gap put the first Han 2.75 em from the margin.
+  const quoted = lines.get(items.at(-1).y)
+  assert.equal(selected(quoted), quote)
+  assert.equal(quoted[0].x, items[0].x)
+  assert.ok(
+    Math.abs(quoted.find((item) => item.text.startsWith('漢')).x - items[0].x - 2.75 * 14) < 0.1,
+  )
 })
 
 test('Word hangs an uncompressed Chinese closing quote at the margin', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const page = await openPage(t)
   const text = '漢'.repeat(33) + '。”'
   const pair = '漢'.repeat(24) + '，“' + '漢'.repeat(14)
   const mixed = '漢，0000漢•漢0000' + '漢'.repeat(19) + '“漢漢漢”'
@@ -471,11 +432,7 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
       <w:noPunctuationKerning w:val="${disable}"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
     </w:settings>`)
   const parts = {
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-      <Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-    </Relationships>`),
+    'word/_rels/document.xml.rels': relationships('settings', 'styles'),
     'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
       <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
     </w:styles>`),
@@ -487,24 +444,11 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
       <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1800" w:right="1800"/></w:sectPr>
     </w:body></w:document>`),
   }
-  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
-  const render = (doc) =>
-    page.evaluate(
-      async ({ code, bytes }) => {
-        const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-        const file = await api.openDocument(new Uint8Array(bytes))
-        const items = await file.renderPage(0, document.createElement('canvas'))
-        file.dispose?.()
-        return items
-      },
-      { code, bytes: [...doc] },
-    )
-  const items = await render(zipSync(parts))
-  const lines = Map.groupBy(items, (item) => item.y)
-  const selected = (line) => line.map((item) => item.text).join('')
+  const [items] = await render(page, zipSync(parts))
+  const lines = textLines(items)
   // Run defaults keep the full comma before an opening quote.
   // An explicit kerning threshold frees half a cell for the next Han.
-  assert.deepEqual([...lines.values()].map(selected), [
+  assert.deepEqual(lines.map(selected), [
     text,
     text.slice(0, -3),
     '漢。”',
@@ -517,23 +461,16 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
   ])
   assert.ok(Math.abs(items.find((item) => item.text.includes('”')).x * 0.75 - 505.3) < 0.01)
   // The document setting disables punctuation pairs even with explicit w:kern.
-  const disabled = await render(zipSync({ ...parts, 'word/settings.xml': settings(1) }))
-  assert.equal(
-    selected([...Map.groupBy(disabled, (item) => item.y).values()][5]),
-    pair.slice(0, 32),
-  )
+  const [disabled] = await render(page, zipSync({ ...parts, 'word/settings.xml': settings(1) }))
+  assert.equal(selected(textLines(disabled)[5]), pair.slice(0, 32))
 })
 
 test('Word compresses Western spaces in a classic East Asian text cell', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
-  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const page = await openPage(t)
   const words = (n) => Array(n).fill('AA').join(' ')
   const prefix = '漢漢，漢（漢00漢+AAAA='
   const phrase = '「漢漢漢漢」；漢漢漢 '
+  const quote = '漢漢漢漢漢。漢漢漢漢「漢漢漢漢'
   const lead = '漢漢（漢22漢'
   const long = '{' + 'A'.repeat(25) + '='
   const mixed = (
@@ -541,86 +478,85 @@ test('Word compresses Western spaces in a classic East Asian text cell', async (
   ) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="1487"/></w:pPr><w:r><w:rPr>
     <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
     <w:lang w:eastAsia="zh-CN"/><w:sz w:val="20"/><w:kern w:val="0"/></w:rPr><w:t>${phrase + tail}</w:t></w:r></w:p>`
-  const paragraph = (
-    text,
-    right = 0,
-    family = 'SimSun',
-  ) => `<w:p><w:pPr><w:ind w:right="${right}"/></w:pPr><w:r><w:rPr>
+  const short = '漢' + 'AA '.repeat(12) + "'QQQ"
+  const paragraph = (text, right = 0, family = 'SimSun') => {
+    const run = (s) => `<w:r><w:rPr>
     <w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:eastAsia="SimSun" w:hint="eastAsia"/>
-    <w:lang w:eastAsia="zh-TW"/><w:sz w:val="21"/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+    <w:lang w:eastAsia="zh-TW"/><w:sz w:val="21"/><w:kern w:val="2"/></w:rPr><w:t xml:space="preserve">${s}</w:t></w:r>`
+    return `<w:p><w:pPr><w:ind w:right="${right}"/></w:pPr>${[text].flat().map(run).join('')}</w:p>`
+  }
   const doc = zipSync({
-    'word/_rels/document.xml.rels':
-      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
-    </Relationships>`),
-    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
-      <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
-    </w:settings>`),
+    ...compressed,
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
-      ${paragraph('　　' + lead + long, 1560)}
+      ${paragraph('　　' + lead + long, 1560).replace('<w:pPr>', '<w:pPr><w:jc w:val="both"/>')}
       ${paragraph('　　' + lead + long, 1560).replace('<w:pPr>', '<w:pPr><w:wordWrap w:val="0"/>')}
       ${paragraph(words(22))}${paragraph(prefix + ' Ⅲ　甲乙', 1615)}${paragraph(prefix + ' A　甲乙', 1615)}
       ${mixed("ABC', ZZZZ")}${mixed('A~B，甲乙')}${mixed('2, W. 2）甲乙')}
       ${paragraph('0000 0 0000. 000', 2924)}${paragraph('0000 0 0000% 000', 2924)}
       ${paragraph('00 ' + 'A'.repeat(14) + ' AAA', 1684, 'Times New Roman')}
+      ${paragraph([short.slice(0, -3), 'QQQ', ' KKKKKKKKKKK'])}
+      ${paragraph('漢漢漢漢漢──漢', 2787)}${paragraph('漢漢漢漢漢——漢', 2787)}
+      ${paragraph(quote + '」（漢', 662)}${paragraph(quote + '。（漢', 662)}${paragraph(quote + '、AAA、', 557)}
       <w:sectPr><w:pgSz w:w="7647" w:h="16838"/><w:pgMar w:left="1800" w:right="1800"/></w:sectPr>
     </w:body></w:document>`),
   })
-  const items = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      const items = await file.renderPage(0, document.createElement('canvas'))
-      file.dispose?.()
-      return items
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  // Justification does not spread a forced fragment to the full measure.
+  const fragment = lines[1]
+  assert.ok(Math.abs(fragment.at(-1).x + fragment.at(-1).width - fragment[0].x - 23 * 7) < 0.1)
+  assert.deepEqual(
+    lines.map((items) => selected(items).trim()),
+    [
+      // Even a word wider than a fresh line moves there before splitting.
+      lead,
+      long.slice(0, 23),
+      long.slice(23),
+      // w:wordWrap off fills the remaining space with individual letters.
+      lead + long.slice(0, 7),
+      long.slice(7),
+      words(14),
+      words(8),
+      // Only the space before the Western letter can tighten here.
+      prefix,
+      'Ⅲ　甲乙',
+      prefix + ' A',
+      '甲乙',
+      // Words with punctuation still use the preceding marks' spare width.
+      phrase + "ABC',",
+      'ZZZZ',
+      phrase + 'A~B，',
+      '甲乙',
+      phrase + '2, W. 2）',
+      '甲乙',
+      // A period can hang in Traditional Chinese, a percent sign cannot.
+      '0000 0 0000.',
+      '000',
+      '0000 0',
+      '0000% 000',
+      // The pair with the trailing space makes the final A fit.
+      '00 ' + 'A'.repeat(14),
+      'AAA',
+      // A run break after the apostrophe leaves the word intact.
+      short,
+      'KKKKKKKKKKK',
+      // Box drawing can break between cells. A Traditional Chinese
+      // em dash sequence stays with the preceding ideograph.
+      '漢漢漢漢漢─',
+      '─漢',
+      '漢漢漢漢',
+      '漢——漢',
+      // The side that loses its bearing changes the next break.
+      quote + '」',
+      '（漢',
+      quote + '。（漢',
+      quote + '、AAA、',
+    ],
   )
-  const lines = Map.groupBy(items, (item) => item.y)
-  const selected = (line) =>
-    line
-      .map((item) => item.text)
-      .join('')
-      .trim()
-  // Only the space before the Western letter can tighten here.
-  assert.deepEqual([...lines.values()].map(selected), [
-    // Even a word wider than a fresh line moves there before splitting.
-    lead,
-    long.slice(0, 23),
-    long.slice(23),
-    // w:wordWrap off fills the remaining space with individual letters.
-    lead + long.slice(0, 7),
-    long.slice(7),
-    words(14),
-    words(8),
-    prefix,
-    'Ⅲ　甲乙',
-    prefix + ' A',
-    '甲乙',
-    // Words with punctuation still use the preceding marks' spare width.
-    phrase + "ABC',",
-    'ZZZZ',
-    phrase + 'A~B，',
-    '甲乙',
-    phrase + '2, W. 2）',
-    '甲乙',
-    // A period can hang in Traditional Chinese, a percent sign cannot.
-    '0000 0 0000.',
-    '000',
-    '0000 0',
-    '0000% 000',
-    // The pair with the trailing space makes the final A fit.
-    '00 ' + 'A'.repeat(14),
-    'AAA',
-  ])
 })
 
 test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
+  const page = await openPage(t)
   const offset = (x, y, w, h) =>
     `<a:off x="${9525 * x}" y="${9525 * y}"/><a:ext cx="${9525 * w}" cy="${9525 * h}"/>`
   const run = (s) =>
@@ -631,7 +567,7 @@ test('Word lays out grouped text boxes outside the anchor paragraph', async (t) 
     <wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>`
   const doc = zipSync({
     'word/document.xml': strToU8(`<w:document
-      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:w="${ns}"
       xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
       xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
       xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
@@ -654,19 +590,8 @@ test('Word lays out grouped text boxes outside the anchor paragraph', async (t) 
       </w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent><w:p>${run('Skip')}</w:p></w:txbxContent></w:pict></mc:Fallback>
       </mc:AlternateContent></w:r>${run('End')}</w:p></w:body></w:document>`),
   })
-  const items = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      try {
-        return await file.renderPage(0, document.createElement('canvas'))
-      } finally {
-        file.dispose?.()
-      }
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
-  assert.equal(items.map((i) => i.text).join(''), 'BeginEndNorthEastSouth')
+  const [items] = await render(page, doc)
+  assert.equal(selected(items), 'BeginEndNorthEastSouth')
   const [begin, end, north, east, south] = items
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.05, `${a} differs from ${b}`)
   near(end.x, begin.x + begin.width)
@@ -685,11 +610,7 @@ test('Word lays out grouped text boxes outside the anchor paragraph', async (t) 
 })
 
 test('Word wraps a text box inside its outline and sizes unwrapped paragraphs together', async (t) => {
-  const browser = await chromium.launch(
-    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
-  )
-  t.after(() => browser.close())
-  const page = await browser.newPage({ offline: true })
+  const page = await openPage(t)
   const text = (
     s,
     align = 'left',
@@ -706,7 +627,7 @@ test('Word wraps a text box inside its outline and sizes unwrapped paragraphs to
   const phrase = text('bright hold next swift')
   const doc = zipSync({
     'word/document.xml': strToU8(`<w:document
-      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:w="${ns}"
       xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
       xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
@@ -718,18 +639,7 @@ test('Word wraps a text box inside its outline and sizes unwrapped paragraphs to
         ${shape(480, text('elm'), '', 'square', 5400000)}
       </w:p></w:body></w:document>`),
   })
-  const items = await page.evaluate(
-    async ({ code, bytes }) => {
-      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
-      const file = await api.openDocument(new Uint8Array(bytes))
-      try {
-        return await file.renderPage(0, document.createElement('canvas'))
-      } finally {
-        file.dispose?.()
-      }
-    },
-    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
-  )
+  const [items] = await render(page, doc)
   assert.deepEqual(
     items.map((i) => i.text.trim()),
     [

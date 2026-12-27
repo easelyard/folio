@@ -290,6 +290,13 @@ export class Layout {
               const word = Array.from(parts)
               if (
                 word.length > 1 &&
+                // A Chinese closing quote belongs to its own cell,
+                // even when its Latin neighbour shares this run.
+                !(
+                  style.wrapping.classicJapanese &&
+                  word[0].font.markScript === 'Hant' &&
+                  /^[’”]$/u.test(word[0].text)
+                ) &&
                 (styled || word.some(({ font }) => font.wordSymbol || font.markSource))
               )
                 prepareWord(word)
