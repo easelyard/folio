@@ -12,13 +12,42 @@ export const punctuationMark = (text: string) =>
 // MS-OI29500 §2.1.52 limits hanging to a subset of the closing marks.
 export const japaneseHang = /^[、。，．）」』】］｝]$/u
 
+// East Asian layout uses the run language for the compressible
+// bearing, regardless of the font selected through the theme.
+export function bearingSide(text: string, font: TextItem['font']) {
+  const script = font.markScript
+  if (leadingMark.test(text)) return 'left'
+  if (script === 'Hant' && /^[，。、．：；]$/u.test(text)) return 'center'
+  if (trailingMark.test(text)) return 'right'
+  if (!script) return middleDot.test(text) ? 'center' : undefined
+  if (script === 'Hant') return
+  if (/^[“‘]$/u.test(text)) return 'left'
+  if (/^[”’]$/u.test(text)) return 'right'
+  if (script === 'Hans') {
+    if (text === '〖') return 'left'
+    if (/^[！〗·：；]$/u.test(text)) return 'right'
+    if (text === '・') return 'center'
+  } else if (middleDot.test(text) || text === '·') return 'center'
+}
+
+export function hangingMark(text: string, font: TextItem['font']) {
+  if (!font.markScript) return japaneseHang.test(text)
+  if (!font.chinese) return japaneseHang.test(text) || /^[”’]$/u.test(text)
+  return (
+    /^[、。，；：！？”’）」』】〕〉》］｝]$/u.test(text) ||
+    (font.markScript === 'Hans' ? text === '〗' : text === '．')
+  )
+}
+
 export function trimMark(item: TextItem, amount: number, atStart = false) {
   if (amount <= 0) return
   item.naturalWidth ??= item.width
   item.width -= amount
   item.shrink = undefined
-  if (leadingMark.test(item.text)) item.inkOffset = -amount
-  else if (!atStart && middleDot.test(item.text)) item.inkOffset = -amount / 2
+  if (item.font.keepMarkOrigin) return
+  const side = bearingSide(item.text, item.font)
+  if (side === 'left') item.inkOffset = -amount
+  else if (!atStart && side === 'center') item.inkOffset = -amount / 2
 }
 
 // JLREQ §3.1. Remove just one half-em at an adjacent pair, even on
@@ -69,13 +98,14 @@ function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boo
   if (excess <= 0.01 || tail.kind !== 'text') return { trim: 0, overhang: 0 }
   const closing =
     tail.font.japanese || tail.font.chinese
-      ? japaneseHang.test(tail.text)
+      ? hangingMark(tail.text, tail.font)
       : /^[.,]$/.test(tail.text)
   const overhang = hang && closing && excess > capacity + 0.01
   if (!tail.shrink) return { trim: 0, overhang: overhang ? tail.width : 0 }
   const bearing = tail.shrink
-  if (middleDot.test(tail.text)) return { trim: Math.min(bearing / 2, excess), overhang: 0 }
-  if (!trailingMark.test(tail.text)) return { trim: 0, overhang: 0 }
+  if (!closing && middleDot.test(tail.text))
+    return { trim: Math.min(bearing / 2, excess), overhang: 0 }
+  if (!closing && !trailingMark.test(tail.text)) return { trim: 0, overhang: 0 }
   // Without hanging, reduce the trailing white space just enough to
   // reach the margin before distributing any remaining excess.
   if (!hang) return { trim: Math.min(bearing, excess), overhang: 0 }
@@ -111,7 +141,10 @@ export function adjustJapaneseLine(
   const tail = items[visible - 1]
   const capacity = spaces + bearings + kana + scripts / 2
   const edge = terminalSpacing(tail, excess, capacity, hang && visible > start + 1)
-  const terminal = tail.kind === 'text' && trailingMark.test(tail.text) ? (tail.shrink ?? 0) : 0
+  const terminal =
+    tail.kind === 'text' && (trailingMark.test(tail.text) || hangingMark(tail.text, tail.font))
+      ? (tail.shrink ?? 0)
+      : 0
   // The terminal closing mark is either full or half width. A terminal
   // middle dot can still contribute its other quarter-em bearing.
   bearings -= terminal || edge.trim
@@ -159,7 +192,7 @@ export function adjustJapaneseLine(
         item === tail
           ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * fraction)
           : item.shrink * fraction
-      if (trim > 0) trimMark(item, trim, i === start)
+      if (trim > 0) trimMark(item, trim, i === start || (item === tail && !!edge.overhang))
       shift += trim
     }
     if (tracking && !item.font.vertical && !item.font.border) {

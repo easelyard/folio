@@ -104,8 +104,12 @@ export function paragraphStyle(
   // Word 97–2010 can tighten Japanese text even on ragged lines.
   // Word 2013+ justifies automatic DE/DN spaces independently of
   // whether punctuation compression is enabled.
+  // With useFELayout and no explicit compatibility mode, compressed
+  // punctuation follows the classic rules even on ragged lines.
   const classicJapanese =
-    styles.legacy || (styles.compatibilityMode >= 11 && styles.compatibilityMode < 15)
+    styles.legacy ||
+    (styles.compatibilityMode >= 11 && styles.compatibilityMode < 15) ||
+    (!styles.compatibilityMode && styles.useFELayout && punctuationSpacing)
   const adjustJapanese = classicJapanese
     ? punctuationSpacing
     : justified && (punctuationSpacing || styles.compatibilityMode >= 15)

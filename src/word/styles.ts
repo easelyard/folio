@@ -134,6 +134,8 @@ export interface Font extends MeasuredFont, LineFont {
   japaneseLanguage?: boolean
   koreanLanguage?: boolean
   chinese?: boolean
+  markScript?: string
+  keepMarkOrigin?: boolean
   latinOnly?: boolean
   regional?: boolean
   yenSign?: boolean
@@ -319,6 +321,7 @@ export class WordStyles {
   private readonly defaultKerning: CanvasFontKerning
   private readonly authoredRunDefaults: boolean
   readonly compressPunctuation: boolean
+  readonly useFELayout: boolean
   readonly compressKana: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -387,6 +390,7 @@ export class WordStyles {
     this.fonts = pkg.fonts
     this.reportPresets = !!warningCells(pkg.fonts)
     this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
+    this.useFELayout = enabled(get(settings, 'compat', 'useFELayout'))
     const compression = value(get(settings, 'characterSpacingControl'))
     this.compressKana = compression === 'compressPunctuationAndJapaneseKana'
     this.compressPunctuation = compression === 'compressPunctuation' || this.compressKana
@@ -996,6 +1000,17 @@ export class WordStyles {
       !documentCells(this.fonts).declaredCss(asian.identity.name)
     )
       asian.chinese = true
+    if (
+      this.useFELayout &&
+      this.compressPunctuation &&
+      !latinOnly &&
+      (asian.chinese || asian.japanese)
+    ) {
+      asian.markScript = script
+      // With the implicit modern run defaults Word trims the advance
+      // without moving the punctuation ink relative to the text cell.
+      asian.keepMarkOrigin = this.compatibilityMode >= 15 && !this.authoredRunDefaults
+    }
     const fallback = regionalFace(family, latinOnly)
     if (!fallback) return { latin, asian, slot }
     const westernSlot = /^(?:Calibri|Century|Cambria|Arial|Times New Roman|Verdana)$/.test(family)
@@ -1041,6 +1056,8 @@ export class WordStyles {
         latinOnly,
         regional: westernSlot,
         chinese: asian.chinese,
+        markScript: asian.markScript,
+        keepMarkOrigin: asian.keepMarkOrigin,
         ...(latinOnly ? { japanese: false } : {}),
         ink,
         underline,
