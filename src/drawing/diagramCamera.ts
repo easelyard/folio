@@ -50,13 +50,20 @@ export function diagramCamera(
   const lat = rot ? num(rot, 'lat', NaN) / 60000 : 18
   const lon = rot ? num(rot, 'lon', NaN) / 60000 : 26
   const rev = rot ? num(rot, 'rev', NaN) / 60000 : 0
-  const fov = iso ? 0 : num(camera, 'fov', (preset.includes('Extreme') ? 60 : 33) * 60000) / 60000
+  const explicit = attr(camera, 'fov') !== undefined
+  const fov = iso || !explicit ? 0 : num(camera, 'fov', NaN) / 60000
   if (
     !(zoom > 0 && zoom <= 8 && fov >= 0 && fov < 180) ||
     ![lat, lon, rev].every((angle) => angle >= 0 && angle < 360)
   )
     return
-  const factor = (2 * Math.tan((fov * Math.PI) / 360)) / Math.hypot(w, h)
+  // The observed perspective presets keep approximately the same
+  // focal distance in CSS pixels across frame and slide sizes. An
+  // authored field of view uses the frame's diagonal instead.
+  const factor =
+    iso || explicit
+      ? (2 * Math.tan((fov * Math.PI) / 360)) / Math.hypot(w, h)
+      : 1 / (preset.includes('Extreme') ? 720 : 1440)
   const axes = new DOMMatrix()
     .rotate(-rev)
     .rotateAxisAngle(1, 0, 0, -lat)

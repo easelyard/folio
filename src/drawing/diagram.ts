@@ -67,13 +67,17 @@ export async function diagram(
       c.save()
       const props = get(pr, 'sp3d')
       const depth = camera ? px(num(props, 'extrusionH')) : 0
+      // The outer edge of the front face sits below the bevel's
+      // raised center. DrawingML defaults its height to six points.
+      const bevel = camera && get(props, 'bevelT')
+      const inset = bevel ? Math.max(0, num(bevel, 'h', 76200)) : 0
       const extrusion = camera?.(
         c,
         (x - left) * sx,
         (y - top) * sy,
         width * sx,
         height * sy,
-        px(num(props, 'z')),
+        px(num(props, 'z') - inset),
         depth,
       )
       // Shadows may extend past the diagram. Allow their reach only on
