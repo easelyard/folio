@@ -229,6 +229,7 @@ function paginateBody(
   let resized = false
   const notices = new Map<string, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
+  const facing = evenOdd || enabled(get(settings, 'mirrorMargins'))
   const output: PaperPage[] = []
   let numberNext = 1
   let y = 0,
@@ -264,7 +265,7 @@ function paginateBody(
     const start = value(get(section.props, 'pgNumType'), 'start')
     numberNext = number(start, numberNext)
 
-    function newPage() {
+    function newPage(blank = false) {
       if (output.length >= 10000) throw Error('Too many document pages')
       const variant =
         !section.count && enabled(get(section.props, 'titlePg'))
@@ -281,12 +282,17 @@ function paginateBody(
         noteHeight: 0,
         noteLeft: left,
         section,
-        // The initial page number sets the first side. Later restarts
-        // update PAGE fields without moving a frame to the opposite side.
+        // The initial PAGE number sets the first side. Physical pages
+        // alternate thereafter, including blank sides between sections.
         even: output.length ? !output[output.length - 1].even : numberNext % 2 === 0,
-        number: numberNext++,
+        number: blank ? numberNext - 1 : numberNext++,
         start: sheet.top,
         end: height - sheet.bottom,
+      }
+      // An empty side contributes only to the total page count.
+      if (blank) {
+        output.push(page)
+        return page
       }
       section.count++
       const known = counts && pageFields(page, counts.total, counts.sections[sectionIndex])
@@ -332,10 +338,25 @@ function paginateBody(
     markAfter = undefined
     breakAtBoundary = false
     if (continuous && !layout.styles.legacy) {
-      // The shared page retains its original decorations but counts as the
-      // first page for the incoming section's titlePg and numbering restart.
+      // Count the shared page for titlePg and SECTIONPAGES. When a
+      // continuous restart selects the opposite side of a facing spread,
+      // its PAGE number first appears on the following physical page.
       section.count++
-      if (start !== undefined) numberNext++
+      const opposite = facing && type === 'continuous' && (numberNext % 2 === 0) !== last.even
+      if (start !== undefined && !opposite) numberNext++
+    } else if (
+      last &&
+      !layout.styles.legacy &&
+      Number.isSafeInteger(numberNext) &&
+      numberNext >= 0 &&
+      (type === undefined || type === 'nextPage' || type === 'oddPage' || type === 'evenPage')
+    ) {
+      // Explicit side breaks round PAGE up to the requested parity.
+      // With facing pages, a numbering restart also selects a side.
+      const even = numberNext % 2 === 0
+      const skip = (type === 'oddPage' && even) || (type === 'evenPage' && !even)
+      if (skip) numberNext++
+      if (facing ? (numberNext % 2 === 0) === last.even : skip && start === undefined) newPage(true)
     }
     let page = continuous ? last : newPage()
     if (!continuous) column = 0

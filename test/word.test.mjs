@@ -305,6 +305,40 @@ test('Word resolves shared header and footer fields at each section margin', asy
   for (const items of observed) assert.equal(Math.round(items[2].y - items[0].y), 24)
 })
 
+test('Word counts blank section sides in NUMPAGES only', async (t) => {
+  const page = await openPage(t)
+  const field = (name) => `<w:fldSimple w:instr="${name}"><w:r><w:t>1</w:t></w:r></w:fldSimple>`
+  const text = (s) => `<w:r><w:t>${s}</w:t></w:r>`
+  const section = (type = '', start = '') => `<w:sectPr>
+    ${type && `<w:type w:val="${type}"/>`}${start && `<w:pgNumType w:start="${start}"/>`}
+    </w:sectPr>`
+  const paragraph = (label, props) => `<w:p><w:pPr>${props}</w:pPr>${text(label)}</w:p>`
+  const breaks = `
+      ${paragraph('B', section('', 1))}${paragraph('C', section('oddPage'))}${paragraph('D', section('evenPage'))}
+      <w:p>${text('E')}</w:p>${section('evenPage', 5)}`
+  const file = (setting, body) =>
+    zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'header'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">${setting}</w:settings>`),
+      'word/header.xml': strToU8(`<w:hdr xmlns:w="${ns}"><w:p>
+      ${field('PAGE')}${text('/')}${field('SECTIONPAGES')}${text('/')}${field('NUMPAGES')}
+    </w:p></w:hdr>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>
+      ${paragraph('A', '<w:sectPr><w:headerReference w:type="default" r:id="header"/></w:sectPr>')}
+      ${body}
+    </w:body></w:document>`),
+    })
+  const read = async (setting, body = breaks) =>
+    (await render(page, file(setting, body))).map(selected).join('|')
+  assert.equal(await read('<w:mirrorMargins w:val="0"/>'), '1/1/6A|1/1/6B||3/1/6C|4/1/6D|6/1/6E')
+  assert.equal(await read('<w:mirrorMargins/>'), '1/1/8A||1/1/8B||3/1/8C|4/1/8D||6/1/8E')
+  assert.equal(await read('<w:evenAndOddHeaders/>'), '1/1/8A||1/1/8B||3/1/8C|D||E')
+  const shared = `<w:p>${text('B')}<w:r><w:br w:type="page"/></w:r>${text('C')}</w:p>
+    ${section('continuous', 2)}`
+  assert.equal(await read('', shared), '1/1/2AB|3/2/2C')
+  assert.equal(await read('<w:mirrorMargins/>', shared), '1/1/2AB|2/2/2C')
+})
+
 test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
   const page = await openPage(t)
   const part = (kind, ids) =>
