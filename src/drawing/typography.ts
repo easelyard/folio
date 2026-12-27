@@ -124,7 +124,7 @@ function family(
   ea: boolean,
   major: boolean,
   runStyles: NodeRef[],
-  presentation: boolean,
+  slide: 'shape' | 'cell' | undefined,
 ) {
   const key = ea ? 'ea' : 'latin'
   // Some producers store a CJK family in latin alone. Resolve both slots
@@ -170,7 +170,7 @@ function family(
     yes(prop(runStyles, 'b')),
     yes(prop(runStyles, 'i')),
   )
-  const identity = presentation && !ea ? officeSubstitute(requested, theme.fonts) : requested
+  const identity = slide && !ea ? officeSubstitute(requested, theme.fonts) : requested
   const { alias } = identity
   const prefix = alias ? quote(alias) + ', ' : ''
   // Office leaves Yu Gothic kana unkerned, even on systems where
@@ -188,7 +188,7 @@ function family(
         ea,
         script,
         theme.fonts,
-        presentation ? identity : undefined,
+        slide === 'shape' ? identity : undefined,
       ),
     // Only the requested face, its local equivalents, or a document alias
     // may supply pair metrics. The rest of the CSS stack is for display.
@@ -380,7 +380,13 @@ function verticalOrigin(identity: FontIdentity, size: number) {
   return { across: (baseline - horizontal) * size, baseline: baseline * size }
 }
 
-export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, presentation: boolean) {
+export function runFormat(
+  frame: TextFrame,
+  defs: NodeRef[],
+  scale: number,
+  presentation: boolean,
+  slideMetrics = presentation,
+) {
   const { cell, ref, title, theme, output, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
   // properties of each text body (slide, layout and master respectively).
@@ -419,7 +425,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       ea,
       role === 'major' || (role !== 'minor' && title),
       rs,
-      presentation && (!vertical || vertical === 'horz'),
+      slideMetrics && (!vertical || vertical === 'horz') ? (cell ? 'cell' : 'shape') : undefined,
     )
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')

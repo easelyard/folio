@@ -90,7 +90,7 @@ function wrapParagraph(
     list,
     presentation,
   )
-  const runStyle = runFormat(frame, defs, scale, presentation)
+  const runStyle = runFormat(frame, defs, scale, presentation, slideMetrics)
 
   // In a slide shape or cell an unshifted break or end mark has its own
   // face, but uses the closing run's em before superscript reduction.

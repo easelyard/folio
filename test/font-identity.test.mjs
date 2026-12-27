@@ -228,9 +228,15 @@ test('Word and slides substitute missing faces and report the requested family',
     attributes: [],
     getAttribute: (k) => (key === k ? value : null),
   })
-  function select(name, fonts = new Map(), slide = true) {
+  function select(name, fonts = new Map(), slide = true, cell = undefined) {
     const props = { ...node('rPr', 'i', '1'), firstElementChild: node('latin', 'typeface', name) }
-    return runFormat({ bodies: [], theme: { fonts } }, [], 1, slide)(props, false).font
+    return runFormat(
+      { bodies: [], theme: { fonts }, cell },
+      [],
+      1,
+      slide && !cell,
+      slide,
+    )(props, false).font
   }
   const fonts = new Map()
   const warnings = []
@@ -265,6 +271,8 @@ test('Word and slides substitute missing faces and report the requested family',
   assert.equal(select('Helvetica Neue Light').identity.name, 'Helvetica Neue Light')
   assert.equal(select('Myriad Web Pro').identity.name, 'Myriad Web Pro')
   assert.equal(select(family, new Map(), false).identity.name, family)
+  assert.equal(select(family, fonts, true, {}).identity.name, 'Segoe UI')
+  assert.equal(select(family, fonts, false, {}).identity.name, family)
   assert.equal(select(family, new Map([['myriad pro', 'Private']])).identity.alias, 'Private')
   assert.equal(select(family, new Map([['segoe ui', family]])).identity.name, family)
   host.fonts.add(css)
