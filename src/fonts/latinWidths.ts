@@ -899,6 +899,7 @@ function matchesDeviceCut(
   fonts: ReadonlyMap<string, string>,
   table: LatinWidths,
   kern: boolean,
+  grid: boolean,
 ) {
   const { alias, name, bold, italic } = identity
   const key = name.trim().toLowerCase()
@@ -911,11 +912,13 @@ function matchesDeviceCut(
     (face.devicePairs !== undefined || (bold && face.cuts[2] === face.cuts[3]))
   const fixed = bold && table === lucidaConsole
   const nirmala = kern && nirmalaCuts.get(key)
-  const projected = face?.deviceOnly || face?.devicePairs || (face?.compressed && bold)
+  const projected =
+    face && (grid || face.deviceOnly || face.devicePairs || (face.compressed && bold))
   if (!slant && !fixed && !nirmala && !projected && !(kern && table.probePair)) return false
   const cells = documentCells(fonts)
   const target = alias ?? name.trim()
   const local = !alias && cells.localFamily(target)
+  if (grid && (!local || !face)) return false
   const matches = (style: number, widths: LatinWidths) =>
     cells.matchesAscii(target, style, widths, true)
   if (!local) {
@@ -965,7 +968,7 @@ export function deviceLatinWidths(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
   kern = false,
-  verified = false,
+  verified: boolean | 'grid' = false,
 ) {
   const { family, name, alias, embedded, bold, italic } = identity
   if (family === 'Malgun Gothic' || family === 'Batang') return
@@ -981,7 +984,7 @@ export function deviceLatinWidths(
   const table = face ? measuredOffice(key, cut, false) : latinWidths(own, fonts, kern, false)
   if (!table) return
   if (alias || !documentCells(fonts).missingLatin(identity)) {
-    if (!verified || !matchesDeviceCut(identity, fonts, table, kern)) return
+    if (!verified || !matchesDeviceCut(identity, fonts, table, kern, verified === 'grid')) return
   }
   const group = face?.devicePairs?.[cut]
   let adjustment: Pair | undefined

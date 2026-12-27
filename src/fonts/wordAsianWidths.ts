@@ -40,7 +40,7 @@ export function missingAsian(
 export function deviceAsianWidths(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
-  verified = false,
+  verified: boolean | 'grid' = false,
 ) {
   const { alias, embedded, bold, family } = identity
   if (!family) return
@@ -55,19 +55,24 @@ export function deviceAsianWidths(
       family === 'Yu Gothic UI Semilight' ||
       family === 'Yu Gothic Light')
   if (alias || embedded || !missingAsian(identity, fonts, family, localized)) {
-    if (!verified || !compressed || !table.fractional) return
+    if (!verified || (verified !== 'grid' && (!compressed || !table.fractional))) return
     const cells = documentCells(fonts)
     const target = alias ?? identity.name.trim()
     if (alias || embedded) {
       if (!alias || !embedded || !cells.supplied.has(alias)) return
     } else if (fonts.has(localized.toLowerCase()) || fonts.has(family.toLowerCase())) return
+    if (verified === 'grid') {
+      const other = target.toLowerCase() === localized.toLowerCase() ? family : localized
+      if (!cells.localFamily(other) && !cells.missingCjk({ ...identity, name: other })) return
+    }
     if (alias || !cells.localFamily(target)) {
+      if (verified === 'grid') return
       // A single, static light cut must supply both slant and weight.
       const cuts = cells.registeredCuts(target)
       if (!cuts?.has(0) || cuts.size !== 1 || !cells.matchesAscii(target, 0, table, true)) return
     }
     if (
-      !cells.matchesAscii(target, 2 + Number(identity.italic), table, true) ||
+      !cells.matchesAscii(target, 2 * Number(bold) + Number(identity.italic), table, true) ||
       !cells.coversCjk({ ...identity, name: target })
     )
       return

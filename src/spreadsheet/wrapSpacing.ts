@@ -1,9 +1,10 @@
 import type { Cell } from '../api.js'
 import { documentCells } from '../fonts/fallback.js'
 import { embeddedFaces, japaneseFamily, substitute } from '../fonts/family.js'
+import { gridCuts, gridDeltas } from '../fonts/gridDeltas.js'
 import { gridWidths, probes } from '../fonts/gridWidthData.js'
 import { deviceLatinWidths } from '../fonts/latinWidths.js'
-import type { MeasuredFont } from '../fonts/metrics.js'
+import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { deviceAsianWidths } from '../fonts/wordAsianWidths.js'
 import { fontAvailable } from '../render/advances.js'
@@ -11,6 +12,7 @@ import {
   cellFont,
   displayText,
   hangHyphens,
+  italicClearance,
   localSheetStyles,
   richCells,
   wrapScale,
@@ -89,6 +91,7 @@ function gridOffset(
   font: MeasuredFont,
   advance: (ch: string) => number | undefined,
   mode?: 'estimate' | 'substitute',
+  room?: Map<string, number>,
 ) {
   const offsets = new Map<string, number>()
   const scale = Math.round(2 * font.size) / font.size
@@ -105,8 +108,10 @@ function gridOffset(
     const units = mode === 'estimate' ? (width + Math.round(natural * scale)) / 2 : width
     // Letter spacing moves the next origin without shrinking the ink.
     // Limit each negative adjustment to a quarter of the natural advance.
-    const delta =
-      mode === 'substitute' ? Math.max(-natural / 4, units / 2 - natural) : units / 2 - natural
+    const requested = units / 2 - natural
+    const minimum = -natural / 4
+    room?.set(ch, requested - minimum)
+    const delta = mode === 'substitute' ? Math.max(minimum, requested) : requested
     offsets.set(ch, delta)
     return delta
   }
@@ -119,12 +124,31 @@ function gridRuns(
   offset: (ch: string) => number | undefined,
   budget: number,
   precision?: number,
-  hyphen?: { advance: number; blank: number; correction: number },
+  options?: {
+    room?: Map<string, number>
+    hyphen?: { advance: number; blank: number; correction: number }
+  },
 ) {
   const runs: CellRun[] = []
+  const { room, hyphen } = options ?? {}
   const labels = hyphen ? / +|\n|-|[^ \n-]+/g : / +|\n|[^ \n]+/g
   for (const match of text.matchAll(labels)) {
     const label = match[0]
+    // A substitute may reach the negative spacing limit on a narrow
+    // glyph. Share the excess across the same word in proportion to
+    // each glyph's remaining room, preserving the original ink limit.
+    let share = 0
+    if (room && label.length > 1 && runs.length < budget) {
+      let extra = 0,
+        spare = 0
+      for (const ch of label) {
+        if (offset(ch) === undefined) return
+        const remaining = room.get(ch) ?? 0
+        if (remaining > 0) spare += remaining
+        else extra -= remaining
+      }
+      if (spare) share = Math.min(1, extra / spare)
+    }
     let start = 0
     while (start < label.length) {
       if (runs.length >= budget) return
@@ -133,8 +157,9 @@ function gridRuns(
         max = Infinity
       let end = start
       for (; end < label.length; end++) {
-        const d = label === '\n' ? 0 : offset(label[end])
+        let d = label === '\n' ? 0 : offset(label[end])
         if (d === undefined) return
+        if (share && room) d -= share * Math.max(0, room.get(label[end]) ?? 0)
         const count = end - start + 1
         const mean = (sum + d) / count
         if (mean < min || mean > max) break
@@ -173,13 +198,29 @@ function unmodifiedFace(font: MeasuredFont, aliases?: ReadonlyMap<string, string
   const { name, alias, embedded } = font.identity
   if (!aliases || alias || embedded || substitute(aliases, name)) return
   const key = name.toLowerCase()
-  for (const face of aliases.values()) if (face.toLowerCase() === key) return
+  for (const face of aliases.values()) if (face.trim().toLowerCase() === key) return
   return aliases
 }
 
-// Apply an unavailable face's measured advances to browser substitute
-// glyphs without changing the declared cell, pitch or authored text.
-function missingGrid(
+// Hinting can move individual letters off the rounded design grid.
+// Each occurrence adds one unit, or subtracts one after a tab.
+function deviceDeltas({ name, bold, italic }: FontIdentity, em: number) {
+  const cuts = gridCuts.get(name.trim().toLowerCase())
+  if (!cuts) return
+  const row = gridDeltas[cuts[Number(bold) * 2 + Number(italic)]][em - 18]
+  if (!row) return
+  const offsets = new Int16Array(95)
+  let step = 1
+  for (const ch of row) {
+    if (ch === '\t') step = -1
+    else offsets[ch.charCodeAt(0) - 32] += step
+  }
+  return offsets
+}
+
+// Excel applies the same device grid to available and missing faces.
+// Leave aliases, CSS subsets and unverified local styles to the browser.
+function designGrid(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
   asian: boolean,
@@ -187,32 +228,36 @@ function missingGrid(
 ) {
   const em = Math.round(2 * font.size)
   if (em < 18 || em > 255 || !unmodifiedFace(font, aliases)) return
+  const cells = documentCells(aliases)
+  const local = cells.localFamily(font.identity.name)
+  const verified = local ? 'grid' : false
   const profile = asian
-    ? deviceAsianWidths(font.identity, aliases)
-    : deviceLatinWidths(font.identity, aliases)
+    ? deviceAsianWidths(font.identity, aliases, verified)
+    : deviceLatinWidths(font.identity, aliases, false, verified)
   if (!profile) return
   // CSS can register another spelling of the same Japanese face.
   if (
     asian &&
     japaneseFamily(font.identity.name)?.some(
-      (name) => !documentCells(aliases).missingCjk({ ...font.identity, name }),
+      (name) =>
+        !(local && cells.localFamily(name)) && !cells.missingCjk({ ...font.identity, name }),
     )
   )
     return
+  const deltas = asian ? undefined : deviceDeltas(font.identity, em)
   const overhang = Number(profile.simulatedBold)
   // A contracted simulation loses one design pixel above 50 ppem.
   const design = profile.compressed && overhang && em > 50 ? em - 1 : em
   const advance = (ch: string) => {
     const units = profile.units(ch)
-    return units > 0 ? Math.round((units * design) / profile.em) + overhang : 0
+    const delta = deltas?.[ch === '\u00a0' ? 0 : ch.charCodeAt(0) - 32] ?? 0
+    return units > 0 ? Math.round((units * design) / profile.em) + overhang + delta : 0
   }
-  // Proportional kana keep the normal two-pixel cell insets.
-  let margin = 4,
-    size = font.size
-  if (!asian) {
-    const digits = Array.from('0123456789', advance)
-    if (digits.some((n) => !n)) return
-    margin = Math.ceil(Math.max(...digits) / 4)
+  const digits = Array.from('0123456789', advance)
+  if (digits.some((n) => !n)) return
+  const margin = Math.ceil(Math.max(...digits) / 4)
+  let size = font.size
+  if (!asian && !local) {
     c.font = font.face
     // Fit wide substitutes as a single face before distributing the
     // remaining difference. Limit shrinking and keep the row pitch.
@@ -227,8 +272,16 @@ function missingGrid(
   }
   const display =
     size === font.size ? font : { ...font, size, face: font.face.replace(/[\d.]+px/, size + 'px') }
-  const offset = gridOffset(c, display, advance, 'substitute')
-  return { margin, offset, size: display !== font ? size : undefined }
+  const room = local || asian ? undefined : new Map<string, number>()
+  const offset = gridOffset(c, display, advance, room ? 'substitute' : undefined, room)
+  return {
+    margin,
+    offset,
+    room,
+    local,
+    slant: asian ? 0 : italicClearance(font.identity, em),
+    size: display !== font ? size : undefined,
+  }
 }
 
 // Use design advances at a large em, independent of the display size.
@@ -351,8 +404,8 @@ export function wrapSpacing(
   let hanging: boolean | undefined
   const track = wrapTrack(mdw)
   const cache = new Map<string, ReturnType<typeof gridFont>>()
-  // Do not let synthetic styles displace the installed font cache.
-  const missing = new Map<string, ReturnType<typeof missingGrid>>()
+  // A separate cache keeps design profiles out of the browser probe budget.
+  const measured = new Map<string, ReturnType<typeof designGrid>>()
   let canvas: CanvasRenderingContext2D | null | undefined
   const space = (cell: Cell) => {
     const { style } = cell
@@ -384,7 +437,7 @@ export function wrapSpacing(
       /^[ -~\u00a0-\u00ff\u3000-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/.test(text)
     if (!text.trim() || (!asian && !mixed && !supported.test(text))) return
 
-    let margin, spacing, fullCells
+    let margin, spacing, fullCells, slant
     try {
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
       if (!canvas || !('letterSpacing' in canvas)) return
@@ -394,14 +447,19 @@ export function wrapSpacing(
       if (upright && !cache.has(primary) && cache.size < 128)
         cache.set(primary, gridFont(canvas, font, primary, mdw, aliases))
       const metrics = upright ? cache.get(primary) : undefined
-      let substitute: ReturnType<typeof missingGrid>
-      if (!metrics && !fixed && aliases) {
+      let design: ReturnType<typeof designGrid>
+      if (!metrics?.device && !fixed && aliases) {
         const key = (asian ? 'ea:' : 'latin:') + font.face
-        if (!missing.has(key) && missing.size < 512)
-          missing.set(key, missingGrid(canvas, font, asian, aliases))
-        substitute = missing.get(key)
+        if (!measured.has(key)) {
+          // The row fitter already bounds the work. Keep only a window
+          // of profiles without dropping later styles in large workbooks.
+          if (measured.size === 512) measured.clear()
+          measured.set(key, designGrid(canvas, font, asian, aliases))
+        }
+        design = measured.get(key)
       }
-      if (!metrics && !substitute) return
+      if (!metrics && !design) return
+      slant = design?.slant
       // Keep browser shaping. Return only a confirmed substitute to
       // let the row fitter qualify its label for an ink check at paint.
       if (mixed) return metrics?.substitute ? cell : undefined
@@ -411,8 +469,9 @@ export function wrapSpacing(
       if (fixed && !fullCells && /[\uff01-\uff60…※‐]/.test(text)) return
       const label = displayText(cell.text)
       let average = 0
-      const device = metrics?.device ?? substitute
+      const device = metrics?.device ?? design
       const hyphen = /[ A-Za-z0-9-]-/.test(label)
+      const hangingOffset = design?.local ? design.offset : metrics?.offset
       // Keep plain device-width text within a quarter pixel of the grid.
       // Hyphens get their own finer pass and independent run allowance.
       const runs =
@@ -421,14 +480,14 @@ export function wrapSpacing(
           label,
           device.offset,
           Math.min(4096, budget),
-          hyphen && metrics?.offset ? undefined : 0.25,
+          hyphen && hangingOffset ? undefined : 0.25,
+          { room: design?.room },
         )
       if (device && runs) {
         margin = device.margin
-        if (substitute?.size) for (const run of runs) run.style.fontSize = substitute.size + 'px'
+        if (design?.size) for (const run of runs) run.style.fontSize = design.size + 'px'
         const first = runs[0].style.letterSpacing
-        if (!substitute?.size && runs.every((run) => run.style.letterSpacing === first))
-          spacing = first
+        if (!design?.size && runs.every((run) => run.style.letterSpacing === first)) spacing = first
         else {
           budget -= runs.length
           richCells.set(cell, runs)
@@ -469,7 +528,7 @@ export function wrapSpacing(
       }
       if (
         breaks &&
-        metrics?.offset &&
+        hangingOffset &&
         hyphen &&
         (hanging ??= hangHyphens(document.createElement('span')))
       ) {
@@ -479,7 +538,7 @@ export function wrapSpacing(
         // A single letter spacing can make part of a word fit too soon.
         // Keep the original total width when estimating individual parts.
         const exact = device && runs
-        const offset = exact ? device.offset : metrics.offset
+        const offset = exact ? device.offset : hangingOffset
         let correction = 0
         if (!exact) {
           for (const ch of text) correction += offset(ch) ?? 0
@@ -492,7 +551,9 @@ export function wrapSpacing(
         const parts =
           advance > 0 &&
           blank > 0 &&
-          gridRuns(label, offset, Math.min(4096, breaks), precision, { advance, blank, correction })
+          gridRuns(label, offset, Math.min(4096, breaks), precision, {
+            hyphen: { advance, blank, correction },
+          })
         if (parts) {
           breaks -= parts.length
           richCells.set(cell, parts)
@@ -509,8 +570,8 @@ export function wrapSpacing(
     const align = style.textAlign
     cell.style = {
       ...style,
-      ...(fullCells ? { lineBreak: 'anywhere' } : {}),
-      gridTemplateColumns: track(cell),
+      ...(fullCells || asian ? { lineBreak: 'anywhere' } : {}),
+      gridTemplateColumns: track(cell, slant),
       justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
       fontKerning: 'none',
       letterSpacing: spacing,
@@ -522,13 +583,7 @@ export function wrapSpacing(
   // Defer actual ink measurement to visible labels only.
   return (cell: Cell) => {
     const substitute = space(cell)
-    if (
-      substitute ||
-      !cell.style?.fontFamily ||
-      cell.text.length > 4096 ||
-      cell.numberKind ||
-      richCells.has(cell)
-    )
+    if (substitute || !cell.style?.fontFamily || cell.text.length > 4096 || cell.numberKind)
       return substitute
     const { identity, size } = cellFont(cell.style)
     const em = Math.round(size * 2)

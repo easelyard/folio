@@ -38,22 +38,36 @@ export const wrapScale = (mdw: number) => 1 + 1 / (8 * mdw)
 // A wrapped grid reserves one half-pixel per four Normal digits of text.
 // Solve for the text track from the live inner width. The quarter-pixel
 // midpoint rounds fractional line advances to the nearest grid position.
-const wrapPeriods = new WeakMap<Cell, number>()
+const wrapPeriods = new WeakMap<Cell, { period: number; slant: number }>()
 export function wrapTrack(mdw: number) {
   const period = 8 * mdw
   const track = `calc(100% - max(1.5px, round(up, 100% / ${period + 1}, 0.5px)) + 0.25px)`
   if (typeof CSS === 'undefined' || !CSS.supports?.('grid-template-columns', track)) return
-  return (cell: Cell) => {
-    wrapPeriods.set(cell, period)
-    return track
+  const normal = { period, slant: 0 }
+  return (cell: Cell, slant = 0) => {
+    wrapPeriods.set(cell, slant ? { period, slant } : normal)
+    return slant ? `calc(${track} - ${slant}px)` : track
   }
 }
 
-// Invert the track for column AutoFit. Retain the viewer's usual clearance
-// when it already covers the grid allowance, or when using ordinary CSS.
+// Invert the track for column AutoFit, including italic clearance.
+// Keep the viewer's usual clearance when it covers the grid allowance.
 export function fitColumnText(cell: Cell, advance: number) {
-  const period = wrapPeriods.get(cell)
-  return advance + (period ? Math.max(3, Math.ceil((2 * advance) / period) / 2) : 3)
+  const grid = wrapPeriods.get(cell)
+  if (!grid) return advance + 3
+  const width = advance + grid.slant
+  return width + Math.max(3, Math.ceil((2 * width) / grid.period) / 2)
+}
+
+// Excel reserves a fifth of the selected italic cut's ascent after
+// rounding the track. Monotype Corsiva has only a slanted face.
+export function italicClearance(identity: FontIdentity, em: number) {
+  const name = identity.name.toLowerCase()
+  if (!identity.italic && name !== 'monotype corsiva') return 0
+  const design = officeCell(identity) ?? substitutePitch(identity, true)
+  const device = deviceMetrics(identity, em, sheetStyles.get(name), design)
+  const ascent = device?.ascent ?? Math.round(em * (design?.ascent ?? 0))
+  return Math.floor(ascent / 5) / 2
 }
 
 // Stored row heights use points in XML and twentieths of a point in BIFF.
@@ -322,7 +336,7 @@ export function hangHyphens(inline: HTMLElement) {
 // A natural measurement box has no height and keeps the original pitch.
 export const substituteLabels = new WeakMap<Cell, { width: string; height: number }>()
 
-function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
+function paintSubstitute(box: HTMLElement, cell: Cell, text: string, inline?: HTMLElement) {
   const fit = substituteLabels.get(cell)
   if (!fit) return
   const font = cellFont(cell.style)
@@ -387,10 +401,17 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string) {
             ? (fit.height - 3) / ink
             : 1
       if (!(scale > 0 && scale <= 1 && (!gaps || ink * scale <= fit.height))) return
-      const span = document.createElement('span')
-      span.style.lineHeight = line + 'px'
+      const span = inline ?? document.createElement('span')
       const dy = (line + up - down) / 2 - baseline(line)
       span.style.translate = '0 ' + (dy * scale + (!gaps ? padding / 2 : 0)) + 'px'
+      if (inline) {
+        // Generated spacing runs use the same face and line pitch.
+        // Keep their advances, hard breaks and selection intact.
+        for (const part of inline.querySelectorAll('span')) part.style.lineHeight = line + 'px'
+        if (scale < 1) inline.style.transform = 'scale(' + scale + ')'
+        return
+      }
+      span.style.lineHeight = line + 'px'
       if (scale < 1) {
         // Scale both axes and restore each hard line's measured advance.
         // Keep the text and its line feeds intact for copy and search.
@@ -462,6 +483,7 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
       inline.append(span)
     }
   }
+  if (cell && box.style.height) paintSubstitute(box, cell, text, inline)
   box.replaceChildren(inline)
 }
 
@@ -496,10 +518,17 @@ export function cellMetrics(cell: Cell) {
       const scale = setTextFont(c, face.face, face.spacing)
       // AutoFit must use the same full-width cells as the DOM. Measuring
       // adjacent punctuation on canvas can silently compress its advance.
-      const measure = (s: string) =>
-        runStyle?.lineBreak === 'anywhere'
-          ? measureAdvance(c, '一', face, undefined, scale).advance * s.length
-          : measureAdvance(c, s, face, undefined, scale).advance
+      const measure = (s: string) => {
+        if (
+          runStyle?.lineBreak === 'anywhere' &&
+          (face.identity.family === 'MS Gothic' || face.identity.family === 'MS Mincho')
+        )
+          return measureAdvance(c, '一', face, undefined, scale).advance * s.length
+        const width = measureAdvance(c, s, face, undefined, scale).advance
+        // Layout rounds each generated span up to a subpixel. Canvas
+        // retains the fractions, which add up across a long fitted line.
+        return runs && wrapPeriods.has(cell) ? Math.ceil(width * 64) / 64 : width
+      }
       if (!/[\t\n]/.test(label)) {
         advance += measure(label)
         return
