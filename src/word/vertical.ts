@@ -5,13 +5,13 @@ import { ascent, cellHeight } from './characters.js'
 
 // Vertical text centers each run in a common column. The widest
 // individual cell sets the natural pitch before snapping to a grid.
-export function verticalPitch(font: Font) {
+export function verticalPitch(font: Font, sideways = false) {
   const { leading, identity } = font
   const cell = windowsCell(identity)
   const em = font.referenceSize ?? font.size
-  // For Latin text, existing external leading counts toward the
-  // extra clearance above the glyph.
-  if (!font.eastAsianCell) return em * (leading + (cell?.externalLeading ? 0.03 : 0.06))
+  // Sideways lines reserve one Latin clearance. An upright column without
+  // external leading needs a second allowance.
+  if (!font.eastAsianCell) return em * (leading + (sideways || cell?.externalLeading ? 0.03 : 0.06))
   if (!cell) return em * (leading + 0.04)
   // Extra clearance is two percent of an em on each side, added
   // to the usual 15% East Asian leading in whole design units.

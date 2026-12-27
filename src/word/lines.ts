@@ -24,6 +24,7 @@ import { wordUnits, type WordMeasure } from './typography.js'
 
 interface LineMetrics {
   vertical?: boolean
+  sideways?: boolean
   base: Font
   footnote?: boolean
   westernLayout?: boolean
@@ -381,6 +382,20 @@ export function finishLine(
   let dominant: Font | undefined
   let spacedBorder = false,
     tallestCell = 0
+  // A sideways frame turns a whole text line, sharing one baseline.
+  // Upright columns still center each run separately.
+  const sideways =
+    !!metrics.sideways &&
+    !grid &&
+    rule !== 'exact' &&
+    !marker &&
+    items.every(
+      (part) =>
+        plainText(part) &&
+        part.font.ascent !== undefined &&
+        !part.font.identity.alias &&
+        !part.font.identity.embedded,
+    )
   let useRunCells = false
   let plainLine: boolean | undefined
   // Only the field after the last typed tab can absorb spacing adjustments.
@@ -440,17 +455,16 @@ export function finishLine(
             : cellAscent(font) + font.shift
         const cellPitch = cellHeight(font, font.referenceSize)
         const pad = font.border && !spacedBorder ? verticalInset(font.border) : 0
-        tallestCell = Math.max(
-          tallestCell,
-          (metrics.vertical ? verticalPitch(font) : cellPitch) + 2 * pad,
-        )
+        const step = metrics.vertical ? verticalPitch(font, sideways) : cellPitch
+        const clearance = sideways ? (step - cellPitch) / 2 : 0
+        tallestCell = Math.max(tallestCell, step + 2 * pad)
         if (font.border || font.vertical) {
           decorated ||= !!font.border
           runAbove = Math.max(runAbove, top + pad)
           runBelow = Math.max(runBelow, (font.vertical ? item.height : cellPitch) - top + pad)
         }
-        ascent = Math.max(ascent, top)
-        descent = Math.max(descent, cellPitch - top)
+        ascent = Math.max(ascent, top + clearance)
+        descent = Math.max(descent, cellPitch - top + clearance)
       }
     } else if (item.kind === 'formula') {
       mathSize = Math.max(mathSize, item.box.displaySize ?? 0)
@@ -522,7 +536,8 @@ export function finishLine(
     : useFont
       ? cellHeight(font, size)
       : size * (mathSize ? math.leading : 1.2)
-  let natural = metrics.vertical
+  const centerColumn = metrics.vertical && !(sideways && useCells)
+  let natural = centerColumn
     ? Math.max(tallestCell || verticalPitch(font), above + below, imageHeight)
     : Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
@@ -596,7 +611,7 @@ export function finishLine(
       baseline = excess + top * Math.min(1, factor)
       height = Math.max(1, excess + (top + descent) * factor)
     }
-  } else if (metrics.vertical) {
+  } else if (centerColumn) {
     // Share the column center even when an exact width forces
     // different-sized runs to protrude into neighboring columns.
     const extra = rule === 'atLeast' ? height - natural : 0
@@ -839,7 +854,7 @@ export function finishLine(
     item.y =
       item.kind === 'text'
         ? baseline +
-          (metrics.vertical ? cellAscent(item.font) - cellHeight(item.font) / 2 : 0) -
+          (centerColumn ? cellAscent(item.font) - cellHeight(item.font) / 2 : 0) -
           (item.font.vertical ? cellAscent(item.font) : selectionBaseline(item.font.size)) -
           item.font.shift
         : metrics.vertical

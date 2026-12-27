@@ -211,7 +211,7 @@ export class Layout {
       nextWidth?: (line: Line, tail?: number) => number
       wrapBody?: boolean
       preservePictureSize?: boolean
-      vertical?: boolean
+      vertical?: boolean | 'sideways'
       bands?: DrawingBands
     },
   ): Paragraph {

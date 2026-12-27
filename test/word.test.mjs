@@ -952,6 +952,37 @@ test('Word groups adjacent frame paragraphs and rotates their own text direction
   assert.equal(Math.round(autumn.y + autumn.height), 168)
 })
 
+test('Word aligns mixed fonts on a shared baseline in sideways frames', async (t) => {
+  const page = await openPage(t)
+  const frame = (direction, x) => `<w:p><w:pPr>
+    <w:framePr w:w="1920" w:h="1800" w:hRule="exact" w:hAnchor="page" w:vAnchor="page" w:x="${x}" w:y="720" w:wrap="none"/>
+    <w:spacing w:line="276" w:lineRule="auto"/><w:textDirection w:val="${direction}"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="Cambria"/><w:sz w:val="22"/></w:rPr><w:t>M</w:t></w:r>
+    <w:r><w:rPr><w:rFonts w:ascii="Calibri"/><w:sz w:val="22"/></w:rPr>
+     <w:t>A</w:t><w:br/><w:t>B</w:t><w:br/><w:t>C</w:t><w:br/><w:t>D</w:t></w:r>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS Mincho"/><w:sz w:val="22"/></w:rPr><w:t>空</w:t></w:r>
+   </w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${frame('tbRl', 720)}${frame('btLr', 3400)}
+    <w:sectPr><w:pgSz w:w="7000" w:h="4200"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.equal(selected(items), 'MABCD空MABCD空')
+  const x = items.flatMap((item) => Array.from(item.text, () => item.x * 0.75))
+  for (const [start, sign] of [
+    [0, 1],
+    [6, -1],
+  ]) {
+    const [m, a, b, c, d, sky] = x.slice(start)
+    assert.ok(Math.abs(m - a) < 0.01 && Math.abs(d - sky) < 0.01)
+    assert.ok(Math.abs((a - b) * sign - 15.84) < 0.1)
+    assert.ok(Math.abs((b - c) * sign - 15.84) < 0.1)
+    assert.ok(Math.abs((c - d) * sign - 16.56) < 0.15)
+  }
+})
+
 test('Word paints all four borders of a rotated frame after paragraph spacing', async (t) => {
   const page = await openPage(t)
   const rules = ['top', 'right', 'bottom', 'left']

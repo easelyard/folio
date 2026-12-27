@@ -68,7 +68,7 @@ function measureFrame({ frame, direction, paragraphs }: Group, layout: Layout, s
       // baseline for exact line spacing. Only the V modes turn CJK upright.
       const exact = value(get(p, 'pPr', 'spacing'), 'lineRule') === 'exact'
       return layout.paragraph(p, length, 0, [], undefined, {
-        vertical: vertical || (!!turn && !exact),
+        vertical: !vertical && turn && !exact ? 'sideways' : vertical,
       })
     })
     for (const para of measured) {
