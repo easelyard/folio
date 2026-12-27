@@ -244,22 +244,17 @@ export function lineJoin(c: Context, chain: NodeRef[], geometry?: NodeRef) {
   }
 }
 
-export function stroke(
-  c: Context,
-  theme: Theme,
-  w: number,
-  h: number,
-  line: NodeRef,
-  ref?: NodeRef,
-  options?: {
-    inherited?: NodeRef[]
-    connector?: boolean
-    scale?: number
-    geometry?: NodeRef
-    placeholder?: string
-    picture?: boolean
-  },
-) {
+interface StrokeOptions {
+  inherited?: NodeRef[]
+  connector?: boolean
+  scale?: number
+  geometry?: NodeRef
+  placeholder?: string
+  picture?: boolean
+}
+
+// Share the same pen fallback rules between layout and painting.
+function resolveStroke(theme: Theme, line: NodeRef, ref?: NodeRef, options?: StrokeOptions) {
   const def = matrix(theme, ref, true)
   const chain = [line, ...(options?.inherited ?? []), def]
   const fill = chain.map(fillNode).find(Boolean)
@@ -271,8 +266,8 @@ export function stroke(
     !(num(ref, 'idx') > 0) &&
     (options?.inherited || !line)
   )
-    return false
-  let width =
+    return
+  const width =
     px(
       num(
         chain.find((n) => attr(n, 'w') != null),
@@ -280,12 +275,37 @@ export function stroke(
         9525,
       ),
     ) / (options?.scale ?? 1)
+  if (fill?.localName === 'noFill' || width < 0) return
+  return { chain, fill, width }
+}
+
+// Leave room for a device hairline even when the specified width is zero.
+export function pictureStroke(theme: Theme, shape: Element) {
+  const pen = resolveStroke(theme, get(shape, 'spPr', 'ln'), get(shape, 'style', 'lnRef'), {
+    inherited: [],
+  })
+  return pen ? pen.width || 1 : 0
+}
+
+export function stroke(
+  c: Context,
+  theme: Theme,
+  w: number,
+  h: number,
+  line: NodeRef,
+  ref?: NodeRef,
+  options?: StrokeOptions,
+) {
+  const pen = resolveStroke(theme, line, ref, options)
+  if (!pen) return false
+  const { chain, fill } = pen
+  let { width } = pen
   if (options?.picture && width === 0) {
     // A zero-width picture line is a device hairline.
     const { a, b } = c.getTransform()
     width = 1 / (Math.hypot(a, b) || 1)
   }
-  if (fill?.localName === 'noFill' || width <= 0) return false
+  if (width <= 0) return false
   c.lineWidth = width
   const base = options?.placeholder ?? color(ref, theme)
   c.strokeStyle = paint(c, theme, fill, w, h, base) ?? base

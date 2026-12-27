@@ -1,7 +1,7 @@
 import { refreshFonts } from '../fonts/ready.js'
-import { paintShape } from '../drawing/shape.js'
+import { paintShape, plainPicture, pictureTurn } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
-import { fillNode, type Theme } from '../drawing/style.js'
+import { fillNode, pictureStroke, type Theme } from '../drawing/style.js'
 import type { PaintContext } from '../render/pages.js'
 import type { TextItem, Picture, Sheet } from '../api.js'
 import { diagram } from '../drawing/diagram.js'
@@ -34,11 +34,13 @@ export function drawings(
   let { rows, columns } = grid
   const { rowHeight, columnWidth } = grid
   const pictures: Picture[] = []
+  const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
   const path = pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing')))
   const drawing = pkg.xml(path)
   for (const anchor of children(drawing)) {
     const shape = children(anchor).find((n) => ['sp', 'cxnSp', 'grpSp'].includes(n.localName))
-    const fill = get(anchor, 'pic', 'blipFill')
+    const pic = get(anchor, 'pic')
+    const fill = get(pic, 'blipFill')
     const ref = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'chart')
     const chart = ref && chartPart(pkg, ref)
     const diagramRef = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'relIds')
@@ -54,7 +56,8 @@ export function drawings(
     if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
     let x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
     let y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
-    const extent = get(anchor, 'ext') ?? get(anchor, 'pic', 'spPr', 'xfrm', 'ext')
+    const xf = get(pic, 'spPr', 'xfrm')
+    const extent = get(anchor, 'ext') ?? get(xf, 'ext')
     let width = px(num(extent, 'cx')),
       height = px(num(extent, 'cy'))
     if (!Number.isFinite(x + y)) continue
@@ -96,19 +99,51 @@ export function drawings(
       }
     }
     if (!(width > 0 && height > 0) || width > 50000 || height > 50000) continue
+
+    const object = shape ?? pic ?? get(anchor, 'graphicFrame')
+    const props = get(object?.firstElementChild, 'cNvPr')
+    const hidden = yes(attr(props, 'hidden'))
+    const framed = pic && fill && !hidden && !plainPicture(pic) ? pic : undefined
+    let w = width,
+      h = height
+    // Continue from the end marker when a two-cell picture overhangs.
+    // Its interior columns and rows have already been measured.
+    let right = to ? px(coordinate(to, 'colOff')) : x + width,
+      bottom = to ? px(coordinate(to, 'rowOff')) : y + height
+    if (framed) {
+      // The anchor is already quarter-turned. Recover the unrotated
+      // picture, then enclose its ink around the same sheet center.
+      const rotation = num(xf, 'rot')
+      if (pictureTurn(rotation)) [w, h] = [h, w]
+      const angle = (rotation * Math.PI) / 10800000
+      const dx = Math.abs(Math.cos(angle)),
+        dy = Math.abs(Math.sin(angle))
+      const pen = pictureStroke(theme, framed)
+      const bw = w + 2 * pen,
+        bh = h + 2 * pen
+      const outerW = rotation % 5400000 ? dx * bw + dy * bh : width + 2 * pen
+      const outerH = rotation % 5400000 ? dx * bh + dy * bw : height + 2 * pen
+      if (!(outerW > 0 && outerH > 0) || Math.max(outerW, outerH) > 50000) continue
+      const extraX = (outerW - width) / 2,
+        extraY = (outerH - height) / 2
+      right += Math.max(0, extraX)
+      bottom += Math.max(0, extraY)
+      x -= extraX
+      y -= extraY
+      width = outerW
+      height = outerH
+    }
     rows = Math.max(rows, row + 1)
     columns = Math.max(columns, col + 1)
-    if (!to) {
-      let remaining = x + width
-      for (let i = col; i < maxCols && remaining > 0; i++) {
+    if (!to || framed) {
+      for (let i = to ? coordinate(to, 'col') : col; i < maxCols && right > 0; i++) {
         if (--budget < 0) throw Error('Workbook too large')
-        remaining -= columnWidth(i)
+        right -= columnWidth(i)
         columns = Math.max(columns, i + 1)
       }
-      remaining = y + height
-      for (let i = row; i < maxRows && remaining > 0; i++) {
+      for (let i = to ? coordinate(to, 'row') : row; i < maxRows && bottom > 0; i++) {
         if (--budget < 0) throw Error('Workbook too large')
-        remaining -= rowHeight(i)
+        bottom -= rowHeight(i)
         rows = Math.max(rows, i + 1)
       }
     }
@@ -126,31 +161,29 @@ export function drawings(
         const c = canvas.getContext('2d')
         if (!c) throw Error('Canvas unavailable')
         c.reset()
-        if (textItems) {
+        if (pic && hidden) return
+        if (textItems || framed) {
           c.scale(canvas.width / width, canvas.height / height)
-          textItems.length = 0
+          if (textItems) textItems.length = 0
           const page = {
             canvas: c,
             inverse: c.getTransform().inverse(),
-            items: textItems,
+            items: textItems ?? [],
             compact: false,
           }
-          const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
           if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
           else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
           else if (shape) await sheetShape(page, images, theme, shape, width, height)
-        } else if (fill)
-          await images.draw(c, fill, canvas.width, canvas.height, {
-            root: get(themePart, 'themeElements'),
-            map: undefined,
-          })
+          else if (framed) {
+            c.translate((width - w) / 2, (height - h) / 2)
+            await sheetShape(page, images, theme, framed, w, h)
+          }
+        } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
       },
     }
-    const object = shape ?? get(anchor, 'pic') ?? get(anchor, 'graphicFrame')
-    const props = get(object?.firstElementChild, 'cNvPr')
     const click = get(props, 'hlinkClick')
     const id = rel(click)
-    if (id && !yes(attr(props, 'hidden')) && !attr(click, 'action')) {
+    if (id && !hidden && !attr(click, 'action')) {
       const target = pkg.link(path, 'hyperlink', id)
       if (target.startsWith('#')) links.add(picture, grid.name, target)
     }
@@ -213,6 +246,7 @@ export async function sheetShape(
       pr,
       groupFill,
       groupScale: 1,
+      pictureOutline: shape.localName === 'pic',
       w,
       h,
     })
