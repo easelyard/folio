@@ -987,7 +987,16 @@ export class WordMeasure {
     const { widthScale, size, spacing, identity } = font
     const plain = widthScale === 1 && !spacing ? font : { ...font, spacing: 0, widthScale: 1 }
     const em = Math.round(size * leaderUnitsPerPixel)
-    const nominal = this.advance(text, plain) / size
+    // Missing fixed-pitch faces reserve a full cell for the middle dot
+    // and a half cell for ASCII. Use the unemboldened cell here since
+    // the print path adds its own weight adjustment after rounding.
+    const profile = this.cellProfile(plain)
+    const nominal =
+      profile?.substitute && !profile.latin && !profile.table
+        ? text.charCodeAt(0) < 128
+          ? 0.5
+          : 1
+        : this.advance(text, plain) / size
     // The print path rounds through sixteenths of a device unit.
     let advance = Math.round(Math.round(nominal * em * 16) / 16)
     const single = !identity.alias && !identity.embedded && singleWeight.test(identity.family ?? '')
