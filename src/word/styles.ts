@@ -152,6 +152,7 @@ export interface Font extends MeasuredFont, LineFont {
   eastAsianCell?: boolean
   japanese?: boolean
   japaneseLanguage?: boolean
+  japaneseLatin?: boolean
   koreanLanguage?: boolean
   chineseLanguage?: 'Hans' | 'Hant'
   chinese?: boolean
@@ -906,7 +907,9 @@ export class WordStyles {
     const script = scriptFor(language)
     const make = (name: FontRequest, east = false) =>
       this.createFont(props, name, east, script, link, rotate)
-    if (!this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))) {
+    const complex =
+      !this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))
+    if (complex) {
       const cs = this.fontName(props, 'cs', script)
       if (cs) {
         const latin = make(cs)
@@ -1015,6 +1018,7 @@ export class WordStyles {
     const charset = hint && substitute(this.alternates?.charsets, east.name)
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
     if (chinese && !latinOnly) latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
+    if (latin.japaneseLanguage && !latinOnly && !complex) latin.japaneseLatin = true
     // A hinted quote or em dash selects the East Asian slot. Without
     // the hint a Chinese quote and number can share a high ANSI token.
     const symbolFont = hint

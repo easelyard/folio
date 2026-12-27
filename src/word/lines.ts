@@ -29,6 +29,7 @@ interface LineMetrics {
   westernLayout?: boolean
   legacy?: boolean
   balanceWidths?: boolean
+  joinWords?: boolean
   rule: string
   grid: number
   spacing: string | undefined
@@ -48,6 +49,20 @@ function plainText(item: Item): item is TextItem {
     !item.font.vertical &&
     !item.font.border &&
     !item.font.shift
+  )
+}
+
+// An ASCII decimal point can be part of either fragment or a run
+// of its own. Keep other punctuation and script boundaries separate.
+function joinedWestern(items: Item[], i: number, left: string, right: string) {
+  if (/[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(right)) return true
+  const extendsNumber = (item: Item | undefined, digit: RegExp) =>
+    item && plainText(item) && item.font.japaneseLatin && digit.test(item.text)
+  return (
+    (/\d$/.test(left) &&
+      (/^\.\d/.test(right) || (right === '.' && extendsNumber(items[i + 2], /^\d/)))) ||
+    (/^\d/.test(right) &&
+      (/\d\.$/.test(left) || (left === '.' && extendsNumber(items[i - 1], /\d$/))))
   )
 }
 
@@ -678,20 +693,23 @@ export function finishLine(
     visible += expanded.length - items.length
     items = expanded
   }
-  // A Western opening quote and the following word remain one
-  // unit for justification, even across a change of run color.
+  // Formatting does not add justification opportunities inside
+  // Western words on Japanese lines, or after a Chinese opening quote.
   let joined: Set<number> | undefined
   if (japanese && justify && extra && align === 'both') {
     for (let i = start; i + 1 < visible; i++) {
       const word = items[i + 1]
-      const quote = items[i]
+      const prior = items[i]
+      if (!plainText(prior) || !plainText(word)) continue
       if (
-        plainText(quote) &&
-        quote.font.chineseLanguage &&
-        /^[“‘]$/u.test(quote.text) &&
-        plainText(word) &&
-        word.font.chineseLanguage &&
-        /^[a-z0-9]/i.test(word.text)
+        (prior.font.chineseLanguage &&
+          word.font.chineseLanguage &&
+          /^[“‘]$/u.test(prior.text) &&
+          /^[a-z0-9]/i.test(word.text)) ||
+        (metrics.joinWords &&
+          prior.font.japaneseLatin &&
+          word.font.japaneseLatin &&
+          joinedWestern(items, i, prior.text, word.text))
       )
         (joined ??= new Set()).add(i)
     }

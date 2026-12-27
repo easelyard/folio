@@ -1319,6 +1319,52 @@ test('Word distributes the space freed by a Japanese final stop on a full line',
   }
 })
 
+test('Word justifies Japanese body and table text across split Western words', async (t) => {
+  const page = await openPage(t)
+  const line = (parts) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+    ${['「', ...parts, '」' + '山川'.repeat(14)]
+      .map(
+        (text, i) => `<w:r><w:rPr>
+      <w:rFonts w:ascii="MS PGothic" w:eastAsia="MS PGothic" ${i % 2 ? 'w:hint="eastAsia"' : ''}/>
+      <w:lang w:eastAsia="ja-JP"/><w:color w:val="${i % 2 ? '001177' : '000000'}"/>
+      <w:sz w:val="21"/><w:kern w:val="2"/>
+      </w:rPr><w:t>${text}</w:t></w:r>`,
+      )
+      .join('')}</w:p>`
+  const paragraphs = [['ABC3.2'], ['A', 'BC', '3', '.2'], ['ABC3', '.', '2'], ['ABC3.', '2']]
+    .map(line)
+    .join('')
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+      </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraphs}
+      <w:tbl><w:tblPr><w:tblW w:w="4820" w:type="dxa"/></w:tblPr>
+      <w:tblGrid><w:gridCol w:w="4820"/></w:tblGrid>
+      <w:tr><w:tc>${paragraphs}</w:tc></w:tr></w:tbl>
+      <w:sectPr><w:pgSz w:w="6260" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const firstLines = textLines(items).filter((line) => line[0].text === '「')
+  assert.equal(firstLines.length, 8)
+  for (const offset of [0, 4]) {
+    const [whole, ...split] = firstLines.slice(offset, offset + 4)
+    for (const line of split) {
+      assert.equal(selected(line), selected(whole))
+      const end = line.findIndex((x) => x.text === '」')
+      assert.ok(end > 2)
+      for (let i = 2; i < end; i++)
+        assert.ok(Math.abs(line[i].x - line[i - 1].x - line[i - 1].width) < 0.01)
+      assert.ok(Math.abs(line[end].x - whole[2].x) < 0.01)
+    }
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'
