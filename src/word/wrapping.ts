@@ -35,6 +35,7 @@ import {
   singleGlyph,
   westernDashLimit,
 } from './lineBreaks.js'
+import type { DrawingBands } from './drawingWrap.js'
 import type { Item, Line, Note, Paragraph } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
@@ -74,12 +75,22 @@ export function lineBuilder(
   style: ReturnType<typeof paragraphStyle>,
   measurement: WordMeasure,
   nextWidth?: (line: Line) => number,
+  bands?: DrawingBands,
 ) {
-  const { left, first, label, metrics, scriptBoundary } = style
+  const { first, label, metrics, scriptBoundary } = style
+  let left = style.left
   const { align, hangClosing, compress: adjustJapanese } = metrics
   let end = metrics.end
   function push(line: Line) {
     lines.push(line)
+    // Exclusions live on the anchor page only.
+    if (line.pageBreak && bands) {
+      bands = undefined
+      band = undefined
+      left = style.left
+      cursor.x = left
+      end = metrics.end = margin
+    }
     if (nextWidth) end = metrics.end = nextWidth(line) - style.right
   }
   const { compress, overflow, wrapWords, kinsoku, balanceWidths, legacy } = style.wrapping
@@ -107,6 +118,49 @@ export function lineBuilder(
   const tabs = tabStops(style.props)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
+
+  const margin = end
+  let band: ReturnType<DrawingBands>
+  let span = 0
+  let fragment: ReturnType<typeof finishLine> | undefined
+
+  function range(indent = 0) {
+    const next = band?.spans[span]
+    left = next?.left ?? style.left
+    end = metrics.end = next?.right ?? margin
+    cursor.x = left + indent
+  }
+  function startBand(minimum = 0) {
+    const indent = lines.length || label ? 0 : first
+    band = bands?.(lines.length, cursor.top, style.left, margin, minimum ? minimum + indent : 0)
+    span = 0
+    // A full-width drawing can exhaust the remaining page before
+    // the next text line. Keep the anchor on the current page.
+    if (band && !band.spans.length) push({ items: [], height: 0, pageBreak: true })
+    range(indent)
+  }
+  function commit(line: Line) {
+    if (band?.clearance) {
+      for (const item of line.items) item.y += band.clearance
+      line.height += band.clearance
+    }
+    push(line)
+    cursor.top += line.height
+    fragment = undefined
+  }
+  // Move an intact word to the following range or below the drawing.
+  function fitRange(width: number) {
+    if (!band || cursor.items.length || cursor.x + width <= end + 0.001) return
+    if (fragment) {
+      while (++span < band.spans.length) {
+        range()
+        if (cursor.x + width <= end + 0.001) return
+      }
+      commit(fragment)
+    }
+    startBand(width)
+  }
+  if (bands) startBand()
   let savedAt = -1
   let numberStart = -1
   let breakHint = false
@@ -212,7 +266,12 @@ export function lineBuilder(
   }
 
   let markerFont: Font | undefined
-  const finish = (last = false, breakFont?: Font, closing?: Paragraph['markSpacing']) => {
+  const finish = (
+    last = false,
+    breakFont?: Font,
+    closing?: Paragraph['markSpacing'],
+    continues = false,
+  ) => {
     const anchored = !!tabField
     alignTab()
 
@@ -349,13 +408,32 @@ export function lineBuilder(
       breakFont,
     )
     markerFont = undefined
-    push(line)
-    cursor.top += line.height
+    // Finish alignment in each range separately, then merge their
+    // contents onto one physical baseline before paginating.
+    if (fragment) {
+      const offset = line.baseline - fragment.baseline
+      if (offset) {
+        for (const item of offset > 0 ? fragment.items : line.items) item.y += Math.abs(offset)
+        fragment.baseline = Math.max(fragment.baseline, line.baseline)
+      }
+      fragment.height = Math.max(
+        fragment.height + Math.max(0, offset),
+        line.height - Math.min(0, offset),
+      )
+      for (const item of line.items) fragment.items.push(item)
+    }
+    if (!last && band && ++span < band.spans.length) {
+      fragment ??= line
+      range()
+    } else {
+      commit(fragment ?? line)
+      if (bands && (!last || continues)) startBand()
+      else cursor.x = left
+    }
     breakHint = false
     savedAt = -1
     resetSpacing()
     cursor.items = []
-    cursor.x = left
   }
 
   function nextTab(x: number, numbering = false, pageRef = false) {
@@ -547,6 +625,7 @@ export function lineBuilder(
     const itemHeight = vertical ? length : font.size
     if (vertical) length = cellHeight(font)
     const pad = font.border ? sideInset(font.border) : 0
+    if (band && !cursor.items.length && text.trim()) fitRange(length + 2 * pad)
     const prev = cursor.items.at(-1)
     const joined =
       font.border &&
@@ -1085,6 +1164,7 @@ export function lineBuilder(
         }
         if (boundary === undefined) finish()
         else carryFrom(boundary)
+        if (band) fitRange(length + 2 * pad)
       }
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
@@ -1344,5 +1424,16 @@ export function lineBuilder(
       add(text.at(-1)!, font, { japaneseRun })
     } else add(text, font, { next, japaneseRun })
   }
-  return { cursor, lines, add, addToken, finish, tab, hint, push }
+  return {
+    cursor,
+    lines,
+    add,
+    addToken,
+    finish,
+    tab,
+    hint,
+    push,
+    fitRange,
+    pending: () => !!fragment,
+  }
 }

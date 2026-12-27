@@ -63,6 +63,8 @@ export type Item = Box &
         kind: 'image'
         fill: Element
         behind: boolean
+        /** Body text wraps around this anchored drawing. */
+        wrap?: Element
         /** A separate Word story or the ordered child frames of a group. */
         textBox?: Item[]
         /** Clip at the text inset inside the shape. */

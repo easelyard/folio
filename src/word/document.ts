@@ -145,7 +145,8 @@ async function draw(
   c.fillRect(0, 0, page.size.width, page.size.height)
   prepareText(c, 'alphabetic')
   type ImageItem = Extract<Item, { kind: 'image' }>
-  const floating = (item: ImageItem) => !!item.textBox || floatingLayers.has(item.fill)
+  const floating = (item: ImageItem) =>
+    !!item.wrap || !!item.textBox || floatingLayers.has(item.fill)
   const order = (item: ImageItem) =>
     floatingLayers.get(item.fill)?.order ?? num(item.fill.closest('*|anchor'), 'relativeHeight')
   async function image(item: ImageItem, mirror = 1, groupFill?: Element) {

@@ -169,6 +169,36 @@ test('Word balances newspaper columns before a continuous section and honors exp
   ])
 })
 
+test('Word wraps both sides of an anchored shape across paragraphs', async (t) => {
+  const page = await openPage(t)
+  const text = '春夏秋冬青山白雲'
+  const p = (s, anchor = '') => `<w:p><w:pPr>
+   <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>
+   <w:r>${anchor}</w:r><w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:sz w:val="24"/></w:rPr><w:t>${s}</w:t></w:r></w:p>`
+  const shape = `<w:drawing><wp:anchor distL="38100" distR="38100">
+    <wp:positionH relativeFrom="column"><wp:align>center</wp:align></wp:positionH>
+    <wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>
+    <wp:extent cx="457200" cy="457200"/><wp:wrapSquare wrapText="bothSides"/>
+    <a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr>
+    </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <w:body>${p(text, shape)}${p(text + text)}
+      <w:sectPr><w:pgSz w:w="4320" w:h="4320"/>
+      <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+      </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.equal(selected(items), text.repeat(3))
+  assert.deepEqual(
+    textLines(items).map((line) => line.map((item) => Math.round(item.x))),
+    [[48, 172], [48, 172], [48]],
+  )
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

@@ -1,6 +1,7 @@
 import type { FeatureHost } from './features.js'
 import { legacyTokens } from './legacy/breaks.js'
 import { east, fitRuns, placeFit, tokens, WordMeasure, wordUnits } from './typography.js'
+import type { DrawingBands } from './drawingWrap.js'
 import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
 import { vmlTextBoxes } from './vml.js'
@@ -108,7 +109,7 @@ export class Layout {
     this.measurement = new WordMeasure(c, host)
   }
 
-  // Rewrapping a paragraph in another column must not advance list numbers.
+  // Preserve list numbers when rewrapping in a new column or around a drawing.
   columnStyles?: WeakMap<Element, ReturnType<typeof paragraphStyle>>
   sectionSpacing?: (block: Element) => Paragraph['markSpacing']
 
@@ -118,12 +119,18 @@ export class Layout {
     grid = 0,
     table: NodeRef[] = [],
     fit?: (items: Item[], end: number, align: number) => void,
-    nextWidth?: (line: Line, tail?: number) => number,
+    flow?: {
+      nextWidth?: (line: Line, tail?: number) => number
+      wrapBody?: boolean
+      bands?: DrawingBands
+    },
   ): Paragraph {
+    const nextWidth = flow?.nextWidth,
+      bands = flow?.bands
     const cache = this.decoration?.styles ?? this.columnStyles
     const prior = cache?.get(p)
     const style =
-      prior && (nextWidth || prior.metrics.end !== width - prior.right)
+      prior && (nextWidth || bands || prior.metrics.end !== width - prior.right)
         ? { ...prior, metrics: { ...prior.metrics, end: width - prior.right } }
         : (prior ?? paragraphStyle(this.styles, p, width, grid, table))
     if (!prior) cache?.set(p, style)
@@ -142,6 +149,7 @@ export class Layout {
       nextWidth && allowTail
         ? (line) => nextWidth(line, floats.length ? 0 : gridTail(line))
         : nextWidth,
+      bands,
     )
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const { measure, scriptGap } = this.measurement
@@ -360,12 +368,12 @@ export class Layout {
             // the new column. Legacy page markers already end the line.
             if (!run.page) trailingBreak = 'line'
             else if (!run.column) trailingBreak = 'page'
-            if (cursor.items.length) finish(true, run.font, closing)
+            if (cursor.items.length || builder.pending()) finish(true, run.font, closing)
             builder.push({ items: [], height: 0, pageBreak: run.page ? true : 'column' })
             if (saved) hint()
           } else {
             if (!run.column) trailingBreak = 'line'
-            finish(true, run.font)
+            finish(true, run.font, undefined, true)
           }
           break
         }
@@ -378,7 +386,7 @@ export class Layout {
             vmlTextBoxes(this, n, sheet, grid, cursor, floats, cellHeight(base))
           )
             break
-          const drawing = inlineDrawing(n, width, cursor.x, cursor.top)
+          const drawing = inlineDrawing(n, width, cursor.x, cursor.top, flow?.wrapBody)
           if (!drawing) {
             const box = descendant(n, 'txbxContent')
             if (box)
@@ -387,7 +395,7 @@ export class Layout {
           }
           const { image, placement } = drawing
           if (placement === 'float') {
-            if (drawing.textBox) layoutTextBox(this, image, drawing.textBox, grid)
+            if (!bands && drawing.textBox) layoutTextBox(this, image, drawing.textBox, grid)
             floats.push(image)
           } else if (placement === 'block') {
             if (cursor.items.length) finish()
@@ -404,6 +412,7 @@ export class Layout {
               image.picture.cell = cellHeight(run.latin)
             const excess = cursor.x + image.width - metrics.end
             if (cursor.items.length && (image.picture ? wordUnits(excess) : excess) > 0) finish()
+            if (bands) builder.fitRange(image.width)
             image.x = cursor.x
             cursor.items.push(image)
             cursor.x += image.width
@@ -415,6 +424,7 @@ export class Layout {
     // A trailing text break leaves the paragraph mark on its own line.
     if (
       cursor.items.length ||
+      builder.pending() ||
       !lines.length ||
       trailingBreak === 'line' ||
       (this.splitMark && trailingBreak === 'page')

@@ -4,13 +4,14 @@ import {
   type Exclusion,
   type FloatingTable,
 } from './floatingTables.js'
+import { drawingArea, drawingBands } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
 import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
 import { readNotes, noteFragments, noteRule } from './notes.js'
-import { children, get, rel, yes, type NodeRef, type Parts } from '../container/package.js'
+import { children, get, num, px, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
 import { vmlFrame } from './vml.js'
@@ -100,6 +101,7 @@ export interface PaperPage {
   start: number
   end: number
   exclusions?: Exclusion[]
+  drawings?: Exclusion[]
   floatBottom?: number
 }
 
@@ -276,6 +278,9 @@ function paginateBody(
   )
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
+  const wrapped =
+    !layout.styles.legacy &&
+    body.querySelector('*|wrapSquare,*|wrapTopAndBottom,*|wrapTight,*|wrapThrough')
   // With HTML auto spacing disabled, Word uses the authored values
   // and adds adjacent margins instead of collapsing them.
   const paragraphGap = (after: number, before: number) =>
@@ -317,6 +322,7 @@ function paginateBody(
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
     const columns = sectionColumns(section.props, content, width)
+    const wrapBody = !!wrapped && !columns
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
@@ -568,7 +574,14 @@ function paginateBody(
       const cached = measured.get(index)
       if (cached) return cached.paragraph
       const width = columnWidth()
-      const p = layout.paragraph(section.content[index], width, pitch)
+      const p = layout.paragraph(
+        section.content[index],
+        width,
+        pitch,
+        [],
+        undefined,
+        wrapBody ? { wrapBody } : undefined,
+      )
       measured.set(index, { paragraph: p, width })
       return p
     }
@@ -792,14 +805,18 @@ function paginateBody(
       // A foreground box wrapping beside the paragraph needs room on its
       // anchor page. The body still advances only by its own lines.
       for (const item of p.floats) {
-        if (item.kind !== 'image' || !item.textBox || item.behind) continue
-        const bottom = item.y + item.height
+        if (item.kind !== 'image' || (!item.wrap && (!item.textBox || item.behind))) continue
+        // A paragraph-relative frame can slide upward by its
+        // positive offset before the paragraph must move.
+        const bottom = item.wrap
+          ? Math.min(item.height + Math.min(0, item.y), full())
+          : item.y + item.height
         if (bottom <= need || bottom > full()) continue
         const anchor = item.fill.closest('*|anchor')
         if (
-          get(anchor, 'wrapSquare') &&
+          (item.wrap || get(anchor, 'wrapSquare')) &&
           !yes(anchor?.getAttribute('simplePos') ?? '') &&
-          get(anchor, 'positionH')?.getAttribute('relativeFrom') === 'column' &&
+          (item.wrap || get(anchor, 'positionH')?.getAttribute('relativeFrom') === 'column') &&
           get(anchor, 'positionV')?.getAttribute('relativeFrom') === 'paragraph'
         )
           need = bottom
@@ -848,7 +865,7 @@ function paginateBody(
         const basis = vertical?.getAttribute('relativeFrom')
         const pageRelative = horizontal?.getAttribute('relativeFrom') === 'page'
         const alignment = get(horizontal, 'align')?.textContent
-        const ox = pageRelative
+        let ox = pageRelative
           ? alignment === 'center'
             ? (width - content) / 2
             : alignment === 'right'
@@ -857,8 +874,44 @@ function paginateBody(
           : horizontal?.getAttribute('relativeFrom') === 'column'
             ? columnLeft()
             : left
-        const oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : y
+        let oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : y
+
+        if (image.wrap) {
+          const simple = yes(anchor?.getAttribute('simplePos') ?? '') && get(anchor, 'simplePos')
+          if (simple) {
+            ox = oy = 0
+            image.x = px(num(simple, 'x'))
+            image.y = px(num(simple, 'y'))
+          } else if (basis === 'page' || basis === 'margin') {
+            const align = get(vertical, 'align')?.textContent
+            const extent = (basis === 'page' ? height : page.end - sheet.top) - image.height
+            if (align === 'center') image.y = extent / 2
+            if (align === 'bottom') image.y = extent
+          } else if (basis === 'paragraph' && image.y > 0)
+            image.y = Math.min(image.y, Math.max(0, available() - image.height))
+          // Bound the exclusion work on pages with many overlapping shapes.
+          const areas = (page.drawings ??= [])
+          if (areas.length < 96) {
+            const box = drawingArea(image, image.wrap, ox - left, oy, content)
+            areas.push(box)
+            if (box.right > 0 && box.left < content && box.top < columnEnd())
+              page.floatBottom = Math.max(page.floatBottom ?? 0, Math.min(box.bottom, columnEnd()))
+          }
+        }
         place(page, [image], ox, oy)
+      }
+      // Reuse the measured pitch for each band. Saved note fragments
+      // belong to the original lines and cannot be measured twice.
+      if (wrapBody && page.drawings && !lines.some((line) => prepared.has(line))) {
+        const bands = drawingBands(page.drawings, y, columnEnd(), lines)
+        if (bands) {
+          p = layout.paragraph(section.content[index], content, pitch, [], undefined, {
+            wrapBody,
+            bands,
+          })
+          lines = p.lines
+          if (breakAtBoundary && lines.at(-1)?.pageBreak === true) lines.pop()
+        }
       }
       // The preceding paragraph gap is already consumed. A manual
       // break opening the paragraph leaves its own line above the notes.
@@ -1049,14 +1102,9 @@ function paginateBody(
         cached.paragraph.lines.every((line) => !line.pageBreak && (rest -= line.height) >= -0.01)
       )
         return cached.paragraph
-      return layout.paragraph(
-        section.content[i],
-        width,
-        pitch,
-        [],
-        undefined,
-        columnWidths(set, index, room, height, full()),
-      )
+      return layout.paragraph(section.content[i], width, pitch, [], undefined, {
+        nextWidth: columnWidths(set, index, room, height, full()),
+      })
     }
     // A manual page break directly before a bare section mark uses the
     // mark's line spacing on its last line, keeping its own alignment.
@@ -1067,7 +1115,7 @@ function paginateBody(
           mark = at(i)
         if (sectionMark(i, mark)) return mark.markSpacing
       }
-    if (columns?.variable) layout.columnStyles = new WeakMap()
+    if (columns?.variable || wrapBody) layout.columnStyles = new WeakMap()
     if (
       columns &&
       joinsNext &&
@@ -1108,6 +1156,7 @@ function paginateBody(
       if (!pending) return
       paragraph(pending, following, index)
       measured.delete(index)
+      if (wrapBody) layout.columnStyles?.delete(section.content[index])
       pending = undefined
     }
     for (const [index, block] of section.content.entries()) {

@@ -230,7 +230,7 @@ export function finishLine(
   marker?: Font,
   alignedTab = false,
   breakFont?: Font,
-): Line {
+): Line & { baseline: number } {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
     imageHeight = 0,
@@ -726,5 +726,5 @@ export function finishLine(
   }
 
   if (decorated) characterBorders(compact)
-  return { items: compact, height, breakHint }
+  return { items: compact, height, breakHint, baseline }
 }

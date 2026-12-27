@@ -7,7 +7,7 @@ import { number, twips, value } from './styles.js'
 
 // Resolve the object and its paragraph-local placement. Page and margin
 // origins are applied by pagination once the destination page is known.
-export function inlineDrawing(n: Element, width: number, x: number, lineTop: number) {
+export function inlineDrawing(n: Element, width: number, x: number, lineTop: number, body = false) {
   const anchor = get(n, 'anchor')
   const container = anchor ?? get(n, 'inline')
   const extent = get(container, 'extent')
@@ -83,6 +83,13 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
   if (!anchor) return { image, placement: 'inline' } as const
   const horizontal = get(anchor, 'positionH'),
     vertical = get(anchor, 'positionV')
+  if (body && !get(anchor, 'wrapNone')) {
+    image.wrap =
+      get(anchor, 'wrapSquare') ??
+      get(anchor, 'wrapTopAndBottom') ??
+      get(anchor, 'wrapTight') ??
+      get(anchor, 'wrapThrough')
+  }
   const position = get(horizontal, 'align')?.textContent
   image.x =
     position === 'center'
@@ -92,7 +99,7 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
         : px(number(get(horizontal, 'posOffset')?.textContent ?? ''))
   if (
     horizontal?.getAttribute('relativeFrom') === 'character' &&
-    (grouped || floatingLayers.has(image.fill))
+    (image.wrap || grouped || floatingLayers.has(image.fill))
   )
     image.x += x
   image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
@@ -104,7 +111,7 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
       : undefined
   // Anchored text is laid out inside its own frame. Leave the anchor
   // paragraph's mark and any visible runs in normal pagination.
-  if (textBox || get(anchor, 'wrapNone') || image.behind) {
+  if (image.wrap || textBox || get(anchor, 'wrapNone') || image.behind) {
     if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
     return { image, textBox, placement: 'float' } as const
   }
