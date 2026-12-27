@@ -1387,6 +1387,42 @@ test('Word applies Western line breaks in classic and modern documents', async (
   }
 })
 
+test('Word balances a space using the following quote’s font slot', async (t) => {
+  const page = await openPage(t)
+  const run = (text, hint = false) => `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman"
+    w:hAnsi="Times New Roman" w:eastAsia="MS PGothic" ${hint ? 'w:hint="eastAsia"' : ''}/>
+    <w:sz w:val="21"/><w:lang w:eastAsia="ja-JP"/></w:rPr>
+    <w:t xml:space="preserve">${text}</w:t></w:r>`
+  const line = (space, quote) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+    ${run('green')}${run(' ', space)}${run('“', quote)}${run('leaf', true)}</w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+      </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${line(false, true)}${line(true, true)}${line(true, false)}
+      <w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+        ${run('one two fresh roses ')}${run('“', true)}${run('leaf word', true)}</w:p>
+      <w:sectPr><w:pgSz w:w="3640" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const [plain, hinted, western, wrapped, last] = textLines(items)
+  assert.deepEqual(
+    [plain, hinted, western].map((line) => line.find((item) => item.text === ' ').width),
+    [7, 7, 3.5],
+  )
+  assert.equal(selected(wrapped), 'one two fresh roses “leaf ')
+  assert.equal(selected(last), 'word')
+  // Only earlier interword spaces expand on the justified line.
+  const [space, quote, word] = wrapped.slice(-3)
+  assert.ok(Math.abs(quote.x - space.x - 7) < 0.01)
+  assert.ok(Math.abs(word.x - quote.x - quote.width) < 0.01)
+})
+
 test('Word justifies split Western quotes and hangs a full Chinese closing mark', async (t) => {
   const page = await openPage(t)
   const parts = ['“', '222', '漢漢”漢“', '222', '漢漢”']

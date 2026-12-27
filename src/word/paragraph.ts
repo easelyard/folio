@@ -87,6 +87,7 @@ function balancedSpace(
   classic: boolean,
   previous?: Item,
   next?: string,
+  nextSlot?: (segment: string) => Font,
 ) {
   if (latin.shift || latin.caps === 'small' || latin.identity.alias) return
   const custom = latin.spacing || latin.widthScale !== 1
@@ -107,7 +108,12 @@ function balancedSpace(
   if (latinOnly || previous?.kind !== 'text' || previous.fitted || !next) return
   if (
     asian.japanese &&
-    (previous.font.japanese || east.test(next) || previous.text === ' ' || next === ' ')
+    (previous.font.japanese ||
+      east.test(next) ||
+      previous.text === ' ' ||
+      next === ' ' ||
+      // A hint on the following run can select the Japanese slot (MS-OI29500 §2.1.88).
+      nextSlot?.(next).japanese)
   )
     return measurement.balancedSpace(asian)
   if (custom) return
@@ -314,7 +320,7 @@ export class Layout {
           }
           const following =
             !next.done && next.value.kind === 'content' && !next.value.latin.vertical
-              ? next.value.text[0]
+              ? next.value
               : undefined
           const project =
             next.done && !grid && !table.length && this.styles.compatibilityMode >= 15
@@ -325,7 +331,8 @@ export class Layout {
             metrics.vertical ? columnTokens : run.slot ? slotTokens : tokens,
           )) {
             const text = token[0]
-            const after = run.text[token.index + text.length] ?? following
+            const within = run.text[token.index + text.length]
+            const after = within ?? following?.text[0]
             if (text !== ' ') leading = false
             else if (balance) {
               const width = balancedSpace(
@@ -336,6 +343,7 @@ export class Layout {
                 metrics.vertical || style.wrapping.classicSpaces,
                 cursor.items.at(-1),
                 after,
+                within ? run.slot : following?.slot,
               )
               const natural = width ? measure(text, run.latin) : 0
               if (width && natural > 0) {

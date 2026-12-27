@@ -637,7 +637,7 @@ export const japaneseWidths: ReadonlyMap<string, JapaneseWidths> = new Map<strin
       ligatures: ligatures(1280, 1182, 1165, 1780, 1763),
     },
   ],
-  ['MS PGothic', gothic],
+  ['MS PGothic', { ...gothic, symbols: { ...gothic.symbols, '“': 128, '”': 128 } }],
   [
     'MS PMincho',
     {

@@ -241,7 +241,9 @@ export function lineBuilder(
             ? Math.max(0, (item.font.size + item.font.spacing) * item.font.widthScale)
             : item.font.size) / 64
     }
-    stretch += item.spaceStretch ?? 0
+    // Spaces before the first Japanese cell are available for final
+    // justification only. Keep the Western break calculation intact.
+    if (japanese || cellWords(item.font)) stretch += item.spaceStretch ?? 0
     if (!item.shrink) return
     if (!compressJapanese && (item.text !== ' ' || !cellWords(item.font))) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
@@ -775,9 +777,11 @@ export function lineBuilder(
     // the Latin average. A balanced space uses a half-em average.
     // Modern Word permits 75–150% of the shaped space.
     let spaceStretch: number | undefined
+    const prefixSpace =
+      !japanese && japaneseRun && !classicJapanese && balanceWidths && align === 'both'
     if (
       text === ' ' &&
-      ((compressJapanese && japanese) || cellWords(font)) &&
+      ((compressJapanese && (japanese || prefixSpace)) || cellWords(font)) &&
       unspaced &&
       !tabField &&
       savedAt < 0 &&
@@ -785,7 +789,8 @@ export function lineBuilder(
       prior !== '\t' &&
       next
     ) {
-      if (!naturalSpace) {
+      if (prefixSpace && !naturalSpace) spaceStretch = length / 2
+      else if (!naturalSpace) {
         const classic = classicJapanese || style.wrapping.classicSpaces
         const average =
           classic && !legacy && !balanceWidths && !font.eastAsianCell
