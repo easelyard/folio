@@ -48,11 +48,27 @@ export function fillPath(
   c.restore()
 }
 
+function marker(end: NodeRef, key: string) {
+  return attr(end, key) === 'sm' ? 2 : attr(end, key) === 'lg' ? 5 : 3
+}
+
+export function arrowRadius(end: NodeRef, width: number) {
+  const type = attr(end, 'type')
+  if (!type || type === 'none') return width / 2
+  const unit = Math.max(8 / 3, width)
+  const l = unit * marker(end, 'len'),
+    h = (unit * marker(end, 'w')) / 2
+  if (type === 'oval' || type === 'diamond') return Math.max(l / 2, h)
+  // The reflection envelope includes the pointed marker's full
+  // length. A narrow open arrow also carries its own miter.
+  const length = type === 'arrow' ? l + (width * Math.max(0, l / h - 2)) / 2 : l
+  return Math.hypot(length, h) * (type === 'arrow' ? 1 : 0.9)
+}
+
 export function arrow(c: Context, end: NodeRef, x: number, y: number, angle: number) {
   const type = attr(end, 'type')
   if (!type || type === 'none') return
-  const size = (key: string) =>
-    Math.max(2, c.lineWidth) * (attr(end, key) === 'sm' ? 2 : attr(end, key) === 'lg' ? 5 : 3)
+  const size = (key: string) => Math.max(2, c.lineWidth) * marker(end, key)
   const w = size('len'),
     h = size('w') / 2
   c.save()

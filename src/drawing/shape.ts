@@ -3,7 +3,7 @@ import { slideColor } from './colors.js'
 import { fillOverlay, raisedPanel, relief, reflect, pictureShadow, sides } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
-import { geometry, fillPath, arrow } from './presets.js'
+import { geometry, fillPath, arrow, arrowRadius } from './presets.js'
 import { outsidePolygon, type ShapePath, type TextRect } from './geometry.js'
 import { Images } from './images.js'
 
@@ -310,10 +310,20 @@ export async function paintShape(
         if (Number.isFinite(dx + dy)) bleed = Math.max(bleed, Math.hypot(dx, dy))
       }
       const margin = Math.max(pad, arrows, text?.pad ?? 0) + bleed
-      await reflect(c, reflection, w, h, margin, async (ctx) => {
-        await ink(ctx)
-        text?.paint(ctx)
-      })
+      await reflect(
+        c,
+        reflection,
+        w,
+        h,
+        margin,
+        arrows
+          ? [arrowRadius(get(line, 'headEnd'), d), arrowRadius(get(line, 'tailEnd'), d)]
+          : undefined,
+        async (ctx) => {
+          await ink(ctx)
+          text?.paint(ctx)
+        },
+      )
     }
   }
   await ink(c)

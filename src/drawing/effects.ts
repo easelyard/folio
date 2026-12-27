@@ -426,6 +426,7 @@ export async function reflect(
   w: number,
   h: number,
   pad: number,
+  ends: [number, number] | undefined,
   paint: (ctx: Context) => void | Promise<void>,
 ) {
   const m = c.getTransform()
@@ -474,7 +475,18 @@ export async function reflect(
       break
     }
   }
-  const mask = ctx.createLinearGradient(0, edge, 0, height ? 0 : -edge)
+  // End markers contribute their full rotation envelopes even when
+  // a pointed tip has no ink beyond the line's actual endpoint.
+  let top = height - edge
+  if (ends) {
+    const [head, tail] = ends
+    const last = b * w + v * h
+    edge = Math.max(edge, head - y, last + tail - y)
+    top = Math.min(0, -head - y, last - tail - y)
+  }
+  // The fade starts midway through the original gap, before scaling.
+  const dist = px(num(effect, 'dist'))
+  const mask = ctx.createLinearGradient(0, edge + dist / 2, 0, top)
   mask.addColorStop(
     clamp(percentage(effect, 'stPos', 0)),
     'rgba(0,0,0,' + clamp(percentage(effect, 'stA', 0.5)) + ')',
@@ -489,9 +501,9 @@ export async function reflect(
   c.save()
   if (fixed) c.setTransform(scale, 0, 0, scale, m.e, m.f)
   c.shadowColor = 'transparent'
-  c.translate(x, y + edge + px(num(effect, 'dist')))
+  c.translate(x, y + edge + dist)
   c.scale(1, -Math.min(2, Math.abs(percentage(effect, 'sy', -1))))
-  c.filter = 'blur(' + Math.min(16, px(num(effect, 'blurRad'))) + 'px)'
+  c.filter = 'blur(' + Math.min(16, scale * px(num(effect, 'blurRad')) * 0.375) + 'px)'
   c.drawImage(canvas, -pad, -edge - pad, cols, rows)
   c.restore()
 }
