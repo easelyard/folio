@@ -43,43 +43,6 @@ const yaheiText = new RegExp(
 )
 const japaneseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
-function paragraphContent(
-  para: Element,
-  frame: TextFrame,
-  marker: boolean,
-  japaneseLineRules: boolean,
-) {
-  const runs = children(para).flatMap((r) => {
-    if (r.localName !== 'AlternateContent') return [r]
-    const choice = get(r, 'Choice')
-    return children(supportedMath(choice) ? choice : (get(r, 'Fallback') ?? choice))
-  })
-  // Layout and master XML is shared by many slides. Resolve fields for
-  // this render before measuring, without replacing their cached text.
-  const runText = (r: Element) =>
-    r.localName === 'fld' &&
-    frame.slide !== undefined &&
-    attr(r, 'type')?.toLowerCase() === 'slidenum'
-      ? String(frame.slide.number)
-      : (get(r, 't')?.textContent ?? '')
-  // A table stop may borrow the right inset only at paragraph end.
-  // Formatting runs can split a sentence anywhere, including before a stop.
-  const hasText = (item: Element) =>
-    (item.localName === 'r' || item.localName === 'fld') && !!runText(item).trim()
-  let lastRun: Element | undefined
-  if (frame.cell && japaneseLineRules) {
-    for (let i = runs.length - 1; i >= 0; i--) {
-      const item = runs[i]
-      if (hasText(item) || ['br', 'm', 'oMath', 'oMathPara'].includes(item.localName)) {
-        lastRun = item
-        break
-      }
-    }
-  }
-  const mathOnly = !marker && !runs.some(hasText)
-  return { runs, runText, lastRun, mathOnly }
-}
-
 // Keep selectors and combining sequences on the shaping path,
 // even when they cross a formatting boundary.
 const japaneseText =
@@ -87,6 +50,45 @@ const japaneseText =
 
 function slideLevel(p: NodeRef, skip: NodeRef) {
   return p?.localName !== 'defPPr' && p?.parentElement !== skip
+}
+
+// Keep the searchable equivalent of a:sym. Only verified private-use
+// slots change face, leaving adjacent text and the list marker alone.
+function symbolSlots(
+  fonts: ReadonlyMap<string, string>,
+  typeface: string,
+  raw: string,
+  latin: Run,
+) {
+  const { alias, embedded, name, bold, italic } = latin.font.identity
+  if (alias || embedded || /[\p{Grapheme_Extend}\p{M}\u200d]/u.test(raw)) return
+  const cells = documentCells(fonts)
+  if (cells.declaredCss(name)) return
+  const style = (italic ? 'italic ' : '') + (bold ? 'bold ' : '')
+  let symbols: Map<string, Run> | undefined
+  for (const glyph of new Set(raw.match(/[\uf000-\uf0ff]/g))) {
+    const slot = symbolSlot(glyph.charCodeAt(0), typeface)
+    if (!slot || substitute(fonts, slot.name) || !cells.hasSymbol(slot.name, glyph, bold, italic))
+      continue
+    const font = {
+      ...latin.font,
+      identity: fontIdentity(slot.name, fonts, bold, italic),
+      face: `${style}${latin.font.size}px "${slot.name}", sans-serif`,
+      forceLargeEm: true,
+    }
+    symbols ??= new Map()
+    symbols.set(glyph, {
+      ...latin,
+      font,
+      cellFont: latin.font,
+      displayText: glyph,
+      caps: undefined,
+      reduced: undefined,
+      substituteWidths: undefined,
+      meiryoLatin: false,
+    })
+  }
+  return symbols && { raw, symbols }
 }
 
 function wrapParagraph(
@@ -134,47 +136,65 @@ function wrapParagraph(
     row.endCell = textCell(metricFace(mark.font.identity))
   }
 
-  const { runs, runText, lastRun, mathOnly } = paragraphContent(
-    para,
-    frame,
-    marker,
-    japaneseLineRules,
-  )
-  // Keep mixed-script paragraphs, tabs and math on their existing paths.
-  // Marks can occupy their own run. Require a local face or an exact
-  // width profile before rounding nominal advances in these paragraphs.
-  let japanese: boolean | undefined
-  let simpleHan: boolean | undefined
-  let han = false
-  let degree = false
-  let marks = false
-  let ascii = true
-  let hyphenated = false
+  const runs = children(para).flatMap((r) => {
+    if (r.localName !== 'AlternateContent') return [r]
+    const choice = get(r, 'Choice')
+    return children(supportedMath(choice) ? choice : (get(r, 'Fallback') ?? choice))
+  })
   const diagram =
     isDiagramText(frame) &&
     (!frame.vertical || ['horz', 'vert', 'vert270'].includes(frame.vertical))
-  const plain =
-    (advances || diagram) &&
-    runs.every((r) => {
-      if (r.localName !== 'r' && r.localName !== 'fld')
-        return ['pPr', 'br', 'endParaRPr'].includes(r.localName)
-      const text = runText(r)
-      if (/^[ -~]*$/.test(text)) {
-        hyphenated ||= text.includes('-')
-        return true
-      }
-      ascii = false
-      if (r.localName === 'r' && japaneseScript.test(text)) {
-        japanese = true
-        return false
-      }
-      if (romanMark.test(text)) {
-        if (!advances || !slideLtr) return false
-        marks = true
-      }
+  // Only a terminal table stop can borrow the right inset. A break
+  // or equation after the last text also ends this allowance.
+  const table = frame.cell && japaneseLineRules
+  let lastRun: Element | undefined
+  let mathOnly = !marker
+  let plain = !!advances || diagram
+  let ascii = true
+  let hyphenated = false
+  let degree = false
+  let marks = false
+  let japanese = false
+  let han = false
+  let simpleJapanese = !!advances && slideLtr
+  let simpleHan = !!advances && slideLtr && presentation
+  // Resolve fields once for this slide without modifying shared master
+  // text. A mark in a separate run still depends on the full paragraph.
+  const texts = runs.map((run) => {
+    const tag = run.localName
+    if (tag !== 'r' && tag !== 'fld') {
+      if (table && ['br', 'm', 'oMath', 'oMathPara'].includes(tag)) lastRun = run
+      if (!['pPr', 'br', 'endParaRPr'].includes(tag)) plain = simpleHan = simpleJapanese = false
+      return ''
+    }
+    const text =
+      tag === 'fld' && frame.slide !== undefined && attr(run, 'type')?.toLowerCase() === 'slidenum'
+        ? String(frame.slide.number)
+        : (get(run, 't')?.textContent ?? '')
+    if (text.length > 100000) throw Error('Text run too large')
+    if ((table || mathOnly) && text.trim()) {
+      if (table) lastRun = run
+      mathOnly = false
+    }
+    if (!plain && (!advances || !slideLtr)) return text
+    if (/^[ -~]*$/.test(text)) {
+      hyphenated ||= ascii && text.includes('-')
+      return text
+    }
+    ascii = false
+    if (plain) {
+      marks ||= romanMark.test(text)
       degree ||= text.includes('°')
-      return romanText.test(text)
-    })
+      plain = (!marks || (!!advances && slideLtr)) && romanText.test(text)
+    }
+    // Meiryo pairs require an ordinary Japanese or Han run, even
+    // after unsupported text. YaHei also counts Han inside fields.
+    japanese ||= tag === 'r' && japaneseScript.test(text)
+    simpleJapanese &&= japaneseText.test(text)
+    simpleHan &&= yaheiText.test(text)
+    han ||= simpleHan && /\p{Script=Han}/u.test(text)
+    return text
+  })
   // A missing threshold leaves diagram shaping to the browser.
   // Distinguish it from an explicit zero, which disables kerning.
   let inheritedKern = diagram ? number(defs, 'kern', -1) : 0
@@ -189,7 +209,6 @@ function wrapParagraph(
     const sources = defs.filter((_, i) => slideLevel(ps[i], ordinary ? undefined : defaults))
     inheritedKern = number(sources, 'kern', para.namespaceURI && !style ? 1200 : 0)
   }
-  let simpleJapanese: boolean | undefined
   let equationAlign: string | undefined
   let breakSize = 0
   for (const [index, r] of runs.entries()) {
@@ -230,8 +249,7 @@ function wrapParagraph(
     const rp = get(r, 'rPr'),
       latin = runStyle(rp, false),
       asian = runStyle(rp, true)
-    const raw = runText(r)
-    if (raw.length > 100000) throw Error('Text run too large')
+    const raw = texts[index]
     const typeface = /[\uf000-\uf0ff]/.test(raw)
       ? attr(child([rp, ...defs], 'sym'), 'typeface')
       : undefined
@@ -241,7 +259,7 @@ function wrapParagraph(
     if (latin.meiryoDigits && /\d$/.test(content)) {
       for (let j = index + 1; j < runs.length; j++) {
         if (!['r', 'fld'].includes(runs[j].localName)) break
-        nextChar = runText(runs[j])[0]
+        nextChar = texts[j][0]
         if (nextChar) break
       }
     }
@@ -263,25 +281,15 @@ function wrapParagraph(
         !documentCells(frame.theme.fonts).declaredCss(name))
     if (advances && device) {
       const roman = /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content)
-      let marked: boolean | 'mixed' = !!simple && marks && romanMark.test(content)
-      // Latin text can occupy a separate run from the Han characters.
-      // Check the whole paragraph once, preserving standalone marks.
+      let marked: boolean | 'mixed' = simple && marks && romanMark.test(content)
       if (
         !plain &&
-        slideLtr &&
+        simpleHan &&
         family === 'Microsoft YaHei' &&
         plainFace &&
         (roman || content.includes('▪'))
-      ) {
-        simpleHan ??= runs.every((run) => {
-          if (run.localName !== 'r' && run.localName !== 'fld')
-            return ['pPr', 'br', 'endParaRPr'].includes(run.localName)
-          const text = runText(run)
-          han ||= /\p{Script=Han}/u.test(text)
-          return yaheiText.test(text)
-        })
-        if (simpleHan) marked = han ? 'mixed' : /[·▪]/u.test(content)
-      }
+      )
+        marked = han ? 'mixed' : /[·▪]/u.test(content)
       if (marked || family === 'Cambria Math' || roman)
         prepareRomanWidths(frame, latin, kern, marked)
     }
@@ -313,18 +321,10 @@ function wrapParagraph(
     // hyphen need explicit Meiryo pairs across punctuation and run breaks.
     if (advances && slideLtr && latin.meiryoLatin && plainFace && !typeface) {
       if (plain) latin.kernAscii = kern && !!widths && ascii && hyphenated
-      else if (
-        (japanese ??= runs.some(
-          (run) => run.localName === 'r' && japaneseScript.test(runText(run)),
-        ))
-      ) {
+      else if (japanese) {
         const fonts = frame.theme.fonts
         if (/[※×–—]/u.test(content) && fonts && !documentCells(fonts).declaredCss(name))
-          latin.meiryoMarks = simpleJapanese ??= runs.every((run) =>
-            run.localName === 'r' || run.localName === 'fld'
-              ? japaneseText.test(runText(run))
-              : ['pPr', 'br', 'endParaRPr'].includes(run.localName),
-          )
+          latin.meiryoMarks = simpleJapanese
         latin.kernAscii =
           kern &&
           /[ -~]/.test(content) &&
@@ -340,50 +340,10 @@ function wrapParagraph(
       c.save()
       c.textRendering = 'optimizeSpeed'
     }
-    // Keep the searchable equivalent of a:sym. Only verified private-use
-    // slots change face, leaving adjacent text and the list marker alone.
-    let symbols: Map<string, Run> | undefined
     const fonts = frame.theme.fonts
-    if (
-      typeface &&
-      advances &&
-      fonts &&
-      !alias &&
-      !embedded &&
-      !/[\p{Grapheme_Extend}\p{M}\u200d]/u.test(raw) &&
-      !documentCells(fonts).declaredCss(name)
-    ) {
-      const { bold, italic } = latin.font.identity
-      const cells = documentCells(fonts)
-      for (const glyph of new Set(raw.match(/[\uf000-\uf0ff]/g))) {
-        const slot = symbolSlot(glyph.charCodeAt(0), typeface)
-        if (
-          !slot ||
-          substitute(fonts, slot.name) ||
-          !cells.hasSymbol(slot.name, glyph, bold, italic)
-        )
-          continue
-        const style = (italic ? 'italic ' : '') + (bold ? 'bold ' : '')
-        const font = {
-          ...latin.font,
-          identity: fontIdentity(slot.name, fonts, bold, italic),
-          face: `${style}${latin.font.size}px "${slot.name}", sans-serif`,
-          forceLargeEm: true,
-        }
-        symbols ??= new Map()
-        symbols.set(glyph, {
-          ...latin,
-          font,
-          cellFont: latin.font,
-          displayText: glyph,
-          caps: undefined,
-          reduced: undefined,
-          substituteWidths: undefined,
-          meiryoLatin: false,
-        })
-      }
-    }
-    addText(content, latin, asian, r === lastRun, nextChar, widths, symbols && { raw, symbols })
+    const slots =
+      typeface && advances && fonts ? symbolSlots(fonts, typeface, raw, latin) : undefined
+    addText(content, latin, asian, r === lastRun, nextChar, widths, slots)
     if (setKerning) c.restore()
   }
   const row = finish()
