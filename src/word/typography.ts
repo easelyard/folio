@@ -769,6 +769,36 @@ export class WordMeasure {
     return design === Math.round((advance * em) / font.size) ? width / unitsPerPixel : advance
   }
 
+  // The breaker measures complete words. Only split them after wrapping
+  // when their independent glyph advances reproduce the shaped run.
+  splitWord(item: TextItem, out: Item[]) {
+    const { text } = item
+    const font = item.font
+    const ligatures =
+      this.cellProfile(font, text)?.ligatures ??
+      (!font.noLigatures && !font.spacing ? font.localLatin?.ligatures : undefined)
+    const parts = /^[\x21-\x7e]+$/.test(text) ? glyphs(text, ligatures) : graphemes.segment(text)
+    const from = out.length
+    let x = item.x,
+      prior = ''
+    for (const part of parts) {
+      const segment = typeof part === 'string' ? part : part.segment
+      if (prior) x += this.pairKerning(prior, segment, font)
+      const width = this.measure(segment, font)
+      if (width <= 0) {
+        out.length = from
+        break
+      }
+      out.push({ ...item, text: segment, x, width, autoGap: undefined })
+      prior = segment
+      x += width
+    }
+    if (out.length <= from + 1 || Math.abs(x - item.x - item.width) > 0.01) {
+      out.length = from
+      out.push(item)
+    }
+  }
+
   // A forced line break can split a ligature or kern pair. Shape complete
   // prefixes. Limit each search to the current line so narrow columns
   // do not rescan the entire remaining word.

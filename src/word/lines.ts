@@ -13,7 +13,7 @@ import {
 import { adjustJapaneseLine, fitsGroup, hangable, hangingMark, leadingMark } from './japanese.js'
 import type { Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
-import { wordUnits } from './typography.js'
+import { wordUnits, type WordMeasure } from './typography.js'
 
 interface LineMetrics {
   vertical?: boolean
@@ -241,6 +241,7 @@ export function finishLine(
   marker?: Font,
   alignedTab = false,
   breakFont?: Font,
+  distribute?: WordMeasure,
 ): Line & { baseline: number } {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
@@ -648,6 +649,27 @@ export function finishLine(
     // keep their natural advances unless distribution was requested.
     if (asian && !gaps && align === 'both') extra = 0
   }
+  // Only an authored distribute alignment shares space inside a word.
+  // Preserve the word-space adjustment on Western lines.
+  if (justify && distribute && !gaps && extra > 0.001) {
+    const expanded: Item[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      if (
+        i >= start &&
+        i < visible &&
+        (i || !marker) &&
+        plainText(item) &&
+        !item.font.noteMark &&
+        item.text.length > 1 &&
+        westernWord.test(item.text)
+      )
+        distribute.splitWord(item, expanded)
+      else expanded.push(item)
+    }
+    visible += expanded.length - items.length
+    items = expanded
+  }
   // A Western opening quote and the following word remain one
   // unit for justification, even across a change of run color.
   let joined: Set<number> | undefined
@@ -718,7 +740,7 @@ export function finishLine(
       else if (inline && item.fill.namespaceURI && item.height > baseline)
         item.clipTop = item.height - baseline
     }
-    if (justify && i >= start && (!japanese || i + 1 < visible)) {
+    if (justify && i >= start && ((!japanese && !distribute) || i + 1 < visible)) {
       if (gaps === 0 && intervals > 0 && !joined?.has(i)) offset += extra / intervals
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
         offset += share + fraction * stretch(i, item)

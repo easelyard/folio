@@ -1272,6 +1272,47 @@ test('Word distributes the space freed by a Japanese final stop on a full line',
   }
 })
 
+test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
+  const page = await openPage(t)
+  const text = '山川12海34木56林'
+  const paragraph = (parts, align = 'distribute') => `<w:p><w:pPr><w:jc w:val="${align}"/></w:pPr>
+ ${parts
+   .map(
+     (part, i) => `<w:r><w:rPr>
+  <w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic"/><w:color w:val="${i % 2 ? '001177' : '000000'}"/>
+  <w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/>
+ </w:rPr><w:t xml:space="preserve">${part}</w:t></w:r>`,
+   )
+   .join('')}</w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${paragraph([text])}${paragraph(['山川1', '2海34', '木56林'])}
+   ${paragraph(['ABCD.'])}${paragraph(['ABCD.'], 'both')}
+   ${paragraph(['A\u0301BC'])}
+   <w:sectPr><w:pgSz w:w="4700" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, text, 'ABCD.', 'ABCD.', 'A\u0301BC'])
+  const origins = (line) => line.map(({ x }) => Math.round((x - line[0].x) * 75) / 100)
+  // The six automatic spaces grow to 6 pt, leaving 31 pt for ten gaps.
+  for (const line of lines.slice(0, 2))
+    assert.deepEqual(
+      origins(line),
+      [0, 15.1, 36.2, 45.3, 60.4, 81.5, 90.6, 105.7, 126.8, 135.9, 151],
+    )
+  assert.deepEqual(origins(lines[2]), [0, 39.25, 78.5, 117.75, 157])
+  assert.ok(
+    Math.abs((lines[3].at(-1).x + lines[3].at(-1).width - lines[3][0].x) * 0.75 - 30) < 0.05,
+  )
+  assert.deepEqual(
+    lines[4].map((item) => item.text),
+    ['A\u0301', 'B', 'C'],
+  )
+})
+
 test('Word uses the document East Asian default for punctuation spacing', async (t) => {
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'
