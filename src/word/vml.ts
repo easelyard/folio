@@ -2,6 +2,7 @@ import { attr, children, get, num, yes } from '../container/package.js'
 import { LegacyParts } from '../container/legacy.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
+import { fontWarnings } from '../fonts/fallback.js'
 import { readyFont } from '../fonts/ready.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
@@ -13,9 +14,10 @@ type Frame = Extract<Item, { kind: 'image' }>
 
 function style(n: Element) {
   const values = new Map<string, string>()
-  for (const part of attr(n, 'style')?.toLowerCase().split(';') ?? []) {
-    const [key, value] = part.split(':')
-    if (value) values.set(key.trim(), value.trim())
+  for (const part of attr(n, 'style')?.split(';') ?? []) {
+    const [name, value] = part.split(':')
+    const key = name.trim().toLowerCase()
+    if (value) values.set(key, (key === 'font-family' ? value : value.toLowerCase()).trim())
   }
   return (key: string) => values.get(key) ?? ''
 }
@@ -360,5 +362,10 @@ export function paintTextPath(
   const ink = (attr(get(node, 'fill'), 'color') ?? attr(node, 'fillcolor') ?? '').split(' ')[0]
   if (/^(#[a-f0-9]{3}(?:[a-f0-9]{3})?|[a-z]+)$/i.test(ink)) c.fillStyle = ink
   c.fillText(text, -measure.width / 2, em / 2 - below)
+  if (c.globalAlpha > 0 && !/^transparent$/i.test(ink))
+    fontWarnings(
+      fonts,
+      windowsCell,
+    )?.({ identity, face: c.font, size: em, spacing: 0, widthScale: 1 })
   record(page, text, -measure.width / 2, -em / 2, measure.width, em)
 }
