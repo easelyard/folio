@@ -35,10 +35,10 @@ const builtins: Record<number, string> = {
   38: '#,##0;(#,##0)',
   39: '#,##0.00;(#,##0.00)',
   40: '#,##0.00;(#,##0.00)',
-  41: '#,##0',
-  42: '$#,##0',
-  43: '#,##0.00',
-  44: '$#,##0.00',
+  41: '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)',
+  42: '_($* #,##0_);_($* (#,##0);_($* "-"_);_(@_)',
+  43: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)',
+  44: '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)',
   45: 'mm:ss',
   46: '[h]:mm:ss',
   47: 'mm:ss.0',
@@ -207,6 +207,21 @@ function matches(test: ReturnType<typeof condition>, value: number) {
   }
 }
 
+// Width-independent display instructions. A chart or a clipboard consumer
+// only needs the original text, even when the grid repeats a character.
+type Spacing = { left: string; right: string; fill: string; at?: number }
+export const numberSpacing = new WeakMap<Cell, Spacing>()
+type Pad = { section: number; pos: number; token: string }
+const unsafePad = /[\p{C}\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}]/u
+
+function untag(part: string) {
+  return part.replace(/"[^"]*"|\[([^\]]*)\]/g, (token, tag?: string) => {
+    if (tag === undefined || /^[hms]+$/i.test(tag)) return token
+    const currency = tag.match(/^\$([^\]-]+)/)?.[1]
+    return currency ? '"' + currency + '"' : ''
+  })
+}
+
 export function formatCellNumber(
   raw: string,
   id: number,
@@ -225,10 +240,15 @@ export function formatCellNumber(
   })
   if (!format || /^general$/i.test(format)) return general(true)
   if (format.length > 512 || format === '@') return general()
-  // Split only unquoted sections. Preserve text and alignment pads, but
-  // omit the repeat-to-fill token: its count depends on the final cell width.
+  // Keep the positions of alignment tokens in the unexpanded section.
+  let pads: Pad[] | undefined
   const sections = ['']
   for (const token of format.match(/"[^"]*"|[\\_*].|./gu) ?? []) {
+    if (token.length > 1 && (token[0] === '*' || token[0] === '_')) {
+      const section = sections.length - 1
+      pads ??= []
+      pads.push({ section, pos: sections[section].length, token })
+    }
     if (token === ';') sections.push('')
     else if (token[0] !== '*')
       sections[sections.length - 1] +=
@@ -256,11 +276,7 @@ export function formatCellNumber(
       if (!negativeOnly) sign = '-'
     } else if (index !== 1 || a?.op === '=' || (a && a.bound > 0)) sign = '-'
   }
-  const pattern = part.replace(/"[^"]*"|\[([^\]]*)\]/g, (token, tag?: string) => {
-    if (tag === undefined || /^[hms]+$/i.test(tag)) return token
-    const currency = tag.match(/^\$([^\]-]+)/)?.[1]
-    return currency ? '"' + currency + '"' : ''
-  })
+  const pattern = untag(part)
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
   const japanese = /\[\$[^\]]*-(?:0*411|ja-JP)\]/i.test(part)
   const placeholder = /general/i.exec(mask)
@@ -280,7 +296,46 @@ export function formatCellNumber(
     if (text === undefined) return { text: raw, numberKind: 'invalid-date' }
     return { text: sign + text, numberKind: 'date' }
   }
-  return { text: numericMask(raw, value, pattern, mask, sign), numberKind: 'number' }
+  const spacing = pads && !unsafePad.test(format) ? { left: '', right: '', fill: '' } : undefined
+  const text = numericMask(raw, value, pattern, mask, sign, spacing)
+  const cell: Cell = { text, numberKind: 'number' }
+  if (spacing && pads && text && alignment(spacing, part, pads, index, sign, text))
+    numberSpacing.set(cell, spacing)
+  return cell
+}
+
+// The numeric field can change length through grouping, scale and rounding.
+// Expand a single fill in the literal prefix or at the end. Match against
+// the formatted prefix so a malformed mask cannot split a character.
+function alignment(
+  spacing: Spacing,
+  part: string,
+  pads: Pad[],
+  index: number,
+  sign: string,
+  text: string,
+) {
+  let count = 0
+  for (const { section, pos, token } of pads) {
+    if (section !== index) continue
+    if (++count > 3) return
+    const ch = token.slice(1)
+    if (token[0] === '_') {
+      if (!untag(part.slice(0, pos)) && text.startsWith(' ')) spacing.left = ch
+      else if (part.slice(pos) === '" "' && text.endsWith(' ')) spacing.right += ch
+      else return
+    } else {
+      if (spacing.fill) return
+      spacing.fill = ch
+      if (pos === part.length) continue
+      const before = untag(part.slice(0, pos))
+      if (/[0?#]/.test(before.replace(/"[^"]*"/g, ''))) return
+      const prefix = (text.startsWith(sign) ? sign : '') + before.trim().replaceAll('"', '')
+      if (!text.startsWith(prefix)) return
+      spacing.at = prefix.length
+    }
+  }
+  return count > 0
 }
 
 // A variable denominator uses the last continued-fraction convergent
@@ -311,7 +366,14 @@ function fractionText(n: number, top: number, bottom: number, whole?: string) {
   return prefix + digits + '/' + String(denominator).padEnd(bottom, ' ')
 }
 
-function numericMask(raw: string, value: number, pattern: string, mask: string, sign: string) {
+function numericMask(
+  raw: string,
+  value: number,
+  pattern: string,
+  mask: string,
+  sign: string,
+  spacing?: Spacing,
+) {
   const literal = (v: string) => v.trim().replace(/"/g, '')
   const match = /[0#?][0#?,]*(?:\.[0#?]+)?(?:E[+-]0+)?,*/i.exec(mask)
   if (!match) return mask.includes('@') ? raw : literal(pattern)
@@ -324,6 +386,13 @@ function numericMask(raw: string, value: number, pattern: string, mask: string, 
   if (ratio) {
     const after = literal(pattern.slice(match.index + ratio[0].length))
     return sign + prefix + fractionText(n, ratio[2].length, ratio[3].length, ratio[1]) + after
+  }
+  // An all-optional integer field is empty at zero. A ? still
+  // occupies a digit position, including before a closing _x.
+  if (!n && /^[#?,]+$/.test(code)) {
+    const count = code.replace(/[^?]/g, '').length
+    if (spacing && (!suffix || suffix === ' ')) spacing.right = '0'.repeat(count)
+    return prefix + ' '.repeat(count) + suffix
   }
   const [whole, fraction = ''] = code.split(/[Ee]/)[0].split('.')
   const precision = Math.min(20, fraction.length)

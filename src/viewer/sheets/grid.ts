@@ -152,7 +152,7 @@ export function sheetReader(
           el.classList.add('spill')
           el.replaceChildren(label)
         }
-        paintCellText(label, data, visibleValue(data, w))
+        paintCellText(label, data, visibleValue(data, w, label))
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.dataset.row = String(row)

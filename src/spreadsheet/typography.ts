@@ -14,6 +14,7 @@ import {
 } from '../fonts/metrics.js'
 import { officeCell, substitutePitch } from '../fonts/wordMetrics.js'
 import { measureAdvance, setTextFont } from '../render/advances.js'
+import { numberSpacing } from '../render/numbers.js'
 
 type Style = Partial<CSSStyleDeclaration>
 const defaultFamily = 'Arial, "Microsoft YaHei", sans-serif'
@@ -456,6 +457,8 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
   // ideographic space can still hang outside the line in pre-wrap.
   if (cell?.style?.lineBreak === 'anywhere' || cell?.style?.wordBreak === 'keep-all')
     box.style.setProperty('text-spacing-trim', 'space-all')
+  // A measured numeric fill belongs on one line, also in row AutoFit.
+  if (cell?.numberKind && numberSpacing.has(cell)) box.style.whiteSpace = 'pre'
   const runs = cell && !cell.numberKind && richCells.get(cell)
   if (!runs || text !== displayText(cell.text)) {
     if (cell && !runs && box.style.height && paintSubstitute(box, cell, text)) return
@@ -581,7 +584,19 @@ export function cellMetrics(cell: Cell) {
     } else append(displayText(text), font, style)
     return Math.max(result, advance)
   }
-  return { inset, width }
+  const pad = cell.numberKind && numberSpacing.get(cell)
+  if (!pad) return { inset, width }
+  // An _x or an unoccupied ? already contributes one blank to the
+  // cell text. Reserve the difference using the final styled face.
+  const gap = (glyphs: string) =>
+    glyphs ? width(glyphs) - width(' '.repeat([...glyphs].length)) : 0
+  const left = Math.max(-cellPadding(style, 'paddingLeft'), gap(pad.left))
+  const right = Math.max(-cellPadding(style, 'paddingRight'), gap(pad.right))
+  return {
+    inset: inset + left + right,
+    width,
+    spacing: { left, right, fill: pad.fill, at: pad.at },
+  }
 }
 
 // A natural-height copy of the grid cell. Both the imported row model

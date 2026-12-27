@@ -78,10 +78,16 @@ test('offline reader preserves document order, page breaks and stored cell value
       <numFmts><numFmt numFmtId="170" formatCode="[&gt;=1000]0.0,&quot;k&quot;;0"/>
       <numFmt numFmtId="171" formatCode="ddd yyyy-mm-dd"/><numFmt numFmtId="172" formatCode="[m]"/>
       <numFmt numFmtId="173" formatCode="[&lt;0][m];[m]"/><numFmt numFmtId="174" formatCode="[&lt;0]&quot;-&quot;0.0;0.0"/>
-      <numFmt numFmtId="175" formatCode="[&lt;0]&quot;-&quot;# ?/?;# ?/?"/></numFmts>
+      <numFmt numFmtId="175" formatCode="[&lt;0]&quot;-&quot;# ?/?;# ?/?"/>
+      <numFmt numFmtId="176" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/>
+      <numFmt numFmtId="177" formatCode="0*‐"/><numFmt numFmtId="178" formatCode="*-0"/>
+      <numFmt numFmtId="179" formatCode="0&quot;*-&quot;"/>
+      <numFmt numFmtId="180" formatCode="&quot;nil&quot;???"/><numFmt numFmtId="181" formatCode="0*💎"/></numFmts>
       <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/>
       <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/>
-      <xf numFmtId="12"/><xf numFmtId="175"/></cellXfs>
+      <xf numFmtId="12"/><xf numFmtId="175"/><xf numFmtId="176"/>
+      <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/></cellXfs>
+      <dxfs><dxf><numFmt numFmtId="178"/></dxf><dxf><numFmt numFmtId="1"/></dxf></dxfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
         strToU8(`<worksheet><cols><col min="4" max="4" width="5"/></cols><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
@@ -99,7 +105,14 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="G4" s="7"><v>-1.125</v></c></row>
       <row r="5"><c r="A5" s="8"><v>-1.5</v></c><c r="B5" s="1"><v>-2</v></c>
       <c r="C5" s="1"><v>-0.01</v></c><c r="D5" s="8"><v>-0.01</v></c>
-      <c r="E5" s="9"><v>-0.056</v></c><c r="F5" s="10"><v>-1.5</v></c></row></sheetData>
+      <c r="E5" s="9"><v>-0.056</v></c><c r="F5" s="10"><v>-1.5</v></c></row>
+      <row r="6"><c r="A6" s="11"><v>12.3</v></c><c r="B6" s="11"><v>-12.3</v></c>
+      <c r="C6" s="11"><v>0</v></c><c r="D6" s="11"><v>123456</v></c>
+      <c r="E6" s="12"><v>12</v></c><c r="F6" s="13"><v>12</v></c><c r="G6" s="14"><v>12</v></c></row>
+      <row r="7"><c r="A7" s="15"><v>12.3</v></c><c r="B7" s="16"><v>0</v></c><c r="C7" s="17"><v>12</v></c><c r="E7" s="12"><v>12</v></c>
+      <c r="F7" s="13"><v>12</v></c></row></sheetData>
+      <conditionalFormatting sqref="E7"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
+      <conditionalFormatting sqref="F7"><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
       <hyperlinks><hyperlink ref="C2" location="'Bay'!$D$1"/>
         <hyperlink ref="D1" location="[other.xlsx]Bay!A1"/></hyperlinks></worksheet>`),
@@ -222,6 +235,28 @@ test('offline reader preserves document order, page breaks and stored cell value
     })
     const at = (row, col) => page.locator(`.cell[data-row="${row}"][data-col="${col}"]`)
     const value = at(0, 3)
+    await at(5, 0).click()
+    assert.equal((await page.locator('#cell-value').textContent()).trim(), '$12.30')
+    const positive = await at(5, 0).textContent()
+    assert.match(positive.trim(), /^\$ +12\.30$/)
+    assert.equal(await at(6, 0).textContent(), positive)
+    assert.equal((await at(6, 1).textContent()).trim(), 'nil')
+    assert.match(await at(6, 2).textContent(), /^12💎+$/u)
+    assert.match((await at(5, 1).textContent()).trim(), /^\$ *\(12\.30\)$/)
+    await at(5, 2).click()
+    assert.match((await at(5, 2).textContent()).trim(), /^\$ +-$/)
+    assert.equal((await page.locator('#cell-value').textContent()).trim(), '$-')
+    await at(5, 0).click()
+    assert.match(await at(5, 3).textContent(), /^#+$/)
+    assert.match(await at(5, 4).textContent(), /^12‐+$/)
+    assert.match(await at(5, 5).textContent(), /^-+12$/)
+    assert.equal(await at(5, 6).textContent(), '12*-')
+    assert.equal(await at(6, 4).textContent(), await at(5, 5).textContent())
+    assert.equal(await at(6, 5).textContent(), '12')
+    await page.locator('.column[data-index="0"]').dblclick()
+    assert.ok((await at(5, 0).textContent()).length > positive.length)
+    assert.equal((await page.locator('#cell-value').textContent()).trim(), '$12.30')
+    await page.click('#restore')
     await at(1, 2).click()
     assert.equal(await page.locator('#cell-value').innerText(), 'Next')
     await page.locator('#jump').click()

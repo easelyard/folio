@@ -1,4 +1,4 @@
-import { formatCellNumber } from '../render/numbers.js'
+import { formatCellNumber, numberSpacing } from '../render/numbers.js'
 import type { styles } from './styles.js'
 import { key, position } from './grid.js'
 import { comparison, expression, type Scalar } from './conditions.js'
@@ -289,7 +289,11 @@ export function conditional(
     if (format && typeof raw === 'number') {
       rawNumbers.set(cell, raw)
       delete cell.general
-      Object.assign(cell, formatCellNumber(String(raw), format.id, format.code, date1904))
+      const result = formatCellNumber(String(raw), format.id, format.code, date1904)
+      Object.assign(cell, result)
+      const spacing = numberSpacing.get(result)
+      if (spacing) numberSpacing.set(cell, spacing)
+      else numberSpacing.delete(cell)
     }
     cell.style = { ...cell.style, ...style }
     if (iconSet || dataBar) decorate(cell.style, iconSet, dataBar, rtl)

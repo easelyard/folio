@@ -1,6 +1,7 @@
 import type { Cell, Sheet } from '../../api.js'
 import {
   cellMetrics,
+  cellPadding,
   displayText,
   fitColumnText,
   measureBox,
@@ -81,20 +82,60 @@ function fitGeneral(text: string, positions: number, fits: (label: string) => bo
   }
 }
 
-export function visibleValue(cell: Cell | undefined, width: number) {
+// A repeated run can kern or form ligatures. Check the estimate against
+// the whole label, with a bound for wide merges and tiny characters.
+function fillText(
+  text: string,
+  fill: string,
+  at: number,
+  available: number,
+  width: (s: string) => number,
+) {
+  const step = width(fill)
+  if (!(step > 0)) return text
+  const label = (n: number) => text.slice(0, at) + fill.repeat(n) + text.slice(at)
+  const fits = (n: number) => width(label(n)) <= available
+  let high = 1025,
+    low = Math.min(high - 1, Math.max(0, Math.floor((available - width(text)) / step)))
+  if (!fits(low)) {
+    high = low
+    low = 0
+  } else if (low === high - 1 || !fits(low + 1)) return label(low)
+  while (low + 1 < high) {
+    const n = Math.floor((low + high) / 2)
+    if (fits(n)) low = n
+    else high = n
+  }
+  return label(low)
+}
+
+export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLElement) {
   if (!cell?.text) return ''
   if (!cell.numberKind) return displayText(cell.text)
   const metrics = cellMetrics(cell)
   const available = width - metrics.inset
   const fits = (label: string) => metrics.width(label) <= available + 0.5
-  if (cell.general && cell.numberKind !== 'invalid-date') {
+  const { spacing } = metrics
+  if (spacing) {
+    if (fits(cell.text)) {
+      const { left, right, fill, at = cell.text.length } = spacing
+      if (box) {
+        if (left) box.style.paddingLeft = cellPadding(cell.style, 'paddingLeft') + left + 'px'
+        if (right) box.style.paddingRight = cellPadding(cell.style, 'paddingRight') + right + 'px'
+      }
+      return fill && Number.isFinite(available)
+        ? fillText(cell.text, fill, at, available, metrics.width)
+        : cell.text
+    }
+  } else if (cell.general && cell.numberKind !== 'invalid-date') {
     const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
     const compact = fitGeneral(cell.text, positions, fits)
     if (compact) return compact
   } else if (cell.numberKind !== 'invalid-date' && fits(cell.text)) return displayText(cell.text)
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
   const hashWidth = metrics.width('#')
-  return '#'.repeat(Math.min(256, Math.max(1, Math.floor(available / Math.max(1, hashWidth)))))
+  const room = available + (spacing ? spacing.left + spacing.right : 0)
+  return '#'.repeat(Math.min(256, Math.max(1, Math.floor(room / Math.max(1, hashWidth)))))
 }
 
 export function autoFit(
