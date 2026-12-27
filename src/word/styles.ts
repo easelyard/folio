@@ -225,6 +225,23 @@ export function markerAscent(font: Font) {
     return font.size * sourceMetrics[family].ascent
 }
 
+// In a compressed document Word infers East Asian layout from the
+// default font slot, before Normal or direct run formatting. Omitted
+// run defaults use the minor theme. An empty rPrDefault clears it.
+function defaultEastAsianLayout(defaults: NodeRef) {
+  if (!defaults) return true
+  const fonts = get(defaults, 'rPr', 'rFonts')
+  if (/^(?:major|minor)EastAsia$/.test(value(fonts, 'eastAsiaTheme') ?? '')) return true
+  const name = value(fonts, 'eastAsia')?.trim()
+  if (!name || name.length > 256) return false
+  // Word recognizes its regional defaults here. Other East Asian
+  // faces, including proportional MS fonts, do not activate layout.
+  const family = fontIdentity(name).family ?? name
+  return /^(?:SimSun|SimHei|DengXian|MS Mincho|MS Gothic|Yu Gothic|Batang|Gulim|굴림|P?MingLiU|新?細明體)$/i.test(
+    family,
+  )
+}
+
 const romanCharsets = new Map([
   ['Malgun Gothic', 'Batang'],
   ['Microsoft YaHei', 'SimSun'],
@@ -381,11 +398,13 @@ export class WordStyles {
     this.fonts = pkg.fonts
     this.reportPresets = !!warningCells(pkg.fonts)
     this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
-    this.useFELayout = enabled(get(settings, 'compat', 'useFELayout'))
     this.noPunctuationKerning = enabled(get(settings, 'noPunctuationKerning'))
     const compression = value(get(settings, 'characterSpacingControl'))
     this.compressKana = compression === 'compressPunctuationAndJapaneseKana'
     this.compressPunctuation = compression === 'compressPunctuation' || this.compressKana
+    this.useFELayout =
+      enabled(get(settings, 'compat', 'useFELayout')) ||
+      (!this.legacy && this.compressPunctuation && defaultEastAsianLayout(run))
     this.noGridCompression =
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
