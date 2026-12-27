@@ -42,7 +42,7 @@ test('shared value axes respect all series, label space and explicit units', asy
   assert.deepEqual(result.fixed, [-5, 0, 5, 10])
 })
 
-test('3D columns respect depth, labels, negative fills and legend spacing', async (t) => {
+test('3D columns and slide legends respect labels, order, spacing and fills', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -55,7 +55,7 @@ test('3D columns respect depth, labels, negative fills and legend spacing', asyn
     format: 'esm',
     write: false,
   })
-  const [flat, rotated, reversed, negative, gaps] = await page.evaluate(async (code) => {
+  const [flat, rotated, reversed, negative, gaps, key, ink] = await page.evaluate(async (code) => {
     const { drawChart } = await import(
       URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
     )
@@ -126,15 +126,41 @@ test('3D columns respect depth, labels, negative fills and legend spacing', asyn
     const page = { canvas, items: [], inverse: new DOMMatrix() }
     await drawChart(page, {}, space, {}, 600, 300, {}, undefined, 'presentation')
     const [a, b, c] = page.items.filter((item) => ['A', 'North', 'Southeast'].includes(item.text))
+    // Check the green area key relative to its label, and that
+    // unstyled legend text picks up the slide's purple foreground.
+    const area = new DOMParser().parseFromString(
+      space.outerHTML.replaceAll('bar3DChart', 'areaChart').replace('<barDir val="col"/>', ''),
+      'application/xml',
+    ).documentElement
+    const root = new DOMParser().parseFromString(
+      '<themeElements><clrScheme><dk1><srgbClr val="552299"/></dk1></clrScheme></themeElements>',
+      'application/xml',
+    ).documentElement
+    canvas.clearRect(0, 0, 600, 300)
+    page.items = []
+    await drawChart(page, {}, area, { root }, 600, 300, {}, undefined, 'presentation')
+    const name = page.items.find((i) => i.text === 'North')
+    const pixels = canvas.getImageData(0, Math.floor(name.y + name.height / 2), 600, 1).data
+    const green = []
+    for (let i = 0; i < pixels.length; i += 4)
+      if (pixels[i + 1] > 180 && pixels[i] < 90 && pixels[i + 2] < 90) green.push(i / 4)
+    const text = canvas.getImageData(name.x, name.y, name.width, name.height).data
+    const themed = text.some(
+      (v, i) => i % 4 === 1 && text[i + 1] > text[i - 1] && text[i - 1] > v + 20,
+    )
     return [
       await render(0),
       await render(25),
       await render(25, true),
       negative,
       [b.x - a.x - a.width, c.x - b.x - b.width],
+      name.x - (green[0] + green.at(-1) + 1) / 2,
+      themed,
     ]
   }, outputFiles[0].text)
   assert.ok(gaps[0] > 0 && Math.abs(gaps[1] - gaps[0]) < 0.5)
+  assert.ok(key > 9 && key < 11)
+  assert.ok(ink)
   assert.ok(Math.abs(flat.x) < 1)
   assert.ok(rotated.x > 20)
   assert.ok(rotated.sides > 500)

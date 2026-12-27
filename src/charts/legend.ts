@@ -1,3 +1,4 @@
+import { slideColor } from '../drawing/colors.js'
 import { radarSeriesStroke } from './radar.js'
 import { wrapWords } from './wrapping.js'
 import { attr, children, get, num, px, yes } from '../container/package.js'
@@ -180,7 +181,10 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   })
   const rp = get(legend, 'txPr', 'p', 'pPr', 'defRPr') ?? get(legend, 'txPr', 'p', 'endParaRPr')
   const bold = ['1', 'true'].includes(attr(rp, 'b') ?? '')
-  const foreground = color(get(rp, 'solidFill'), theme, ink)
+  // Slide legends inherit the theme text color unless the chart
+  // or the legend specifies its own foreground.
+  const automatic = classic && ctx.measuredLabels && !get(ctx.defaults, 'solidFill')
+  const foreground = color(get(rp, 'solidFill'), theme, automatic ? slideColor(theme, 'tx1') : ink)
   if (classic && !entries.length) return { bounds }
   const requested = textSize(legend, classic ? size : textSize(space, Math.min(size, 40 / 3)))
   // In slide charts the square key consumes 90% of a line cell. A line
@@ -270,17 +274,22 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
       let x = vertical ? startX : (w - items.span) / 2
       for (const { entry, key, width } of items.items) {
         const { s, g, i } = entry
+        // Slide legends offset each symbol from the slot midpoint
+        // by a quarter of the padding, toward the text in a row.
+        const center = x + key / 2 + (vertical ? -padding : padding) / 4
         if (lineKey(g)) {
+          const half = key * 0.425
+          const cx = cell ? center : x + half
           if (g.type === 'radar') {
             ctx.c.beginPath()
-            ctx.c.moveTo(x, y)
-            ctx.c.lineTo(x + key * 0.85, y)
+            ctx.c.moveTo(cx - half, y)
+            ctx.c.lineTo(cx + half, y)
             radarSeriesStroke(ctx, s)
           } else if (!markerOnly(g))
             line(
-              x,
+              cx - half,
               y,
-              x + key * 0.85,
+              cx + half,
               y,
               g === ctx.variedLine ? ctx.lineColor(s, i) : s.line,
               Math.max(1.5, px(num(get(s.node, 'spPr', 'ln'), 'w', 24000))),
@@ -290,7 +299,7 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
           marker(
             s,
             varied ? s.points[i] : undefined,
-            x + key * 0.425,
+            cx,
             y,
             symbol,
             n * 0.4,
@@ -299,8 +308,9 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
           )
         } else {
           ctx.c.fillStyle = ctx.dataFill(g, s, entry.points ? i : undefined)
-          const side = n * (classic ? 0.55 : 0.7)
-          ctx.c.fillRect(x + (classic ? (n - side) / 2 : 0), y - side / 2, side, side)
+          const side = cell ? key / 2 : n * (classic ? 0.55 : 0.7)
+          const left = cell ? center - side / 2 : x + (classic ? (n - side) / 2 : 0)
+          ctx.c.fillRect(left, y - side / 2, side, side)
         }
         label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
         x += width + layout.gap
