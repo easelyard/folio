@@ -500,6 +500,7 @@ export function romanMetrics(
   fonts: ReadonlyMap<string, string>,
   identity: FontIdentity,
   kern: boolean,
+  marks = false,
 ) {
   const { family, name, bold, italic, alias, embedded } = identity
   if (alias || embedded) return
@@ -519,7 +520,8 @@ export function romanMetrics(
     if (!bold && !italic) adjustments = verdanaPairs
   } else if (!italic && /^Noto Serif$/i.test(name.trim())) widths = bold ? notoSerifBold : notoSerif
   else if (/^Lucida Sans Unicode$/i.test(name.trim())) widths = lucida
-  else if (!/^Consolas$/i.test(name.trim())) return
+  // The device profile includes the fixed-width symbol repertoire.
+  else if (marks || !/^Consolas$/i.test(name.trim())) return
   const cells = documentCells(fonts)
   const serif = widths === notoSerif || widths === notoSerifBold
   // The PowerPoint Noto Serif cuts keep nominal positions above the kerning threshold.

@@ -1,5 +1,5 @@
 import { readyFont } from '../fonts/ready.js'
-import { prepareRomanWidths } from './tokenMetrics.js'
+import { prepareRomanWidths, romanMark } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import {
@@ -32,6 +32,10 @@ import {
   paragraphProperties,
 } from './typography.js'
 
+const romanText = new RegExp(
+  '^(?:[ -~°\\p{Script=Latin}\\u2010-\\u201f…\\n]|' + romanMark.source + ')*$',
+  'u',
+)
 const japaneseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 function paragraphContent(
@@ -127,10 +131,11 @@ function wrapParagraph(
     japaneseLineRules,
   )
   // Keep mixed-script paragraphs, tabs and math on their existing paths.
-  // The sign may be in its own run. Preserve shaping across the whole
-  // paragraph when a custom face supplies any part of the measurement.
+  // Marks can occupy their own run. Require a local face or an exact
+  // width profile before rounding nominal advances in these paragraphs.
   let japanese: boolean | undefined
   let degree = false
+  let marks = false
   let ascii = true
   let hyphenated = false
   const diagram =
@@ -151,8 +156,12 @@ function wrapParagraph(
         japanese = true
         return false
       }
+      if (romanMark.test(text)) {
+        if (!advances || !slideLtr) return false
+        marks = true
+      }
       degree ||= text.includes('°')
-      return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
+      return romanText.test(text)
     })
   // A missing threshold leaves diagram shaping to the browser.
   // Distinguish it from an explicit zero, which disables kerning.
@@ -229,27 +238,32 @@ function wrapParagraph(
     // Custom faces in tables retain their own shaping. Keep complex
     // paragraphs on the cell layout path as well.
     const { alias, embedded, family, name } = latin.font.identity
+    const regular = !latin.shift && latin.caps !== 'small'
+    const simple = plain && (!marks || (regular && !alias && !embedded && !latin.font.spacing))
     const device =
       presentation ||
-      (plain &&
+      (simple &&
         !alias &&
         !embedded &&
         frame.theme.fonts &&
         !documentCells(frame.theme.fonts).declaredCss(name))
+    const marked = simple && marks && romanMark.test(content)
     if (
       advances &&
       device &&
-      (family === 'Cambria Math' || /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
+      (marked ||
+        family === 'Cambria Math' ||
+        /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
     )
-      prepareRomanWidths(frame, latin, kern)
+      prepareRomanWidths(frame, latin, kern, marked)
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
-    const plainLatin = plain && device && !latin.shift && latin.caps !== 'small'
+    const plainLatin = simple && device && regular
     let widths: GlyphWidths | undefined
     if (
       advances &&
       plainLatin &&
-      (!degree ||
+      ((!degree && !marks) ||
         latin.substituteWidths ||
         (!alias &&
           !embedded &&

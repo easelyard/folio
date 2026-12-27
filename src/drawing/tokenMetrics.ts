@@ -17,6 +17,9 @@ import {
 } from '../render/advances.js'
 import { east, type GlyphWidths, type Row, type Run, type TextFrame } from './typography.js'
 
+// A bare arrow is text. Keep joined sequences, selectors and
+// combining marks on the original shaping path.
+export const romanMark = /[·•\u2190-\u21ff]/u
 const simSun = (family?: string) => family === 'SimSun' || family === 'NSimSun'
 const simSunLatin = /^[ -~°\u00a0–—‘’“”•…]+$/u
 const simSunWide = /^[\u3000-\u301f㎝\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
@@ -192,7 +195,7 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
 
 // Use the same per-glyph fitting and paint steps as the Japanese profiles.
 // PowerPoint adds one native design unit when it simulates bold.
-export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
+export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean, marks = false) {
   const fonts = frame.theme.fonts
   if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
   const pairs = run.reduced ? !!run.reduced.pairs : kern
@@ -202,7 +205,7 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
   const metrics =
     cells && (cells.missingLatin(identity) || cells.matchesClassic(identity, century))
       ? century
-      : romanMetrics(fonts, identity, pairs)
+      : romanMetrics(fonts, identity, pairs, marks)
   if (!metrics) {
     // Cambria Math has a single cut. Slides compress its synthetic
     // bold before rounding each glyph and adding the stroke.
@@ -235,7 +238,13 @@ function substituteGlyph(
   font: MeasuredFont,
   profile: NonNullable<Run['substituteWidths']>,
 ) {
-  const em = profile.nominal(ch)
+  let em = profile.nominal(ch)
+  // One uncovered mark can use the actual fallback without discarding
+  // the surrounding Latin design advances.
+  if (!em && profile.latin && font.kerning && romanMark.test(ch)) {
+    const probe = { ...designFont(font), widthScale: 1 }
+    em = measureAdvance(c, ch, probe).advance / probe.size
+  }
   if (!em) return
   const nominal = masterUnits(em * (font.size * 6)) / 6
   const advance = (nominal + font.spacing) * font.widthScale
