@@ -105,6 +105,9 @@ export function chartContext(
     groups.every((g) => g.node.localName === 'pieChart' || g.node.localName === 'doughnutChart')
   const disk = automatic && slideLayout && groups.every((g) => g.node.localName === 'pie3DChart')
   const measuredLayout = categoryPlot || radarPlot || roundPlot || disk
+  // Automatic XY axes and legends use the same glyph advances.
+  // Retain their existing heading and numeric layout policies.
+  const measuredLabels = measuredLayout || (xy && slideLayout)
   // Only complete, valid inner rectangles can set the numeric width
   // before laying out labels. Partial ones inherit the measured bounds.
   function plotBox(bounds?: Bounds) {
@@ -163,7 +166,8 @@ export function chartContext(
       'Arial, "Microsoft YaHei", sans-serif'
     // Titles keep their normal pair kerning. Category, legend and axis
     // labels use individual glyph advances for both layout and painting.
-    const kerning = measuredLayout ? (title ? 'auto' : 'none') : undefined
+    const measured = title ? measuredLayout : measuredLabels
+    const kerning = measured ? (title ? 'auto' : 'none') : undefined
     return { requested: resolved, identity, face: css, size: n, spacing: 0, widthScale: 1, kerning }
   }
   // Share the requested face's measured cell with label(), which reports
@@ -396,6 +400,7 @@ export function chartContext(
     standard,
     categoryPlot,
     measuredLayout,
+    measuredLabels,
     fixedCategory,
     innerPlot,
     xy,

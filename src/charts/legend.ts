@@ -187,7 +187,11 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   // sample reserves 24 pt independent of the label font. Horizontal rows
   // distribute another 20% of their total measured width between entries.
   const cell =
-    classic && ctx.measuredLayout ? ctx.lineCell(requested, bold, rp).leading * requested : 0
+    classic && ctx.measuredLabels ? ctx.lineCell(requested, bold, rp).leading * requested : 0
+  // Scatter entries share one key width. A marker-only style still
+  // reserves a line sample unless every visible series has no line.
+  const scatterLine =
+    cell && entries.some(({ g, s }) => g.type === 'scatter' && s.line !== 'transparent')
   const inline = !!cell && !vertical
   function pack(n: number) {
     const gap = cell ? 0 : n * 0.9
@@ -195,8 +199,10 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
     const extent = inline ? w * 0.9 : Math.max(n * 2, r - l)
     const items = entries.map((entry) => {
       let key = 1.1 * n
-      if (cell) key = lineKey(entry.g) ? 24 * pt : 0.9 * cell
-      else if (lineKey(entry.g)) {
+      if (cell) {
+        const sample = entry.g.type === 'scatter' ? scatterLine : lineKey(entry.g)
+        key = sample ? 24 * pt : 0.9 * cell
+      } else if (lineKey(entry.g)) {
         const sample = markerOnly(entry.g) ? 0.8 : 1.2
         key = n * (ctx.autoPlot && vertical ? sample : 2.15)
       }
