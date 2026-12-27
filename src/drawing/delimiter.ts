@@ -213,14 +213,24 @@ export function fractionSlash(
 
 // Group characters span the base. Stretch the shaft, keeping the
 // arrowheads or the brace's hooks and midpoint at the control size.
-export function groupMark(symbol: string, span: number, em: number, ink: string): Formula {
+export function groupMark(
+  symbol: string,
+  span: number,
+  em: number,
+  ink: string,
+  word = false,
+): Formula {
   const brace = symbol === '⏟' || symbol === '⏞'
+  // Word arrows start at the inline advance and retain their side
+  // bearings as the shaft grows.
+  const arrow = word && !brace
+  const minimum = arrow ? (symbol === '↔' ? 0.925 : 0.838) : 1
+  let width = Math.max(span, em * minimum)
   // Short braces use the widest fixed form that fits.
-  let width = Math.max(span, em)
   if (brace && span < 2 * em)
     width = em * ([1.735, 1.46, 1].find((size) => size * em <= span) ?? 0.62)
   const weight = em * 0.055
-  const above = em * (brace ? 0.1575 : 0.24)
+  const above = em * (brace ? 0.1575 : arrow ? 0.2 : 0.24)
   return {
     width,
     above,
@@ -233,8 +243,9 @@ export function groupMark(symbol: string, span: number, em: number, ink: string)
       c.lineCap = 'round'
       c.lineJoin = 'round'
       c.setLineDash([])
-      const left = x + weight / 2,
-        right = x + width - weight / 2
+      const inset = weight * (arrow ? 1.5 : 0.5)
+      const left = x + inset,
+        right = x + width - inset
       c.beginPath()
       if (brace) {
         const center = (left + right) / 2
@@ -248,15 +259,16 @@ export function groupMark(symbol: string, span: number, em: number, ink: string)
         c.lineTo(right - arc, y)
         c.quadraticCurveTo(right, y, right, y - offset)
       } else {
-        const head = em * 0.28
+        const head = arrow ? above : em * 0.28
+        const half = arrow ? above - weight / 2 : em * 0.18
         c.moveTo(left, y)
         c.lineTo(right, y)
         for (const dir of [-1, 1]) {
           if ((dir === 1 && symbol === '←') || (dir === -1 && symbol === '→')) continue
           const tip = dir === 1 ? right : left
-          c.moveTo(tip - dir * head, y - em * 0.18)
+          c.moveTo(tip - dir * head, y - half)
           c.lineTo(tip, y)
-          c.lineTo(tip - dir * head, y + em * 0.18)
+          c.lineTo(tip - dir * head, y + half)
         }
       }
       c.stroke()

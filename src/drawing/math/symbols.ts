@@ -192,6 +192,10 @@ function variableWidth(display: string) {
   return total / 1000
 }
 
+function emulatesOperator(node: Element | null) {
+  return node?.localName === 'box' && on(get(node, 'boxPr'), 'opEmu')
+}
+
 function neighbor(node: Element | null) {
   if (!node || node.localName.endsWith('Pr')) return ''
   return node.localName === 'r' ? (get(node, 't')?.textContent ?? '') : '\ufffc'
@@ -294,7 +298,8 @@ export function symbols(
     if (math?.optical) {
       // The optical italic j adds about twice the usual script bearing.
       if (officePreset && display === '𝑗') width = Math.max(width, n * (slidePreset ? 0.5 : 0.47))
-      else if (figures) width += (text.length * n) / 36
+      else if (figures || (wordPreset && math.grouped && /^[A-Z]+$/.test(text)))
+        width += (text.length * n) / 36
       else if (
         (presentation || math.grouped || text.length === 1) &&
         /^[A-Za-zα-ωΑ-Ω]+$/.test(text)
@@ -319,6 +324,9 @@ export function symbols(
       if (math?.grouped && math.optical && /^[0-9A-Za-z]+$/.test(text)) {
         const ink = scriptInk(text, n, above, below, slidePreset && n < size * 0.7)
         above = /^[A-Z]+$/.test(text) ? n * 0.635 : ink.above
+        // In script annotations a short ascender (italic t) still
+        // rises above the optical x-height.
+        if (wordPreset && nominal.above > n * 0.55) above = Math.max(above, n * 0.61)
         below = ink.below
       }
     } else if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
@@ -519,6 +527,13 @@ export function symbols(
             ? space(after)
             : 0
         if (punctuate) {
+          // An operator before an emulated operator loses its following
+          // space. After the box, a binary sign acts as a prefix.
+          if (i === tokens.length - 1 && emulatesOperator(e.nextElementSibling)) right = 0
+          if (!i && emulatesOperator(e.previousElementSibling)) {
+            if (relation) left = 0
+            else right = 0
+          }
           if (/[.,:;]$/.test(before)) left = 0
           if (/^[.,:;]/.test(after) && !/^[.,]\d/.test(after)) right = 0
         }

@@ -51,7 +51,7 @@ function largeOperator(
   }
 }
 
-// Inline slide operator advances in control ems.
+// Inline Office operator advances in control ems.
 const inlineOperators = new Map([
   ['∑', 0.709],
   ['∏', 0.813],
@@ -468,7 +468,7 @@ export function formula(
         !wordPreset ||
         n < size ||
         !box.width ||
-        (tag !== 'func' && bounds.above + bounds.below < em * 1.5)
+        (tag !== 'func' && tag !== 'box' && bounds.above + bounds.below < em * 1.5)
       )
         return box
       const next = e?.nextElementSibling
@@ -478,8 +478,10 @@ export function formula(
       const left =
         (prev?.localName === 'r' && /[\p{L}\p{N}]$/u.test(get(prev, 't')?.textContent ?? '')) ||
         (prev?.localName === tag && (tag === 'func' || tag === 'nary'))
-      if (right) box = { ...box, width: box.width + em / 6 }
-      return left ? { ...box, ...combine(box.width + em / 6, [[box, em / 6, 0]]) } : box
+      // A box with m:opEmu takes the space of a binary operator.
+      const gap = tag === 'box' ? (em * 4) / 18 : em / 6
+      if (right) box = { ...box, width: box.width + gap }
+      return left ? { ...box, ...combine(box.width + gap, [[box, gap, 0]]) } : box
     }
     function stretch(text: string, body: Formula, single = false) {
       if (!text) return empty
@@ -704,7 +706,7 @@ export function formula(
         const operator = glyph(ch, em * scale)
         // The substitute sum is much wider than the inline Cambria Math sign.
         const advance =
-          slidePreset && !large
+          officePreset && (presentation || integral) && !large
             ? inlineOperators.get(ch)
             : wordInline && fallback && ch === '∑'
               ? 0.709
@@ -726,7 +728,7 @@ export function formula(
           gap = 0
         // Integral variants share the slant of one stem, including
         // double and triple signs. Approximate the offset in control ems.
-        const slanted = integral && ((large && wordDisplay) || slidePreset)
+        const slanted = integral && ((large && wordDisplay) || officePreset)
         const correction = slanted
           ? Math.min(sign.width, em * (large ? (variant?.slant ?? 3 / 8) : 0.2))
           : 0
@@ -821,9 +823,10 @@ export function formula(
         const ch = prop(props, 'chr') ?? (tag === 'groupChr' ? '⏟' : '̂')
         const bottom = tag !== 'acc' && prop(props, 'pos') !== 'top'
         const alignBottom = !!get(props, 'vertJc') && (prop(props, 'vertJc') ?? 'bot') === 'bot'
-        const brace = wordPreset && tag === 'groupChr' && /^[⏟⏞]$/.test(ch)
+        const arrow = tag === 'groupChr' && /^[←→↔]$/.test(ch)
+        const group = wordPreset && tag === 'groupChr' && (arrow || /^[⏟⏞]$/.test(ch))
         const aligned = bottom === alignBottom
-        const body = child('e', brace && aligned ? small : n)
+        const body = child('e', group && aligned ? small : n)
         if (wordPreset && tag === 'bar') {
           // Reserve one additional rule of leading beyond the bar.
           const rule = bar(body.width, em)
@@ -837,30 +840,36 @@ export function formula(
             ? { ...result, below: result.below + em * ruleThickness }
             : { ...result, above: result.above + em * ruleThickness }
         }
-        if (brace) {
-          // With matching position and alignment the brace owns the
+        if (group) {
+          // With matching position and alignment the mark owns the
           // baseline and its base becomes a reduced annotation.
-          const mark = groupMark(ch, body.width, em, ink)
+          const mark = groupMark(ch, body.width, em, ink, true)
           const width = Math.max(mark.width, body.width)
           const shift = aligned ? (bottom ? -em * 0.783 : em * 0.577) : 0
-          const offset = bottom
-            ? Math.max(em * 0.488, (aligned ? 0 : body.below) + em * 0.375) - mark.below
-            : -(aligned ? em * 0.835 : body.above + em * 0.375) + mark.above
+          let offset: number
+          if (arrow) {
+            // A baseline arrow sits on the math axis. Above or below a
+            // full-sized expression, leave one rule of clearance.
+            const gap = em * ruleThickness
+            if (aligned) offset = axis
+            else offset = bottom ? body.below + mark.above + gap : -body.above - mark.below - gap
+          } else
+            offset = bottom
+              ? Math.max(em * 0.488, (aligned ? 0 : body.below) + em * 0.375) - mark.below
+              : -(aligned ? em * 0.835 : body.above + em * 0.375) + mark.above
           const first: Piece = [body, (width - body.width) / 2, shift]
           const second: Piece = [mark, (width - mark.width) / 2, offset]
           return combine(width, aligned ? [second, first] : [first, second])
         }
-        const mark =
-          tag === 'groupChr' && /^[←→↔]$/.test(ch)
-            ? groupMark(ch, body.width, n, ink)
-            : tag === 'bar' || ch === '̅' || ch === '¯' || ch === '‾'
-              ? bar(body.width, n)
-              : glyph(
-                  ({ '̂': 'ˆ', '̃': '˜', '̇': '˙', '̈': '¨', '⃗': '→' } as Record<string, string>)[
-                    ch
-                  ] ?? ch,
-                  n * 0.7,
-                )
+        const mark = arrow
+          ? groupMark(ch, body.width, n, ink)
+          : tag === 'bar' || ch === '̅' || ch === '¯' || ch === '‾'
+            ? bar(body.width, n)
+            : glyph(
+                ({ '̂': 'ˆ', '̃': '˜', '̇': '˙', '̈': '¨', '⃗': '→' } as Record<string, string>)[ch] ??
+                  ch,
+                n * 0.7,
+              )
         if (tag === 'groupChr' && aligned) {
           return bottom ? limits(mark, body, empty) : limits(mark, empty, body)
         }
@@ -880,12 +889,14 @@ export function formula(
         const script = wordPreset && tag === 'eqArr' && n < size
         return stackRows(matrix, tag === 'm', props, em, axis, displayMetrics, script)
       }
-      default:
-        return row(
+      default: {
+        const box = row(
           children(e)
             .filter((a) => !a.localName.endsWith('Pr'))
             .map((v) => parse(v, n, depth + 1, inherited)),
         )
+        return tag === 'box' && on(props, 'opEmu') ? spaced(box) : box
+      }
     }
   }
   try {
