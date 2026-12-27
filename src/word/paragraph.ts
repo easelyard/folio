@@ -140,6 +140,24 @@ function balancedSpace(
     return latin.size / 2
 }
 
+// In balanced East Asian text the paragraph mark gives a single final
+// Western space a half cell. Check the fitted line so a space carried
+// onto another line and spaces in tab stops or fields retain their width.
+function terminalSpace(p: Element, run: Extract<Inline, { kind: 'content' }>, items: Item[]) {
+  if (!run.text.endsWith(' ')) return 0
+  const { latin, asian, latinOnly } = run
+  if (latinOnly || !asian.eastAsianCell || latin.eastAsianCell) return 0
+  if (latin.spacing || latin.widthScale !== 1 || latin.shift || latin.border) return 0
+  if (latin.caps === 'small' || latin.identity.alias || latin.identity.embedded) return 0
+  const prior = items.at(-2)
+  const tail = items.at(-1)
+  if (tail?.kind !== 'text' || tail.text !== ' ') return 0
+  if (prior?.kind !== 'text' || prior.fitted || prior.note || !/[\x21-\x7e]$/.test(prior.text))
+    return 0
+  if (descendant(p, 'tab') || descendant(p, 'fldSimple') || descendant(p, 'fldChar')) return 0
+  return latin.size / 2 - tail.width
+}
+
 // A high ANSI closing quote can hang after Chinese text.
 function closingQuote(font: Font, asian: Font, previous: Item | undefined, compressed: boolean) {
   if (font.chinese || !asian.chinese || previous?.kind !== 'text' || !previous.font.chinese)
@@ -226,6 +244,7 @@ export class Layout {
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const { measure, scriptGap } = this.measurement
     let fallbackReserve = 0
+    let finalSpaceAdjustment = 0
     function prepareWord(parts: WordPart[]) {
       let width = 0
       for (const [i, part] of parts.entries()) {
@@ -409,6 +428,8 @@ export class Layout {
               } else addToken(part.text, part.font, text[offset] ?? after, asian.japanese)
             }
           }
+          if (next.done && balance && !fit && !metrics.legacy && !metrics.vertical)
+            finalSpaceAdjustment = terminalSpace(p, run, cursor.items)
           break
         }
         case 'text': {
@@ -524,6 +545,17 @@ export class Layout {
       (this.splitMark && trailingBreak === 'page')
     )
       finish(true)
+    // Keep the original fit and ink. Extend the selection and any
+    // underline shared with preceding runs after line compaction.
+    if (finalSpaceAdjustment) {
+      const tail = lines.at(-1)?.items.at(-1)
+      if (tail?.kind === 'text') {
+        tail.naturalWidth = tail.width
+        tail.width += finalSpaceAdjustment
+        const span = tail.underlineSpans?.[0]
+        if (span) tail.underlineSpans = [[span[0], span[1] + finalSpaceAdjustment]]
+      }
+    }
     if (fit) {
       const ratio = align === 'center' ? 0.5 : align === 'right' || align === 'end' ? 1 : 0
       for (const { items } of lines) {
