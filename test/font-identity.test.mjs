@@ -8,6 +8,9 @@ async function loadFonts() {
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
+                 export { WordStyles } from '../word/styles.ts'
+                 export { runFormat } from '../drawing/typography.ts'
+                 export { documentCells, fontWarnings } from './fallback.ts'
                  export { prepareRomanWidths } from '../drawing/tokenMetrics.ts'
                  export { wordSymbolFace, wordSymbolSlot } from './wordSymbols.ts'
                  export { fontParts } from '../word/fontSlots.ts'
@@ -202,6 +205,73 @@ test('Word retains a substitute across missing symbols until a real glyph resume
   )
   assert.equal(parts[0].font, check)
   assert.equal(parts[2].font, arrow)
+})
+
+test('Word and slides substitute missing faces and report the requested family', async (t) => {
+  const { host, runFormat, WordStyles, documentCells, fontWarnings } = await loadFonts()
+  const family = 'Myriad Pro'
+  const css = { family, status: 'loaded' }
+  t.after(() => {
+    delete host.createElement
+    host.fonts.delete(css)
+  })
+  let present = false
+  host.createElement = () => ({
+    getContext: () => ({
+      measureText() {
+        return { width: present || this.font.endsWith('monospace') ? 4200 : 3700 }
+      },
+    }),
+  })
+  const node = (localName, key, value) => ({
+    localName,
+    attributes: [],
+    getAttribute: (k) => (key === k ? value : null),
+  })
+  function select(name, fonts = new Map(), slide = true) {
+    const props = { ...node('rPr', 'i', '1'), firstElementChild: node('latin', 'typeface', name) }
+    return runFormat({ bodies: [], theme: { fonts } }, [], 1, slide)(props, false).font
+  }
+  const fonts = new Map()
+  const warnings = []
+  documentCells(fonts).listener = (w) => warnings.push([w.code, w.family, w.reason])
+  // Empty defaults let the reader resolve the run without a browser DOM.
+  const firstElementChild = {
+    localName: 'rPrDefault',
+    nextElementSibling: { localName: 'pPrDefault' },
+  }
+  const styles = { firstElementChild: { localName: 'docDefaults', firstElementChild } }
+  const word = new WordStyles({ fonts, link() {}, xml: () => styles }, '')
+  const run = (name) => word.font([{ firstElementChild: node('rFonts', 'w:ascii', name) }], false)
+  const latin = run('Palatino')
+  assert.equal(latin.identity.name, 'Palatino Linotype')
+  assert.equal(latin.face, run('Palatino Linotype').face)
+  documentCells(fonts).preset(latin.declaredPreset)
+  const font = select(family, fonts)
+  assert.equal(font.identity.name, 'Segoe UI')
+  assert.equal(font.face, select('Segoe UI').face)
+  assert.equal(font.identity.italic, true)
+  const report = fontWarnings(fonts)
+  report(font)
+  report(select(family, fonts))
+  assert.deepEqual(warnings, [
+    ['font-metrics-fallback', 'Palatino', 'font-unavailable'],
+    ['font-metrics-fallback', family, 'font-unavailable'],
+  ])
+
+  assert.equal(select('MYRIAD PRO LIGHT').identity.name, 'Segoe UI Light')
+  assert.equal(select('Helvetica Neue').identity.name, 'Arial')
+  assert.equal(select('Myriad Pro Light Cond').identity.name, 'Segoe UI Light')
+  assert.equal(select('Helvetica Neue Light').identity.name, 'Helvetica Neue Light')
+  assert.equal(select('Myriad Web Pro').identity.name, 'Myriad Web Pro')
+  assert.equal(select(family, new Map(), false).identity.name, family)
+  assert.equal(select(family, new Map([['myriad pro', 'Private']])).identity.alias, 'Private')
+  assert.equal(select(family, new Map([['segoe ui', family]])).identity.name, family)
+  host.fonts.add(css)
+  assert.equal(select(family).identity.name, family)
+  host.fonts.delete(css)
+  present = true
+  assert.equal(select(family).identity.name, family)
 })
 
 test('slides fit missing or verified Cambria Math text and preserve supplied faces', async (t) => {

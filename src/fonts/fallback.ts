@@ -5,7 +5,13 @@ import { invokeWarning } from '../warnings.js'
 import type { LatinWidths } from './latinWidths.js'
 import { aptosDisplay, aptosDisplayBold } from './latinWidthData.js'
 import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
-import { metricFace, textCell, type FontIdentity, type MeasuredFont } from './metrics.js'
+import {
+  fontIdentity,
+  metricFace,
+  textCell,
+  type FontIdentity,
+  type MeasuredFont,
+} from './metrics.js'
 
 type Fonts = ReadonlyMap<string, string>
 type BrowserCell = LineMetrics & { externalLeading: number }
@@ -307,8 +313,9 @@ class DocumentCells {
     return match(name) || !!japaneseFamily(name)?.some(match)
   }
 
-  preset({ name, alias, embedded, bold, italic }: FontIdentity) {
+  preset({ name, alias, embedded, bold, italic, missingName }: FontIdentity) {
     if (!this.listener || embedded || this.warned.size >= limit) return
+    if (missingName) return this.warn(missingName, 'font-unavailable', 'preset')
     const family = name.trim()
     const face = alias ?? family
     if (!validFamily(family) || !validFamily(face)) return
@@ -986,6 +993,38 @@ export function documentCells(fonts: Fonts) {
   let state = cells.get(fonts)
   if (!state) cells.set(fonts, (state = new DocumentCells()))
   return state
+}
+
+// Word and PowerPoint share these missing Latin family substitutions.
+// Keep the original request for diagnostics and select the substitute
+// once, so ink, advances and line metrics use the same face.
+export function officeSubstitute(identity: FontIdentity, fonts?: Fonts): FontIdentity {
+  if (!fonts || identity.family || identity.alias || identity.embedded || identity.missingName)
+    return identity
+  const name = identity.name.trim()
+  let target: string
+  if (/^Myriad Pro Light(?: Cond)?$/i.test(name)) target = 'Segoe UI Light'
+  else if (
+    /^Myriad Pro(?: (?:Regular|Italic|Black|Medium|Extra|Condensed))?$/i.test(name) ||
+    /^Myriad Pro (?:(?:Semi)?Bold(?: Cond)?|Cond(?: Bold)?)$/i.test(name) ||
+    /^Lucida Grande(?: Bold)?$/i.test(name)
+  )
+    target = 'Segoe UI'
+  // Helvetica Neue Light and Helvetica Light differ across hosts and styles.
+  else if (
+    /^Helvetica Neue(?: LT(?: Std| Pro)?| Medium| Bold| UltraLight| Condensed)?$/i.test(name) ||
+    /^(?:Helvetica(?:Neue(?:-Light)?)?|Geneva)$/i.test(name)
+  )
+    target = 'Arial'
+  else if (/^MS Sans Serif$/i.test(name)) target = 'Microsoft Sans Serif'
+  else if (/^Palatino(?:-Roman| Bold)?$/i.test(name)) target = 'Palatino Linotype'
+  else if (/^Times(?: Roman)?$/i.test(name)) target = 'Times New Roman'
+  else if (/^Courier$/i.test(name)) target = 'Courier New'
+  else return identity
+  const cells = documentCells(fonts)
+  if (fonts.has(target.toLowerCase()) || cells.declaredCss(name) || !cells.missingLatin(identity))
+    return identity
+  return { ...fontIdentity(target, fonts, identity.bold, identity.italic), missingName: name }
 }
 
 export function clearCells(fonts: Fonts) {

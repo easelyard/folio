@@ -1,7 +1,7 @@
 import type { PictureBullet } from './images.js'
 import { readyFont } from '../fonts/ready.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
-import { documentCells } from '../fonts/fallback.js'
+import { documentCells, officeSubstitute } from '../fonts/fallback.js'
 import {
   fontIdentity,
   windowsCell,
@@ -164,12 +164,13 @@ function family(
     )
     script = attr(match, 'script') ?? script
   }
-  const identity = fontIdentity(
+  const requested = fontIdentity(
     name ?? '',
     theme.fonts,
     yes(prop(runStyles, 'b')),
     yes(prop(runStyles, 'i')),
   )
+  const identity = presentation && !ea ? officeSubstitute(requested, theme.fonts) : requested
   const { alias } = identity
   const prefix = alias ? quote(alias) + ', ' : ''
   // Office leaves Yu Gothic kana unkerned, even on systems where
@@ -182,7 +183,13 @@ function family(
     face:
       prefix +
       (ea ? '' : aptosPrefix(theme.fonts, identity)) +
-      fallbackFamily(name, ea, script, theme.fonts, presentation ? identity : undefined),
+      fallbackFamily(
+        identity.name || name,
+        ea,
+        script,
+        theme.fonts,
+        presentation ? identity : undefined,
+      ),
     // Only the requested face, its local equivalents, or a document alias
     // may supply pair metrics. The rest of the CSS stack is for display.
     kernFace:

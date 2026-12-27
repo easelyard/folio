@@ -34,7 +34,13 @@ import {
 } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
-import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
+import {
+  browserTextCell,
+  documentCells,
+  fallbackCell,
+  officeSubstitute,
+  warningCells,
+} from '../fonts/fallback.js'
 import { officeCell, substitutePitch, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
@@ -953,7 +959,7 @@ export class WordStyles {
       const prior = symbols?.get(ch)
       if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
-      if (identity.name !== high.name) return font
+      if ((identity.missingName ?? identity.name) !== high.name) return font
       const name = wordSymbolFace(identity, this.fonts, ch, font.registeredLatin)
       const cache = (symbols ??= new Map())
       if (!name) {
@@ -1109,10 +1115,18 @@ export class WordStyles {
       : east && japanese
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
-    const authored = request.name
-    const resolved = this.resolveFace(authored, bold, italic)
-    let name = resolved.name
-    const primary = fontIdentity(name, this.pkg.fonts, bold, italic)
+    const resolved = this.resolveFace(request.name, bold, italic)
+    const choice = fontIdentity(resolved.name, this.pkg.fonts, bold, italic)
+    const primary =
+      !east &&
+      !resolved.stack &&
+      resolved.name === request.name &&
+      !substitute(this.alternates?.names, request.name)
+        ? officeSubstitute(choice, this.fonts)
+        : choice
+    // Shape the substitute as a direct selection, retaining the source for warnings.
+    const authored = primary.missingName ? primary.name : request.name
+    let name = primary.name
     const requested =
       this.fonts && !rotate && !this.legacy && this.compatibilityMode >= 12 && !resolved.stack
         ? localizedAsian(primary, this.fonts)
