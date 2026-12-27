@@ -3,7 +3,7 @@ import { LegacyParts } from '../container/legacy.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
 import { fontWarnings } from '../fonts/fallback.js'
-import { localCjkFallback, substitute } from '../fonts/family.js'
+import { latinFallback, localCjkFallback, substitute } from '../fonts/family.js'
 import { readyFont } from '../fonts/ready.js'
 import { prepareText, record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
@@ -17,6 +17,14 @@ type Frame = Extract<Item, { kind: 'image' }>
 
 // Keep each grouped label's orientation with its original XML path.
 const groupAxes = new WeakMap<Element, DOMMatrixReadOnly>()
+
+// Word stores relative offsets in tenths of a percent. Negative
+// sentinels (-100000 and -100001) leave the normal alignment active.
+function relativeOffset(css: ReturnType<typeof style>, edge: 'left' | 'top') {
+  const raw = css('mso-' + edge + '-percent')
+  const value = Number(raw)
+  if (raw && Math.abs(value) < 100000) return value / 1000
+}
 
 // VML groups position their children in a scaled, rotated coordinate
 // system. Word lays out each text story upright in its resulting frame.
@@ -65,10 +73,15 @@ export function vmlTextBoxes(
           ? (range(css('mso-' + dimension + '-relative'))[1] * percent) / 1000
           : length(css(dimension))
       function place(extent: number, original: number) {
-        const align = css(position),
-          basis = css(position + '-relative')
+        const relative = relativeOffset(css, start)
+        const align = relative === undefined ? css(position) : ''
+        const basis = css(position + '-relative')
         const [origin, room] = range(basis)
-        const offset = length(css('margin-' + start) || css(start)) + (size - original) / 2
+        // A relative position places the turned frame's leading edge.
+        const offset =
+          relative === undefined
+            ? length(css('margin-' + start) || css(start)) + (size - original) / 2
+            : relative * room
         const aligned = (space: number) =>
           align === 'center'
             ? (space - extent) / 2
@@ -334,8 +347,8 @@ function alignPath(
 ) {
   const angle = ((rotation % 180) + 180) % 180
   if (!(angle % 90)) return
-  const x = shape('mso-position-horizontal')
-  const vertical = shape('mso-position-vertical')
+  const x = relativeOffset(shape, 'left') === undefined ? shape('mso-position-horizontal') : ''
+  const vertical = relativeOffset(shape, 'top') === undefined ? shape('mso-position-vertical') : ''
   const basis = shape('mso-position-vertical-relative')
   // Story-relative vertical offsets use the paragraph origin.
   const y = (!basis || basis === 'text') && vertical !== 'top' ? '' : vertical
@@ -422,6 +435,7 @@ export function paintTextPath(
     italic = props('font-style') === 'italic'
   const identity = fontIdentity(font, fonts, bold, italic)
   const face = identity.alias || font
+  const family = (!identity.alias && latinFallback(fonts, font)) || '"' + face + '", '
   // The supplementary Song faces omit most basic Han. Keep their
   // own glyphs first, then use the document's SimSun for missing ones.
   const song = /^(?:SimSun|宋体)-Ext[BG]$/i.test(font)
@@ -431,7 +445,7 @@ export function paintTextPath(
   const c = page.canvas
   const em = 256
   c.font = readyFont(
-    (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + face + '", ' + fallback,
+    (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px ' + family + fallback,
     c.canvas,
   )
   const measure = c.measureText(text)
