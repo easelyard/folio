@@ -217,20 +217,19 @@ function coversCjk(c: CanvasRenderingContext2D, primary: string) {
 }
 
 class PresenceProbe {
-  readonly known = new Map<string, boolean>()
+  readonly known = new Map<string, boolean | undefined>()
   context?: CanvasRenderingContext2D | null
 
   present(font: string) {
     if (typeof document === 'undefined') return
     const key = font.toLowerCase()
-    const prior = this.known.get(key)
-    if (prior !== undefined) return prior
+    if (this.known.has(key)) return this.known.get(key)
     if (this.known.size >= limit) return
     try {
       if (this.context === undefined)
         this.context = document.createElement('canvas').getContext('2d')
       if (!this.context) return
-      const present = fontAvailable(this.context, font + ', ')
+      const present = availability(this.context, font + ', ')
       this.known.set(key, present)
       return present
     } catch {
@@ -241,14 +240,19 @@ class PresenceProbe {
 
 // The browser cannot enumerate installed faces. A loaded CSS subset can
 // cover the document's text while lacking the Latin sample entirely.
-function absent(c: CanvasRenderingContext2D, primary: string, sample = 'Wim03') {
+function availability(c: CanvasRenderingContext2D, primary: string, sample = 'Wim03') {
   const width = (tail: string) => {
     c.font = primary + tail
     return c.measureText(sample).width
   }
   const a = width('monospace')
   const b = width('serif')
-  return a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
+  // Zero or non-finite widths cannot establish presence or absence.
+  if (a > 0 && b > 0 && Number.isFinite(a + b)) return a === b
+}
+
+function absent(c: CanvasRenderingContext2D, primary: string, sample?: string) {
+  return availability(c, primary, sample) === false
 }
 
 class DocumentCells {
