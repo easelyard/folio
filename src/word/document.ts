@@ -20,10 +20,18 @@ import { pageTextBoxes } from './textBox.js'
 import { paintTextPath } from './vml.js'
 import { displayText, leaderUnitsPerPixel } from './typography.js'
 import { fillNode, type Theme } from '../drawing/style.js'
-function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
+function underline(
+  c: CanvasRenderingContext2D,
+  font: Font,
+  x: number,
+  y: number,
+  w: number,
+  anchor: 'center' | 'top' = 'center',
+) {
   const kind = font.underline
   if (!kind || w <= 0) return
   const weight = Math.max(0.8, font.size * 0.05) * (/heavy|thick/i.test(kind) ? 1.8 : 1)
+  if (anchor === 'top') y += weight / 2
   c.save()
   c.strokeStyle = font.underlineColor ?? font.ink
   c.lineWidth = weight
@@ -263,6 +271,12 @@ async function draw(
       await diagram(paint, pkg, images, item.fill, theme, item.width, item.height)
     else await images.draw(c, item.fill, w, h, theme)
     c.restore()
+    if (frame?.underline) {
+      // The rule spans the inline advance, including effects. Its top
+      // lies halfway down the reserved descent, outside the bitmap clip.
+      const { font, descent } = frame.underline
+      underline(c, font, item.x, item.y + item.height + descent / 2, item.width, 'top')
+    }
   }
   async function paintItems(items: Item[], vertical = false, borderOrder?: readonly Side[]) {
     const layers = items.filter(

@@ -74,7 +74,12 @@ export type Item = Box &
         penInset?: number
         clipTop?: number
         /** Original picture and center offset inside its inline advance. */
-        picture?: Box & { advance: number; cell?: number; clip?: { y: number; height?: number } }
+        picture?: Box & {
+          advance: number
+          cell?: number
+          underline?: { font: Font; descent: number }
+          clip?: { y: number; height?: number }
+        }
       }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )

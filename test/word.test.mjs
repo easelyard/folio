@@ -498,9 +498,8 @@ test('Word fills vertical columns right to left and keeps the header horizontal'
   )
 })
 
-test('Word fits the picture inside its wrapping extent before rotation', async (t) => {
-  const page = await openPage(t)
-  const png = await page.evaluate(() => {
+function bluePhoto(page) {
+  return page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 4
     const c = canvas.getContext('2d')
@@ -508,6 +507,72 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     c.fillRect(0, 0, 4, 4)
     return canvas.toDataURL().split(',')[1]
   })
+}
+
+test('Word reserves a descender for an underlined picture on the line grid', async (t) => {
+  const page = await openPage(t)
+  const png = await bluePhoto(page)
+  const image = (
+    kind,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+    <w:r><w:rPr>
+    <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+    <w:sz w:val="24"/><w:u w:val="${kind}" w:color="FF0000"/><w:lang w:eastAsia="ja-JP"/>
+    </w:rPr><w:drawing><wp:inline><wp:extent cx="914400" cy="552450"/>
+      <wp:effectExtent l="0" t="0" r="28575" b="0"/>
+      <a:graphic><a:graphicData><pic:pic>
+        <pic:blipFill><a:blip r:embed="photo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+        <pic:spPr><a:prstGeom prst="rect"/></pic:spPr>
+      </pic:pic></a:graphicData></a:graphic>
+    </wp:inline></w:drawing></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"
+    xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+    <w:body>${image('none')}${image('single')}
+    <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
+      <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/>
+      <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+    </w:body></w:document>`),
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="photo" Type="${rel}/image" Target="media/photo.png"/>
+      <Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/></Relationships>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat><w:useFELayout/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/media/photo.png': Buffer.from(png, 'base64'),
+  })
+  const pixels = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = 2 * width
+    canvas.height = 2 * height
+    const c = canvas.getContext('2d', { willReadFrequently: true })
+    await file.renderPage(0, canvas)
+    const pixel = (x, y) => Array.from(c.getImageData(x * 2, y * 2, 1, 1).data.slice(0, 3))
+    // Each 58px picture occupies three 24px grid rows. The underline
+    // lifts the second picture and extends into its 3px right effect.
+    return [
+      pixel(50, 53),
+      pixel(50, 56),
+      pixel(50, 113),
+      pixel(50, 125),
+      pixel(50, 185),
+      pixel(146, 185),
+      pixel(148, 185),
+    ]
+  })
+  const white = [255, 255, 255],
+    blue = [0, 136, 204],
+    red = [255, 0, 0]
+  assert.deepEqual(pixels, [white, blue, white, blue, red, red, white])
+})
+
+test('Word fits the picture inside its wrapping extent before rotation', async (t) => {
+  const page = await openPage(t)
+  const png = await bluePhoto(page)
   const paragraph = (kind, cx, rotation = 0, first = false, extent = 914400) => {
     const floating = kind === 'anchor'
     const position = floating

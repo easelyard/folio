@@ -403,6 +403,8 @@ export function finishLine(
       if (item.kind === 'image' && item.picture) {
         hasPicture = true
         pictureCell = Math.max(pictureCell, item.picture.cell ?? 0)
+        // An underline reserves the drawing run's descender below the baseline.
+        if (item.picture.underline) descent = Math.max(descent, item.picture.underline.descent)
       } else if (!metrics.vertical && item.kind === 'image' && rule === 'auto' && grid > 0) {
         const inline = item.fill.closest('*|inline')
         if (inline) {
@@ -516,7 +518,7 @@ export function finishLine(
     } else if (grid || rule === 'atLeast') {
       // Align the complete inline cell, including visible text descenders.
       // Minimum spacing adds room above the last occupied grid band.
-      // Without visible text the grid centers the picture alone.
+      // Without text or an underline the grid centers the picture alone.
       const cell = Math.max(imageHeight, ascent) + descent
       const snapped = grid
         ? Math.ceil(Math.round(cell * 15) / Math.max(1, Math.round(grid * 15))) * grid

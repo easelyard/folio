@@ -11,7 +11,7 @@ import type { Item, Line, Paragraph, Note } from './model.js'
 import { gridTail, latinToken } from './lines.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { fontParts } from './fontSlots.js'
-import { cellHeight } from './characters.js'
+import { ascent, cellHeight } from './characters.js'
 import { projectSymbols } from './slotProjection.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
@@ -494,13 +494,12 @@ export class Layout {
             finish()
           } else {
             // In Word 2013 and later the drawing run supplies a text cell.
-            if (
-              image.picture &&
-              this.styles.compatibilityMode >= 15 &&
-              metrics.rule === 'auto' &&
-              !metrics.grid
-            )
-              image.picture.cell = cellHeight(run.latin)
+            if (image.picture && this.styles.compatibilityMode >= 15 && metrics.rule === 'auto') {
+              const font = run.latin
+              if (!metrics.grid) image.picture.cell = cellHeight(font)
+              else if (!metrics.vertical && font.underline === 'single')
+                image.picture.underline = { font, descent: cellHeight(font) - ascent(font) }
+            }
             const excess = cursor.x + image.width - metrics.end
             if (cursor.items.length && (image.picture ? wordUnits(excess) : excess) > 0) finish()
             if (bands) builder.fitRange(image.width)
