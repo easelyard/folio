@@ -139,6 +139,23 @@ function drawRun(
   }
 }
 
+// A Word picture keeps the outer extent for placement and text flow.
+// Fit its drawing transform from the unrotated top left. This applies
+// to both the direct bitmap path and the shape path, excluding groups.
+function pictureSize(fill: Element, width: number, height: number) {
+  const pic = fill.localName === 'blipFill' ? fill.parentElement : fill
+  if (pic?.localName === 'pic' && pic.parentElement?.localName === 'graphicData') {
+    const ext = get(pic, 'spPr', 'xfrm', 'ext')
+    const cx = num(ext, 'cx'),
+      cy = num(ext, 'cy')
+    if (cx > 0 && cy > 0 && Number.isSafeInteger(cx) && Number.isSafeInteger(cy)) {
+      const scale = Math.min(width / cx, height / cy)
+      return { w: scale * cx, h: scale * cy }
+    }
+  }
+  return { w: width, h: height }
+}
+
 async function draw(
   page: PaperPage,
   paint: PaintContext,
@@ -161,10 +178,11 @@ async function draw(
     c.translate(item.x, item.y)
     const frame = item.picture
     const scale = frame ? item.width / frame.advance : 1
-    const w = frame ? frame.width * scale : item.width
-    const h = frame ? frame.height * scale : item.height
-    const left = frame ? (item.width - w) / 2 + frame.x * scale : 0
-    const top = frame ? (item.height - h) / 2 + frame.y * scale : 0
+    const width = frame ? frame.width * scale : item.width
+    const height = frame ? frame.height * scale : item.height
+    const left = frame ? (item.width - width) / 2 + frame.x * scale : 0
+    const top = frame ? (item.height - height) / 2 + frame.y * scale : 0
+    const { w, h } = pictureSize(item.fill, width, height)
     const clip = frame?.clip
     const pic = item.fill.localName === 'pic'
     const group = item.fill.localName === 'wgp' || item.fill.localName === 'grpSp'

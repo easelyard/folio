@@ -1,4 +1,5 @@
 import { attr, get, num, px } from '../container/package.js'
+import { pictureTurn } from '../drawing/shape.js'
 import type { Exclusion } from './floatingTables.js'
 import type { Item, Line, Paragraph } from './model.js'
 import type { Layout } from './paragraph.js'
@@ -21,10 +22,17 @@ export function drawingArea(
       num(effects, side) +
         num(anchor, 'dist' + side.toUpperCase(), side === 'l' || side === 'r' ? 114300 : 0),
     )
-  const top = y + image.y - edge('t')
-  const bottom = y + image.y + image.height + edge('b')
-  const left = x + image.x - edge('l')
-  const right = x + image.x + image.width + edge('r')
+  // As for the inline advance, a near-vertical picture turns the
+  // wrapping box by a quarter turn about the original center.
+  const turn =
+    image.kind === 'image' &&
+    image.fill.localName === 'pic' &&
+    pictureTurn(num(get(image.fill, 'spPr', 'xfrm'), 'rot'))
+  const shift = turn ? (image.width - image.height) / 2 : 0
+  const top = y + image.y - edge('t') - shift
+  const bottom = y + image.y + image.height + edge('b') + shift
+  const left = x + image.x - edge('l') + shift
+  const right = x + image.x + image.width + edge('r') - shift
   const side = attr(wrap, 'wrapText')
   const full = wrap.localName === 'wrapTopAndBottom'
   const useLeft = side === 'left' || (side === 'largest' && left >= width - right)

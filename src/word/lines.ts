@@ -153,6 +153,12 @@ export function fitInterwordSpaces(
   }
   for (let i = start; i < items.length; i++) {
     const item = items[i]
+    // An inline picture keeps its advance. In a justified line the
+    // spaces between words can still contract around it.
+    if (end !== undefined && item.kind === 'image' && item.picture) {
+      word = true
+      continue
+    }
     if (!plainText(item)) return
     if (classicAverage && (item.font.spacing || item.font.widthScale !== 1)) return
     if (item.text === ' ') {

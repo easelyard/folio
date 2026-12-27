@@ -391,6 +391,86 @@ test('Word fills vertical columns right to left and keeps the header horizontal'
   )
 })
 
+test('Word fits the picture inside its wrapping extent before rotation', async (t) => {
+  const page = await openPage(t)
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 4
+    const c = canvas.getContext('2d')
+    c.fillStyle = '#0088cc'
+    c.fillRect(0, 0, 4, 4)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const paragraph = (kind, cx, rotation = 0, first = false) => {
+    const floating = kind === 'anchor'
+    const position = floating
+      ? `<wp:positionH relativeFrom="column"><wp:posOffset>-114300</wp:posOffset></wp:positionH>
+        <wp:positionV relativeFrom="paragraph"><wp:posOffset>304800</wp:posOffset></wp:positionV>`
+      : ''
+    return `<w:p><w:pPr>${first ? '' : '<w:pageBreakBefore/>'}
+      <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+      <w:r><w:drawing><wp:${kind} distL="0" distR="0">${position}
+        <wp:extent cx="914400" cy="457200"/>${floating ? '<wp:wrapSquare wrapText="bothSides"/>' : ''}
+        <a:graphic><a:graphicData><pic:pic>
+        <pic:blipFill><a:blip r:embed="photo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
+        <pic:spPr><a:xfrm rot="${rotation}"><a:ext cx="${cx}" cy="457200"/></a:xfrm>
+        <a:prstGeom prst="rect"/></pic:spPr></pic:pic></a:graphicData></a:graphic>
+      </wp:${kind}></w:drawing></w:r>
+      <w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="24"/></w:rPr><w:t>sample</w:t></w:r>
+      </w:p>`
+  }
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"
+    xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+    xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+    <w:body>${paragraph('inline', 228600, 0, true)}${paragraph('anchor', 228600, 5400000)}
+    ${paragraph('inline', 0)}
+    <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
+      <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+     <Relationship Id="photo" Type="${rel}/image" Target="media/photo.png"/></Relationships>`),
+    'word/media/photo.png': Buffer.from(png, 'base64'),
+  })
+  const results = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = width
+    canvas.height = height
+    const c = canvas.getContext('2d', { willReadFrequently: true })
+    const result = []
+    for (let i = 0; i < file.pageCount; i++) {
+      const items = await file.renderPage(i, canvas)
+      const blue = (x, y) => c.getImageData(x, y, 1, 1).data[2] === 204
+      const samples =
+        i === 1
+          ? [
+              [26, 100],
+              [69, 100],
+              [82, 100],
+              [69, 120],
+            ]
+          : [
+              [52, 62],
+              [70, 62],
+              [74, 62],
+              [140, 62],
+            ]
+      result.push([Math.round(items[0].x), ...samples.map((p) => blue(...p))])
+    }
+    return result
+  })
+  // The advance stays 96px for a 24px bitmap. The turned anchor
+  // wraps around the full extent while the ink rotates about its own center.
+  assert.deepEqual(results, [
+    [144, true, true, false, false],
+    [108, true, true, false, false],
+    [144, true, true, true, true],
+  ])
+})
+
 test('Word keeps inline pictures and tables upright when a vertical section ends', async (t) => {
   const page = await openPage(t)
   const p = (
