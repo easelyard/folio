@@ -334,9 +334,9 @@ export function text(
     const previousWidth = w
     w = h
     h = previousWidth
-    // bodyPr insets belong to physical rectangle edges (§21.1.2.1.1).
-    // A clockwise line starts at the top and its first column is on the right.
-    if (!cell && vertical !== 'wordArtVert')
+    // Both bodyPr insets and tcPr margins belong to physical edges
+    // (§21.1.2.1.1, §21.1.3.17). A clockwise line starts at the top.
+    if (vertical !== 'wordArtVert')
       [left, top, rightInset, bottom] = clockwise
         ? [top, rightInset, bottom, left]
         : [bottom, left, top, rightInset]
