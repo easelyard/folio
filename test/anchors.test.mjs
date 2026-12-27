@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { build } from 'esbuild'
+import { chromium } from 'playwright-core'
+import { zipSync, strToU8 } from 'fflate'
+import { presetConstants } from '../scripts/presets.mjs'
+import { legacyWorkbook } from './workbook.mjs'
+
+const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
+
+function workbook(png) {
+  const rels = (...entries) =>
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    entries
+      .map(([id, type, path]) => `<Relationship Id="${id}" Type="${r}/${type}" Target="${path}"/>`)
+      .join('') +
+    '</Relationships>'
+  const marker = (name, col, row, x, y) =>
+    `<xdr:${name}><xdr:col>${col}</xdr:col><xdr:colOff>${x * 9525}</xdr:colOff>
+       <xdr:row>${row}</xdr:row><xdr:rowOff>${y * 9525}</xdr:rowOff></xdr:${name}>`
+  const picture = (id) => `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="Tile ${id}">
+    <a:hlinkClick r:id="jump"/></xdr:cNvPr><xdr:cNvPicPr/></xdr:nvPicPr>
+    <xdr:blipFill><a:blip r:embed="tile"/></xdr:blipFill><xdr:spPr/></xdr:pic>`
+  const chart =
+    '<xdr:graphicFrame><a:graphic><a:graphicData><c:chart r:id="plot"/></a:graphicData></a:graphic></xdr:graphicFrame>'
+  const anchor = (part, mode) =>
+    `<xdr:twoCellAnchor${mode ? ' editAs="' + mode + '"' : ''}>
+      ${marker('from', 2, 3, 6, 5)}${marker('to', 7, 12, 3, 4)}${part}<xdr:clientData/></xdr:twoCellAnchor>`
+  const parts = {
+    'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${r}"><sheets><sheet name="Garden" sheetId="1" r:id="s"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': rels(['s', 'worksheet', 'worksheets/sheet1.xml']),
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}" xmlns:r="${r}">
+      <sheetFormatPr defaultRowHeight="15" customHeight="1"/>
+      <sheetData><row r="25"><c r="K25"><v>1</v></c></row></sheetData><drawing r:id="d"/></worksheet>`,
+    'xl/worksheets/_rels/sheet1.xml.rels': rels(['d', 'drawing', '../drawings/drawing1.xml']),
+    'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
+      ${anchor(picture(1))}${anchor(picture(2), 'twoCell')}${anchor(picture(3), 'oneCell')}
+      ${anchor(picture(4), 'absolute')}${anchor(chart)}</xdr:wsDr>`,
+    'xl/drawings/_rels/drawing1.xml.rels': rels(
+      ['tile', 'image', '../media/tile.png'],
+      ['plot', 'chart', '../charts/chart1.xml'],
+      ['jump', 'hyperlink', '#Garden!K25'],
+    ),
+    'xl/charts/chart1.xml': `<c:chartSpace xmlns:c="${c}"><c:chart><c:title><c:tx><c:v>Orchard</c:v></c:tx></c:title>
+    <c:plotArea><c:barChart><c:barDir val="col"/><c:ser>
+    <c:cat><c:strLit><c:pt idx="0"><c:v>Apples</c:v></c:pt></c:strLit></c:cat>
+    <c:val><c:numLit><c:pt idx="0"><c:v>6</c:v></c:pt></c:numLit></c:val></c:ser>
+    <c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/></c:catAx>
+    <c:valAx><c:axId val="2"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`,
+  }
+  const raw = Object.fromEntries(Object.entries(parts).map(([path, data]) => [path, strToU8(data)]))
+  raw['xl/media/tile.png'] = Buffer.from(png, 'base64')
+  return zipSync(raw)
+}
+
+function legacy() {
+  // Insert MSODRAWING before the worksheet EOF in the minimal BIFF stream.
+  const file = legacyWorkbook()
+  const binary = (...words) => {
+    const buf = Buffer.alloc(words.length * 2)
+    words.forEach((v, i) => buf.writeUInt16LE(v, 2 * i))
+    return buf
+  }
+  const art = (type, data, version = 15) =>
+    Buffer.concat([binary(version, type, data.length, 0), data])
+  const shapes = [0, 2, 3].map((mode) =>
+    art(
+      0xf004,
+      Buffer.concat([
+        art(0xf00a, binary(33, 0, 0, 0), 18),
+        art(0xf010, binary(mode, 2, 512, 3, 64, 7, 256, 12, 192), 0),
+      ]),
+    ),
+  )
+  const data = art(0xf002, art(0xf003, Buffer.concat(shapes)))
+  Buffer.concat([binary(0xec, data.length), data, binary(0xa, 0)]).copy(file, 1536 + 77)
+  return file
+}
+
+test('resizing rows and columns respects drawing anchors and reflows chart labels', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const { outputFiles } = await build({
+    stdin: {
+      contents:
+        "export {openDocument} from './src/index.ts';export {sheetReader} from './src/viewer/sheets/grid.ts';export {sheetLayout} from './src/viewer/sheets/layout.ts'",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    format: 'esm',
+    write: false,
+    define: await presetConstants(),
+  })
+  const png = await page.evaluate(() => {
+    const tile = document.createElement('canvas')
+    tile.width = tile.height = 1
+    tile.getContext('2d').fillRect(0, 0, 1, 1)
+    return tile.toDataURL().split(',')[1]
+  })
+  const result = await page.evaluate(
+    async ({ module, xlsx, xls }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openDocument, sheetReader, sheetLayout } = await import(url)
+      URL.revokeObjectURL(url)
+      const open = (bytes) => openDocument(new Uint8Array(bytes), { bundledFonts: false })
+      const doc = await open(xlsx)
+      const sheet = doc.sheets[0]
+      document.body.innerHTML =
+        '<div id="cell-bar"><div id="cell-value"></div><button id="jump"></button><button id="restore"></button><span id="address"></span><span id="date-note"></span></div><main style="overflow:auto;width:610px;height:320px"></main><nav></nav>'
+      const stage = document.querySelector('main')
+      const reader = sheetReader(doc, stage, document.querySelector('nav'), () => {})
+      const boxes = () =>
+        Array.from(stage.querySelectorAll('canvas'), ({ style }) =>
+          [style.left, style.top, style.width, style.height].map((x) => parseFloat(x)),
+        )
+      const resize = (axis, index, key) =>
+        stage
+          .querySelector('.divider-handle.' + axis + '[data-index="' + index + '"]')
+          .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      const before = boxes()
+      // Resize one preceding cell and one inside each drawing.
+      for (const i of [0, 4]) {
+        resize('column', i, 'ArrowRight')
+        resize('row', i, 'ArrowDown')
+      }
+      const after = boxes()
+      const [hit] = await reader.search(/Orchard/, new AbortController().signal)
+      reader.focus(hit)
+      const focus = stage.querySelector('canvas.hit')?.style.width
+      stage.querySelector('canvas[role="link"]').click()
+      const address = document.querySelector('#address').textContent
+      reader.go(0)
+      document.querySelector('#restore').click()
+      const restored = boxes()
+      reader.destroy()
+
+      // A second view must recenter the title independently without stretching it.
+      const layout = sheetLayout()
+      const item = sheet.pictures[4]
+      const title = async (pic) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = pic.width
+        canvas.height = pic.height
+        await pic.render(canvas)
+        const { x, width, height } = pic.textItems.find((i) => i.text === 'Orchard')
+        return [x, width, height]
+      }
+      const initial = await title(item)
+      layout.resize(sheet, 'column', 4, sheet.columnWidth(4) + 48)
+      const { pictures = sheet.pictures } = layout.sizes(sheet)
+      const projected = await title(pictures[4])
+      const original = item.textItems.find((i) => i.text === 'Orchard').x
+
+      const legacy = (await open(xls)).sheets[0]
+      const positions = () => {
+        const { cols, rows, pictures = legacy.pictures } = layout.sizes(legacy)
+        return pictures.map((p) => [cols[p.col] + p.x, rows[p.row] + p.y, p.width, p.height])
+      }
+      const prior = positions()
+      // BIFF offsets in the first and last cell are fractions of their size.
+      for (const [col, row, size] of [
+        [0, 0, 8],
+        [2, 3, 16],
+        [7, 12, 32],
+      ]) {
+        layout.resize(legacy, 'column', col, legacy.columnWidth(col) + size)
+        layout.resize(legacy, 'row', row, legacy.rowHeight(row) + size)
+      }
+      return {
+        before,
+        after,
+        restored,
+        address,
+        focus,
+        initial,
+        projected,
+        original,
+        prior,
+        legacy: positions(),
+      }
+    },
+    { module: outputFiles[0].text, xlsx: [...workbook(png)], xls: [...legacy()] },
+  )
+  const delta = (a, b) => a.map((box, i) => box.map((value, j) => b[i][j] - value))
+  const both = [8, 8, 8, 8],
+    fixed = [0, 0, 0, 0]
+  assert.deepEqual(delta(result.before, result.after), [both, both, [8, 8, 0, 0], fixed, both])
+  assert.equal(result.focus, result.after[4][2] + 'px')
+  assert.equal(result.address, 'K25')
+  assert.deepEqual(result.restored, result.before)
+  assert.deepEqual(result.projected.slice(1), result.initial.slice(1))
+  assert.ok(Math.abs(result.projected[0] - result.initial[0] - 24) < 0.01)
+  assert.equal(result.original, result.initial[0])
+  assert.deepEqual(delta(result.prior, result.legacy), [[16, 12, 16, 36], [8, 8, 0, 0], fixed])
+})

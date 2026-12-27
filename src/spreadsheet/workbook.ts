@@ -3,7 +3,7 @@ import {
   displayText,
   indexedLookup,
   richCells,
-  rowFloors,
+  sheetMetrics,
   rowPixels,
   type CellRun,
 } from './typography.js'
@@ -454,7 +454,12 @@ export function workbook(pkg: Package, path: string) {
           }
       },
     })
-    rowFloors.set(sheets[sheets.length - 1], { standard: automatic, exceptions, extra })
+    sheetMetrics.set(sheets[sheets.length - 1], {
+      anchors: media.anchors,
+      standard: automatic,
+      exceptions,
+      extra,
+    })
   }
   links.resolve(sheets)
   return { sheets, activeSheet }

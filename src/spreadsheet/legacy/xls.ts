@@ -4,7 +4,7 @@ import {
   sheetWarnings,
   richCells,
   type CellRun,
-  rowFloors,
+  sheetMetrics,
   rowPixels,
   setRowPitch,
 } from '../typography.js'
@@ -678,7 +678,8 @@ export function binaryWorkbook(
         }
       },
     }
-    if (automatic) rowFloors.set(sheet, { standard: automatic })
+    if (automatic || media.anchors.size)
+      sheetMetrics.set(sheet, { anchors: media.anchors, standard: automatic })
     return sheet
   })
   const activeSheet = Math.max(

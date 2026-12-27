@@ -1,4 +1,4 @@
-import type { Picture } from '../../api.js'
+import type { Picture, Sheet } from '../../api.js'
 import { maxResults, type CellHit, type Workbook } from '../app/reader.js'
 
 export async function findCells(
@@ -6,6 +6,7 @@ export async function findCells(
   pictureCache: ReadonlyMap<Picture, { ready: Promise<void> }>,
   query: RegExp,
   signal: AbortSignal,
+  project: (sheet: Sheet, picture: Picture) => Picture | undefined,
 ) {
   const result: CellHit[] = []
   let count = 0
@@ -21,9 +22,10 @@ export async function findCells(
       if (matches(cell.text)) result.push({ index, row, col })
       if (result.length === maxResults) return result
     }
-    for (const picture of s.pictures) {
+    for (const item of s.pictures) {
       if (signal.aborted) return []
-      if (!picture.textItems) continue
+      const picture = project(s, item)
+      if (!picture?.textItems) continue
       const visible = pictureCache.get(picture)
       if (visible) await visible.ready
       else if (!picture.textItems.length) {
@@ -35,7 +37,7 @@ export async function findCells(
       }
       if (signal.aborted) return []
       if (picture.textItems.some((item) => matches(item.text)))
-        result.push({ index, row: picture.row, col: picture.col, picture })
+        result.push({ index, row: item.row, col: item.col, picture: item })
       if (result.length === maxResults) return result
     }
   }

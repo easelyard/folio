@@ -1,3 +1,4 @@
+import { anchoredPicture, type AnchorMap, type AnchorEnd } from '../anchors.js'
 import { refreshFonts } from '../../fonts/ready.js'
 import { Binary } from '../../container/binary.js'
 import { find, options, records } from '../../container/officeArt.js'
@@ -80,6 +81,7 @@ export function sheetPictures(
   fonts?: ReadonlyMap<string, string>,
 ) {
   const pictures: Picture[] = []
+  const anchors: AnchorMap = new Map()
   let rows = 0,
     columns = 0,
     budget = 2000000
@@ -92,7 +94,7 @@ export function sheetPictures(
   )
   let tree: Element | undefined
   const data = drawingData(stream.parts)
-  if (!data) return { pictures, rows, columns }
+  if (!data) return { pictures, anchors, rows, columns }
   const base = data.data.byteOffset
   const resumed = new Set(stream.resumed)
   const strict = resumed.size > 0
@@ -150,37 +152,45 @@ export function sheetPictures(
       const right = anchor.u16(10),
         bottom = anchor.u16(14)
       if (col >= 256 || right < col || bottom < row || right > 256) continue
-      let x = (columnWidth(col) * anchor.u16(4)) / 1024
-      let y = (rowHeight(row) * anchor.u16(8)) / 256
-      let width = (columnWidth(right) * anchor.u16(12)) / 1024 - x
-      let height = (rowHeight(bottom) * anchor.u16(16)) / 256 - y
+      const fractions = {
+        left: anchor.u16(4) / 1024,
+        top: anchor.u16(8) / 256,
+        right: anchor.u16(12) / 1024,
+        bottom: anchor.u16(16) / 256,
+      }
+      const x = columnWidth(col) * fractions.left
+      const y = rowHeight(row) * fractions.top
+      let width = columnWidth(right) * fractions.right - x
+      let height = rowHeight(bottom) * fractions.bottom - y
       budget -= right - col + bottom - row + 1
       if (budget < 0) throw Error('Too many workbook picture anchors')
       for (let i = col; i < right; i++) width += columnWidth(i)
       for (let i = row; i < bottom; i++) height += rowHeight(i)
-      if (line) {
-        if (width === 0) {
-          width = 2
-          x -= 1
-        }
-        if (height === 0) {
-          height = 2
-          y -= 1
-        }
-      }
-      if (width <= 0 || height <= 0 || width > 50000 || height > 50000) continue
-      rows = Math.max(rows, bottom + (anchor.u16(16) ? 1 : 0))
-      columns = Math.max(columns, Math.min(256, right + (anchor.u16(12) ? 1 : 0)))
+      // MS-XLS OfficeArtClientAnchorSheet: mode 0 follows both corners,
+      // 2 follows the start only, and 3 fixes the picture to the sheet.
+      const mode = anchor.u16(0) & 3
+      let marker: AnchorEnd
+      if (mode === 3) marker = 'absolute'
+      else if (mode === 0) marker = { col: right, row: bottom, fractions }
+      const box = { x, y, width, height }
+      if (
+        width < 0 ||
+        height < 0 ||
+        (!line && (!width || !height)) ||
+        width > 50000 ||
+        height > 50000
+      )
+        continue
+      rows = Math.max(rows, bottom + (fractions.bottom ? 1 : 0))
+      columns = Math.max(columns, Math.min(256, right + (fractions.right ? 1 : 0)))
       if (image) {
-        pictures.push({
+        const item = anchoredPicture(anchors, box, marker, line, (box) => ({
           row,
           col,
-          x,
-          y,
-          width,
-          height,
+          ...box,
           render: (canvas) => renderBitmap(canvas, image),
-        })
+        }))
+        if (item) pictures.push(item)
         continue
       }
       tree ??= parts.create('sheet', 'drawing')
@@ -196,9 +206,8 @@ export function sheetPictures(
       } else parts.add(pr, 'prstGeom', { prst: presets[kind!] ?? 'line' })
       paint.fill(pr, opts, !line, shape)
       paint.outline(pr, opts, true)
-      const box = find(shape, 0xf00d)
-      const label = box && stream.labels.get(box.data.byteOffset + box.length - base)
-      const textItems: TextItem[] = []
+      const textbox = find(shape, 0xf00d)
+      const label = textbox && stream.labels.get(textbox.data.byteOffset + textbox.length - base)
       if (label) {
         const body = parts.add(node, 'txBody')
         parts.add(body, 'bodyPr', { anchor: 'ctr' })
@@ -210,35 +219,39 @@ export function sheetPictures(
           parts.text(run, line)
         }
       }
-      pictures.push({
-        textItems,
-        row,
-        col,
-        x,
-        y,
-        width,
-        height,
-        async render(canvas) {
-          refreshFonts()
-          const c = canvas.getContext('2d')
-          if (!c) throw Error('Canvas unavailable')
-          c.reset()
-          c.scale(canvas.width / width, canvas.height / height)
-          textItems.length = 0
-          await sheetShape(
-            { canvas: c, inverse: c.getTransform().inverse(), items: textItems, compact: false },
-            images,
-            { root: undefined, map: undefined, fonts },
-            node,
-            width,
-            height,
-          )
-        },
+      const item = anchoredPicture(anchors, box, marker, line, ({ x, y, width, height }) => {
+        const textItems: TextItem[] = []
+        return {
+          textItems,
+          row,
+          col,
+          x,
+          y,
+          width,
+          height,
+          async render(canvas) {
+            refreshFonts()
+            const c = canvas.getContext('2d')
+            if (!c) throw Error('Canvas unavailable')
+            c.reset()
+            c.scale(canvas.width / width, canvas.height / height)
+            textItems.length = 0
+            await sheetShape(
+              { canvas: c, inverse: c.getTransform().inverse(), items: textItems, compact: false },
+              images,
+              { root: undefined, map: undefined, fonts },
+              node,
+              width,
+              height,
+            )
+          },
+        }
       })
+      if (item) pictures.push(item)
     }
     if (strict && end !== container.length) valid = false
   }
   if (valid) collect(data, 0)
-  if (!valid || resumed.size) return { pictures: [], rows: 0, columns: 0 }
-  return { pictures, rows, columns }
+  if (!valid || resumed.size) return { pictures: [], anchors: new Map(), rows: 0, columns: 0 }
+  return { pictures, anchors, rows, columns }
 }

@@ -1,3 +1,4 @@
+import { anchoredPicture, type PictureBox, type AnchorEnd, type AnchorMap } from './anchors.js'
 import { refreshFonts } from '../fonts/ready.js'
 import { paintShape, plainPicture, pictureTurn } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
@@ -34,6 +35,7 @@ export function drawings(
   let { rows, columns } = grid
   const { rowHeight, columnWidth } = grid
   const pictures: Picture[] = []
+  const anchors: AnchorMap = new Map()
   const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
   const path = pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing')))
   const drawing = pkg.xml(path)
@@ -54,13 +56,14 @@ export function drawings(
     const row = coordinate(from, 'row'),
       col = coordinate(from, 'col')
     if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
-    let x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
-    let y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
+    const x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
+    const y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
     const xf = get(pic, 'spPr', 'xfrm')
     const extent = get(anchor, 'ext') ?? get(xf, 'ext')
     let width = px(num(extent, 'cx')),
       height = px(num(extent, 'cy'))
     if (!Number.isFinite(x + y)) continue
+    let end: AnchorEnd
     if (to) {
       const endCol = coordinate(to, 'col')
       const endRow = coordinate(to, 'row')
@@ -71,6 +74,10 @@ export function drawings(
         endRow < row
       )
         continue
+      const mode =
+        anchor.localName === 'twoCellAnchor' ? (attr(anchor, 'editAs') ?? 'twoCell') : undefined
+      if (mode === 'absolute') end = 'absolute'
+      else if (mode === 'twoCell') end = { col: endCol, row: endRow }
       width = px(coordinate(to, 'colOff')) - x
       height = px(coordinate(to, 'rowOff')) - y
       for (let i = col; i < endCol; i++) {
@@ -87,51 +94,87 @@ export function drawings(
         Math.max(columns, endCol + (coordinate(to, 'colOff') > 0 ? 1 : 0)),
       )
     }
-    // A horizontal or vertical connector still needs a canvas for its stroke.
-    if (shape?.localName === 'cxnSp') {
-      if (width === 0) {
-        x -= 1
-        width = 2
-      }
-      if (height === 0) {
-        y -= 1
-        height = 2
-      }
-    }
-    if (!(width > 0 && height > 0) || width > 50000 || height > 50000) continue
-
     const object = shape ?? pic ?? get(anchor, 'graphicFrame')
     const props = get(object?.firstElementChild, 'cNvPr')
     const hidden = yes(attr(props, 'hidden'))
     const framed = pic && fill && !hidden && !plainPicture(pic) ? pic : undefined
-    let w = width,
-      h = height
+    const create = ({ x, y, width, height }: PictureBox): Picture | undefined => {
+      let w = width,
+        h = height
+      if (framed) {
+        // The anchor is already quarter-turned. Recover the unrotated
+        // picture, then enclose its ink around the same sheet center.
+        const rotation = num(xf, 'rot')
+        if (pictureTurn(rotation)) [w, h] = [h, w]
+        const angle = (rotation * Math.PI) / 10800000
+        const dx = Math.abs(Math.cos(angle)),
+          dy = Math.abs(Math.sin(angle))
+        const pen = pictureStroke(theme, framed)
+        const bw = w + 2 * pen,
+          bh = h + 2 * pen
+        const outerW = rotation % 5400000 ? dx * bw + dy * bh : width + 2 * pen
+        const outerH = rotation % 5400000 ? dx * bh + dy * bw : height + 2 * pen
+        if (!(outerW > 0 && outerH > 0) || Math.max(outerW, outerH) > 50000) return
+        const extraX = (outerW - width) / 2,
+          extraY = (outerH - height) / 2
+        x -= extraX
+        y -= extraY
+        width = outerW
+        height = outerH
+      }
+      const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
+      return {
+        ...(textItems ? { textItems } : {}),
+        row,
+        col,
+        x,
+        y,
+        width,
+        height,
+        async render(canvas) {
+          refreshFonts()
+          const c = canvas.getContext('2d')
+          if (!c) throw Error('Canvas unavailable')
+          c.reset()
+          if (pic && hidden) return
+          if (textItems || framed) {
+            c.scale(canvas.width / width, canvas.height / height)
+            if (textItems) textItems.length = 0
+            const page = {
+              canvas: c,
+              inverse: c.getTransform().inverse(),
+              items: textItems ?? [],
+              compact: false,
+            }
+            if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
+            else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
+            else if (shape) await sheetShape(page, images, theme, shape, width, height)
+            else if (framed) {
+              c.translate((width - w) / 2, (height - h) / 2)
+              await sheetShape(page, images, theme, framed, w, h)
+            }
+          } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
+        },
+      }
+    }
+    const picture = anchoredPicture(
+      anchors,
+      { x, y, width, height },
+      end,
+      shape?.localName === 'cxnSp',
+      create,
+    )
+    if (!picture) continue
     // Continue from the end marker when a two-cell picture overhangs.
     // Its interior columns and rows have already been measured.
-    let right = to ? px(coordinate(to, 'colOff')) : x + width,
-      bottom = to ? px(coordinate(to, 'rowOff')) : y + height
+    let right = to ? px(coordinate(to, 'colOff')) : picture.x + picture.width,
+      bottom = to ? px(coordinate(to, 'rowOff')) : picture.y + picture.height
     if (framed) {
-      // The anchor is already quarter-turned. Recover the unrotated
-      // picture, then enclose its ink around the same sheet center.
-      const rotation = num(xf, 'rot')
-      if (pictureTurn(rotation)) [w, h] = [h, w]
-      const angle = (rotation * Math.PI) / 10800000
-      const dx = Math.abs(Math.cos(angle)),
-        dy = Math.abs(Math.sin(angle))
-      const pen = pictureStroke(theme, framed)
-      const bw = w + 2 * pen,
-        bh = h + 2 * pen
-      const outerW = rotation % 5400000 ? dx * bw + dy * bh : width + 2 * pen
-      const outerH = rotation % 5400000 ? dx * bh + dy * bw : height + 2 * pen
-      if (!(outerW > 0 && outerH > 0) || Math.max(outerW, outerH) > 50000) continue
-      const extraX = (outerW - width) / 2,
-        extraY = (outerH - height) / 2
-      right += Math.max(0, extraX)
-      bottom += Math.max(0, extraY)
-      x -= extraX
-      y -= extraY
-      width = outerW
-      height = outerH
+      // Cover both the original anchor and ink extending beyond it.
+      const extraX = (picture.width - width) / 2,
+        extraY = (picture.height - height) / 2
+      right += Math.max(0, to ? extraX : -extraX)
+      bottom += Math.max(0, to ? extraY : -extraY)
     }
     rows = Math.max(rows, row + 1)
     columns = Math.max(columns, col + 1)
@@ -147,40 +190,6 @@ export function drawings(
         rows = Math.max(rows, i + 1)
       }
     }
-    const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
-    const picture: Picture = {
-      ...(textItems ? { textItems } : {}),
-      row,
-      col,
-      x,
-      y,
-      width,
-      height,
-      async render(canvas) {
-        refreshFonts()
-        const c = canvas.getContext('2d')
-        if (!c) throw Error('Canvas unavailable')
-        c.reset()
-        if (pic && hidden) return
-        if (textItems || framed) {
-          c.scale(canvas.width / width, canvas.height / height)
-          if (textItems) textItems.length = 0
-          const page = {
-            canvas: c,
-            inverse: c.getTransform().inverse(),
-            items: textItems ?? [],
-            compact: false,
-          }
-          if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
-          else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
-          else if (shape) await sheetShape(page, images, theme, shape, width, height)
-          else if (framed) {
-            c.translate((width - w) / 2, (height - h) / 2)
-            await sheetShape(page, images, theme, framed, w, h)
-          }
-        } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
-      },
-    }
     const click = get(props, 'hlinkClick')
     const id = rel(click)
     if (id && !hidden && !attr(click, 'action')) {
@@ -190,7 +199,7 @@ export function drawings(
     pictures.push(picture)
   }
 
-  return { pictures, rows, columns, budget }
+  return { pictures, anchors, rows, columns, budget }
 }
 
 export async function sheetShape(

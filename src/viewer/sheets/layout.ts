@@ -1,35 +1,84 @@
-import type { Cell, Sheet } from '../../api.js'
+import type { Cell, Sheet, Picture } from '../../api.js'
 import {
   cellMetrics,
   cellPadding,
   displayText,
   fitColumnText,
   measureBox,
-  rowFloors,
+  sheetMetrics,
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
 export { paintCellText } from '../../spreadsheet/typography.js'
 
 export type Axis = 'row' | 'column'
-type Overrides = Record<Axis, Map<number, number>>
+// A missing entry uses the original picture. A collapsed one has no view.
+type Overrides = Record<Axis, Map<number, number>> & { views?: Map<Picture, Picture | null> }
+
+// Prefix sums of the resized cells only. A distant anchor costs one
+// binary search regardless of how many cells precede it.
+function movement(changes: ReadonlyMap<number, number>, size: (index: number) => number) {
+  const indices = Array.from(changes.keys()).sort((a, b) => a - b)
+  const sums = offsets(indices.length, (i) => changes.get(indices[i])! - size(indices[i]))
+  return (index: number, fraction = 0) => {
+    let lo = 0,
+      hi = indices.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (indices[mid] < index) lo = mid + 1
+      else hi = mid
+    }
+    return sums[lo] + (indices[lo] === index ? fraction * (sums[lo + 1] - sums[lo]) : 0)
+  }
+}
 
 // Size overrides are scoped to the opened workbook. Keep the parsed Sheet immutable.
 export function sheetLayout() {
   const changes = new Map<Sheet, Overrides>()
+  function picture(sheet: Sheet, item: Picture) {
+    const view = changes.get(sheet)?.views?.get(item)
+    return view === null ? undefined : (view ?? item)
+  }
   return {
+    picture,
     sizes(sheet: Sheet) {
       const current = changes.get(sheet)
-      return {
-        rows: offsets(sheet.rows, (i) => current?.row.get(i) ?? sheet.rowHeight(i)),
-        cols: offsets(sheet.columns, (i) => current?.column.get(i) ?? sheet.columnWidth(i)),
+      const rows = offsets(sheet.rows, (i) => current?.row.get(i) ?? sheet.rowHeight(i))
+      const cols = offsets(sheet.columns, (i) => current?.column.get(i) ?? sheet.columnWidth(i))
+      let width = cols[sheet.columns],
+        height = rows[sheet.rows]
+      let pictures = sheet.pictures
+      if (current && pictures.length) {
+        const anchors = sheetMetrics.get(sheet)?.anchors
+        if (anchors?.size && !current.views) {
+          const x = movement(current.column, (i) => sheet.columnWidth(i)),
+            y = movement(current.row, (i) => sheet.rowHeight(i))
+          current.views = new Map()
+          for (const [item, place] of anchors) {
+            const view = place(x, y)
+            if (view !== item) current.views.set(item, view ?? null)
+          }
+        }
+        // A fixed picture can extend past the last cell after shrinking.
+        pictures = []
+        for (const item of sheet.pictures) {
+          const view = picture(sheet, item)
+          if (!view) continue
+          pictures.push(view)
+          const right = cols[view.col] + view.x + view.width,
+            bottom = rows[view.row] + view.y + view.height
+          if (right > width) width = right
+          if (bottom > height) height = bottom
+        }
       }
+      return { rows, cols, width, height, pictures }
     },
     resize(sheet: Sheet, axis: Axis, index: number, value: number) {
-      const current = changes.get(sheet) ?? {
+      const current: Overrides = changes.get(sheet) ?? {
         row: new Map<number, number>(),
         column: new Map<number, number>(),
       }
+      current.views = undefined
       const original = axis === 'row' ? sheet.rowHeight(index) : sheet.columnWidth(index)
       if (Math.abs(value - original) < 0.01) current[axis].delete(index)
       else current[axis].set(index, value)
@@ -145,8 +194,8 @@ export function autoFit(
   rows: Float64Array,
   cols: Float64Array,
 ) {
-  const floors = axis === 'row' && rowFloors.get(sheet)
-  let required = floors ? (floors.exceptions?.get(index) ?? floors.standard) : 0
+  const floors = axis === 'row' && sheetMetrics.get(sheet)
+  let required = floors ? (floors.exceptions?.get(index) ?? floors.standard ?? 0) : 0
   // A single temporary cell measures browser line breaks, including East Asian
   // text and explicit newlines. Column fitting only needs the longest line.
   const probe = document.createElement('div')

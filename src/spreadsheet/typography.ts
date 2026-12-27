@@ -1,3 +1,4 @@
+import type { AnchorMap } from './anchors.js'
 import { readyFont } from '../fonts/ready.js'
 import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
@@ -208,12 +209,16 @@ export function rowMetrics(
   return { pitch: Math.max(1, Math.ceil(1.2 * em)) / 2, estimated: true, warning }
 }
 
-// A subsequent manual auto-fit uses the original single-line floor even
-// after the model has grown wrapped rows. Retain only exceptions to the
-// sheet default, and release them with the sheet.
-export const rowFloors = new WeakMap<
+// Retain the original row floors for auto-fit and the drawing constraints
+// for local resizes. Release these private metrics with the sheet.
+export const sheetMetrics = new WeakMap<
   Sheet,
-  { standard: number; exceptions?: Map<number, number>; extra?: Map<number, number> }
+  {
+    anchors: AnchorMap
+    standard?: number
+    exceptions?: Map<number, number>
+    extra?: Map<number, number>
+  }
 >()
 
 // The pitch repeats for every wrapped line and includes the vertical margins.

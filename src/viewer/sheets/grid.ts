@@ -51,6 +51,7 @@ export function sheetReader(
   grid.setAttribute('role', 'grid')
   stage.replaceChildren(grid)
   let sheet: Sheet,
+    drawings: Sheet['pictures'],
     rows: Float64Array,
     cols: Float64Array,
     extend: ReturnType<typeof overflowColumns>,
@@ -197,7 +198,14 @@ export function sheetReader(
       }
     }
     let focused = sameSheet && grid.contains(document.activeElement) ? document.activeElement : null
-    pictures.draw(nodes, sheet.pictures, cols, rows, viewport, found?.picture)
+    pictures.draw(
+      nodes,
+      drawings,
+      cols,
+      rows,
+      viewport,
+      found?.picture && layout.picture(sheet, found.picture),
+    )
     for (const r of y)
       cell(
         'axis' + (r < fy ? ' pinned' : ''),
@@ -247,11 +255,12 @@ export function sheetReader(
   }
   function measure() {
     const sizes = layout.sizes(sheet)
+    drawings = sizes.pictures
     rows = sizes.rows
     cols = sizes.cols
     extend = overflowColumns(sheet, cols)
-    grid.style.width = cols[cols.length - 1] + gutter + 'px'
-    grid.style.height = rows[rows.length - 1] + top + 'px'
+    grid.style.width = sizes.width + gutter + 'px'
+    grid.style.height = sizes.height + top + 'px'
     pictures.cache.clear()
     restore.disabled = !layout.changed
   }
@@ -356,20 +365,21 @@ export function sheetReader(
       draw()
       onZoom(active, scale)
     },
-    search: (query, signal) => findCells(doc, pictures.cache, query, signal),
+    search: (query, signal) => findCells(doc, pictures.cache, query, signal, layout.picture),
     focus(hit) {
       if (hit && !('row' in hit)) return
       found = hit
       if (!hit) return draw()
       if (active !== hit.index) open(hit.index)
-      if (hit.picture) {
-        const { x, y } = hit.picture
+      const picture = hit.picture && layout.picture(sheet, hit.picture)
+      if (picture) {
+        const { x, y } = picture
         stage.scrollTo(
           Math.max(0, cols[hit.col] + x - cols[frozenColumns()]) * scale,
           Math.max(0, rows[hit.row] + y - rows[frozenRows()]) * scale,
         )
       }
-      select(hit.row, hit.col, !hit.picture)
+      select(hit.row, hit.col, !picture)
     },
     destroy() {
       cancelAnimationFrame(frame)
