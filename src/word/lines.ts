@@ -615,6 +615,25 @@ export function finishLine(
     // keep their natural advances unless distribution was requested.
     if (asian && !gaps && align === 'both') extra = 0
   }
+  // A Western opening quote and the following word remain one
+  // unit for justification, even across a change of run color.
+  let joined: Set<number> | undefined
+  if (japanese && justify && extra && align === 'both') {
+    for (let i = start; i + 1 < visible; i++) {
+      const word = items[i + 1]
+      const quote = items[i]
+      if (
+        plainText(quote) &&
+        quote.font.chineseLanguage &&
+        /^[“‘]$/u.test(quote.text) &&
+        plainText(word) &&
+        word.font.chineseLanguage &&
+        /^[a-z0-9]/i.test(word.text)
+      )
+        (joined ??= new Set()).add(i)
+    }
+  }
+  const intervals = visible - start - 1 - (joined?.size ?? 0)
   const fraction = preferred ? Math.min(1, extra / preferred) : 0
   const share = gaps ? Math.max(0, extra - preferred) / gaps : 0
   for (let i = 0; i < items.length; i++) {
@@ -660,7 +679,7 @@ export function finishLine(
         item.clipTop = item.height - baseline
     }
     if (justify && i >= start && (!japanese || i + 1 < visible)) {
-      if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
+      if (gaps === 0 && intervals > 0 && !joined?.has(i)) offset += extra / intervals
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
         offset += share + fraction * stretch(i, item)
     }

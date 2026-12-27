@@ -313,7 +313,13 @@ export function lineBuilder(
       if (tail.font.latinOnly && !classicJapanese && hangable.test(tail.text)) {
         tail.overhang = tail.width
         layout = { ...metrics, align: 'distribute' }
-      } else if (tail.font.chinese && tail.shrink && hangingMark(tail.text, tail.font))
+      } else if (
+        tail.font.chinese &&
+        // Modern Word also distributes the line before a full
+        // hanging mark with no compressible bearing.
+        (tail.shrink || (!classicJapanese && compress)) &&
+        hangingMark(tail.text, tail.font)
+      )
         layout = { ...metrics, align: 'distribute' }
     }
     // Even a ragged or final classic line distributes the spaces

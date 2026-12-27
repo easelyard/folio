@@ -530,6 +530,49 @@ test('Word applies Western line breaks in classic and modern documents', async (
   }
 })
 
+test('Word justifies split Western quotes and hangs a full Chinese closing mark', async (t) => {
+  const page = await openPage(t)
+  const parts = ['“', '222', '漢漢”漢“', '222', '漢漢”']
+  const quote = parts.join('')
+  const p = (hint, props = '') => `<w:p><w:pPr><w:jc w:val="both"/>${props}</w:pPr>
+    ${parts
+      .map(
+        (text, i) => `<w:r><w:rPr>
+      <w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun"${hint ? ' w:hint="eastAsia"' : ''}/>
+      <w:lang w:eastAsia="zh-TW"/><w:sz w:val="20"/>${i % 2 ? '<w:color w:val="3C71A9"/>' : ''}
+    </w:rPr><w:t>${text}</w:t></w:r>`,
+      )
+      .join('')}</w:p>`
+  for (const modern of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+        <w:characterSpacingControl w:val="compressPunctuation"/>
+        <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+        ${modern ? '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' : ''}
+        </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        ${p(false)}${modern ? p(true) + p(false, '<w:overflowPunct w:val="0"/>') : ''}
+        <w:sectPr><w:pgSz w:w="3807" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const lines = textLines(items)
+    const split = [quote.slice(0, -2), '漢”']
+    assert.deepEqual(lines.map(selected), modern ? [quote, quote, ...split] : split)
+    // A Western quote touches the next digit even across a color change.
+    const origin = lines[0][0].x
+    assert.ok(Math.abs(lines[0][1].x - origin - 40 / 3) < 0.1)
+    if (modern) {
+      // The final quote starts at the 118.35 pt margin in both slots.
+      for (const line of lines.slice(0, 2)) {
+        const tail = line.at(-1)
+        assert.ok(Math.abs((tail.x + tail.width - origin) * 0.75 - 10 - 118.35) < 0.1)
+      }
+    }
+  }
+})
+
 test('Word can tighten balanced script gaps in modern Chinese text', async (t) => {
   const page = await openPage(t)
   const text = '漢22漢漢漢漢漢22漢漢漢'

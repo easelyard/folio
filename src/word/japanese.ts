@@ -43,7 +43,10 @@ export function bearingSide(text: string, font: TextItem['font']) {
 }
 
 export function hangingMark(text: string, font: TextItem['font'], terminal = false) {
-  if (!font.markScript) return japaneseHang.test(text)
+  if (!font.markScript)
+    return (
+      japaneseHang.test(text) || (!!font.chinese && !!font.chineseLanguage && /^[”’]$/u.test(text))
+    )
   if (!font.chinese) return japaneseHang.test(text) || /^[”’]$/u.test(text)
   return (
     /^[、。，；：！？”’）」』】〕〉》］｝]$/u.test(text) ||

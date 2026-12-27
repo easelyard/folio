@@ -70,15 +70,17 @@ function balancedSpace(
     return latin.size / 2
 }
 
-// In uncompressed Chinese text a closing quote in the high ANSI
-// slot stays with the preceding punctuation. When the two slots
-// request the same face, use the East Asian fallback's full cell.
-function closingQuote(font: Font, asian: Font, previous?: Item) {
+// A high ANSI closing quote can hang after Chinese text.
+function closingQuote(font: Font, asian: Font, previous: Item | undefined, compressed: boolean) {
   if (font.chinese || !asian.chinese || previous?.kind !== 'text' || !previous.font.chinese)
     return font
+  const shared = asian.eastAsianCell && asian.identity.family === font.identity.family
+  // In modern compressed text a shared face retains its full quote
+  // cell and Western ink. It cannot yield a punctuation bearing.
+  if (compressed)
+    return shared && asian.markScript && font.chineseLanguage ? { ...font, chinese: true } : font
   // A high ANSI quote does not kern against an East Asian mark.
-  const chosen =
-    asian.eastAsianCell && asian.identity.family === font.identity.family ? asian : font
+  const chosen = shared ? asian : font
   return { ...chosen, chinese: true, markScript: asian.markScript, kerning: 'none' as const }
 }
 
@@ -273,8 +275,12 @@ export class Layout {
             }
             if (!run.slot || (!project && text.length === 1) || !/[^\p{ASCII}]/u.test(text)) {
               let font = run.slot?.(text) ?? (east.test(text) ? asian : run.latin)
-              if (!style.wrapping.punctuationSpacing && /^[”’]$/u.test(text))
-                font = closingQuote(font, asian, cursor.items.at(-1))
+              if (
+                /^[”’]$/u.test(text) &&
+                (!style.wrapping.punctuationSpacing ||
+                  (style.wrapping.compress && !style.wrapping.classicJapanese))
+              )
+                font = closingQuote(font, asian, cursor.items.at(-1), style.wrapping.compress)
               addToken(text, font, after, asian.japanese)
               continue
             }
