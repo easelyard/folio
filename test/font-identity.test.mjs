@@ -9,6 +9,7 @@ async function loadFonts() {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
                  export { WordStyles } from '../word/styles.ts'
+                 export { paintCell } from '../word/vertical.ts'
                  export { WordMeasure } from '../word/typography.ts'
                  export { LegacyParts } from '../container/legacy.ts'
                  export { layoutText } from '../drawing/lines.ts'
@@ -569,4 +570,74 @@ test('PowerPoint measures verified symbol slots and keeps the searchable run tex
   fallback(new Map([['symbol', 'Private']]))
   installed = false
   fallback()
+})
+test('upright Chinese punctuation uses vertical bearings without replacing the glyph', async () => {
+  const { fontIdentity, paintCell } = await loadFonts()
+  let bearing = 0.75
+  const fonts = new Set([{ family: 'SimSun', status: 'loaded' }])
+  const painted = []
+  const sampled = []
+  let probes = 0
+  const states = []
+  const c = {
+    canvas: { ownerDocument: { fonts } },
+    save() {
+      states.push([this.font, this.letterSpacing])
+    },
+    restore() {
+      ;[this.font, this.letterSpacing] = states.pop()
+    },
+    translate() {},
+    rotate() {},
+    scale() {},
+    measureText(ch) {
+      probes++
+      sampled.push(this.font)
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      const center = ch === '\ufe15' ? bearing : ch === '\ufe16' ? 0.6875 : 0.25
+      return {
+        width: size,
+        actualBoundingBoxLeft: -(center - 0.0625) * size,
+        actualBoundingBoxRight: (center + 0.0625) * size,
+      }
+    },
+    fillText(ch, x, y) {
+      painted.push([ch, x, y])
+    },
+  }
+  const show = (name, ch, fonts) => {
+    const font = {
+      identity: fontIdentity(name, fonts),
+      face: '512px "' + name + '", serif',
+      size: 512,
+      spacing: 1,
+      widthScale: 1,
+      leading: 1,
+    }
+    paintCell(c, ch, font, 0, 0)
+    return painted.at(-1)
+  }
+  const mark = show('SimSun', '！')
+  const n = probes
+  assert.deepEqual(show('SimSun', '！'), mark)
+  assert.equal(probes, n)
+  assert.deepEqual(mark, ['！', 0, 440])
+  assert.deepEqual(show('SimSun', '？'), ['？', -32, 440])
+  assert.deepEqual(show('SimSun', 'Ａ'), ['Ａ', -256, 440])
+  assert.equal(show('Yu Gothic', '！')[1], -256)
+  assert.equal(show('SimSun', '？', new Map([['simsun', 'Private']]))[1], -256)
+  // The same canvas and CSS stack can resolve to different glyphs on the next render.
+  await Promise.resolve()
+  fonts.clear()
+  fonts.add({ family: 'SimSun', status: 'loaded' })
+  bearing = 0.625
+  assert.deepEqual(show('SimSun', '！'), ['！', -64, 440])
+  await Promise.resolve()
+  fonts.clear()
+  fonts.add({ family: 'SimSun', status: 'loading' })
+  sampled.length = 0
+  show('SimSun', '！')
+  assert.ok(sampled.every((font) => !font.includes('SimSun')))
+  assert.equal(c.letterSpacing, '1px')
+  assert.equal(states.length, 0)
 })

@@ -1,5 +1,5 @@
 import { windowsCell } from '../fonts/metrics.js'
-import { applyFont, measureBounds, paintAdvance } from '../render/advances.js'
+import { applyFont, measureBounds, paintAdvance, verticalMarkOffset } from '../render/advances.js'
 import type { Font } from './styles.js'
 import { ascent, cellHeight } from './characters.js'
 
@@ -45,7 +45,7 @@ export function paintCell(
     font.identity.family?.startsWith('Yu Mincho') && cell
       ? 0.38 - cell.ascent + cell.leading / 2
       : 0
-  let left = (across - 0.5) * em
+  let left = (across - 0.5) * em + verticalMarkOffset(c, text, font)
   let baseline =
     (font.identity.family === 'Microsoft YaHei' ? 0.85 : Math.min(0.88, cell?.ascent ?? 0.86)) * em
   // The horizontal stop sits in the lower left corner. Reflect its

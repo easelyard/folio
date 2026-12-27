@@ -1,4 +1,4 @@
-import { measureBounds, paintAdvance } from '../render/advances.js'
+import { measureBounds, paintAdvance, verticalMarkOffset } from '../render/advances.js'
 import { metricFace, textCell, type DesignCell } from '../fonts/metrics.js'
 import { fallbackCell } from '../fonts/fallback.js'
 import { drawFormula } from './math.js'
@@ -149,6 +149,7 @@ function verticalPlacement(
       }
     }
   }
+  if (columnCenter !== undefined && r.upright) left += verticalMarkOffset(c, glyphs, r.font)
   return { left, angle, center, baseline }
 }
 

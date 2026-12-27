@@ -6,7 +6,7 @@ import {
   type Calibration,
   type MeasuredFont,
 } from '../fonts/metrics.js'
-import { fontAvailable } from '../fonts/probe.js'
+import { fontAvailable, measureBounds } from '../fonts/probe.js'
 export { fontAvailable, measureBounds, type TextBounds } from '../fonts/probe.js'
 
 export interface AdvanceOptions {
@@ -59,6 +59,59 @@ export function setTextFont(
   c.font = readyFont(font, c.canvas)
   c.letterSpacing = tracking * scale + 'px'
   return scale
+}
+
+const chineseMarks =
+  /^(?:N?SimSun|SimHei|KaiTi|FangSong|DengXian|Microsoft (?:YaHei|JhengHei)|Noto (?:Sans|Serif) (?:CJK )?SC)$/
+const verticalMarks = new WeakMap<CanvasRenderingContext2D, Map<string, number>>()
+
+// UAX #50 Tu. Chinese fullwidth exclamation and question marks move
+// toward the right edge. FE15/FE16 supply the horizontal bearing only.
+// Japanese fonts can encode these forms without a vertical substitution.
+export function verticalMarkOffset(c: CanvasRenderingContext2D, text: string, font: MeasuredFont) {
+  const form = text === '！' ? '\ufe15' : text === '？' ? '\ufe16' : undefined
+  if (!form) return 0
+  const { family, alias, embedded } = font.identity
+  if (alias || embedded || !family || !chineseMarks.test(family)) return 0
+  // Both callers have already applied the resolved paint stack.
+  const face = c.font.replace(/[\d.]+px/, '512px')
+  let cache = verticalMarks.get(c)
+  if (!cache) {
+    // A host can replace a FontFace between paints without changing the stack.
+    verticalMarks.set(c, (cache = new Map()))
+    queueMicrotask(() => verticalMarks.delete(c))
+  }
+  const key = family + '|' + face + form
+  let delta = cache.get(key)
+  if (delta === undefined) {
+    delta = 0
+    c.save()
+    try {
+      c.font = readyFont(face, c.canvas)
+      c.letterSpacing = '0px'
+      const center = (ch: string) => {
+        const { inkLeft, inkRight, advance } = measureBounds(c, ch)
+        if (inkLeft === undefined || inkRight === undefined || inkLeft + inkRight <= 0) return 0
+        return Math.round(advance) === 512 ? (inkRight - inkLeft) / (2 * 512) : 0
+      }
+      const start = center(text)
+      let end = center(form)
+      // Older Chinese faces may lack FE15 and FE16. Approximate their
+      // own vertical substitution at the center of the right half-cell.
+      if (family === 'SimHei' || family === 'KaiTi' || family === 'FangSong') {
+        const primary = face.split(',', 1)[0] + ', '
+        if (fontAvailable(c, primary, text) && !fontAvailable(c, primary, form)) end = 0.75
+      }
+      if (start > 0 && end > 0.5 && end < 1 && end > start) delta = end - start
+    } catch {
+      // Preserve the original position if the probe is unavailable.
+    } finally {
+      c.restore()
+    }
+    if (cache.size === 128) cache.clear()
+    cache.set(key, delta)
+  }
+  return font.size * font.widthScale * delta
 }
 
 // Bitmap strikes round glyph advances independently of the canvas backend.
