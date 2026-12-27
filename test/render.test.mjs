@@ -358,6 +358,65 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.deepEqual(requests, [])
 })
 
+test('isometric solids light the fill and pen without covering the background', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const shape = (column, kind, view, dir, material = '') => `<p:sp><p:spPr>
+    <a:xfrm><a:off x="${(20 + 120 * column) * 9525}" y="266700"/><a:ext cx="762000" cy="609600"/></a:xfrm>
+    <a:prstGeom prst="${kind}"/><a:solidFill><a:srgbClr val="004080"/></a:solidFill>
+    <a:ln w="76200"><a:solidFill><a:srgbClr val="804000"/></a:solidFill></a:ln>
+    <a:scene3d><a:camera prst="isometric${view}"/><a:lightRig rig="threePt" dir="${dir}"/></a:scene3d>
+    ${material ? `<a:sp3d prstMaterial="${material}"/>` : ''}
+   </p:spPr></p:sp>`
+  const bytes = zipSync({
+    'ppt/presentation.xml':
+      strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">
+    <p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst>
+    <p:sldSz cx="4572000" cy="1143000"/></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
+    <Relationship Id="a" Type="${rel}/slide" Target="s.xml"/></Relationships>`),
+    'ppt/s.xml':
+      strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+    ${shape(0, 'rect', 'RightUp', 't')}${shape(1, 'star32', 'LeftUp', 't', 'warmMatte')}
+    ${shape(2, 'roundRect', 'TopUp', 'bl')}${shape(3, 'cloudCallout', 'BottomUp', 't', 'matte')}
+    </p:spTree></p:cSld></p:sld>`),
+  })
+  const samples = await page.evaluate(
+    async ({ module, bytes }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openPresentation } = await import(url)
+      URL.revokeObjectURL(url)
+      const deck = await openPresentation(new Uint8Array(bytes))
+      const c = document.createElement('canvas').getContext('2d')
+      c.canvas.width = 480
+      c.canvas.height = 120
+      await deck.renderSlide(0, c.canvas)
+      const rgb = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
+      // Projecting the left edge midpoint of the first shape gives (32,76).
+      return [...[60, 180, 300, 420].map((x) => rgb(x, 60)), rgb(32, 76), rgb(36, 28)]
+    },
+    { module, bytes: [...bytes] },
+  )
+  const expected = [
+    [16, 82, 149],
+    [53, 119, 186],
+    [28, 94, 161],
+    [0, 66, 133],
+    [149, 82, 16],
+    [255, 255, 255],
+  ]
+  for (const [i, rgb] of samples.entries())
+    assert.ok(
+      rgb.every((v, j) => Math.abs(v - expected[i][j]) <= 3),
+      JSON.stringify(samples),
+    )
+})
+
 test('a slide camera projects the cropped picture and frame as one plane', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

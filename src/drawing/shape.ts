@@ -6,6 +6,7 @@ import {
   canvasShadow,
   effectMask,
   fillOverlay,
+  flatLight,
   raisedPanel,
   relief,
   reflect,
@@ -194,6 +195,24 @@ export async function paintShape(
   }
   const scene = get(props[0], 'scene3d')
   const surface = get(props[0], 'sp3d')
+  if (
+    scene &&
+    frame.presentation &&
+    !frame.pictureMode &&
+    !frame.extrude &&
+    !connector &&
+    !overlay &&
+    !yes(attr(shape, 'useBgFill')) &&
+    (fill?.localName === 'solidFill' || fill?.localName === 'fillRef') &&
+    c.globalAlpha === 1 &&
+    (!outline || (outline === true && !c.getLineDash().length))
+  ) {
+    const flat = flatLight(scene, surface, brush, outline ? c.strokeStyle : undefined)
+    if (flat) {
+      brush = flat.fill
+      if (flat.stroke) c.strokeStyle = flat.stroke
+    }
+  }
   // The backdrop clips projected effects behind the surface. A bevel
   // also replaces the interior shadow with lighting on its curved rim.
   const external = get(scene, 'backdrop') ? undefined : effectList

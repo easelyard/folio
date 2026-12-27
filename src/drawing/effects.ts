@@ -37,6 +37,105 @@ export function sides(
   c.restore()
 }
 
+const directions = ['t', 'tr', 'r', 'br', 'b', 'bl', 'l', 'tl']
+const isometric = /^isometric(Left|Right|Top|Bottom)(Up|Down)$/
+// Approximate preset rigs by intensity-weighted light directions.
+const threePoint = [
+  [-0.31, -0.77, 0.8],
+  [0.14, 0.48, 0.24],
+  [-0.36, 0.36, -0.6],
+]
+const twoPoint = [
+  [-0.34, 0.45, 0.61],
+  [0.07, -0.27, 0.123],
+]
+
+// Lambert diffuse light plus an independent, neutral highlight.
+function illumination(
+  three: boolean,
+  material: string,
+  x: number,
+  y: number,
+  z: number,
+  eye?: [number, number, number],
+) {
+  const plastic = material === 'plastic'
+  let gain = three ? 0 : 0.25,
+    highlight = 0
+  for (const [dx, dy, dz] of three ? threePoint : twoPoint) {
+    const dot = dx * x + dy * y + dz * z
+    gain += Math.max(0, dot)
+    if (material === 'matte') continue
+    const brightness = Math.hypot(dx, dy, dz)
+    if (eye) {
+      // On a flat face the reflection reverses both in-plane components.
+      // Single-axis turns give a warm-matte Phong exponent near eight.
+      const reflected = dz * eye[2] - dx * eye[0] - dy * eye[1]
+      highlight += 0.3 * brightness * Math.max(0, reflected / brightness) ** 8
+    } else {
+      // Keep the front-view Blinn approximation for sampled bevels.
+      const half = (dot + z * brightness) / Math.hypot(dx, dy, dz + brightness)
+      highlight += (plastic ? 0.55 : 0.2) * brightness * Math.max(0, half) ** (plastic ? 50 : 28)
+    }
+  }
+
+  return { gain, highlight }
+}
+
+// Light flat solids before painting the paths, preserving holes,
+// stroke coverage and antialiasing without a rectangular overlay.
+export function flatLight(
+  scene: NodeRef,
+  shape: NodeRef,
+  brush: Context['fillStyle'] | undefined,
+  pen?: Context['strokeStyle'],
+) {
+  const camera = get(scene, 'camera'),
+    rig = get(scene, 'lightRig')
+  const iso = isometric.exec(attr(camera, 'prst') ?? '')
+  const dir = directions.indexOf(attr(rig, 'dir') ?? '')
+  const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
+  const opaque = /^#[a-f\d]{6}(?:ff)?$/i
+  if (
+    !iso ||
+    get(camera, 'rot') ||
+    get(rig, 'rot') ||
+    attr(rig, 'rig') !== 'threePt' ||
+    dir < 0 ||
+    shape?.childElementCount ||
+    num(shape, 'extrusionH') ||
+    num(shape, 'contourW') ||
+    !['warmMatte', 'matte'].includes(material) ||
+    typeof brush !== 'string' ||
+    !opaque.test(brush) ||
+    (pen !== undefined && (typeof pen !== 'string' || !opaque.test(pen)))
+  )
+    return
+  // Every isometric axis has depth magnitude 1/sqrt(3). Opposite
+  // faces reverse both signs. Rotate the eye into the rig's axes.
+  const side = iso[1] === 'Left' || iso[1] === 'Right'
+  const depth = (iso[1] === 'Left' || iso[1] === 'Top' ? 1 : -1) / Math.sqrt(3)
+  const x = side || iso[2] === 'Down' ? depth : -depth
+  const y = !side || iso[2] === 'Up' ? depth : -depth
+  const turn = (dir * Math.PI) / 4,
+    cos = Math.cos(turn),
+    sin = Math.sin(turn)
+  const { gain, highlight } = illumination(true, material, 0, 0, 1, [
+    x * cos + y * sin,
+    y * cos - x * sin,
+    Math.abs(depth),
+  ])
+  // Quantize diffuse and specular components before adding them.
+  const glow = Math.floor(255 * highlight)
+  const light = (ink: string) =>
+    ink.slice(0, 7).replace(/[a-f0-9]{2}/gi, (hex) =>
+      Math.min(255, Math.floor(parseInt(hex, 16) * gain) + glow)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+  return { fill: light(brush), stroke: pen && light(pen) }
+}
+
 // Project the shape's local plane. Keep the camera model affine and cap depth
 // and blur work independently of the backing-store size.
 export function project(c: Context, pr: NodeRef) {
@@ -48,7 +147,7 @@ export function project(c: Context, pr: NodeRef) {
     if (preset === 'orthographicFront') return
     // ECMA-376 §20.1.10.47. In canvas coordinates Up raises the
     // positive x axis. Opposite faces differ in depth, not in-plane tilt.
-    const iso = /^isometric(Left|Right|Top|Bottom)(Up|Down)$/.exec(preset)
+    const iso = isometric.exec(preset)
     if (iso) {
       const x = Math.SQRT1_2
       const y = (iso[2] === 'Up' ? -1 : 1) / Math.sqrt(6)
@@ -101,7 +200,6 @@ export function raisedPanel(
   // DrawingML CT_Bevel and CT_Shape3D defaults.
   const preset = attr(bevel, 'prst') ?? 'circle'
   const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
-  const plastic = material === 'plastic'
   const powder = material === 'translucentPowder'
   if (solid) {
     if (
@@ -132,21 +230,9 @@ export function raisedPanel(
     !(height > 0 && d >= 0 && Number.isFinite(w + h + slope + radius))
   )
     return
-  const dir = ['t', 'tr', 'r', 'br', 'b', 'bl', 'l', 'tl'].indexOf(attr(rig, 'dir') ?? '')
+  const dir = directions.indexOf(attr(rig, 'dir') ?? '')
   if (dir < 0) return
   const turn = (dir * Math.PI) / 4 + (num(rot, 'rev') / 10800000) * Math.PI
-  // Approximate the preset rigs by intensity-weighted directions inferred
-  // from solid panels under rotated lights. The viewer is on the +z axis.
-  const lights = three
-    ? [
-        [-0.31, -0.77, 0.8],
-        [0.14, 0.48, 0.24],
-        [-0.36, 0.36, -0.6],
-      ]
-    : [
-        [-0.34, 0.45, 0.61],
-        [0.07, -0.27, 0.123],
-      ]
   const cold = solid && [1, 3, 5, 7].map((i) => parseInt(solid.slice(i, i + 2) || 'ff', 16))
   if (cold && !cold[3]) return
   return (out: Context, preserveAlpha = false) => {
@@ -247,20 +333,7 @@ export function raisedPanel(
           )
           continue
         }
-        let gain = three ? 0 : 0.25,
-          highlight = 0
-        // Lambert diffuse light plus a broader, weaker Blinn highlight
-        // on warm matte than on plastic. Plain matte is purely diffuse.
-        for (const [dx, dy, dz] of lights) {
-          const dot = dx * x + dy * y + dz * z
-          gain += Math.max(0, dot)
-          if (material !== 'matte') {
-            const brightness = Math.hypot(dx, dy, dz)
-            const half = (dot + z * brightness) / Math.hypot(dx, dy, dz + brightness)
-            highlight +=
-              (plastic ? 0.55 : 0.2) * brightness * Math.max(0, half) ** (plastic ? 50 : 28)
-          }
-        }
+        const { gain, highlight } = illumination(three, material, x, y, z)
         if (preserveAlpha) {
           // Source-atop keeps the original alpha. Mix in a gray whose
           // premultiplied intensity supplies the highlight, limiting the
