@@ -511,6 +511,26 @@ test('slides fit missing or verified Cambria Math text and preserve supplied fac
   assert.equal(profile(true, { bold: true }).nominal('+'), 1501 / 2048)
   for (altered of ['~', 'λ', 'AV']) assert.equal(profile(true, { bold: true }), undefined)
 })
+
+test('PowerPoint zero disables inherited kana kerning but keeps stop handling', async () => {
+  const { runFormat } = await loadFonts()
+  const node = (localName, props, firstElementChild) => ({
+    localName,
+    firstElementChild,
+    attributes: [],
+    getAttribute: (key) => props[key] ?? null,
+  })
+  const ea = node('ea', { typeface: 'Noto Sans JP' })
+  const defaults = node('defRPr', { lang: 'ja-JP', sz: '1100', kern: '1100' }, ea)
+  const style = runFormat({ bodies: [], theme: { fonts: new Map() } }, [defaults], 1, true)
+  const inherited = style(node('rPr', {}), true)
+  const off = style(node('rPr', { kern: '0' }), true)
+  assert.ok(inherited.kernFace)
+  assert.equal(off.kernFace, undefined)
+  assert.equal(off.stopFace, inherited.kernFace)
+  assert.equal(style(node('rPr', { kern: '1200' }), true).kernFace, undefined)
+})
+
 test('PowerPoint measures verified symbol slots and keeps the searchable run text', async (t) => {
   const { host, layoutText } = await loadFonts()
   let installed = true

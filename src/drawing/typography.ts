@@ -456,6 +456,8 @@ export function runFormat(
       face
     const metrics = { identity, face: font, size: fontSize, spacing, widthScale: 1 }
     const threshold = reduced && !ea ? number(rs, 'kern') : 0
+    // An explicit zero disables kana kerning, even over a positive inherited threshold.
+    const kanaThreshold = kernFace && (presentation || cell) ? number(rs, 'kern', 1200) : 0
     const ink = fillNode(rp) ? rp : inheritedInk
     const link = get(rp, 'hlinkClick')
     const fill = fillNode(ink)
@@ -510,11 +512,7 @@ export function runFormat(
       brush: output && brush && !rowGradient ? paint(output, theme, brush, w, h) : undefined,
       eastScript: ea ? script : undefined,
       stopFace: keepStop ? kernFace : undefined,
-      // DrawingML kern is the minimum effective size in hundredths of a point.
-      kernFace:
-        kernFace && (presentation || cell) && scaled >= number(rs, 'kern', 1200)
-          ? kernFace
-          : undefined,
+      kernFace: kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined,
       meiryoUI,
       meiryoLatin: meiryoLatin && !shift,
       meiryoDigits: meiryoLatin && !shift && !link,
