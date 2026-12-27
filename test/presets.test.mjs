@@ -13,7 +13,8 @@ test('partitioning preserves geometry, adjustments and stroke placement', async 
   const page = await browser.newPage({ offline: true })
   const { outputFiles } = await build({
     stdin: {
-      contents: "export { geometry } from './src/drawing/presets.ts'",
+      contents:
+        "export { geometry } from './src/drawing/presets.ts'; export { paintShape } from './src/drawing/shape.ts'",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -24,7 +25,7 @@ test('partitioning preserves geometry, adjustments and stroke placement', async 
   const data = await readFile('vendor/ecma-376/presetShapeDefinitions.xml', 'utf8')
   const result = await page.evaluate(
     async ({ code, data }) => {
-      const { geometry } = await import(
+      const { geometry, paintShape } = await import(
         URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
       )
       const parse = (xml) => new DOMParser().parseFromString(xml, 'application/xml').documentElement
@@ -79,7 +80,24 @@ test('partitioning preserves geometry, adjustments and stroke placement', async 
         up.rect[0] === down.rect[0] &&
         up.rect[2] === down.rect[2] &&
         Math.abs(up.rect[1] + down.rect[1] + down.rect[3] - 140) < 1e-6
+      // The default arc runs from the top to the right midpoint.
+      // Sample a wing outside its shaft and the former frame-corner tip.
+      const shape = parse(`<sp><spPr><prstGeom prst="arc"/><noFill/>
+        <ln w="38100"><solidFill><srgbClr val="000000"/></solidFill>
+          <tailEnd type="triangle" w="lg" len="lg"/></ln></spPr></sp>`)
+      const pr = shape.firstElementChild
+      await paintShape(c, {}, {}, undefined, {
+        shape,
+        pr,
+        chain: [shape],
+        props: [pr],
+        w: 160,
+        h: 80,
+        presentation: true,
+      })
+      const ink = (x, y) => c.getImageData(x, y, 1, 1).data[3] > 128
       return {
+        arc: [ink(151, 30), ink(151, 76)],
         differs,
         reflected,
         tip: [inside(up, 25, 5), inside(up, 25, 138), inside(up, 37, 6)],
@@ -89,6 +107,7 @@ test('partitioning preserves geometry, adjustments and stroke placement', async 
     { code: outputFiles[0].text, data },
   )
   assert.deepEqual(result, {
+    arc: [true, false],
     differs: [],
     reflected: true,
     tip: [false, false, true],

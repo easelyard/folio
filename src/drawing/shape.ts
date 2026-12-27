@@ -221,7 +221,7 @@ export async function paintShape(
   const head = get(line, 'headEnd')
   const tail = get(line, 'tailEnd')
   const heads = [head, tail].some((n) => (attr(n, 'type') ?? 'none') !== 'none')
-  const trace = !!(heads && connector && outline && frame.presentation && !frame.pictureMode)
+  const trace = !!(heads && outline && frame.presentation && !frame.pictureMode)
   const { paths, rect } = shapeGeometry(frame, {
     connector,
     compound: capture || combined || typeof outline === 'string',
@@ -239,10 +239,10 @@ export async function paintShape(
     c.setLineDash(c.getLineDash().map((v, i) => (i % 2 ? v + d : Math.max(0, v - d))))
     if (paths.some((part) => part.strokePath)) c.lineDashOffset = -d
   }
-  const markers =
-    trace && paths.length === 1 && paths[0].stroke
-      ? connectorEnds(paths[0], head, tail, d)
-      : undefined
+  // Presets such as arc have separate fill and stroke paths.
+  const markers = trace
+    ? paths.flatMap((part) => connectorEnds(part, head, tail, d) ?? [])
+    : undefined
   // Brushes are lit directly on the page. Only opaque ones can
   // receive light without tinting the background.
   function opaqueBrush() {
@@ -382,7 +382,9 @@ export async function paintShape(
         : 0
     const pad = outline ? extra + (d * reach) / 2 : 0
     // A large arrowhead spans five pen widths plus its own stroke.
-    const arrows = outline && heads ? 3 * Math.max(2, d) : 0
+    // Reserve the two-point marker floor for an open shape.
+    const unit = markers?.length && !connector ? 8 / 3 : 2
+    const arrows = outline && heads ? 3 * Math.max(unit, d) : 0
     // Guides can move handles, tails and curved paths beyond the
     // declared frame. The control hull only sizes the capture.
     for (const { bounds, fill, stroke } of paths) {
@@ -399,7 +401,7 @@ export async function paintShape(
         color(maskShadow, theme, color(effectRef, theme)),
         w,
         h,
-        combined ? Math.max(pad, arrows) + bleed : pad,
+        combined || (shapeMask && markers?.length) ? Math.max(pad, arrows) + bleed : pad,
         async (ctx) => {
           if (shapeMask) return ink(ctx, true)
           for (const part of paths) await fillPart(ctx, part, true)
@@ -495,8 +497,9 @@ export async function paintShape(
     border(c)
     if (light && (!picture || layer)) light(c, !!layer)
     if (layer) layer.draw()
-    if (markers) markers(out)
-    else if (heads && outline && paths.some((p) => p.stroke)) {
+    if (markers) {
+      for (const draw of markers) draw(out)
+    } else if (heads && outline && paths.some((p) => p.stroke)) {
       const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
       const tailAngle = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
       arrow(out, head, -shift, 0, angle + Math.PI)

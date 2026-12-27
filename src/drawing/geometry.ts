@@ -225,21 +225,53 @@ function drawArc(path: Path2D, segment: ReturnType<typeof arc>, until = segment.
   else path.lineTo(...end)
 }
 
-function closingArc(segment: ReturnType<typeof arc>, closing: DOMMatrixReadOnly) {
-  const { cx, cy, a, b, from, to, sweep, end } = segment
-  if (!a || !b || !sweep) return
-  // Approximate the last quadrant with a cubic to find the split,
-  // then project it back onto the ellipse for the stroke.
+// Use the scaled ellipse derivative for the control points. Preserve
+// the direction of sweeps across the angle discontinuity.
+function arcCurve({ cx, cy, a, b, from, to, sweep }: ReturnType<typeof arc>) {
   const direction = Math.sign(sweep),
     turn = 2 * Math.PI
   const span = Math.abs(sweep) >= turn ? turn : ((to - from) * direction + turn) % turn
-  const delta = direction * Math.min(span, Math.PI / 2)
-  const begin = to - delta,
-    k = (4 / 3) * Math.tan(delta / 4)
   const point = (t: number, f = 0): Point => [
     cx + a * (Math.cos(t) - f * Math.sin(t)),
     cy + b * (Math.sin(t) + f * Math.cos(t)),
   ]
+  return { direction, span, point }
+}
+
+// Only the trimmed shaft needs cubics. Leave the original ellipse
+// intact for the fill, bounds and unmarked strokes.
+function traceArc(trace: Point[][], segment: ReturnType<typeof arc>, start: Point) {
+  const { a, b, from, end } = segment
+  if (!a || !b) {
+    trace.push([start, end])
+    return
+  }
+  const { direction, span, point } = arcCurve(segment)
+  const count = Math.ceil(span / (Math.PI / 4))
+  if (!count) return
+  const step = (direction * span) / count
+  const k = (4 / 3) * Math.tan(step / 4)
+  for (let i = 0; i < count; i++) {
+    const t = from + i * step,
+      next = from + (i + 1) * step
+    trace.push([
+      i ? point(t) : start,
+      point(t, k),
+      point(next, -k),
+      i + 1 === count ? end : point(next),
+    ])
+  }
+}
+
+function closingArc(segment: ReturnType<typeof arc>, closing: DOMMatrixReadOnly) {
+  const { cx, cy, a, b, to, sweep, end } = segment
+  if (!a || !b || !sweep) return
+  // Approximate the last quadrant with a cubic to find the split,
+  // then project it back onto the ellipse for the stroke.
+  const { direction, span, point } = arcCurve(segment)
+  const delta = direction * Math.min(span, Math.PI / 2)
+  const begin = to - delta,
+    k = (4 / 3) * Math.tan(delta / 4)
   const { p, t } = dashEnd(closing, point(begin), point(begin, k), point(to, -k), end)
   const stop = Math.atan2((p[1] - cy) / b, (p[0] - cx) / a)
   return t || span > Math.PI / 2 + 1e-9 ? { join: point(stop), stop } : undefined
@@ -346,9 +378,16 @@ export function evaluate(
       startX = 0,
       startY = 0
     const commands = children(n)
-    // Only a single open contour of lines and Béziers supports marker cuts.
+    const stroke = !['0', 'false'].includes(attr(n, 'stroke') ?? '')
+    // Only an open, stroked contour has ends for markers.
     let segments: Point[][] | undefined =
-      trace && commands.length > 1 && commands[0].localName === 'moveTo' ? [] : undefined
+      trace &&
+      stroke &&
+      commands.length > 1 &&
+      commands[0].localName === 'moveTo' &&
+      commands.at(-1)?.localName !== 'close'
+        ? []
+        : undefined
     // PowerPoint starts each closed contour on its closing edge. Keep
     // the fill path and the geometry used for bounds in authored order.
     const strokes =
@@ -388,7 +427,7 @@ export function evaluate(
       const points = children(cmd, 'pt').map(
         (pt): Point => [value(attr(pt, 'x')) * sx, value(attr(pt, 'y')) * sy],
       )
-      if (segments) {
+      if (segments && cmd.localName !== 'arcTo') {
         if (points.length !== (cmd === commands[0] ? 1 : controls[cmd.localName]))
           segments = undefined
         else if (cmd !== commands[0]) segments.push([[x, y], ...points])
@@ -441,6 +480,7 @@ export function evaluate(
         case 'arcTo': {
           const segment = arc(cmd, value, sx, sy, x, y, bounds)
           drawArc(path, segment)
+          if (segments) traceArc(segments, segment, [x, y])
           if (strokes) {
             const [u, v] = segment.end
             if (closing && Math.abs(u - startX) < 1e-8 && Math.abs(v - startY) < 1e-8) {
@@ -474,7 +514,7 @@ export function evaluate(
           ? [startX, startY, x, y]
           : undefined,
       fill: mode !== 'none',
-      stroke: !['0', 'false'].includes(attr(n, 'stroke') ?? ''),
+      stroke,
     }
   })
   return { paths, rect: textBounds(get(geom, 'rect'), value, width, height) }
