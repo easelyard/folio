@@ -20,6 +20,26 @@ import { pageTextBoxes } from './textBox.js'
 import { paintTextPath } from './vml.js'
 import { displayText, leaderUnitsPerPixel } from './typography.js'
 import { fillNode, type Theme } from '../drawing/style.js'
+
+// ST_Underline reverses the order of "dash" and "dot" in heavy styles.
+// Divide a six-point repeat among the dash, dots and equal gaps.
+function underlineDash(kind: string) {
+  const repeat = (6 * 96) / 72
+  const gap = repeat / 3
+  if (kind === 'dotted' || kind === 'dottedHeavy') return [repeat / 4, repeat / 4]
+  if (kind === 'dash' || kind === 'dashedHeavy') return [2 * gap, gap]
+  if (kind === 'dashLong' || kind === 'dashLongHeavy') return [4 * gap, gap]
+  if (kind === 'dotDash' || kind === 'dashDotHeavy') {
+    const dot = repeat / 6
+    return [3 * dot, dot, dot, dot]
+  }
+  if (kind === 'dotDotDash' || kind === 'dashDotDotHeavy') {
+    const dot = repeat / 8
+    return [3 * dot, dot, dot, dot, dot, dot]
+  }
+  return []
+}
+
 function underline(
   c: CanvasRenderingContext2D,
   font: Font,
@@ -29,30 +49,43 @@ function underline(
   anchor: 'center' | 'top' = 'center',
 ) {
   const kind = font.underline
-  if (!kind || w <= 0) return
-  const weight = Math.max(0.8, font.size * 0.05) * (/heavy|thick/i.test(kind) ? 1.8 : 1)
+  if (!kind || kind === 'none' || !(w > 0)) return
+  const base = Math.max(0.8, font.size * 0.05)
+  const wave = kind === 'wave' || kind === 'wavyDouble' || kind === 'wavyHeavy'
+  const double = kind === 'double' || kind === 'wavyDouble'
+  const heavy = kind.endsWith('Heavy') || kind === 'thick'
+  const weight = wave ? ((heavy ? 4 : 1) * base) / 3 : double ? base / 2 : heavy ? 1.8 * base : base
   if (anchor === 'top') y += weight / 2
   c.save()
   c.strokeStyle = font.underlineColor ?? font.ink
   c.lineWidth = weight
-  if (/dotted/i.test(kind)) c.setLineDash([weight, weight * 1.5])
-  else if (/dash/i.test(kind)) c.setLineDash([weight * 4, weight * 2])
+  c.lineCap = 'butt'
+  c.lineDashOffset = 0
+  c.setLineDash(underlineDash(kind))
   c.beginPath()
-  for (const offset of /double/i.test(kind) ? [-weight, weight] : [0]) {
-    c.moveTo(x, y + offset)
-    if (/wav/i.test(kind)) {
-      const step = Math.max(2, weight * 3, w / 2048)
-      for (let i = 0; i * step < w; i++) {
-        const start = x + i * step,
-          end = Math.min(x + w, start + step)
-        c.quadraticCurveTo(
-          (start + end) / 2,
-          y + offset + (i % 2 ? -2 : 2) * weight,
-          end,
-          y + offset,
-        )
-      }
-    } else c.lineTo(x + w, y + offset)
+  const amplitude = kind === 'wavyDouble' ? weight : base
+  for (const offset of double ? [-amplitude, amplitude] : [0]) {
+    const center = y + offset
+    c.moveTo(x, center)
+    if (!wave) {
+      c.lineTo(x + w, center)
+      continue
+    }
+    // A heavy wave changes only the pen. Keep parallel waves in phase
+    // and cap the number of half waves for very long runs.
+    const step = Math.max(2 * base, w / 2048)
+    for (let i = 0; i * step < w; i++) {
+      const start = x + i * step
+      const t = Math.min(1, (w - i * step) / step)
+      const rise = (i % 2 ? -2 : 2) * amplitude * t
+      // End the final arc at the measured edge without compressing it.
+      c.quadraticCurveTo(
+        start + (t * step) / 2,
+        center + rise,
+        start + t * step,
+        center + 2 * rise * (1 - t),
+      )
+    }
   }
   c.stroke()
   c.restore()
