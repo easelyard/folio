@@ -107,8 +107,14 @@ export function paragraphBox(
   const bordered =
     !styles.legacy && (sides.some((side) => rules[side]?.width) || !!rules.between?.width)
   const padding = (rule?: Edge) => (rule ? extent(rule) + rule.space : 0)
+  // Horizontal rules in the DOC body and running stories also project
+  // beyond the text area. Keep legacy line placement and grouping intact.
+  const legacyRule =
+    styles.legacy &&
+    (rules.top?.width || rules.bottom?.width) &&
+    p.parentElement?.matches('body,hdr,ftr')
+  const overhang = bordered || legacyRule ? paragraphOverhang : 0
   // A hanging first line can widen the area enclosed by the border.
-  const overhang = bordered ? paragraphOverhang : 0
   const x =
     bounds.left + (bordered ? Math.min(0, bounds.first) : 0) - padding(rules.left) - overhang
   const span = Math.max(0, bounds.right + padding(rules.right) + overhang - x)
