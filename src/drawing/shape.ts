@@ -4,7 +4,7 @@ import { fillOverlay, raisedPanel, relief, reflect, pictureShadow, sides } from 
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
-import { outsidePolygon, type ShapePath } from './geometry.js'
+import { outsidePolygon, type ShapePath, type TextRect } from './geometry.js'
 import { Images } from './images.js'
 
 // DrawingML angles use 60,000 units per degree. Frames closer to a
@@ -42,6 +42,7 @@ interface ShapeFrame {
   // Word and Excel place picture borders outside the bitmap.
   // Slides also offset polygon edges and mask shadows with image alpha.
   pictureMode?: 'document' | 'slide'
+  reflectText?: (rect: TextRect) => { pad: number; paint: (ctx: Context) => void }
   units?: { x: number; y: number; shear: number }
   w: number
   h: number
@@ -199,7 +200,7 @@ export async function paintShape(
         c.strokeStyle.startsWith('#'))) &&
     !overlay &&
     (bitmap || opaqueBrush()) &&
-    raisedPanel(c, props[0], w, h, outline ? d / 2 : 0)
+    raisedPanel(props[0], w, h, outline ? d / 2 : 0)
   let light = brush && raised
   const covered = raised
     ? () => {
@@ -254,61 +255,77 @@ export async function paintShape(
     for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
     ctx.restore()
   }
-  if (maskShadow) {
+  const reflection = get(effectList, 'reflection')
+  if (maskShadow || reflection) {
     const reach = c.lineJoin === 'miter' ? c.miterLimit : 1
     const bounds = polygon && polygon.bounds
     const extra = bounds
       ? Math.max(0, -bounds.left, -bounds.top, bounds.right - w, bounds.bottom - h)
-      : d / 2
+      : frame.pictureMode
+        ? d / 2
+        : 0
     const pad = outline ? extra + (d * reach) / 2 : 0
-    await pictureShadow(
-      c,
-      maskShadow,
-      color(maskShadow, theme, color(effectRef, theme)),
-      w,
-      h,
-      pad,
-      async (ctx) => {
-        for (const part of paths) await fillPart(ctx, part, true)
-        border(ctx)
-      },
-    )
-  }
-  const reflection = get(effectList, 'reflection')
-  if (reflection)
-    await reflect(c, reflection, w, h, async (ctx) => {
-      for (const part of paths) await fillPart(ctx, part)
-    })
-  for (const part of paths) {
-    const depth = frame.extrude && (connector ? outline : part.fill) ? frame.extrude : undefined
-    if (depth && brush) sides(c, part.path, depth, w, h, brush)
-    else if (part.fill && brush && frame.extrude === undefined)
-      relief(c, props[0], part.path, false)
-    const pending = fillPart(c, part)
-    if (pending) await pending
-    // Zero-area shapes can carry a fill but only their stroke casts a shadow.
-    if (part.fill && brush && w && h) c.shadowColor = 'transparent'
-    if (!light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
-    if (depth && brush) {
-      const model = get(pr, 'sp3d')
-      const contour = px(num(model, 'contourW'))
-      if (contour > 0) {
-        c.save()
-        c.lineWidth = contour
-        c.strokeStyle = color(get(model, 'contourClr'), theme)
-        c.stroke(part.path)
-        c.restore()
-      }
+    if (maskShadow)
+      await pictureShadow(
+        c,
+        maskShadow,
+        color(maskShadow, theme, color(effectRef, theme)),
+        w,
+        h,
+        pad,
+        async (ctx) => {
+          for (const part of paths) await fillPart(ctx, part, true)
+          border(ctx)
+        },
+      )
+    if (reflection) {
+      // A large arrowhead spans five pen widths plus its own stroke.
+      const heads = ['headEnd', 'tailEnd'].some(
+        (key) => (attr(get(line, key), 'type') ?? 'none') !== 'none',
+      )
+      const arrows = outline && heads ? 3 * Math.max(2, d) : 0
+      const text = frame.reflectText?.(rect)
+      const margin = Math.max(pad, arrows, text?.pad ?? 0) + Math.abs(shift)
+      await reflect(c, reflection, w, h, margin, async (ctx) => {
+        await ink(ctx)
+        text?.paint(ctx)
+      })
     }
-    if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
   }
-  border(c)
-  if (light) light()
-  if (outline && paths.some((p) => p.stroke)) {
-    const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
-    const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
-    arrow(c, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
-    arrow(c, get(line, 'tailEnd'), w + shift, h, tail)
-  }
+  await ink(c)
   return rect
+
+  async function ink(c: Context) {
+    for (const part of paths) {
+      const depth = frame.extrude && (connector ? outline : part.fill) ? frame.extrude : undefined
+      if (depth && brush) sides(c, part.path, depth, w, h, brush)
+      else if (part.fill && brush && frame.extrude === undefined)
+        relief(c, props[0], part.path, false)
+      const pending = fillPart(c, part)
+      if (pending) await pending
+      // Zero-area shapes can carry a fill but only their stroke casts a shadow.
+      if (part.fill && brush && w && h) c.shadowColor = 'transparent'
+      if (!light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
+      if (depth && brush) {
+        const model = get(pr, 'sp3d')
+        const contour = px(num(model, 'contourW'))
+        if (contour > 0) {
+          c.save()
+          c.lineWidth = contour
+          c.strokeStyle = color(get(model, 'contourClr'), theme)
+          c.stroke(part.path)
+          c.restore()
+        }
+      }
+      if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
+    }
+    border(c)
+    if (light) light(c)
+    if (outline && paths.some((p) => p.stroke)) {
+      const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
+      const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
+      arrow(c, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
+      arrow(c, get(line, 'tailEnd'), w + shift, h, tail)
+    }
+  }
 }

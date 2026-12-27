@@ -25,7 +25,7 @@ import {
 import { color, fillNode, matrix, paint, type Context, type Theme } from '../drawing/style.js'
 import type { TextRect } from '../drawing/geometry.js'
 import { Images } from '../drawing/images.js'
-import { text } from '../drawing/text.js'
+import { text, type TextLayout } from '../drawing/text.js'
 
 const tree = (root: NodeRef) => get(root, 'cSld', 'spTree')
 const placeholder = (shape: NodeRef) =>
@@ -211,6 +211,8 @@ async function render(
       c.translate(-w / 2, -h / 2)
       const pr = props.find((n) => get(n, 'prstGeom') || get(n, 'custGeom'))
       let textBounds: TextRect = [0, 0, w, h]
+      let textLayout: TextLayout | undefined
+      const hasText = get(shape, 'txBody')
       const shear = skew * flipX * flipY
       if (shape.localName === 'grpSp') {
         const size = get(xf, 'chExt'),
@@ -270,14 +272,31 @@ async function render(
           units: picture || (x === 1 && y === 1 && !shear) ? undefined : { x, y, shear },
           w,
           h,
+          reflectText:
+            hasText && !(pkg instanceof LegacyParts)
+              ? (rect) => {
+                  textLayout = {}
+                  paintText(c, rect, textLayout)
+                  return {
+                    pad: textLayout.pad ?? 0,
+                    paint(ctx) {
+                      // Remove just the shape's own flips before painting the glyphs.
+                      ctx.translate(w / 2, h / 2)
+                      ctx.scale(flipX, flipY)
+                      paintText(ctx, rect)
+                    },
+                  }
+                }
+              : undefined,
         })
       }
       c.restore()
-      if (get(shape, 'txBody')) {
-        const [dx, dy, tw, th] = textBounds
+      if (hasText) paintText(c, textBounds)
+      function paintText(c: Context, [dx, dy, tw, th]: TextRect, defer?: TextLayout) {
         // Map the centre of a custom text rectangle, keeping the text
         // upright under the shape's own flips and free of inherited shear.
-        c.translate(dx - w / 2 + ((dy + (th - h) / 2) * skew) / y, dy - h / 2)
+        if (!defer) c.translate(dx - w / 2 + ((dy + (th - h) / 2) * skew) / y, dy - h / 2)
+        if (textLayout?.paint) return textLayout.paint(c)
         // Slide-authored shapes, including group children, use presentation
         // defaults. Keep the master cascade for placeholders and template art.
         const ordinary =
@@ -301,6 +320,7 @@ async function render(
             textStyle: ordinary ? 'defaultTextStyle' : ph ? key : undefined,
             standalone: ordinary && !shape.closest('*|grpSp'),
           },
+          defer,
         )
       }
       c.restore()

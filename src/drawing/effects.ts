@@ -82,7 +82,7 @@ export function project(c: Context, pr: NodeRef) {
 
 // A front-facing rectangular bevel includes the pen. Paint the four
 // mitered strips after the picture/brush and border have both landed.
-export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: number) {
+export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
   const shape = get(pr, 'sp3d')
   const bevel = get(shape, 'bevelT')
   if (!bevel) return
@@ -125,7 +125,7 @@ export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: 
         [-0.34, 0.45, 0.61],
         [0.07, -0.27, 0.123],
       ]
-  return () => {
+  return (c: Context) => {
     c.save()
     c.shadowColor = 'transparent'
     c.translate(-pad, -pad)
@@ -303,6 +303,16 @@ function effectLayer(c: Context, w: number, h: number) {
   return { tile, ctx }
 }
 
+function copyPen(ctx: Context, c: Context) {
+  ctx.lineWidth = c.lineWidth
+  ctx.lineJoin = c.lineJoin
+  ctx.lineCap = c.lineCap
+  ctx.miterLimit = c.miterLimit
+  ctx.strokeStyle = c.strokeStyle
+  ctx.setLineDash(c.getLineDash())
+  ctx.lineDashOffset = c.lineDashOffset
+}
+
 // A bitmap clip would cut off its own shadow. Render the image and pen
 // into a bounded alpha mask, then tint and blur it in slide coordinates.
 export async function pictureShadow(
@@ -321,14 +331,7 @@ export async function pictureShadow(
   if (!layer) return
   const { ctx, tile } = layer
   ctx.translate(pad, pad)
-  if (pad) {
-    ctx.lineWidth = c.lineWidth
-    ctx.lineJoin = c.lineJoin
-    ctx.lineCap = c.lineCap
-    ctx.miterLimit = c.miterLimit
-    ctx.strokeStyle = c.strokeStyle
-    ctx.setLineDash(c.getLineDash())
-  }
+  if (pad) copyPen(ctx, c)
   await paintMask(ctx)
   ctx.globalCompositeOperation = 'source-in'
   ctx.fillStyle = ink
@@ -377,33 +380,63 @@ export async function reflect(
   effect: Element,
   w: number,
   h: number,
+  pad: number,
   paint: (ctx: Context) => void | Promise<void>,
 ) {
-  if (!(w > 0 && h > 0)) return
-  const ratio = Math.min(2, 1536 / Math.max(w, h))
+  const m = c.getTransform()
+  const scale = Math.hypot(m.a, m.b)
+  if (!(scale > 0)) return
+  // Fixed reflections use slide axes, even on a flipped or rotated shape.
+  const fixed = !yes(attr(effect, 'rotWithShape') ?? '1')
+  const a = fixed ? m.a / scale : 1,
+    b = fixed ? m.b / scale : 0,
+    u = fixed ? m.c / scale : 0,
+    v = fixed ? m.d / scale : 1
+  const x = Math.min(0, a * w) + Math.min(0, u * h)
+  const y = Math.min(0, b * w) + Math.min(0, v * h)
+  const width = Math.abs(a * w) + Math.abs(u * h)
+  const height = Math.abs(b * w) + Math.abs(v * h)
+  // Keep a fractional overhang from moving all the reflected glyphs
+  // by half a pixel relative to their foreground raster.
+  pad = Math.ceil(pad * scale) / scale
+  const cols = width + 2 * pad
+  const rows = height + 2 * pad
+  if (!(cols > 0 && rows > 0 && Number.isFinite(cols + rows))) return
+  // Match the destination's text raster when possible.
+  const ratio = Math.min(scale, 2, 1536 / Math.max(cols, rows))
   const canvas = document.createElement('canvas')
-  canvas.width = Math.ceil(w * ratio)
-  canvas.height = Math.ceil(h * ratio)
+  canvas.width = Math.max(1, Math.round(cols * ratio))
+  canvas.height = Math.max(1, Math.round(rows * ratio))
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  ctx.scale(ratio, ratio)
+  ctx.scale(canvas.width / cols, canvas.height / rows)
+  ctx.translate(pad, pad)
+  ctx.save()
+  ctx.transform(a, b, u, v, -x, -y)
+  if (pad) copyPen(ctx, c)
   await paint(ctx)
-  const mask = ctx.createLinearGradient(0, h, 0, 0)
+  ctx.restore()
+  // A horizontal connector has ink but no frame height. Give its pen
+  // and arrowheads a full reflected band below the original.
+  const edge = height || pad
+  const mask = ctx.createLinearGradient(0, edge, 0, height ? 0 : -pad)
   mask.addColorStop(
-    clamp(num(effect, 'stPos') / 100000),
-    'rgba(0,0,0,' + clamp(num(effect, 'stA', 50000) / 100000) + ')',
+    clamp(percentage(effect, 'stPos', 0)),
+    'rgba(0,0,0,' + clamp(percentage(effect, 'stA', 0.5)) + ')',
   )
   mask.addColorStop(
-    clamp(num(effect, 'endPos', 100000) / 100000),
-    'rgba(0,0,0,' + clamp(num(effect, 'endA') / 100000) + ')',
+    clamp(percentage(effect, 'endPos', 1)),
+    'rgba(0,0,0,' + clamp(percentage(effect, 'endA', 0)) + ')',
   )
   ctx.globalCompositeOperation = 'destination-in'
   ctx.fillStyle = mask
-  ctx.fillRect(0, 0, w, h)
+  ctx.fillRect(-pad, -pad, cols, rows)
   c.save()
-  c.translate(0, h + px(num(effect, 'dist')))
-  c.scale(1, -Math.min(2, Math.abs(num(effect, 'sy', -100000) / 100000)))
+  if (fixed) c.setTransform(scale, 0, 0, scale, m.e, m.f)
+  c.shadowColor = 'transparent'
+  c.translate(x, y + edge + px(num(effect, 'dist')))
+  c.scale(1, -Math.min(2, Math.abs(percentage(effect, 'sy', -1))))
   c.filter = 'blur(' + Math.min(16, px(num(effect, 'blurRad'))) + 'px)'
-  c.drawImage(canvas, 0, -h, w, h)
+  c.drawImage(canvas, -pad, -edge - pad, cols, rows)
   c.restore()
 }

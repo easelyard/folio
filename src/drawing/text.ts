@@ -166,6 +166,10 @@ function draw(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
   if (r.shadow || r.font.kerning) c.restore()
 }
 
+// A reflected label needs the same rows, run styles and paragraph
+// visibility in two canvases. The deferred painter lives for one shape.
+export type TextLayout = { paint?: (c: Context) => void; pad?: number }
+
 export function text(
   page: PaintContext,
   c: Context,
@@ -180,11 +184,11 @@ export function text(
   measureOnly = false,
   hidden?: (paragraph: number) => boolean,
   slide?: TextFrame['slide'],
+  defer?: TextLayout,
 ) {
   const body = bodies[0]
   if (!body) return 0
   const props = cell ? [cell, get(body, 'bodyPr')] : bodies.map((b) => get(b, 'bodyPr'))
-  c.save()
   const vertical = prop(props, 'vert')
   const upright = vertical === 'eaVert' || vertical === 'wordArtVert'
   const inset = (side: string, def: number) =>
@@ -193,10 +197,9 @@ export function text(
     top = inset('T', 45720),
     rightInset = inset('R', 91440),
     bottom = inset('B', 45720)
-  if (vertical === 'vert' || vertical === 'vert270' || upright) {
-    const clockwise = vertical !== 'vert270'
-    c.translate(clockwise ? w : 0, clockwise ? 0 : h)
-    c.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2)
+  const turn = vertical === 'vert' || vertical === 'vert270' || upright
+  const clockwise = vertical !== 'vert270'
+  if (turn) {
     const previousWidth = w
     w = h
     h = previousWidth
@@ -266,10 +269,7 @@ export function text(
     )
       result = single
   }
-  if (measureOnly) {
-    c.restore()
-    return upright || vertical === 'vert' || vertical === 'vert270' ? 0 : result.y + top + bottom
-  }
+  if (measureOnly) return turn ? 0 : result.y + top + bottom
   // ECMA-376 §21.1.2.1.3: omitted fontScale means 100%. The resolved
   // scale is final for PowerPoint shapes, even when the text overflows.
   if (fit && !isSlideShape(frame) && height > 0 && result.y > height + 0.5 && scale > 0.5) {
@@ -286,84 +286,105 @@ export function text(
     }
     if (best.y < result.y) result = best
   }
-  prepareText(c, 'alphabetic')
   const { rows, y } = result
   const anchor = prop(props, 'anchor')
   const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
   left += result.x
   const angle = yes(prop(props, 'upright')) ? 0 : (number(props, 'rot') * Math.PI) / 10800000
-  if (angle) {
-    c.translate(w / 2, h / 2)
-    c.rotate(angle)
-    c.translate(-w / 2, -h / 2)
+  if (defer) {
+    let pad = Math.max(0, -top - offset, top + offset + y - h)
+    for (const row of rows) {
+      const x = left + row.left
+      pad = Math.max(pad, -x, x + row.width - w)
+      if (row.bullet) {
+        const bx = x + (row.bullet.rtl ? row.width : 0) + row.bullet.offset
+        pad = Math.max(pad, -bx, bx + row.bullet.width - w)
+      }
+    }
+    defer.pad = pad
+    defer.paint = (ctx) =>
+      render(ctx === page.canvas ? page : { ...page, canvas: ctx, items: [] }, ctx)
+  } else render(page, c)
+  function render(page: PaintContext, c: Context) {
+    c.save()
+    if (turn) {
+      c.translate(clockwise ? h : 0, clockwise ? 0 : w)
+      c.rotate(clockwise ? Math.PI / 2 : -Math.PI / 2)
+    }
+    prepareText(c, 'alphabetic')
+    if (angle) {
+      c.translate(w / 2, h / 2)
+      c.rotate(angle)
+      c.translate(-w / 2, -h / 2)
+    }
+    for (const row of rows) {
+      if (hidden?.(row.paragraph ?? 0)) continue
+      let x = left + row.left
+      const baseline = top + offset + row.top
+      const selectionTop = (size: number) =>
+        row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
+      // Paint the line backgrounds first so italic overhangs stay visible.
+      let cursor = x
+      for (const run of row.runs) {
+        if (run.highlight && !run.box && run.text !== '\t') {
+          const size = run.font.size
+          c.fillStyle = run.highlight
+          c.fillRect(cursor, selectionTop(size) - run.shift, run.width, size)
+        }
+        cursor += run.width
+      }
+      if (row.bullet) {
+        const bullet = row.bullet
+        const bx = x + (bullet.rtl ? row.width : 0) + bullet.offset
+        if (bullet.symbolHeight) {
+          const d = bullet.width,
+            h = bullet.symbolHeight
+          const cy = baseline - (row.inkCenter ?? row.height * 0.36)
+          c.save()
+          if (bullet.shadow) applyShadow(c, bullet.shadow, bullet.size)
+          c.fillStyle = c.strokeStyle = bullet.ink
+          c.lineWidth = Math.max(0.6, d * 0.1)
+          c.setLineDash([])
+          c.beginPath()
+          const open = bullet.text === '□' || bullet.text === '○'
+          const inset = open ? c.lineWidth / 2 : 0
+          if (bullet.text === '▶') {
+            c.moveTo(bx, cy - h / 2)
+            c.lineTo(bx + d, cy)
+            c.lineTo(bx, cy + h / 2)
+            c.closePath()
+          } else if (bullet.text === '●' || bullet.text === '○')
+            c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
+          else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
+          if (open) c.stroke()
+          else c.fill()
+          c.restore()
+          record(page, bullet.text, bx, cy - h / 2, d, h)
+        } else {
+          draw(c, bullet, bx, baseline)
+          record(page, bullet.text, bx, selectionTop(bullet.size), bullet.width, bullet.size)
+        }
+      }
+      let fragment = '',
+        start = x
+      const flush = () => {
+        if (fragment) record(page, fragment, start, selectionTop(row.height), x - start, row.height)
+        fragment = ''
+      }
+      for (const run of row.runs) {
+        if (run.box) {
+          flush()
+          drawFormula(page, run.box, x, baseline, run.width)
+          start = x + run.width
+        } else {
+          fragment += run.text
+          draw(c, run, x, baseline, row.columnCenter)
+        }
+        x += run.width
+      }
+      fragment += row.trailing ?? ''
+      flush()
+    }
+    c.restore()
   }
-  for (const row of rows) {
-    if (hidden?.(row.paragraph ?? 0)) continue
-    let x = left + row.left
-    const baseline = top + offset + row.top
-    const selectionTop = (size: number) =>
-      row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
-    // Paint the line backgrounds first so italic overhangs stay visible.
-    let cursor = x
-    for (const run of row.runs) {
-      if (run.highlight && !run.box && run.text !== '\t') {
-        const size = run.font.size
-        c.fillStyle = run.highlight
-        c.fillRect(cursor, selectionTop(size) - run.shift, run.width, size)
-      }
-      cursor += run.width
-    }
-    if (row.bullet) {
-      const bullet = row.bullet
-      const bx = x + (bullet.rtl ? row.width : 0) + bullet.offset
-      if (bullet.symbolHeight) {
-        const d = bullet.width,
-          h = bullet.symbolHeight
-        const cy = baseline - (row.inkCenter ?? row.height * 0.36)
-        c.save()
-        if (bullet.shadow) applyShadow(c, bullet.shadow, bullet.size)
-        c.fillStyle = c.strokeStyle = bullet.ink
-        c.lineWidth = Math.max(0.6, d * 0.1)
-        c.setLineDash([])
-        c.beginPath()
-        const open = bullet.text === '□' || bullet.text === '○'
-        const inset = open ? c.lineWidth / 2 : 0
-        if (bullet.text === '▶') {
-          c.moveTo(bx, cy - h / 2)
-          c.lineTo(bx + d, cy)
-          c.lineTo(bx, cy + h / 2)
-          c.closePath()
-        } else if (bullet.text === '●' || bullet.text === '○')
-          c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
-        else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
-        if (open) c.stroke()
-        else c.fill()
-        c.restore()
-        record(page, bullet.text, bx, cy - h / 2, d, h)
-      } else {
-        draw(c, bullet, bx, baseline)
-        record(page, bullet.text, bx, selectionTop(bullet.size), bullet.width, bullet.size)
-      }
-    }
-    let fragment = '',
-      start = x
-    const flush = () => {
-      if (fragment) record(page, fragment, start, selectionTop(row.height), x - start, row.height)
-      fragment = ''
-    }
-    for (const run of row.runs) {
-      if (run.box) {
-        flush()
-        drawFormula(page, run.box, x, baseline, run.width)
-        start = x + run.width
-      } else {
-        fragment += run.text
-        draw(c, run, x, baseline, row.columnCenter)
-      }
-      x += run.width
-    }
-    fragment += row.trailing ?? ''
-    flush()
-  }
-  c.restore()
 }
