@@ -1,5 +1,5 @@
 import { extent, sharedEdge } from './borderStyles.js'
-import { besideTables, type FloatingTable } from './floatingTables.js'
+import { cellTables, cellAnchor, innerWidth } from './cellTables.js'
 import type { Borders, Edge, Item, Line } from './model.js'
 import { fitGrid, fixedColumns, tableGrids } from './tableGrid.js'
 import { tableStyles } from './tableStyles.js'
@@ -221,84 +221,6 @@ function joinRows(upper: CellLayout[], lower: CellLayout[]) {
   }
 }
 
-interface ChildTable extends FloatingTable {
-  cells: CellLayout[]
-}
-
-// In a cell the anchors refer to its own edges and text, even when
-// the surrounding table spans several rows. Include both outside rules
-// in the exclusion rectangle and keep its vertical extent in the cell.
-function placeChild(
-  lines: Line[],
-  { props, rows, at, cells }: ChildTable,
-  width: number,
-  left: number,
-  right: number,
-  borders: Borders,
-  mode: number,
-) {
-  const half = (edge?: Edge) => (edge ? extent(edge) / 2 : 0)
-  const first = cells[0],
-    last = cells.at(-1)!
-  const start = first.x - half(first.borders.left)
-  const size = last.x + last.width + half(last.borders.right) - start
-  const low = half(borders.left) - left
-  const high = width + right - half(borders.right) - size
-  const jc = value(get(props.parentElement, 'jc'))
-  const align = value(props, 'tblpXSpec') ?? (jc === 'center' || jc === 'right' ? jc : undefined)
-  const origin = value(props, 'horzAnchor') === 'page' ? low : 0
-  const requested =
-    align === 'center'
-      ? (width - size) / 2
-      : align === 'right'
-        ? width - size
-        : align
-          ? 0
-          : origin + twips(value(props, 'tblpX')) + (mode < 15 ? start : 0)
-  const x = Math.max(low, Math.min(high, requested))
-  const distance = (key: string) => Math.min(31680 / 15, Math.max(0, twips(value(props, key))))
-  const y = value(props, 'tblpYSpec') ? 0 : distance('tblpY')
-  const box = {
-    left: x - distance('leftFromText') - 10 / 15 - (!align && mode < 15 ? start : 0),
-    right: x + size + distance('rightFromText'),
-    top: y - distance('topFromText'),
-    bottom: y + lineHeight(rows) + distance('bottomFromText'),
-  }
-  const text = lines.splice(at)
-  let cursor = 0,
-    bottom = 0
-  for (let i = 0; i < rows.length; i++) {
-    const row = rows[i]
-    for (const item of row.items) {
-      item.x += x - start
-      if (!i) item.y += y
-    }
-    if (!i) row.height += y
-    if (i === rows.length - 1) row.height += distance('bottomFromText')
-  }
-  let index = 0
-  for (const line of text) {
-    const position = besideTables(line, cursor, width, [box])
-    cursor = position.y + line.height
-    while (index < rows.length && bottom + rows[index].height < cursor - 0.001) {
-      lines.push(rows[index])
-      bottom += rows[index++].height
-    }
-    const target = rows[index] ?? line
-    for (const item of line.items) {
-      item.x += position.x
-      item.y += position.y - bottom
-      if (target !== line) target.items.push(item)
-    }
-    if (target === line) {
-      line.height = cursor - bottom
-      lines.push(line)
-      bottom = cursor
-    }
-  }
-  while (index < rows.length) lines.push(rows[index++])
-}
-
 export function tableRows(
   table: Element,
   width: number,
@@ -373,12 +295,15 @@ function layoutRows(
     const ind = indented ? twips(value(indent, 'w')) : 0
     let total = grid.reduce((a, b) => a + b, 0)
     const fixedGrid = parentFixed || value(property(base, 'tblLayout'), 'type') === 'fixed'
-    let available = width
+    // A floating grid can extend through the cell margins up to its rules.
+    const positioned = depth > 0 && docx && !inline && kind === 'dxa'
+    let available = positioned ? centeredWidth : width
     // Before Word 2013 the outside margins extend beyond the text column.
     // Nested tables fit their outside rules between the parent cell margins.
     if (
       rows.length &&
-      (paddedPercentage ||
+      (positioned ||
+        paddedPercentage ||
         grids ||
         (inline &&
           (kind === 'pct' || (!fixedGrid && (kind !== 'dxa' || !number(value(tblW, 'w')))))))
@@ -513,7 +438,7 @@ function layoutRows(
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
       const cellBlocks = blocks(node)
       let currentBlock = cellBlocks.next()
-      let child: ChildTable | undefined
+      let floats: ReturnType<typeof cellTables> | undefined
       let previousWasTable = false
       let priorAfter = 0
       while (!currentBlock.done) {
@@ -523,6 +448,7 @@ function layoutRows(
         previousWasTable = block.localName === 'tbl'
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, linePitch, style.context)
+          if (!para.lines.length) continue
           if (para.floats.length) para.lines[0].items.push(...para.floats)
           // The empty closing mark immediately after a nested table
           // consumes no line. Keep a separate content control or a run
@@ -560,30 +486,32 @@ function layoutRows(
           }
           if (!layout.styles.legacy) priorAfter = para.after
           if (para.after) para.lines.at(-1)!.height += para.after
+          floats?.record(block, para.lines, before, para.after)
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
           priorAfter = 0
-          const props = docx ? get(block, 'tblPr', 'tblpPr') : undefined
+          const props = docx && cellAnchor(block)
           const rows = layoutRows(
             block,
             content,
             layout,
             linePitch,
             depth + 1,
-            content,
+            props ? innerWidth(w, style.borders) : content,
             grids,
             inheritedFixed,
           )
           let target = lines
-          if (props && rows[0]?.cells.length && !child) {
-            const at = value(props, 'vertAnchor') === 'text' ? lines.length : 1
-            child = { props, at, rows: [], cells: rows[0].cells }
-            target = child.rows
+          // As in header and footer stories, bound the exclusion sweep per line.
+          if (props && rows[0]?.cells.length && (!floats || floats.tables.length < 32)) {
+            floats ??= cellTables(layout, content, linePitch, style, mode)
+            target = []
+            floats.tables.push({ props, at: lines.length, rows: target, cells: rows[0].cells })
           }
           for (const row of rows) target.push(...splitRow(row, Infinity))
         }
       }
-      if (child) placeChild(lines, child, content, left, right, style.borders, mode)
+      floats?.place(lines)
       for (const line of lines) for (const item of line.items) item.x += left
       lines.push({ items: [], height: bottom })
       const cell: CellLayout = {

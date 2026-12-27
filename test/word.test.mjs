@@ -513,6 +513,80 @@ test('Word paints all four borders of a rotated frame after paragraph spacing', 
   assert.deepEqual(ink, [true, true, true, true, false])
 })
 
+test('Word anchors sibling tables to intervening paragraphs inside a cell', async (t) => {
+  const page = await openPage(t)
+  const paragraph = (
+    text,
+    line = 280,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="${line}" w:lineRule="exact"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="18"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const borders = ['top', 'bottom', 'left', 'right', 'insideH']
+    .map((side) => `<w:${side} w:val="single" w:sz="4"/>`)
+    .join('')
+  const table = (width, rows, position = '') => `<w:tbl><w:tblPr>${position}
+   <w:tblW w:type="dxa" w:w="${width}"/><w:tblLayout w:type="fixed"/>
+   <w:tblBorders>${borders}</w:tblBorders>
+   <w:tblCellMar><w:left w:type="dxa" w:w="108"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
+   </w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>
+   ${rows.map((body) => `<w:tr><w:tc><w:tcPr><w:tcW w:type="dxa" w:w="${width}"/></w:tcPr>${body}</w:tc></w:tr>`).join('')}</w:tbl>`
+  const child = (id, x, y) =>
+    table(
+      1200,
+      [paragraph('L' + id, 300), paragraph('R' + id, 300)],
+      `<w:tblpPr w:vertAnchor="text" w:horzAnchor="text" w:tblpX="${x}" w:tblpY="${y}"/>`,
+    )
+  for (const mode of [12, 15]) {
+    const pair = (x, y) =>
+      table(4900, [
+        child(0, 0, 0) + paragraph('mid') + child(1, x, y) + paragraph('tail'),
+        paragraph('below', 300),
+      ])
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+    </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+     ${pair(2000, 0)}${pair(0, 1300)}${pair(0, 0)}
+     ${table(4900, [
+       child(0, 0, 200) +
+         paragraph('one') +
+         child(1, 1600, 200) +
+         paragraph('two') +
+         child(2, 3050, 200) +
+         paragraph('last'),
+     ])}
+   </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const get = (text, i) => items.filter((item) => item.text === text)[i]
+    const near = (px, pt) => assert.ok(Math.abs(px * 0.75 - pt) < 0.15, `${px * 0.75}pt vs ${pt}pt`)
+    // Earlier modes stack a collision. In Word 2013 mode there is room
+    // for a second grid on the same line, including both outside rules.
+    const modern = mode === 15
+    for (const [i, [x, y]] of [[100, 14], [0, 79], modern ? [61, 14] : [0, 31.5]].entries()) {
+      const a = get('L0', i),
+        b = get('L1', i),
+        mid = get('mid', i),
+        tail = get('tail', i)
+      near(b.x - a.x, x)
+      near(b.y - a.y, y)
+      near(get('R1', i).y - b.y, 15.5)
+      near(tail.x - mid.x, modern && i === 2 ? 61 : 0)
+      near(tail.y - mid.y, 14)
+      near(get('below', i).y - b.y, 31.5)
+    }
+    const one = get('one', 0),
+      last = get('last', 0)
+    near(get('L2', 0).x - get('L0', 3).x, 152.5)
+    near(get('L2', 0).y - get('L0', 3).y, 28)
+    // The last line crosses both the first bottom and the final top.
+    near(last.y - one.y, modern ? 28 : 41.5)
+    near(last.x - one.x, modern ? 0 : -60.5)
+    assert.equal(items.length, 30)
+  }
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']
