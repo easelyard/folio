@@ -77,6 +77,7 @@ export function paragraphStyle(
     props,
     runs,
     marker,
+    markerSlot,
     markerStyle,
     legacyIndents,
     suffix,
@@ -200,6 +201,7 @@ export function paragraphStyle(
         ),
       }
     : undefined
+  if (label && markerSlot) label.font = styles.symbolFont(label.font, markerSlot)
   const space = (key: 'before' | 'after') => {
     const auto = setting(props, 'spacing', key + 'Autospacing')
     if (auto && ['1', 'true', 'on'].includes(auto) && !(body && styles.additiveSpacing)) {

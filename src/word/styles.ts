@@ -36,7 +36,7 @@ import {
   japaneseSubstitute,
 } from './fontSlots.js'
 import { sequence } from './sequence.js'
-import { bulletGlyph } from '../fonts/symbols.js'
+import { bulletGlyph, symbolSlot } from '../fonts/symbols.js'
 import {
   browserTextCell,
   documentCells,
@@ -147,6 +147,7 @@ export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
   caps?: 'all' | 'small'
+  symbolGlyph?: string
   ink: string
   underline?: string
   underlineColor?: string
@@ -779,6 +780,7 @@ export class WordStyles {
     const current = level(depth)
     let legacyIndents: NodeRef[] | undefined
     let marker = ''
+    let markerSlot: ReturnType<typeof symbolSlot>
     const markerStyle = get(current, 'rPr')
     if (id !== '0' && current) {
       const levelProps = get(current, 'pPr')
@@ -811,7 +813,9 @@ export class WordStyles {
       if (format === 'bullet') {
         const family = get(markerStyle, 'rFonts')
         const name = value(family, 'ascii') ?? value(family, 'hAnsi') ?? value(family, 'eastAsia')
-        marker = bulletGlyph(label, name && this.resolveFace(name).name)
+        const face = name && this.resolveFace(name).name
+        marker = bulletGlyph(label, face)
+        if (label.length === 1) markerSlot = symbolSlot(label.charCodeAt(0), face)
       } else if (format !== 'none')
         marker = label.replace(/%([1-9])/g, (_, index) =>
           sequence(counts[index - 1] ?? 1, value(get(level(index - 1), 'numFmt')) ?? 'decimal'),
@@ -828,12 +832,47 @@ export class WordStyles {
       props,
       runs,
       marker,
+      markerSlot,
       markerStyle,
       legacyIndents,
       suffix: value(get(current, 'suff')) ?? 'tab',
       justification: value(get(current, 'lvlJc')) ?? 'start',
       compactBefore: sameStyle(p.previousElementSibling),
       compactAfter: sameStyle(p.nextElementSibling),
+    }
+  }
+
+  // Preserve the run's line cell, tracking and decorations. The symbol
+  // font alone supplies the advance and the painted glyph.
+  symbolFont(font: Font, slot: ReturnType<typeof symbolSlot>): Font {
+    if (!slot || !this.fonts || substitute(this.fonts, slot.name)) return font
+    const { name, glyph } = slot
+    const { bold, italic } = font.identity
+    if (!documentCells(this.fonts).hasSymbol(name, glyph, bold, italic)) return font
+    const face =
+      (italic ? 'italic ' : '') +
+      (bold ? 'bold ' : '') +
+      font.size +
+      'px "' +
+      name +
+      '", sans-serif'
+    return {
+      ...font,
+      identity: fontIdentity(name, this.fonts, bold, italic),
+      face,
+      symbolGlyph: glyph,
+      declaredPreset: undefined,
+      highPreset: undefined,
+      forceLargeEm: true,
+      kerning: 'none',
+      caps: undefined,
+      latinWidths: undefined,
+      localLatin: undefined,
+      partialLatin: undefined,
+      measuredAsian: undefined,
+      fixedJapanese: false,
+      pgothic: false,
+      classicPair: undefined,
     }
   }
 

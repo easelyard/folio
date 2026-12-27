@@ -39,6 +39,7 @@ export const leaderUnitsPerPixel = 600 / 96
 // Case (§17.3.2.5) and Japanese backslash substitution only affect the
 // displayed glyphs. Preserve one-to-one mapping and selection offsets.
 export function displayText(text: string, font: Font) {
+  if (font.symbolGlyph && text.length === 1) return font.symbolGlyph
   if (font.yenSign && text.includes('\\') && !font.eastAsianCell) text = text.replaceAll('\\', '¥')
   if (font.caps !== 'all') return text
   const upper = text.toUpperCase()

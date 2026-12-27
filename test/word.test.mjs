@@ -361,6 +361,52 @@ test('Word resolves list number width from the level, paragraph mark and style',
   assert.ok(Math.abs(level / full - 0.8) < 0.01)
 })
 
+test('Word draws symbol font slots while retaining searchable Unicode', async (t) => {
+  const page = await openPage(t)
+  // Simulate two distinct arrows with the same Unicode equivalent.
+  // The Symbol bullet is indistinguishable from a missing glyph.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const measure = proto.measureText
+    proto.measureText = function (text) {
+      const metrics = measure.call(this, text)
+      if (/^[\uf000-\uf0ff\uffff]$/.test(text)) {
+        const size = Number(/([\d.]+)px/.exec(this.font)[1])
+        const units =
+          /Wingdings/i.test(this.font) && { '\uf0a7': 937, '\uf0e0': 2006, '\uf0e8': 2186 }[text]
+        Object.defineProperty(metrics, 'width', { value: (size * (units || 1536)) / 2048 })
+      }
+      return metrics
+    }
+  })
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('numbering'),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/>
+      <w:suff w:val="nothing"/><w:lvlText w:val="&#xf0a7;"/><w:rPr>
+      <w:rFonts w:ascii="Wingdings"/><w:sz w:val="24"/></w:rPr></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+      <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:sym w:font="Wingdings" w:char="00E0"/>
+      <w:sym w:font="Wingdings" w:char="F0E8"/><w:sym w:font="Symbol" w:char="F0B7"/></w:r></w:p>
+      <w:sectPr/></w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d')
+    const ink = []
+    c.fillText = (text) => ink.push(text)
+    return { items: await file.renderPage(0, canvas), ink }
+  })
+  assert.equal(selected(items), '▪➔➔•')
+  assert.deepEqual(ink, ['\uf0a7', '\uf0e0', '\uf0e8', '•'])
+  assert.deepEqual(
+    items.slice(0, 3).map((item) => Math.round(item.width * 128)),
+    [937, 2006, 2186],
+  )
+})
+
 test('Word keeps a negative anchor fixed when preceding list text wraps', async (t) => {
   const page = await openPage(t)
   const p = (s, shape = '') => `<w:p><w:pPr>

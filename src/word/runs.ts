@@ -1,4 +1,4 @@
-import { explicitSymbol } from '../fonts/symbols.js'
+import { explicitSymbol, symbolSlot } from '../fonts/symbols.js'
 import type { Note } from './model.js'
 import { supportedMath } from '../drawing/math.js'
 import { children, get, rel, type NodeRef } from '../container/package.js'
@@ -318,13 +318,17 @@ export function* paragraphRuns(
           break
         case 'sym': {
           const symbol = parseInt(value(n, 'char') ?? '', 16)
+          const name = value(n, 'font')
           if (symbol >= 0 && symbol <= 0x10ffff)
             yield {
               kind: 'text',
-              text: explicitSymbol(symbol, value(n, 'font')),
+              text: explicitSymbol(symbol, name),
               // A symbol code selects a glyph directly, even when its
               // Unicode substitute happens to be a lowercase letter.
-              font: latin.caps ? { ...latin, caps: undefined } : latin,
+              font: styles.symbolFont(
+                latin.caps ? { ...latin, caps: undefined } : latin,
+                symbolSlot(symbol, name),
+              ),
             }
           break
         }

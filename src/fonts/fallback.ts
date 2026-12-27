@@ -772,6 +772,43 @@ class DocumentCells {
     )
   }
 
+  // A symbol cmap may not cover the Latin probe. Require the requested
+  // glyph to have its own advance, independent of the fallback family.
+  hasSymbol(name: string, glyph: string, bold: boolean, italic: boolean) {
+    if (this.declaredCss(name) || this.available(name) === undefined) return false
+    const c = this.layout.context
+    const font = primaryFont(name, bold, italic) + ', '
+    const key = font.toLowerCase() + glyph
+    if (this.coverage.has(key)) return this.coverage.get(key)
+    if (!c || this.coverage.size >= limit || readyFont(font) !== font) return false
+    const style = font.slice(0, font.indexOf('"'))
+    const width = (face: string, text = glyph) => {
+      c.font = face
+      return c.measureText(text).width
+    }
+    let present = false
+    c.save()
+    try {
+      c.letterSpacing = '0px'
+      const actual = width(font + 'sans-serif')
+      const fallback = width(style + 'sans-serif')
+      const missing = width(font + 'sans-serif', '\uffff')
+      present =
+        actual > 0 &&
+        fallback > 0 &&
+        Number.isFinite(actual + fallback + missing) &&
+        actual !== fallback &&
+        actual !== missing &&
+        actual === width(font + 'serif')
+    } catch {
+      // Keep the Unicode alternative when no reliable probe is possible.
+    } finally {
+      c.restore()
+    }
+    this.coverage.set(key, present)
+    return present
+  }
+
   matchesSymbolFace(name: string, chars: string, widths: readonly number[], cut = 0) {
     if (!this.localFamily(name)) return false
     const sample = this.sampleAdvances(name, cut >= 2, !!(cut % 2), chars)

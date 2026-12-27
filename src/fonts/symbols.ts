@@ -48,15 +48,30 @@ export function symbolText(text: string, typeface?: string) {
   const face = normalizeFace(typeface)
   return text.replace(/[\uf000-\uf0ff]/g, (ch) => mapped(ch.charCodeAt(0) - 0xf000, face) ?? ch)
 }
+
+function symbolByte(code: number) {
+  return code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code
+}
+
+// A Word symbol code selects a slot in the symbol cmap. The Unicode
+// equivalent can be shared by two slots with different shapes and widths.
+export function symbolSlot(code: number, typeface?: string) {
+  const byte = symbolByte(code)
+  const face = normalizeFace(typeface)
+  if (!face || !mapped(byte, face)) return
+  const name =
+    face === 'symbol' ? 'Symbol' : face.replace(/^wingdings([23])?$/, 'Wingdings $1').trim()
+  return { name, glyph: String.fromCharCode(0xf000 + byte) }
+}
+
 export function explicitSymbol(code: number, typeface?: string) {
-  const byte = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code
-  return mapped(byte, normalizeFace(typeface)) ?? String.fromCodePoint(code)
+  return mapped(symbolByte(code), normalizeFace(typeface)) ?? String.fromCodePoint(code)
 }
 
 export function bulletGlyph(label: string, typeface?: string) {
   if (label.length !== 1) return label
   const code = label.charCodeAt(0)
-  const byte = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code
+  const byte = symbolByte(code)
   const face = normalizeFace(typeface)
   if (face === 'couriernew' && byte === 0x6f) return '○'
   const fallback =
