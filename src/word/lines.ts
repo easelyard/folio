@@ -52,10 +52,13 @@ function plainText(item: Item): item is TextItem {
   )
 }
 
+const joinedAscii = (left: string, right: string) =>
+  /[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(right)
+
 // An ASCII decimal point can be part of either fragment or a run
 // of its own. Keep other punctuation and script boundaries separate.
 function joinedWestern(items: Item[], i: number, left: string, right: string) {
-  if (/[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(right)) return true
+  if (joinedAscii(left, right)) return true
   const extendsNumber = (item: Item | undefined, digit: RegExp) =>
     item && plainText(item) && item.font.japaneseLatin && digit.test(item.text)
   return (
@@ -658,16 +661,39 @@ export function finishLine(
     noteStart > 1 && i > noteStart && item.text === ' ' && !item.font.spacing
       ? Math.max(0, item.width / 2 - item.font.size / 64)
       : 0
+  let chineseSpaces = false
   if (justify && !japanese) {
-    let asian = false
+    let asian = false,
+      han = false,
+      spaces = 0
     for (let i = start; i < visible; i++) {
       const item = items[i]
       if (item.kind !== 'text') continue
       if (/^\s+$/.test(item.text)) {
         gaps++
+        if (i && item.text === ' ' && plainText(item) && plainText(items[i - 1])) spaces++
         preferred += stretch(i, item)
       } else if (metrics.westernLayout && (item.font.chinese || item.font.japanese)) asian = true
+      else if (
+        !han &&
+        item.font.chinese &&
+        item.font.markScript &&
+        /\p{Script=Han}/u.test(item.text)
+      )
+        han = true
     }
+    // On an uncompressed Chinese line an interior word space shares
+    // one interval with its preceding word. Keep indentation, trailing
+    // spaces, notes and list labels on their own spacing rules.
+    chineseSpaces =
+      han &&
+      spaces > 0 &&
+      spaces === gaps &&
+      !start &&
+      !marker &&
+      !noteStart &&
+      !metrics.vertical &&
+      visible === items.length
     // Western justification stretches spaces. Unspaced ideographs
     // keep their natural advances unless distribution was requested.
     if (asian && !gaps && align === 'both') extra = 0
@@ -694,22 +720,25 @@ export function finishLine(
     items = expanded
   }
   // Formatting does not add justification opportunities inside
-  // Western words on Japanese lines, or after a Chinese opening quote.
+  // Western words, or after a Chinese opening quote.
   let joined: Set<number> | undefined
-  if (japanese && justify && extra && align === 'both') {
+  if ((japanese || chineseSpaces) && justify && extra && align === 'both') {
+    if (chineseSpaces) gaps = 0
     for (let i = start; i + 1 < visible; i++) {
       const word = items[i + 1]
       const prior = items[i]
       if (!plainText(prior) || !plainText(word)) continue
       if (
-        (prior.font.chineseLanguage &&
-          word.font.chineseLanguage &&
-          /^[“‘]$/u.test(prior.text) &&
-          /^[a-z0-9]/i.test(word.text)) ||
-        (metrics.joinWords &&
-          prior.font.japaneseLatin &&
-          word.font.japaneseLatin &&
-          joinedWestern(items, i, prior.text, word.text))
+        chineseSpaces
+          ? word.text === ' ' || joinedAscii(prior.text, word.text)
+          : (prior.font.chineseLanguage &&
+              word.font.chineseLanguage &&
+              /^[“‘]$/u.test(prior.text) &&
+              /^[a-z0-9]/i.test(word.text)) ||
+            (metrics.joinWords &&
+              prior.font.japaneseLatin &&
+              word.font.japaneseLatin &&
+              joinedWestern(items, i, prior.text, word.text))
       )
         (joined ??= new Set()).add(i)
     }

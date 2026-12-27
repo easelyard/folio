@@ -1646,6 +1646,31 @@ test('Word can tighten balanced script gaps in modern Chinese text', async (t) =
   assert.deepEqual(textLines(items).map(selected), [text])
 })
 
+test('Word justifies Chinese text across a Western phrase with a space', async (t) => {
+  const page = await openPage(t)
+  const line = '山川田木林(AB CD)春夏秋冬'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+        <w:rFonts w:ascii="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+        <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/>
+      </w:rPr><w:t>${line}天地</w:t></w:r></w:p>
+      <w:sectPr><w:pgSz w:w="4640" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [line, '天地'])
+  const x = (text) => (lines[0].find((item) => item.text.startsWith(text)).x - lines[0][0].x) * 0.75
+  // The 150 pt line has 10 pt to share across the Han and word boundaries.
+  assert.ok(Math.abs(x('(AB') - 65) < 0.15)
+  assert.ok(Math.abs(x('CD)') - 90) < 0.15)
+})
+
 test('Word hangs an uncompressed Chinese closing quote at the margin', async (t) => {
   const page = await openPage(t)
   const text = '漢'.repeat(33) + '。”'
