@@ -90,7 +90,8 @@ export function setting(list: NodeRef[], tag: string, key = 'val') {
 // The declared em also sets character indents, before superscript or
 // subscript reduces the displayed glyphs.
 export function runSize(props: NodeRef[]) {
-  const halfPoints = number(setting(props, 'sz'), 22)
+  // An authored rPrDefault with no size falls back to ten points.
+  const halfPoints = number(setting(props, 'sz'), 20)
   return { halfPoints, em: Math.max(1, Math.min(600, (halfPoints * 2) / 3)) }
 }
 
@@ -311,7 +312,7 @@ export class WordStyles {
   private styles = new Map<string, Element>()
   private normal?: Element
   private defaultTable?: Element
-  private defaults: NodeRef
+  private readonly defaultRun: NodeRef
   private readonly defaultParagraph: NodeRef
   private lists = new Map<string, Element>()
   private abstracts = new Map<string, Element>()
@@ -341,7 +342,6 @@ export class WordStyles {
   readonly mathProperties: NodeRef
   readonly fonts?: ReadonlyMap<string, string>
   private readonly alternates?: WordAlternates
-  private readonly generated?: NodeRef
   private readonly reportPresets: boolean
 
   constructor(
@@ -349,12 +349,22 @@ export class WordStyles {
     main: string,
   ) {
     this.legacy = pkg instanceof LegacyParts
-    const stylePart = pkg.link(main, 'styles')
-    const styles = pkg.xml(stylePart)
-    this.defaults = get(styles, 'docDefaults')
-    // Even an empty rPrDefault replaces Word's implicit run defaults.
-    // Inspect the styles part before generating any fallback properties.
-    this.authoredRunDefaults = !!get(this.defaults, 'rPrDefault')
+    const styles = pkg.xml(pkg.link(main, 'styles'))
+    const defaults = get(styles, 'docDefaults')
+    // Word supplies Normal properties only for omitted defaults. Even an
+    // empty rPrDefault or pPrDefault replaces its own set of properties.
+    const resolve = (node: NodeRef, tag: string, fallback: string) =>
+      node || this.legacy
+        ? get(node, tag)
+        : new DOMParser().parseFromString(fallback, 'application/xml').documentElement
+    const run = get(defaults, 'rPrDefault')
+    this.authoredRunDefaults = !!run
+    this.defaultRun = resolve(run, 'rPr', '<rPr><sz val="24"/></rPr>')
+    this.defaultParagraph = resolve(
+      get(defaults, 'pPrDefault'),
+      'pPr',
+      '<pPr><spacing line="278" lineRule="auto" after="160"/></pPr>',
+    )
     for (const style of children(styles, 'style')) {
       this.styles.set(value(style, 'styleId') ?? '', style)
       if (value(style, 'type') === 'table' && ['1', 'true'].includes(value(style, 'default') ?? ''))
@@ -407,8 +417,7 @@ export class WordStyles {
       !this.legacy && enabled(get(settings, 'compat', 'doNotUseHTMLParagraphAutoSpacing'))
     this.yenSign = !this.legacy && enabled(get(settings, 'compat', 'doNotLeaveBackslashAlone'))
     this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
-    const mode = wordMode(settings)
-    this.compatibilityMode = mode ?? 0
+    this.compatibilityMode = wordMode(settings) ?? 0
     // Mode 15 keeps external leading and treats hanging indents as tab stops.
     const modern = !this.legacy && this.compatibilityMode >= 15
     this.noLeading = !modern && enabled(get(settings, 'compat', 'noLeading'))
@@ -416,25 +425,8 @@ export class WordStyles {
     this.numberingIndent =
       modern || !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
     this.defaultKerning = this.legacy ? 'none' : this.compatibilityMode >= 14 ? 'normal' : 'auto'
-    // ECMA-376 leaves missing defaults to the host. Word supplies Normal
-    // spacing across DOCX compatibility modes when pPrDefault is missing.
-    // An empty pPrDefault cancels it independently of the run defaults.
-    const paragraph = get(this.defaults, 'pPrDefault')
-    if (!this.legacy && !paragraph) {
-      const implicit = new DOMParser().parseFromString(
-        '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos" ' +
-          'asciiTheme="minorAscii" hAnsiTheme="minorHAnsi"/><sz val="24"/></rPr></rPrDefault>' +
-          '<pPrDefault><pPr><spacing line="278" lineRule="auto" after="160"/></pPr></pPrDefault></docDefaults>',
-        'application/xml',
-      ).documentElement
-      this.defaultParagraph = get(implicit, 'pPrDefault', 'pPr')
-      if (!stylePart && !styles && (mode === undefined || modern)) {
-        this.defaults = implicit
-        this.generated = get(implicit, 'rPrDefault', 'rPr')
-      }
-    } else this.defaultParagraph = get(paragraph, 'pPr')
     const normal = this.chain(undefined, this.normal).map((style) => get(style, 'rPr'))
-    this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
+    this.normalSize = runSize([...normal, this.defaultRun]).em
   }
 
   private available(name: string) {
@@ -739,7 +731,7 @@ export class WordStyles {
     const runs = [
       ...styles.map((n) => get(n, 'rPr')),
       ...table.map((n) => get(n, 'rPr')),
-      get(this.defaults, 'rPrDefault', 'rPr'),
+      this.defaultRun,
     ]
     const list = props.map((n) => get(n, 'numPr'))
     const id = setting(list, 'numId') ?? '0'
@@ -834,6 +826,13 @@ export class WordStyles {
       if (ref) {
         // ST_Theme selects the scheme slot independently of the run slot.
         const major = ref.startsWith('major')
+        if (
+          !this.legacy &&
+          !this.theme &&
+          (slot === 'ascii' || slot === 'hAnsi') &&
+          /^(?:major|minor)(?:Ascii|HAnsi)$/.test(ref)
+        )
+          return { name: major ? 'Aptos Display' : 'Aptos', declared: false }
         if (ref.endsWith('Bidi')) {
           const cs = get(this.theme, 'fontScheme', major ? 'majorFont' : 'minorFont', 'cs')
           name = cs?.getAttribute('typeface') || name
@@ -846,15 +845,13 @@ export class WordStyles {
           if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
         }
       }
-      if (name)
-        return {
-          name,
-          declared: p !== this.generated || !!themeFace(this.theme, false, east, script),
-        }
+      if (name) return { name, declared: true }
     }
     if (slot === 'cs') return
-    // Omitted slots use the document's minor scheme. Without a theme,
-    // modern Word supplies its current Normal faces.
+    // Without run defaults Word uses the minor Latin theme. An authored
+    // rPrDefault instead starts each omitted Latin slot at Times New Roman.
+    if (!east && !this.legacy && this.authoredRunDefaults)
+      return { name: 'Times New Roman', declared: false }
     const minor = !this.legacy && themeFace(this.theme, false, east, script)
     if (minor) return { name: minor, declared: true }
     return { name: this.defaultFace(east, script), declared: false }
@@ -862,7 +859,7 @@ export class WordStyles {
 
   private defaultFace(east: boolean, script: string) {
     const modern = !this.legacy && this.compatibilityMode >= 15
-    if (!east) return modern ? 'Aptos' : 'Calibri'
+    if (!east) return this.legacy ? 'Calibri' : 'Aptos'
     if (script === 'Jpan') return modern ? 'Yu Mincho' : 'MS Gothic'
     if (script === 'Hang') return 'Malgun Gothic'
     if (script === 'Hant') return 'Microsoft JhengHei'
