@@ -808,6 +808,25 @@ export function officeStyle(
       return 'verified'
     return 'exact'
   }
+  // Installed cuts keep browser shaping unless every printable advance
+  // and both AV and To match. Probe the browser's normal pair values
+  // even when classic Word selects a different pair table.
+  if (kern && wordKernedWidths(identity, modern) === widths) {
+    const cells = documentCells(fonts)
+    const cut = 2 * Number(identity.bold) + Number(identity.italic)
+    const sample = {
+      ...widths,
+      classicPair:
+        widths === wordUI[0] ? ui.substitutePair : (widths.classicPair ?? widths.substitutePair),
+    }
+    if (
+      cells.localFamily(identity.name) &&
+      cells.matchesAscii(identity.name, cut, widths, true) &&
+      cells.matchesClassic(identity, sample)
+    )
+      return 'verified'
+    return
+  }
   // Word uses Segoe UI for the Variable name. The verified local cut
   // has a narrow digit 1 and uses upright advances even in italic.
   if (
@@ -924,6 +943,62 @@ const windowsSans = new Map<string, LatinWidths[]>([
 ])
 const segoeCuts = [ui, uiSlant, uiBold, uiBoldSlant]
 const segoePairs = data.segoeDevicePairs.map((groups) => pair(pairTable(groups)))
+
+// Word also uses the punctuation pairs for the corresponding glyphs.
+// PowerPoint keeps only the pairs exposed for the specific code points.
+function wordPairs(device: Pair, extra: [number, string][]): Pair {
+  const punctuation = pair(pairTable(extra))
+  return (a, b) => device(a, b) || punctuation(a, b)
+}
+
+// Measured at 2048 px and checked against native Word advances.
+// prettier-ignore
+const wordSegoe = [
+  wordPairs(segoePairs[0], [[233, '(j'], [141, 'f)'], [-102, 'f-'], [-139, 'k-'], [-129, 'r-'], [-113, 't-']]),
+  wordPairs(segoePairs[1], [[-41, 'f-'], [-92, 'k-r-'], [2, 't-']]),
+  wordPairs(segoePairs[2], [[190, '(j'], [78, 'f)'], [-82, 'f-'], [-113, 'k-'], [-102, 'r-'], [-92, 't-']]),
+  wordPairs(segoePairs[3], [[-117, 'f-'], [-160, 'k-'], [-147, 'r-'], [-129, 't-']]),
+]
+// prettier-ignore
+const wordLight = wordPairs(segoeLight.substitutePair!, [[354, '(j'], [215, 'f)'], [-156, 'f-'], [-211, 'k-'], [-197, 'r-'], [-172, 't-']])
+// Modern Segoe UI Light changes only the pair Yo.
+const modernLight: Pair = (a, b) => (a === 89 && b === 111 ? -150 / 2048 : wordLight(a, b))
+// prettier-ignore
+const wordSlant = wordPairs(segoeLightItalic.substitutePair!, [[-63, 'f-'], [-88, 'k-'], [-82, 'r-'], [-72, 't-']])
+// prettier-ignore
+const wordTahoma = wordPairs(tahoma.substitutePair!, [[-55, 'F;'], [-190, 'T;Y;'], [-76, 'V;W;']])
+
+// Modern Word leaves Segoe UI italics unkerned. Tahoma has only
+// classic pairs, which tracking or disabled ligatures can restore.
+const wordUI = segoeCuts.map((face, cut) => ({
+  ...face,
+  classicPair: wordSegoe[cut],
+  substitutePair: cut === 2 ? wordSegoe[cut] : undefined,
+}))
+const lightClassic = { ...segoeLight, substitutePair: wordLight }
+const lightModern = { ...segoeLight, substitutePair: modernLight }
+const lightSlant = {
+  ...segoeLightItalic,
+  substitutePair: undefined,
+  legacyPairsOnly: true,
+  classicPair: wordSlant,
+}
+const classicTahoma = { ...tahoma, substitutePair: undefined, classicPair: wordTahoma }
+
+export function wordKernedWidths(identity: FontIdentity, modern: boolean): LatinWidths | undefined {
+  if (identity.alias || identity.embedded) return
+
+  const { name, bold, italic } = identity
+  switch (name.trim().toLowerCase()) {
+    case 'segoe ui':
+      if (modern && !bold && !italic) return
+      return wordUI[Number(bold) * 2 + Number(italic)]
+    case 'segoe ui light':
+      return italic ? lightSlant : modern ? lightModern : lightClassic
+    case 'tahoma':
+      if (!bold) return classicTahoma
+  }
+}
 
 // Both Nirmala families reuse Segoe UI's upright Latin advances.
 // They have different GDI averages but identical modern kerning.

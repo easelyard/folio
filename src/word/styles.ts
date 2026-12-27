@@ -11,6 +11,7 @@ import {
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
+  wordKernedWidths,
   wordNotoWidths,
   registeredLatin,
   missingBatangChe,
@@ -1346,6 +1347,9 @@ export class WordStyles {
           registered?.widths ??
           retained ??
           fixedWidths ??
+          (direct && !resolved.stack && kerning === 'normal'
+            ? wordKernedWidths(identity, modern)
+            : undefined) ??
           latinWidths(identity, this.fonts, kerning === 'normal', modern)
     }
     // In an unkerned run Arial and Liberation Sans agree on the

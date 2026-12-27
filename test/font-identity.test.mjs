@@ -286,6 +286,26 @@ test('Word and slides substitute missing faces and report the requested family',
   const adjustment = (face, text) => profile(face).pair(text.charCodeAt(0), text.charCodeAt(1))
   assert.equal(adjustment('Segoe UI', 'Y.'), -195 / 2048)
   assert.equal(adjustment('Segoe UI Light', 'Yo'), -274 / 2048)
+  // A direct Word run can enable classic kerning despite empty defaults.
+  // Its punctuation forms differ from the slide device pairs.
+  const kerned = (name) =>
+    word.font(
+      [
+        {
+          firstElementChild: {
+            ...node('rFonts', 'w:ascii', name),
+            nextElementSibling: node('kern', 'w:val', '2'),
+          },
+        },
+      ],
+      false,
+    ).latinWidths
+  const ui = kerned('Segoe UI')
+  assert.equal(ui.classicPair(65, 86), -117 / 2048)
+  assert.equal(ui.classicPair(107, 45), -139 / 2048)
+  assert.equal(adjustment('Segoe UI', 'k-'), 0)
+  assert.equal(kerned('Tahoma').classicPair(84, 59), -190 / 2048)
+  assert.equal(adjustment('Tahoma', 'T;'), 0)
   assert.equal(profile('Microsoft Sans Serif', true).simulatedBold, true)
   assert.equal(profile('Tahoma', true).units('0'), 1304)
   assert.equal(adjustment('Tahoma', 'Te'), -209 / 2048)
