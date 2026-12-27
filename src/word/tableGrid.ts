@@ -75,6 +75,8 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
     let attach = false,
       priorCell = false
     const modern = layout.styles.compatibilityMode >= 15
+    const breakCells =
+      modern || (layout.styles.compatibilityMode >= 12 && layout.styles.scriptSpacing)
     for (const run of paragraphRuns(p, style.runs, layout.styles, notes)) {
       if (run.kind === 'hint') continue
       if (run.kind === 'break') {
@@ -103,7 +105,8 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
             style.metrics.balanceWidths && !!(font.japanese || font.chinese) && !font.regional
           const gap = layout.measurement.scriptGap(previous, balanced, font.regional)
           line += gap
-          if (!modern) word += gap
+          if (!modern && (!breakCells || previous.koreanLanguage || font.koreanLanguage))
+            word += gap
         }
         previous = font
         last = token.at(-1)!
@@ -124,10 +127,9 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
           attach = priorCell = false
           continue
         }
-        // Classic AutoFit and Hangul keep a whole word. Modern
-        // Chinese and Japanese allow a break at each text cell,
-        // subject to the paragraph's opening and closing marks.
-        const cell = modern && asian && !font.koreanLanguage
+        // Classic Word uses cell boundaries for East Asian defaults.
+        // Hangul keeps the entire word in both layouts.
+        const cell = breakCells && asian && !font.koreanLanguage
         if ((cell || priorCell) && !attach && !(style.wrapping.kinsoku && trailingMark.test(token)))
           word = 0
         word += width

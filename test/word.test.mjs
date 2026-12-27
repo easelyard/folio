@@ -614,6 +614,35 @@ test('Word keeps a hyphenated suffix that exactly fills an AutoFit cell', async 
   }
 })
 
+test('Word classic AutoFit uses the East Asian document default for Chinese text', async (t) => {
+  const page = await openPage(t)
+  const cell = (text) => `<w:tc><w:tcPr><w:tcW w:w="860" w:type="dxa"/></w:tcPr>
+   <w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:eastAsia="SimSun"/><w:sz w:val="20"/>
+   <w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr><w:t>${text}</w:t></w:r></w:p></w:tc>`
+  for (const asian of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="12"/>
+   </w:compat></w:settings>`),
+      'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault>
+    <w:rPr><w:rFonts w:ascii="Arial" ${asian ? 'w:eastAsia="SimSun"' : ''}/></w:rPr>
+   </w:rPrDefault></w:docDefaults></w:styles>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:tbl><w:tblPr><w:tblW w:w="1720" w:type="dxa"/><w:tblCellMar>
+     <w:left w:type="dxa" w:w="0"/><w:right w:type="dxa" w:w="0"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid><w:gridCol w:w="860"/><w:gridCol w:w="860"/></w:tblGrid>
+    <w:tr>${cell('春夏秋冬春夏秋冬')}${cell('')}</w:tr></w:tbl>
+   </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    assert.deepEqual(
+      textLines(items).map(selected),
+      asian ? ['春夏秋冬', '春夏秋冬'] : ['春夏秋冬春夏秋冬'],
+    )
+  }
+})
+
 test('Word AutoFit reserves nested table margins and omits the closing paragraph', async (t) => {
   const page = await openPage(t)
   const paragraph = (
@@ -678,6 +707,8 @@ test('Word wraps hyphens across formatted runs in paragraphs and table cells', a
       [paragraph(['long—preference'], 9940), 'long—|preference'],
       [paragraph(split, 9940), 'long-|preference'],
       [paragraph(joined, 9940), 'long‑prefe|rence'],
+      [paragraph(['long', null, 'term'], 10360, true), 'lon|g‑ter|m'],
+      [paragraph(['long', '‑', 'term'], 10360, true), 'long‑|term'],
       [paragraph(['long‐preference'], 9940), mode === 15 ? 'long‐|preference' : 'long‐prefe|rence'],
       [cell(split, 'fixed'), 'long-|preference'],
       [cell(['ab-abcdefghijklmn'], 'fixed'), 'ab-|abcdefghij|klmn'],

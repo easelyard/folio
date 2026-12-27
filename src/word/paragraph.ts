@@ -28,6 +28,54 @@ const columnTokens =
 // Isolated CJK tokens can carry combining marks or variation selectors.
 const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flags)
 
+type WordPart = { text: string; font: Font; width?: number }
+
+// With w:wordWrap off a literal U+2011 wraps like any letter.
+// w:noBreakHyphen still binds its two neighbours. Measure the
+// three glyphs as one styled word before placing them.
+function* linkHyphens(runs: ReturnType<typeof fitRuns>) {
+  const next = () => {
+    const run = runs.next()
+    return run.done ? undefined : run.value
+  }
+  let pending = next()
+  while (pending) {
+    const before = pending
+    pending = next()
+    if (
+      pending?.kind !== 'content' ||
+      !pending.noBreakHyphen ||
+      before.kind !== 'content' ||
+      before.latin.vertical ||
+      before.latin.koreanLanguage ||
+      !/[a-z0-9]$/i.test(before.text)
+    ) {
+      yield before
+      continue
+    }
+    const mark = pending
+    pending = next()
+    if (
+      pending?.kind !== 'content' ||
+      pending.latin.vertical ||
+      pending.latin.koreanLanguage ||
+      !/^[a-z0-9](?!\p{M})/iu.test(pending.text)
+    ) {
+      yield before
+      yield mark
+      continue
+    }
+    if (before.text.length > 1) yield { ...before, text: before.text.slice(0, -1) }
+    const parts: WordPart[] = [
+      { text: before.text.at(-1)!, font: before.latin },
+      { text: mark.text, font: mark.latin },
+      { text: pending.text[0], font: pending.latin },
+    ]
+    yield { kind: 'word' as const, parts }
+    pending = pending.text.length > 1 ? { ...pending, text: pending.text.slice(1) } : next()
+  }
+}
+
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
 // Japanese also balances a space beside any East Asian cell or another
 // space. A single space between Western words keeps its shaped width.
@@ -167,7 +215,7 @@ export class Layout {
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const { measure, scriptGap } = this.measurement
     let fallbackReserve = 0
-    function prepareWord(parts: { text: string; font: Font; width?: number }[]) {
+    function prepareWord(parts: WordPart[]) {
       let width = 0
       for (const [i, part] of parts.entries()) {
         const prev = parts[i - 1]
@@ -193,7 +241,11 @@ export class Layout {
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
     const fitted = fitRuns(inline, this.measurement)
     // A script boundary can fall between adjacent runs of the same word.
-    const stream = legacyWords ? legacyTokens(fitted) : fitted
+    const stream = legacyWords
+      ? legacyTokens(fitted)
+      : style.wrapping.betweenLetters && descendant(p, 'noBreakHyphen')
+        ? linkHyphens(fitted)
+        : fitted
     for (let next = stream.next(); !next.done; ) {
       const run = next.value
       next = stream.next()

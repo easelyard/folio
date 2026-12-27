@@ -26,6 +26,7 @@ export type Inline =
       asian: Font
       fit?: NodeRef
       latinOnly?: boolean
+      noBreakHyphen?: boolean
       slot?: (segment: string) => Font
     }
   | { kind: 'tab'; font: Font; pageRef?: boolean; position?: Element }
@@ -307,7 +308,7 @@ export function* paragraphRuns(
           yield { kind: 'tab', font: latin, position: n }
           break
         case 'noBreakHyphen':
-          yield { kind: 'content', text: '‑', latin, asian }
+          yield { kind: 'content', text: '‑', latin, asian, noBreakHyphen: true }
           break
         case 'sym': {
           const symbol = parseInt(value(n, 'char') ?? '', 16)
