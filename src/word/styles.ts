@@ -321,6 +321,7 @@ export class WordStyles {
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
   readonly balanceWidths: boolean
+  readonly additiveSpacing: boolean
   readonly strictBreaks: boolean
   readonly compatibilityMode: number
   readonly defaultTabTwips: number
@@ -376,6 +377,8 @@ export class WordStyles {
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
     this.balanceWidths = enabled(get(settings, 'compat', 'balanceSingleByteDoubleByteWidth'))
+    this.additiveSpacing =
+      !this.legacy && enabled(get(settings, 'compat', 'doNotUseHTMLParagraphAutoSpacing'))
     this.yenSign = !this.legacy && enabled(get(settings, 'compat', 'doNotLeaveBackslashAlone'))
     this.strictBreaks = enabled(get(settings, 'strictFirstAndLastChars'))
     const mode = wordMode(settings)

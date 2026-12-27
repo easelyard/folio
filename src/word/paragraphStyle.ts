@@ -184,12 +184,12 @@ export function paragraphStyle(
     : undefined
   const space = (key: 'before' | 'after') => {
     const auto = setting(props, 'spacing', key + 'Autospacing')
-    if (auto && ['1', 'true', 'on'].includes(auto)) {
+    if (auto && ['1', 'true', 'on'].includes(auto) && !(body && styles.additiveSpacing)) {
       const neighbor = key === 'before' ? p.previousElementSibling : p.nextElementSibling
       if (!neighbor || (marker && get(neighbor, 'pPr', 'numPr'))) return 0
-      // In a Word cell, automatic spacing is a 14 pt paragraph gap.
+      // Word uses a fixed 14 pt HTML paragraph gap regardless of font size.
       // The cell properties preceding the first paragraph add no gap.
-      if (!styles.legacy && p.parentElement?.localName === 'tc')
+      if (!styles.legacy && (body || p.parentElement?.localName === 'tc'))
         return neighbor.localName === 'tcPr' ? 0 : (14 * 4) / 3
       return base.size
     }

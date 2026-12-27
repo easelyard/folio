@@ -216,6 +216,10 @@ function paginateBody(
   const { markers, separators, continuationNotice } = readNotes(pkg, path, body, settings)
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
+  // With HTML auto spacing disabled, Word uses the authored values
+  // and adds adjacent margins instead of collapsing them.
+  const paragraphGap = (after: number, before: number) =>
+    layout.styles.additiveSpacing ? after + before : Math.max(after, before)
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
   const gridInTables = enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
   const noteLayout = new Layout(new WordStyles(pkg, path), markers, false, notes)
@@ -449,7 +453,7 @@ function paginateBody(
             break scan
           }
           last = line
-          if (i !== index && !j) bodyHeight += Math.max(after, p.before)
+          if (i !== index && !j) bodyHeight += paragraphGap(after, p.before)
           bodyHeight += line.height
           const notes = notesFor(line)
           if (notes.lines.length) {
@@ -594,7 +598,7 @@ function paginateBody(
 
     function paragraph(p: Paragraph, following: number, index: number) {
       const lines = p.lines
-      const gap = Math.max(p.before, after)
+      const gap = paragraphGap(after, p.before)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
       let need = required(p, !next) + next
@@ -775,8 +779,9 @@ function paginateBody(
           break
         }
         if (pending)
-          flush(index - 1, p.breakBefore ? 0 : Math.max(pending.after, p.before) + required(p))
-        if (mark && y > page.start && Math.max(after, p.before) + required(p) > available()) break
+          flush(index - 1, p.breakBefore ? 0 : paragraphGap(pending.after, p.before) + required(p))
+        if (mark && y > page.start && paragraphGap(after, p.before) + required(p) > available())
+          break
         pending = p
       } else {
         const rows = tableRows(block, content, layout, tablePitch, 0, centeredWidth)
