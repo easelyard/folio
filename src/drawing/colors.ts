@@ -222,6 +222,13 @@ function sigmaRamp() {
 }
 const ramp = sigmaRamp()
 
+// Detached gradients may span the rotated page bounds or mirror
+// a two-color shade at an intermediate stop.
+export const legacyGradients = new WeakMap<
+  Element,
+  { radius: number; mirror: boolean; method?: string }
+>()
+
 export function gradientStops(
   gradient: CanvasGradient,
   fill: Element,
@@ -233,28 +240,40 @@ export function gradientStops(
     ink: color(stop, theme, base),
   }))
   // Preserve authored multi-stop ramps and discontinuities. Canvas blends
-  // encoded channels, so supply interior samples only for a two-stop span.
-  if (stops.length === 2 && stops.every((s) => /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(s.ink))) {
-    const [a, b] = stops.sort((x, y) => x.pos - y.pos)
-    if (a.pos < b.pos) {
-      const channels = (hex: string) =>
-        [1, 3, 5, 7].map((i) => parseInt(hex.slice(i, i + 2) || 'ff', 16) / 255)
+  // encoded channels, so sample only the two-color spans.
+  const legacy = legacyGradients.get(fill)
+  if (
+    legacy?.method !== 'linear' &&
+    (stops.length === 2 || (legacy?.mirror && stops.length === 3)) &&
+    stops.every((s) => /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(s.ink))
+  ) {
+    stops.sort((x, y) => x.pos - y.pos)
+    const channels = (hex: string) =>
+      [1, 3, 5, 7].map((i) => parseInt(hex.slice(i, i + 2) || 'ff', 16) / 255)
+    const gamma = legacy?.method === 'sigma' ? 1 : 2.2
+    gradient.addColorStop(stops[0].pos, stops[0].ink)
+    for (let i = 1; i < stops.length; i++) {
+      const a = stops[i - 1],
+        b = stops[i]
+      if (a.pos === b.pos) {
+        gradient.addColorStop(b.pos, b.ink)
+        continue
+      }
       const from = channels(a.ink),
         to = channels(b.ink)
-      const gamma = 2.2
       const first = from.slice(0, 3).map((x) => x ** gamma)
       const last = to.slice(0, 3).map((x) => x ** gamma)
-      gradient.addColorStop(a.pos, a.ink)
       for (const { t, weight } of ramp) {
-        const rgb = first.map((v, k) => (v * (1 - weight) + last[k] * weight) ** (1 / gamma))
-        gradient.addColorStop(
-          a.pos + (b.pos - a.pos) * t,
-          rgbaHex(rgb, from[3] + (to[3] - from[3]) * t),
-        )
+        // VML sigma shades blend premultiplied channels and opacity
+        // together. DrawingML interpolates alpha linearly.
+        const alpha = from[3] + (to[3] - from[3]) * (legacy ? weight : t)
+        const mix = legacy && alpha ? (weight * to[3]) / alpha : weight
+        const rgb = first.map((v, k) => (v * (1 - mix) + last[k] * mix) ** (1 / gamma))
+        gradient.addColorStop(a.pos + (b.pos - a.pos) * t, rgbaHex(rgb, alpha))
       }
       gradient.addColorStop(b.pos, b.ink)
-      return
     }
+    return
   }
   for (const { pos, ink } of stops) {
     try {

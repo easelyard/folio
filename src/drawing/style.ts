@@ -1,5 +1,5 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
-import { clamp, color, gradientStops, type Theme } from './colors.js'
+import { clamp, color, gradientStops, legacyGradients, type Theme } from './colors.js'
 import { pattern } from './patterns.js'
 import { mirrored } from './tiles.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
@@ -146,7 +146,7 @@ export function paint(
     const angle = scaled ? Math.atan2(w * Math.sin(a), h * Math.cos(a)) : a
     const x = Math.cos(angle),
       y = Math.sin(angle),
-      r = (Math.abs(w * x) + Math.abs(h * y)) / 2
+      r = legacyGradients.get(fill)?.radius ?? (Math.abs(w * x) + Math.abs(h * y)) / 2
     const cx = (w * (1 + (num(rect, 'l') - num(rect, 'r')) / 100000)) / 2
     const cy = (h * (1 + (num(rect, 't') - num(rect, 'b')) / 100000)) / 2
     const box = attr(path, 'path') === 'rect' && w > 0 && h > 0

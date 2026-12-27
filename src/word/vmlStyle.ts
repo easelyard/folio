@@ -1,5 +1,6 @@
-import { attr, get, yes, type NodeRef } from '../container/package.js'
+import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import type { LegacyParts } from '../container/legacy.js'
+import { legacyGradients } from '../drawing/colors.js'
 
 type Add = LegacyParts['add']
 
@@ -78,19 +79,96 @@ const patterns = new Map([
 // VML supports the sixteen original HTML color names.
 const named =
   /^(aqua|black|blue|fuchsia|gray|green|lime|maroon|navy|olive|purple|red|silver|teal|white|yellow)$/i
-function color(add: Add, parent: Element, raw: string, source: NodeRef, fallback = 'black') {
+function color(add: Add, parent: Element, raw: string, opacity: number, fallback = 'black') {
   const val = raw.trim().split(/\s/)[0]
   const hex = /^#([a-f0-9]{3}|[a-f0-9]{6})$/i.exec(val)?.[1]
   const ink = hex
     ? add(parent, 'srgbClr', { val: hex.length === 3 ? hex.replace(/./g, '$&$&') : hex })
     : add(parent, 'prstClr', { val: named.test(val) ? val : fallback })
-  const opacity = fraction(attr(source, 'opacity') ?? '1')
   if (opacity >= 0 && opacity < 1) add(ink, 'alpha', { val: Math.round(opacity * 100000) })
 }
 
-// Translate solid VML brushes and pens once for both shape kinds.
+function shade(add: Add, pr: Element, source: Element, raw: string, width: number, height: number) {
+  const gradient = add(pr, 'gradFill')
+  const list = add(gradient, 'gsLst')
+  const angle = degrees(attr(source, 'angle') ?? '0')
+  const reverse = angle < 0 || angle >= 360
+  const focus = fraction(attr(source, 'focus') ?? '0')
+  const positive = focus > 0
+  const f = Math.abs(focus)
+  const back = attr(source, 'color2') ?? 'white'
+  const opacity1 = fraction(attr(source, 'opacity') ?? '1')
+  const opacity2 = fraction(
+    Array.from(source.attributes).find((a) => a.localName === 'opacity2')?.value ?? '1',
+  )
+  const stops = (attr(source, 'colors') ?? '')
+    .slice(0, 8192)
+    .split(';', 128)
+    .flatMap((value) => {
+      const [position, ink] = value.trim().split(/\s+/)
+      const p = fraction(position)
+      return ink && p >= 0 && p <= 1 ? [{ p, ink }] : []
+    })
+  function stop(p: number, ink: string, alpha: number) {
+    const gs = add(list, 'gs', { pos: Math.round(p * 100000) })
+    color(add, gs, alpha === 0 ? 'black' : ink, alpha, 'white')
+  }
+  function endpoint(p: number, front: boolean) {
+    stop(p, front ? raw : back, front ? opacity1 : opacity2)
+  }
+  const mirror = f === 0.5 && stops.length < 2
+  if (stops.length >= 2) {
+    for (const { p, ink } of stops)
+      stop(f === 1 ? p : 1 - p, ink, opacity1 + (opacity2 - opacity1) * p)
+  } else if (mirror) {
+    const startsFront = positive !== reverse
+    endpoint(0, startsFront)
+    endpoint(0.5, !startsFront)
+    endpoint(1, startsFront)
+  } else if (f > 0 && f < 1) {
+    // Off-center focus splits a repeated two-color ramp at the
+    // same fraction within each of its two spans.
+    const p = reverse ? 1 - f : f
+    const positions = positive
+      ? [0, p * p, p, 1 - p * (1 - p), 1]
+      : [0, p * (1 - p), 1 - p, 1 - p * p, 1]
+    positions.forEach((t, i) => endpoint(t, i % 2 ? !positive : positive))
+  } else {
+    endpoint(0, f === 1)
+    endpoint(1, f !== 1)
+  }
+  // VML angles are measured from the vertical in a unit square.
+  // A page-relative brush spans the enclosing rotated rectangle.
+  // Pull its direction back through the shape transform for painting.
+  const xf = get(pr, 'xfrm')
+  const rotate = attr(source, 'rotate') === 't' || yes(attr(source, 'rotate'))
+  const rot = rotate ? 0 : (num(xf, 'rot') * Math.PI) / 10800000
+  const flip = !rotate && yes(attr(xf, 'flipV')) ? -1 : 1
+  const a = Number.isFinite(angle) ? (((angle % 360) + (reverse ? 180 : 0)) * Math.PI) / 180 : 0
+  const c = Math.cos(rot),
+    s = Math.sin(rot)
+  const w = Math.abs(width * c) + Math.abs(height * s)
+  const h = Math.abs(width * s) + Math.abs(height * c)
+  const x = Math.sin(a) / w
+  const y = Math.cos(a) / h
+  const theta = Math.atan2(flip * (c * y - s * x), c * x + s * y)
+  const radius = (Math.abs(x * w) + Math.abs(y * h)) / (2 * Math.hypot(x, y))
+  if (Number.isFinite(radius))
+    legacyGradients.set(gradient, { radius, mirror, method: attr(source, 'method')?.toLowerCase() })
+  add(gradient, 'lin', { ang: Math.round((theta * 10800000) / Math.PI) })
+}
+
+// Translate VML brushes and pens once for both shape kinds.
 // A standalone drawing defaults to a one-pixel pen, a text box to one point.
-export function vmlPaint(add: Add, pr: Element, node: Element, type: NodeRef, kind?: string) {
+export function vmlPaint(
+  add: Add,
+  pr: Element,
+  node: Element,
+  type: NodeRef,
+  width: number,
+  height: number,
+  kind?: string,
+) {
   const option = (key: string) => attr(node, key) ?? attr(type, key)
   for (const line of [false, true]) {
     const tag = line ? 'stroke' : 'fill'
@@ -108,7 +186,18 @@ export function vmlPaint(add: Add, pr: Element, node: Element, type: NodeRef, ki
     const defaultInk = line ? 'black' : 'white'
     const raw = attr(source, 'color') ?? option(tag + 'color') ?? defaultInk
     if (!enabled || raw === 'none' || raw === 'transparent') add(parent, 'noFill')
-    else color(add, add(parent, 'solidFill'), raw, source, defaultInk)
+    else if (
+      !line &&
+      source &&
+      width > 0 &&
+      height > 0 &&
+      attr(source, 'type')?.toLowerCase() === 'gradient'
+    )
+      shade(add, pr, source, raw, width, height)
+    else {
+      const alpha = fraction(attr(source, 'opacity') ?? '1')
+      color(add, add(parent, 'solidFill'), raw, alpha, defaultInk)
+    }
     const dash = line && patterns.get(attr(source, 'dashstyle')?.toLowerCase() ?? '')
     if (dash) add(parent, 'prstDash', { val: dash })
   }
@@ -125,6 +214,6 @@ export function vmlPaint(add: Add, pr: Element, node: Element, type: NodeRef, ki
       dir: Math.round((Math.atan2(y, x) * 10800000) / Math.PI),
       dist: Math.round(Math.hypot(x, y) * 9525),
     })
-    color(add, effect, attr(shadow, 'color') ?? '#808080', shadow)
+    color(add, effect, attr(shadow, 'color') ?? '#808080', fraction(attr(shadow, 'opacity') ?? '1'))
   }
 }

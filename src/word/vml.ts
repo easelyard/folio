@@ -196,21 +196,16 @@ export function vmlTextBoxes(
       if (!box) {
         if (path || node.namespaceURI !== 'urn:schemas-microsoft-com:vml') return
         const brush = get(node, 'fill') ?? get(type, 'fill')
-        // Only solid brushes can be translated here. Never resolve a link.
-        if (
-          brush &&
-          (rel(brush) ||
-            attr(brush, 'src') ||
-            (attr(brush, 'type') ?? 'solid').toLowerCase() !== 'solid')
-        )
-          return
+        const paint = (attr(brush, 'type') ?? 'solid').toLowerCase()
+        // Never resolve a link or synthesize a picture fill.
+        if (rel(brush) || attr(brush, 'src') || (paint !== 'solid' && paint !== 'gradient')) return
         const kind = decoration(add, pr, node, type, width, height)
         if (!kind) return
         let rot = Math.round((Math.atan2(axes.b, axes.a) * 10800000) / Math.PI)
         let mirrored = axes.a * axes.d < axes.b * axes.c
         // Axis-aligned VML rectangles start their dash pattern at their
         // lower-left corner even after a rotation or reflection.
-        if (kind === 'rect' && rot % 5400000 === 0) {
+        if (kind === 'rect' && rot % 5400000 === 0 && paint !== 'gradient') {
           if (rot % 10800000) [width, height] = [height, width]
           rot = 0
           mirrored = true
@@ -219,7 +214,7 @@ export function vmlTextBoxes(
           rot,
           flipV: mirrored ? '1' : undefined,
         })
-        vmlPaint(add, pr, node, type, kind)
+        vmlPaint(add, pr, node, type, width, height, kind)
         frames.push({
           kind: 'image',
           fill,
@@ -251,7 +246,7 @@ export function vmlTextBoxes(
       if (turn) add(pr, 'xfrm', { rot: turn * 5400000 })
       const oval = node.localName === 'oval'
       add(pr, 'prstGeom', { prst: oval ? 'ellipse' : 'rect' })
-      vmlPaint(add, pr, node, type)
+      vmlPaint(add, pr, node, type, width, height)
       const inset = attr(box, 'inset')?.split(',')
       const ins = [9.6, 4.8, 9.6, 4.8].map((d, k) =>
         inset?.[k]?.trim() ? length(inset[k].trim()) : d,
