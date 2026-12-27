@@ -176,13 +176,46 @@ const alphabets: [number, number[]][] = [
   ]],
 ]
 
-function variableWidth(display: string) {
+// Optical italic advances in thousandths of an em from synthetic
+// Word script and script-script runs. Canvas cannot request ssty.
+// prettier-ignore
+const scriptVariables: typeof alphabets = [
+  [0x1d434, [
+    663, 680, 607, 717, 639, 625, 653, 749, 393, 480, 720, 547, 881,
+    757, 700, 646, 698, 658, 551, 616, 720, 653, 981, 686, 625, 621,
+  ]],
+  [0x1d44e, [
+    625, 600, 505, 641, 542, 601, 661, 621, 351, 470, 606, 352, 935,
+    650, 592, 629, 599, 530, 484, 440, 650, 566, 819, 590, 633, 530,
+  ]],
+  [0x1d6fc, [
+    666, 688, 593, 596, 505, 530, 604, 633, 319, 599, 582, 646, 576,
+    542, 592, 663, 644, 484, 650, 508, 576, 753, 670, 791, 812,
+  ]],
+]
+// prettier-ignore
+const nestedVariables: typeof alphabets = [
+  [0x1d434, [
+    741, 754, 664, 795, 705, 690, 729, 835, 435, 540, 801, 605, 975,
+    840, 774, 723, 774, 729, 621, 681, 814, 729, 1092, 783, 696, 693,
+  ]],
+  [0x1d44e, [
+    675, 644, 534, 681, 573, 636, 691, 669, 375, 489, 644, 381, 1004,
+    705, 630, 684, 644, 570, 495, 470, 705, 575, 874, 634, 690, 561,
+  ]],
+  [0x1d6fc, [
+    714, 744, 645, 639, 540, 570, 660, 690, 365, 639, 630, 723, 627,
+    585, 630, 710, 705, 524, 699, 540, 630, 813, 735, 855, 874,
+  ]],
+]
+
+function variableWidth(display: string, table = alphabets) {
   let total = 0
   for (const ch of display) {
     // Unicode encodes italic h separately in Letterlike Symbols.
     const code = ch === 'ℎ' ? 0x1d455 : ch.codePointAt(0)!
     let advance = 0
-    for (const [first, widths] of alphabets) {
+    for (const [first, widths] of table) {
       advance = widths[code - first]
       if (advance) break
     }
@@ -244,8 +277,55 @@ export function scriptInk(
       if (text.includes('5')) height = 0.655
       else if (/^[147]+$/.test(text)) height = /^7+$/.test(text) ? 0.61 : 0.627
     }
-  } else if (/[ij]/.test(text)) height = 0.695
+  } else if (deep && !slide && text.includes('f')) height = 0.706
+  else if (/[ij]/.test(text)) height = 0.695
   return { above: em * height, below: below > em * 0.1 ? em * (deep ? 0.215 : 0.191) : below }
+}
+
+// Right corner corrections measured in synthetic Word equations,
+// in thousandths of the base em. Each row gives the adjustment for
+// a tall subscript, superscript, low subscript and nested subscript.
+const corners = new Map<string, readonly [number, number, number, number]>()
+// prettier-ignore
+for (const [chars, lower, upper, low, nested] of [
+  ['a', 0, 22, 0, 0], ['b', 32, 30, 32, 40], ['c', 22, 50, 22, 26], ['d', 0, 32, 0, 0],
+  ['e', 30, 50, 30, 50], ['f', 158, 60, 197, 180], ['g', 32, 18, 32, 26], ['h', 0, 18, 0, 0],
+  ['i', 0, 52, 0, 0], ['j', 32, 48, 60, 40], ['k', 0, 50, 0, 0], ['l', 0, 32, 0, 0],
+  ['mn', 0, 18, 0, 0], ['o', 32, 30, 40, 28], ['p', 32, 20, 40, 28], ['q', 20, 30, 20, 16],
+  ['r', 111, 48, 168, 98], ['s', 22, 48, 42, 31], ['t', 13, 55, 13, 0], ['u', 0, 28, 0, 0],
+  ['v', 10, 60, 60, 28], ['w', 32, 60, 60, 26], ['x', 10, 52, 10, 0], ['y', 30, 50, 88, 47],
+  ['z', 22, 50, 22, 26], ['A', 0, -10, 0, 0], ['F', 110, 40, 197, 139], ['G', 30, 60, 60, 54],
+  ['X', 42, 45, 42, 57], ['α', 0, 50, 0, 0], ['β', 62, 30, 62, 50], ['γ', 34, 60, 98, 80], ['δ', 28, 60, 28, 0],
+  ['ν', 22, 50, 42, 0], ['λ', 0, -19, 0, 0], ['μ', 0, 30, 0, 0], ['ρ', 32, 22, 42, 30], ['φ', 0, 30, 42, 0], ['ω', 0, 22, 42, 0],
+] as const) {
+  for (const ch of chars) corners.set(ch, [lower, upper, low, nested])
+}
+
+export function scriptKern(base: string, text: string, above: boolean, nested: boolean) {
+  const last = base.at(-1)
+  if (!last) return
+  const row = corners.get(last)
+  if (!row || !/^[a-z0-9]/.test(text)) return
+  const [lower, upper, low, deep] = row
+  const ch = text[0]
+  // Descending tails reach the sloping corner of the base.
+  const tail = /[fgj]/.test(ch)
+  if (above) {
+    if (nested) return
+    if (tail) return (/[abdghlpquxyαβλ]/.test(last) ? upper + 25 : last === 'μ' ? 98 : 46) / 1000
+    if (ch === 'x' && !/[ijt]/.test(last)) return (upper + 21) / 1000
+    if (/[bdfhkl]/.test(ch) && /[ijk]/.test(last)) return last === 'j' ? 0.018 : 0.032
+    return (upper - (ch === '1' ? 20 : 0)) / 1000
+  }
+  const tall = /[bdfhijklt]/.test(ch)
+  if (nested) return tall ? 0 : -deep / 1000
+  if (tail) {
+    if (/[fgjpqyγμρφ]/.test(last)) return -low / 1000
+    if (ch === 'g') return -(low + 42) / 1000
+    return -(lower + (ch === 'j' ? 88 : 56)) / 1000
+  }
+  if (/\d/.test(ch)) return -(lower + (ch === '1' ? 22 : 0)) / 1000
+  return -(tall ? lower : low) / 1000
 }
 
 interface GlyphOptions {
@@ -253,7 +333,7 @@ interface GlyphOptions {
   color?: string
   style?: string
   inset?: number
-  math?: { optical: boolean; bold: boolean; blank?: number; grouped?: boolean }
+  math?: { optical: boolean; nested: boolean; bold: boolean; blank?: number; grouped?: boolean }
 }
 
 export function symbols(
@@ -318,14 +398,19 @@ export function symbols(
     // The script forms of the inequality signs use narrower advances.
     // Canvas does not expose the optical ssty substitution.
     const comparison = wordPreset && math?.optical && /^[≥≤]$/.test(display)
-    if (comparison) width = 0.63 * n
-    // Keep the authored origin when a slide substitute is wider than
+    const deep = math?.nested
+    if (comparison) width = (deep ? 0.675 : 0.625) * n
+    // Keep the authored origin when a substitute is wider than
     // the equation slot. Fit its ink after adding the script bearings.
-    const fit = comparison || (slidePreset && substitute)
+    const fit = comparison || (officePreset && substitute)
     const overhang = math?.blank || fit ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
-      // The optical italic j adds about twice the usual script bearing.
-      if (officePreset && display === '𝑗') width = Math.max(width, n * (slidePreset ? 0.5 : 0.47))
+      // The printed script forms share one optical design per level.
+      const optical = wordPreset && variableWidth(display, deep ? nestedVariables : scriptVariables)
+      if (optical) width = n * optical
+      else if (wordPreset && figures && !math.bold) width = text.length * n * (deep ? 0.595 : 0.579)
+      else if (wordPreset && /^[+=−≠]$/.test(display)) width = n * (deep ? 0.744 : 0.73)
+      else if (slidePreset && display === '𝑗') width = Math.max(width, n * 0.5)
       else if (figures || (wordPreset && math.grouped && /^[A-Z]+$/.test(text)))
         width += (text.length * n) / 36
       else if (
@@ -424,6 +509,7 @@ export function symbols(
     authored: number,
     run: number,
     inherited: number,
+    nested: boolean,
     fragment?: string,
   ): Formula {
     const text =
@@ -463,7 +549,15 @@ export function symbols(
       slidePreset ||
       (wordPreset &&
         n < size &&
-        (e.parentElement?.parentElement?.localName === 'eqArr' || !!e.closest('*|groupChr')))
+        (['eqArr', 'd'].includes(e.parentElement?.parentElement?.localName ?? '') ||
+          !!e.closest('*|groupChr')))
+    // A nested script base uses optical ink. Its attachment supplies
+    // the bearing that a standalone variable would take.
+    const base =
+      wordPreset &&
+      n < size &&
+      e.parentElement?.localName === 'e' &&
+      /^s(?:Sub|Sup|Pre)/.test(e.parentElement.parentElement?.localName ?? '')
     const punctuate = wordPreset && n === size
     const target = punctuate ? wordTokens : control ? displayTokens : tokensPattern
     // Authored spaces are additive between fraction rules.
@@ -504,7 +598,8 @@ export function symbols(
           math: math
             ? {
                 optical: n < size && authored === inherited,
-                grouped,
+                grouped: grouped || base,
+                nested,
                 bold,
                 blank: punctuate ? punctuationSpace(token, before, after, inherited) : undefined,
               }
@@ -524,7 +619,9 @@ export function symbols(
           // Script attachment applies its own correction.
           if (correctItalic && /^[A-Za-zα-ωΑ-Ω]+$/u.test(token)) {
             const terminal = after
-              ? operators.includes(after[0]) || '.,:;/()[]{}\ufffc'.includes(after[0])
+              ? operators.includes(after[0]) ||
+                (wordPreset && after[0] === '&') ||
+                '.,:;/()[]{}\ufffc'.includes(after[0])
               : !/^s(?:Sub|Sup|Pre)/.test(e.parentElement?.parentElement?.localName ?? '')
             if (terminal) return { ...box, width: box.width + run / 40 }
           }

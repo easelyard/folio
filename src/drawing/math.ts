@@ -19,7 +19,7 @@ import {
   type Formula,
   type Piece,
 } from './math/boxes.js'
-import { nativeTracking, symbols, runSize, scriptInk } from './math/symbols.js'
+import { nativeTracking, symbols, runSize, scriptInk, scriptKern } from './math/symbols.js'
 export type { Formula } from './math/boxes.js'
 
 // Center on the math axis. A measured slide sign can be shorter
@@ -357,10 +357,13 @@ export function formula(
     }
     function atControlSize(key: string, italic = false) {
       const slot = get(e, key)
-      // A superscript attached to a subscript leaves its base next
+      // An annotation attached to a subscript leaves its base next
       // to the main variable for the italic corner correction.
       const inner =
-        italic && key === 'sub' && slot?.childElementCount === 1 && get(slot, 'sSup', 'e')
+        italic &&
+        key === 'sub' &&
+        slot?.childElementCount === 1 &&
+        (get(slot, 'sSup', 'e') || (wordPreset && get(slot, 'sSub', 'e')))
       const arg = inner || slot
       const run = arg?.childElementCount === 1 && get(arg, 'r')
       if (!run || (authoredSize(run) ?? defaultSize) !== inherited) return ''
@@ -416,7 +419,7 @@ export function formula(
       const attach = simple && !before && n === size && /[A-Za-zα-ωΑ-Ω]$/.test(baseText)
       const italic = attach && officePreset ? atControlSize('e', true) : ''
       const shift = attach ? em / (italic ? 20 : 24) : 0
-      const upper = above.width ? shift : 0
+      let upper = above.width ? shift : 0
       let lower = below.width && base.below > em / 8 ? -shift : 0
       // The italic f and optical j have especially deep corner kerns.
       if (italic && below.width) {
@@ -424,6 +427,17 @@ export function formula(
         if (sub && italic.endsWith('f')) lower = -em * 0.19
         else if (sub.startsWith('j'))
           lower = -em * (slidePreset && base.below > em / 8 ? 0.05 : 0.1)
+      }
+      if (wordPreset && simple && !before) {
+        const initial = italic || (n < size ? atControlSize('e', true) : '')
+        if (initial && above.width) {
+          const kern = scriptKern(initial, atControlSize('sup', true), true, n < size)
+          if (kern !== undefined) upper = em * kern
+        }
+        if (initial && below.width) {
+          const kern = scriptKern(initial, atControlSize('sub', true), false, n < size)
+          if (kern !== undefined) lower = em * kern
+        }
       }
       const extra = Math.max(above.width + upper, below.width + lower)
       // Prescripts consume the script space at the leading edge.
@@ -465,7 +479,7 @@ export function formula(
           // A terminal italic script takes a small additional bearing.
           const bearing = slidePreset
             ? !before && /^[A-Za-z]+$/.test(atControlSize(above.width ? 'sup' : 'sub', true))
-            : simple
+            : simple && n === size && !/^\d+$/.test(atControlSize(above.width ? 'sup' : 'sub'))
           trailing = em * (bearing ? 0.06 : 0.04)
         }
       }
@@ -529,7 +543,7 @@ export function formula(
         const authored = explicit ?? defaultSize
         let run = explicit ? authored * (n / size) : n
         if (wordStyleSize) run = n < size ? scriptSize(ratio, authored) : authored
-        return mathRun(e, n, authored, run, inherited, fragment)
+        return mathRun(e, n, authored, run, inherited, n < size && ratio === 0.6, fragment)
       }
       case 'f': {
         const type = prop(props, 'type')
