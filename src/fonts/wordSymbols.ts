@@ -347,24 +347,37 @@ const greekPairs: [number, string][] = [
 ]
 let authoredMath: LatinWidths | undefined
 
-// Word can also use a verified installed cut. DrawingML leaves
-// locally available faces and caller-supplied subsets to the browser.
-export function wordMathWidths(identity: FontIdentity, fonts: Fonts, missingOnly = false) {
+// Use shared text advances for a missing or verified Cambria Math
+// cut. Slide layout also applies per-character device rounding.
+export function wordMathWidths(identity: FontIdentity, fonts: Fonts, device = false) {
   const { name, alias, embedded } = identity
   if (alias || embedded) return
   const cells = documentCells(fonts)
+  if (cells.declaredCss(name)) return
+  const missing = cells.missingLatin(identity)
+  const cut = device ? 2 * Number(identity.bold) + Number(identity.italic) : 0
   if (
-    cells.declaredCss(name) ||
-    (!cells.missingLatin(identity) &&
-      (missingOnly ||
-        !cells.matchesSymbolFace(
-          name,
-          'Wim0(+⇒№ψλ',
-          [1887, 569, 1704, 1134, 850, 1530, 1773, 2127, 1473, 999],
-        )))
+    !missing &&
+    !cells.matchesSymbolFace(
+      name,
+      'Wim0(+⇒№ψλ',
+      [1887, 569, 1704, 1134, 850, 1530, 1773, 2127, 1473, 999],
+      cut,
+    )
   )
     return
-  return (authoredMath ??= mathText())
+  const table = (authoredMath ??= mathText())
+  if (device && !missing) {
+    // Synthetic styles share one upright design. Check both cuts and
+    // pair positioning before replacing an installed face's shaping.
+    if (
+      !cells.matchesAscii(name, 0, table, true) ||
+      !cells.matchesAscii(name, cut, table, true) ||
+      !cells.matchesClassic(identity, table)
+    )
+      return
+  }
+  return table
 }
 
 // ASCII metrics follow regular Cambria except for parentheses and

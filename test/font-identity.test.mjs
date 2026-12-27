@@ -204,7 +204,7 @@ test('Word retains a substitute across missing symbols until a real glyph resume
   assert.equal(parts[2].font, arrow)
 })
 
-test('slides fit absent Cambria Math text and preserve supplied faces', async (t) => {
+test('slides fit missing or verified Cambria Math text and preserve supplied faces', async (t) => {
   const { host, fontIdentity, prepareRomanWidths } = await loadFonts()
   const family = 'Cambria Math'
   const css = { family, status: 'loaded' }
@@ -215,6 +215,8 @@ test('slides fit absent Cambria Math text and preserve supplied faces', async (t
   let present = false
   host.createElement = () => ({
     getContext: () => ({
+      save() {},
+      restore() {},
       measureText() {
         return { width: present || this.font.endsWith('monospace') ? 4000 : 3600 }
       },
@@ -233,7 +235,8 @@ test('slides fit absent Cambria Math text and preserve supplied faces', async (t
   assert.equal(plain.nominal('字'), 0)
   assert.equal(plain.pairs, undefined)
   assert.equal(profile(false, { bold: true }).nominal('+'), 1501 / 2048)
-  assert.equal(profile(true).pairs.get('ΥΑ'), -182 / 2048)
+  const pairs = profile(true).pairs
+  assert.equal(pairs.get('ΥΑ'), -182 / 2048)
   assert.equal(profile(true, { alias: 'Custom' }), undefined)
   assert.equal(profile(true, { embedded: {} }), undefined)
   host.fonts.add(css)
@@ -241,4 +244,24 @@ test('slides fit absent Cambria Math text and preserve supplied faces', async (t
   host.fonts.delete(css)
   present = true
   assert.equal(profile(), undefined)
+
+  // A synthetic bold cut must agree with the upright advances and
+  // pair positions. A one-unit difference leaves it to the browser.
+  let altered = ''
+  host.createElement = () => ({
+    getContext: () => ({
+      save() {},
+      restore() {},
+      measureText(text) {
+        const em = Number(/(\d+)px/.exec(this.font)[1])
+        let width = 0
+        for (const ch of text) width += plain.nominal(ch)
+        if (this.fontKerning === 'normal') width += pairs.get(text) ?? 0
+        if (this.font.includes('bold') && text === altered) width += 1 / 2048
+        return { width: width * em }
+      },
+    }),
+  })
+  assert.equal(profile(true, { bold: true }).nominal('+'), 1501 / 2048)
+  for (altered of ['~', 'λ', 'AV']) assert.equal(profile(true, { bold: true }), undefined)
 })

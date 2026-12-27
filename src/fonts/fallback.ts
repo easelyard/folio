@@ -765,9 +765,9 @@ class DocumentCells {
     )
   }
 
-  matchesSymbolFace(name: string, chars: string, widths: readonly number[]) {
+  matchesSymbolFace(name: string, chars: string, widths: readonly number[], cut = 0) {
     if (!this.localFamily(name)) return false
-    const sample = this.sampleAdvances(name, false, false, chars)
+    const sample = this.sampleAdvances(name, cut >= 2, !!(cut % 2), chars)
     return !!sample && sample.every((v, i) => v * 2048 === widths[i])
   }
 
