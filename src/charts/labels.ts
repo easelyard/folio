@@ -11,6 +11,7 @@ import {
 } from './model.js'
 import { piePosition, roundedShares, type Position } from './pieLabels.js'
 import { pt, type ChartContext } from './tools.js'
+import { wrapWords } from './wrapping.js'
 import type { Plot } from './layout.js'
 
 function properties(g: Group, s: Series, p: Point) {
@@ -98,30 +99,48 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       pieces.push(formatted(p.raw, share && percentMask ? s.format : (fmt ?? s.format), epoch))
     if (share) pieces.push(formatted(percent, percentMask ? fmt : '0%'))
     if (show('showBubbleSize')) pieces.push(String(p.size))
-    const separator = pick('separator')?.textContent ?? ', '
-    const text = title(point) || pieces.join(separator)
-    const rp = settings.map((n) => get(n, 'txPr', 'p', 'pPr', 'defRPr')).find(Boolean)
-    if (!text || (!slice && (x < l - size || x > r + size || y < t - size || y > b + size))) return
-    const n = num(rp, 'sz', Math.min(12, size) * 75) / 75
-    const foreground = color(get(rp, 'solidFill'), theme, ink)
-    const lines = text.split(/\r\n?|\n/, 64)
     const flat =
       !!slice &&
       !!ctx.pieInset &&
       ctx.measuredLayout &&
       plot.classic &&
       !get(point, 'layout', 'manualLayout')
+    // Only the category/percentage pair stacks by default. Here an
+    // empty separator also requests that default in slide charts.
+    const separator = pick('separator')?.textContent
+    const stacked = flat && !separator && share && pieces.length === 2 && show('showCatName')
+    const text = title(point) || pieces.join(stacked ? '\n' : (separator ?? ', '))
+    const rp = settings.map((n) => get(n, 'txPr', 'p', 'pPr', 'defRPr')).find(Boolean)
+    if (!text || (!slice && (x < l - size || x > r + size || y < t - size || y > b + size))) return
+    const n = num(rp, 'sz', Math.min(12, size) * 75) / 75
+    const foreground = color(get(rp, 'solidFill'), theme, ink)
+    let lines = text.split(/\r\n?|\n/, 64)
     const bold = !!flat && yes(attr(rp, 'b'))
     const style = flat ? rp : undefined
+    // Slide data labels retain pair kerning from the run threshold.
+    // Their padded frames can use up to a fifth of the chart width.
+    const wrapWidth = Math.max(1, ctx.w / 5 - 6 * pt)
+    const nowrap = flat && attr(get(pick('txPr'), 'bodyPr'), 'wrap') === 'none'
+    const kerned = flat && n >= num(rp, 'kern', 1200) / 75 ? {} : undefined
+    const measure = (line: string) => ctx.measure(line, n, bold, style, kerned)
+    if (flat && !nowrap && text.includes(' ')) {
+      // Leave a row for each authored line break.
+      let extra = 64 - lines.length
+      lines = lines.flatMap((line) => {
+        // The word wrapper collapses space runs. Preserve explicit spacing.
+        if (/^ | $|  |[^\S ]/u.test(line)) return line
+        const rows = wrapWords(line, wrapWidth, extra + 1, measure)
+        extra -= rows.length - 1
+        return rows
+      })
+    }
+    // Keep unbreakable words intact on the automatic wrapping path.
+    const maxWidth = nowrap ? wrapWidth : slice ? ctx.w : width * 0.6
     const pitch = n * (flat ? ctx.lineCell(n, bold, style).leading : 1.2)
     const half = ((lines.length - 1) * pitch + n) / 2
-    const maxWidth = slice ? ctx.w : width * 0.6
     if (slice) {
       const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
-      const span = Math.min(
-        maxWidth,
-        Math.max(...lines.map((line) => ctx.measure(line, n, bold, style))),
-      )
+      const span = Math.min(maxWidth, Math.max(...lines.map(measure)))
       // The slide label frame adds three points on each horizontal
       // side and three points to the full line block.
       const w = flat ? Math.min(ctx.w, span + 6 * pt) : span
@@ -139,7 +158,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     labels.push(() => {
       for (const [i, line] of lines.entries()) {
         const dy = (i - (lines.length - 1) / 2) * pitch
-        label(line, cx, center + dy, maxWidth, 'center', n, foreground, bold, style)
+        label(line, cx, center + dy, maxWidth, 'center', n, foreground, bold, style, kerned)
       }
     })
   }
