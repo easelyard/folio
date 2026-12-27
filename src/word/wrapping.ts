@@ -1,6 +1,5 @@
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
-import { children, get, type NodeRef } from '../container/package.js'
 import { cellHeight, sideInset, sameBorder } from './characters.js'
 import {
   hangable,
@@ -38,7 +37,8 @@ import {
 import type { DrawingBands } from './drawingWrap.js'
 import type { Item, Line, Note, Paragraph, PageField } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
-import { number, twips, value, type Font } from './styles.js'
+import type { Font } from './styles.js'
+import { positionTab, splitRightTab, tabStops } from './tabs.js'
 import {
   balancedAdvance,
   east,
@@ -51,31 +51,6 @@ import { fitSubstitutes } from './slotProjection.js'
 
 function kanaBefore(item: Item | undefined) {
   return !item || (item.kind === 'text' && /[ぁ-ゖゝゞァ-ヺー]$/u.test(item.text))
-}
-
-const leaders = new Map([
-  ['dot', '.'],
-  ['hyphen', '-'],
-  ['middleDot', '·'],
-  ['underscore', '_'],
-  ['heavy', '_'],
-])
-
-function tabStops(props: NodeRef[]) {
-  const stops = new Map<number, Element>()
-  for (let i = props.length - 1; i >= 0; i--) {
-    for (const tab of children(get(props[i], 'tabs'), 'tab')) {
-      const pos = number(value(tab, 'pos'))
-      const kind = value(tab)
-      if (kind === 'clear') {
-        const radius = number(value(tab, 'radius'))
-        for (const existing of stops.keys())
-          if (Math.abs(existing - pos) <= radius) stops.delete(existing)
-      } else if (kind === 'bar') stops.delete(pos)
-      else if (stops.size < 64 || stops.has(pos)) stops.set(pos, tab)
-    }
-  }
-  return [...stops].sort(([a], [b]) => a - b).map(([, tab]) => tab)
 }
 
 export function lineBuilder(
@@ -122,7 +97,7 @@ export function lineBuilder(
   // A ragged Chinese line can still hang a final Western mark.
   const hangLatin = (font: Font) =>
     hangClosing || (hangJapanese && compressJapanese && font.chineseLanguage)
-  const tabs = tabStops(style.props)
+  const nextTab = tabStops(style)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
 
@@ -491,55 +466,6 @@ export function lineBuilder(
     cursor.items = []
   }
 
-  function nextTab(x: number, numbering = false, pageRef = false) {
-    // A numbering suffix or cached TOC reference can start exactly on
-    // a stop. Compare in twips. A typed tab must still advance past it.
-    const at = Math.round(x * 15)
-    const ahead = (pos: number) =>
-      numbering || pageRef ? Math.round(pos * 15) >= at : pos > x + 0.1
-    if (pageRef) {
-      // Use the first remaining right stop, skipping heading tabs.
-      for (const stop of tabs) {
-        const next = twips(value(stop, 'pos'))
-        if (ahead(next) && ['right', 'end'].includes(value(stop) ?? '')) return { stop, next }
-      }
-      return { next: end }
-    }
-    const stop = tabs.find((t) => ahead(twips(value(t, 'pos'))))
-    const target = stop ? twips(value(stop, 'pos')) : undefined
-    const interval = style.defaultTabTwips
-    // A label ending in the margin can advance to the content origin.
-    const multiple = numbering
-      ? at < 0
-        ? 0
-        : Math.max(1, Math.ceil(at / interval))
-      : Math.floor((x * 15) / interval) + 1
-    const next = target ?? (multiple * interval) / 15
-    // Normally the indent competes with explicit stops. With
-    // doNotUseIndentAsNumberingTabStop it competes only with default stops.
-    const custom = !numbering || label?.numberingIndent
-    if (
-      style.hangingTab &&
-      first < 0 &&
-      ahead(left) &&
-      (custom ? target === undefined || left < target : !stop && left < next)
-    )
-      return { next: left }
-    return { stop, next }
-  }
-
-  // A positional tab ignores the paragraph's stop list. Its reference
-  // interval ends at the full text margin. The right indent limits
-  // placement, while the first-line indent only moves the cursor.
-  function positionTab(stop: Element, alignment?: string) {
-    const start = value(stop, 'relativeTo') === 'indent' ? left : 0
-    const margin = end + style.right
-    const next =
-      alignment === 'center' ? (start + margin) / 2 : alignment === 'right' ? margin : start
-    if (cursor.items.length && cursor.x > Math.max(left, next) + 0.01) finish()
-    return { stop, next: Math.max(cursor.x, next) }
-  }
-
   // A nonterminal right field has to reach its full margin. When
   // indented, carry the stop and then wrap its overhanging suffix.
   function wrapRight(index: number, room: number) {
@@ -547,71 +473,44 @@ export function lineBuilder(
     if (index) carryFrom(index)
     const anchor = cursor.items[0]
     anchor.width = 0
-    let i = 1
-    for (; i < cursor.items.length && room > 0; i++) {
-      const item = cursor.items[i]
-      if (item.width <= room) {
-        room -= item.width
-        continue
-      }
-      if (
-        item.kind === 'text' &&
-        !item.field &&
-        !item.note &&
-        !item.fitted &&
-        /^[a-z0-9]+$/i.test(item.text)
-      ) {
-        const { text, font } = item
-        const n = measurement.wordPrefix(text, 0, font, room)
-        if (n && n < text.length) {
-          const part = text.slice(0, n)
-          const width = measurement.measure(part, font)
-          cursor.items.splice(i, 0, { ...item, text: part, width })
-          i++
-          item.text = text.slice(n)
-          item.width = measurement.measure(item.text, font)
-          item.x += width
-        }
-      }
-      break
-    }
+    const boundary = splitRightTab(cursor.items, room, measurement)
     tabField = { index: 0, start: anchor.x, target: end, align: 'right' }
-    carryFrom(i)
+    carryFrom(boundary)
   }
 
   function tab(font: Font, numbering = false, pageRef = false, position?: Element) {
     if (position && tabField?.align === 'right' && tabField.target > end)
       wrapRight(tabField.index, cursor.x - tabField.start - (tabField.target - end))
     else alignTab()
-    const placed = value(position, 'alignment')
-    const { stop, next } = position
-      ? positionTab(position, placed)
-      : nextTab(cursor.x, numbering, pageRef)
-    const alignment = placed ?? value(stop) ?? (pageRef ? 'right' : 'left')
-    const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
+    const { next, alignment, leader } = position
+      ? positionTab(position, left, end + style.right)
+      : nextTab(cursor.x, left, numbering, pageRef)
+    // Resolve the target against the original margin before starting a new line.
+    if (position && cursor.items.length && cursor.x > Math.max(left, next) + 0.01) finish()
+    const target = position ? Math.max(cursor.x, next) : next
     if (!numbering) {
-      if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
+      if (target > end + 0.5 && cursor.items.length && !alignment) return finish()
       // Shrinking punctuation before a tab cannot free space after it.
       resetSpacing()
       cursor.items.push({
         kind: 'text',
         text: '\t',
-        leader: leaders.get(value(stop, 'leader') ?? (pageRef && !stop ? 'dot' : '')),
+        leader,
         font,
         x: cursor.x,
         y: 0,
-        width: next - cursor.x,
+        width: target - cursor.x,
         height: font.size,
       })
     }
-    if (alignField)
+    if (alignment)
       tabField = {
         index: cursor.items.length - 1,
         start: cursor.x,
-        target: position ? next : Math.min(end, next),
+        target: position ? target : Math.min(end, target),
         align: alignment,
       }
-    else cursor.x = next
+    else cursor.x = target
   }
 
   function hint() {
