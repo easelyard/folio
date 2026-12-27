@@ -279,24 +279,7 @@ function metrics({ name, bold, italic }: FontIdentity): LatinWidths | undefined 
       },
     }
   }
-  // Word keeps the ordinary Cambria Math advance when the device
-  // would otherwise compress the glyph in simulated bold.
-  if (name === 'Cambria Math')
-    return {
-      ...base,
-      average: 1260,
-      simulatedBold: true,
-      symbols: {
-        ...cambriaWidths[0].symbols,
-        '№': 2127,
-        ...letters(0, true),
-        '×': 1463,
-        ...same('◇◆▲◎', 1711),
-        ...same('↑↓↕', 959),
-        '↔': 1886,
-        '−': 1530,
-      },
-    }
+  if (name === 'Cambria Math') return mathSymbols()
   if (name === 'Segoe UI Symbol')
     return {
       ...base,
@@ -327,6 +310,28 @@ function symbolWidths(identity: FontIdentity) {
   const widths = metrics(identity)
   if (widths) symbolMetrics.set(key, widths)
   return widths
+}
+
+// Cambria Math has one upright cut. Word adds synthetic weight
+// during layout, leaving the shared design advances unchanged.
+function mathSymbols(): LatinWidths {
+  return {
+    em: 2048,
+    ascii: [],
+    yen: 0,
+    average: 1260,
+    simulatedBold: true,
+    symbols: {
+      ...cambriaWidths[0].symbols,
+      '№': 2127,
+      ...letters(0, true),
+      '×': 1463,
+      ...same('◇◆▲◎', 1711),
+      ...same('↑↓↕', 959),
+      '↔': 1886,
+      '−': 1530,
+    },
+  }
 }
 
 // Measured Greek pair adjustments of the upright mathematical cut.
@@ -371,13 +376,11 @@ const greekPairs: [number, string][] = [
 ]
 let authoredMath: LatinWidths | undefined
 
-// Text in Cambria Math has one upright cut. Its ASCII metrics follow
-// Cambria except for parentheses and the wider mathematical operators.
+// Check each document before consulting the shared design metrics.
 export function wordMathWidths(identity: FontIdentity, fonts: Fonts) {
   const { name, alias, embedded } = identity
   if (alias || embedded) return
   const cells = documentCells(fonts)
-  const regular = cambriaWidths[0]
   if (
     cells.declaredCss(name) ||
     (!cells.missingLatin(identity) &&
@@ -388,36 +391,40 @@ export function wordMathWidths(identity: FontIdentity, fonts: Fonts) {
       ))
   )
     return
-  if (!authoredMath) {
-    const ascii = [...regular.ascii]
-    for (const ch of '()') ascii[ch.charCodeAt(0) - 32] = 850
-    for (const ch of '+=') ascii[ch.charCodeAt(0) - 32] = 1530
-    for (const ch of '<>') ascii[ch.charCodeAt(0) - 32] = 1534
-    const math = symbolWidths({ ...identity, name: 'Cambria Math' })!
-    const pairs = new Map<string, number>()
-    for (const [amount, names] of greekPairs)
-      for (let i = 0; i < names.length; i += 2) pairs.set(names.slice(i, i + 2), amount / 2048)
-    const pair = (left: number, right: number) =>
-      pairs.get(String.fromCharCode(left, right)) ?? regular.substitutePair!(left, right)
-    authoredMath = {
-      ...regular,
-      ...math,
-      ascii,
-      yen: regular.yen,
-      classicPair: pair,
-      substitutePair: pair,
-      symbols: {
-        ...math.symbols,
-        ...same('¬±÷', 1530),
-        ...same('‘’', 453),
-        ...same('“”', 769),
-        '€': 1287,
-        '¯': 583,
-        '…': 1540,
-      },
-    }
+  return (authoredMath ??= mathText())
+}
+
+// ASCII metrics follow regular Cambria except for parentheses and
+// the wider mathematical operators.
+function mathText(): LatinWidths {
+  const regular = cambriaWidths[0]
+  const ascii = [...regular.ascii]
+  for (const ch of '()') ascii[ch.charCodeAt(0) - 32] = 850
+  for (const ch of '+=') ascii[ch.charCodeAt(0) - 32] = 1530
+  for (const ch of '<>') ascii[ch.charCodeAt(0) - 32] = 1534
+  const math = mathSymbols()
+  const pairs = new Map<string, number>()
+  for (const [amount, names] of greekPairs)
+    for (let i = 0; i < names.length; i += 2) pairs.set(names.slice(i, i + 2), amount / 2048)
+  const pair = (left: number, right: number) =>
+    pairs.get(String.fromCharCode(left, right)) ?? regular.substitutePair!(left, right)
+  return {
+    ...regular,
+    ...math,
+    ascii,
+    yen: regular.yen,
+    classicPair: pair,
+    substitutePair: pair,
+    symbols: {
+      ...math.symbols,
+      ...same('¬±÷', 1530),
+      ...same('‘’', 453),
+      ...same('“”', 769),
+      '€': 1287,
+      '¯': 583,
+      '…': 1540,
+    },
   }
-  return authoredMath
 }
 
 export function wordSymbolSlot(identity: FontIdentity, fonts: Fonts, ch: string, authored: string) {
