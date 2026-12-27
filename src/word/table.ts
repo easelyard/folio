@@ -200,7 +200,7 @@ export function tableRows(
 ): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
-  const rows = children(table, 'tr')
+  const rows = Array.from(blocks(table, 'tr'))
   const { base, cellStyle } = tableStyles(props, rows, layout.styles)
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
@@ -249,7 +249,7 @@ export function tableRows(
   for (const [i, row] of rows.entries()) {
     const tr = get(row, 'trPr')
     const cells: CellLayout[] = []
-    const nodes = children(row, 'tc')
+    const nodes = Array.from(blocks(row, 'tc'))
     const legacy = layout.styles.legacy ? get(row, 'tblPrEx') : undefined
     const dims = legacy
       ? dimensions(

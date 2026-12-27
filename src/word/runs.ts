@@ -5,12 +5,14 @@ import { children, get, rel, type NodeRef } from '../container/package.js'
 import { edge } from './borders.js'
 import { enabled, property, runSize, value, setting, type WordStyles, type Font } from './styles.js'
 
-export function* blocks(parent: NodeRef, depth = 0): Generator<Element> {
+// A row or a cell can have the same transparent wrappers as a
+// paragraph. Stop at the requested level so nested tables stay local.
+export function* blocks(parent: NodeRef, member?: 'tr' | 'tc', depth = 0): Generator<Element> {
   if (depth > 40) throw Error('Excessive document nesting')
   for (const n of children(parent)) {
-    if (['p', 'tbl', 'sectPr'].includes(n.localName)) yield n
+    if (member ? n.localName === member : ['p', 'tbl', 'sectPr'].includes(n.localName)) yield n
     else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(n.localName))
-      yield* blocks(n, depth + 1)
+      yield* blocks(n, member, depth + 1)
   }
 }
 
