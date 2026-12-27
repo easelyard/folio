@@ -256,6 +256,10 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
   if (decorate) c.restore()
 }
 
+function markerX(row: Row, bullet: NonNullable<Row['bullet']>, start: number) {
+  return start + (bullet.rtl ? row.width : 0) + bullet.offset
+}
+
 // Layout breaks a text run into tokens. Reflect the contiguous
 // tokens together at their existing advances, without recording a
 // second searchable line or casting the run's outer shadow twice.
@@ -289,17 +293,27 @@ function reflectRow(c: Context, row: Row, x: number, y: number, tile: HTMLCanvas
       i++
     }
     if (lower > upper && x > start) {
-      c.translate(start, upper)
+      // Follow-text markers share the first run's reflection plane.
+      // Widen only the mask and keep the text's vertical ink bounds.
+      const marker =
+        first === 0 && row.bullet?.reflection === effect && !row.bullet.symbolHeight
+          ? row.bullet
+          : undefined
+      const bx = marker ? markerX(row, marker, start) : start
+      const left = Math.min(start, bx)
+      const right = marker ? Math.max(x, bx + marker.width) : x
+      c.translate(left, upper)
       reflect(
         c,
         effect,
-        x - start,
+        right - left,
         lower - upper,
         pad,
         undefined,
         (ctx) => {
           prepareText(ctx, 'alphabetic')
-          ctx.translate(-start, -upper)
+          ctx.translate(-left, -upper)
+          if (marker) drawRun(ctx, marker.shadow ? { ...marker, shadow: undefined } : marker, bx, y)
           let cursor = start
           for (let j = first; j < i; j++) {
             const run = row.runs[j]
@@ -451,7 +465,7 @@ export function text(
       const x = left + row.left
       pad = Math.max(pad, -x, x + row.width + (row.highlightExtra ?? 0) - w)
       if (row.bullet) {
-        const bx = x + (row.bullet.rtl ? row.width : 0) + row.bullet.offset
+        const bx = markerX(row, row.bullet, x)
         pad = Math.max(pad, -bx, bx + row.bullet.width - w)
         if (row.bullet.picture && row.bullet.symbolHeight)
           pad = Math.max(pad, row.bullet.symbolHeight - top - offset - row.top)
@@ -519,7 +533,7 @@ export function text(
       }
       if (row.bullet) {
         const bullet = row.bullet
-        const bx = x + (bullet.rtl ? row.width : 0) + bullet.offset
+        const bx = markerX(row, bullet, x)
         if (bullet.picture && bullet.symbolHeight) {
           const h = bullet.symbolHeight
           // The marker advances by its full aspect ratio. PowerPoint

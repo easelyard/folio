@@ -684,6 +684,7 @@ function measureBullet(
   // decorations belong to that run, not to the paragraph marker.
   const defaults = ps.map((n) => get(n, 'defRPr'))
   const effects = child(defaults, 'effectLst')
+  const follow = bulletColor?.localName !== 'buClr' && !base.markerInk
   const b: Run & { symbolHeight?: number; picture?: PictureBullet } = {
     ...base,
     // A marker has its own font, size and whole-label measurement.
@@ -692,9 +693,14 @@ function measureBullet(
     reduced: undefined,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
-    rowGradient:
-      bulletColor?.localName === 'buClr' || base.markerInk ? undefined : base.rowGradient,
-    reflection: get(effects, 'reflection'),
+    rowGradient: follow ? base.rowGradient : undefined,
+    reflection:
+      follow &&
+      frame.slide &&
+      bullet.localName === 'buChar' &&
+      (!frame.vertical || frame.vertical === 'horz')
+        ? base.reflection
+        : undefined,
     size,
     text: glyph,
     displayText: original ? label : undefined,
