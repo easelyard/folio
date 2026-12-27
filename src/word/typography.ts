@@ -242,6 +242,10 @@ export class WordMeasure {
     const modernPairs = font.modernKerning && (!font.spacing || font.widthScale === 1)
     const classicPair =
       embedded?.classicPair ??
+      // Tracking and disabled ligatures restore pairs between separate letters.
+      (widths?.substitutePair && (font.noLigatures || font.spacing)
+        ? widths.classicPair
+        : undefined) ??
       widths?.substitutePair ??
       (font.openTypePairs || (modernPairs && widths?.legacyPairsOnly)
         ? undefined
@@ -485,6 +489,7 @@ export class WordMeasure {
     text: string,
     { table, ligatures }: Pick<CellProfile, 'table' | 'ligatures'>,
   ) {
+    if (ligatures?.has('fb') && !table) return text.matchAll(/ff[bhijkl]|f[bfhijkl]|./gu)
     if (ligatures?.has('ft') && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
     const pieces =
       ligatures && text.includes('f')

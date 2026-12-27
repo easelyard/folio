@@ -37,6 +37,13 @@ const families = new Map([
   ['Papyrus', 'script'],
   ['Pristina', 'script'],
   ['Rockwell', 'serif'],
+  ['Candara', 'sans'],
+  ['Constantia', 'serif'],
+  ['Freestyle Script', 'script'],
+  ['French Script MT', 'script'],
+  ['Juice ITC', 'sans'],
+  ['Mistral', 'script'],
+  ['Tempus Sans ITC', 'sans'],
 ])
 const emSize = (name) =>
   name === 'Lato' ? 2000 : name === 'Elephant' || name === 'Dubai' ? 1000 : 2048
@@ -77,7 +84,18 @@ for (const fields of await tsv(process.argv[2])) {
   if (cuts[cut]) throw Error('Duplicate cut for ' + name)
   cuts[cut] = { height, average, widths, weight, slant, pairs: new Map() }
 }
-const kerned = new Set(['Rockwell', 'Gill Sans MT', 'Garamond', 'Broadway', 'Bell MT', 'Dubai'])
+const extended = new Set(['Candara', 'Constantia'])
+// Retain full pair sets for cuts with space, initial and punctuation pairs.
+const full = new Set([...extended, 'French Script MT', 'Juice ITC'])
+const kerned = new Set([
+  'Rockwell',
+  'Gill Sans MT',
+  'Garamond',
+  'Broadway',
+  'Bell MT',
+  'Dubai',
+  ...full,
+])
 for (const [name, index, size, actual, height, weight, italic, count, ...values] of await tsv(
   process.argv[3],
 )) {
@@ -122,11 +140,14 @@ for (const [name, index, size, actual, height, weight, italic, count, ...values]
 // 'normal' and 'none' on each two-character string. Round to integers.
 // shaping.json is { alphabet, all: { family: [{glyphs, liga, pairs}, ...] } },
 // where glyphs is an array and liga and pairs map strings to measurements.
-// Supply all Lato cuts, regular/italic/bold Bell MT, regular/bold Dubai.
+// Supply all Lato, Candara and Constantia cuts, regular/italic/bold Bell MT,
+// and regular/bold Dubai. For Candara and Constantia include allClusters
+// and the normal-minus-none kerning changes for each style.
 // Use the same regular, italic, bold, bold italic indices as the TSV.
 const survey = JSON.parse(await readFile(process.argv[4], 'utf8'))
 if (survey.alphabet !== alphabet) throw Error('Unexpected character order')
 const clusters = ['ff', 'fi', 'fj', 'fl', 'ft', 'ffi', 'ffl', 'ti', 'tt']
+const allClusters = [...clusters, 'fb', 'fh', 'fk', 'ffb', 'ffh', 'ffj', 'ffk']
 const groups = []
 const cache = new Map()
 function verifyPairs(name, { pairs }) {
@@ -148,6 +169,31 @@ function shaping(name, cut, { widths }) {
     const measured = lato
       ? Object.entries(survey.all[name][0].pairs)
       : [...runs.get(name)[style].pairs.get(1)]
+    const modern = []
+    if (extended.has(name)) {
+      // Word keeps the hyphen pairs in both modes. They are absent
+      // from the GDI sample. Use the remaining canvas adjustments
+      // only in modern compatibility mode.
+      const css = survey.all[name][style].pairs
+      const classic = new Map(measured)
+      for (const [word, change] of Object.entries(css).sort()) {
+        if (
+          word.length !== 2 ||
+          !alphabet.includes(word[0]) ||
+          !alphabet.includes(word[1]) ||
+          !Number.isInteger(change) ||
+          !change ||
+          Math.abs(change) >= emSize(name) / 2
+        )
+          throw Error('Invalid canvas pair for ' + name)
+        if (change === classic.get(word)) continue
+        if (word.includes('-') && !classic.has(word)) measured.push([word, change])
+        else modern.push([change, word])
+      }
+      for (const [word] of classic)
+        if (!Object.hasOwn(css, word) && !allClusters.includes(word))
+          throw Error('Missing canvas pair for ' + name)
+    }
     const grouped = new Map()
     for (const [word, change] of measured.sort()) {
       if (!Number.isInteger(change) || Math.abs(change) >= emSize(name) / 2)
@@ -158,15 +204,15 @@ function shaping(name, cut, { widths }) {
       const common = /^(?:AV|To|[a-z][ a-z.,]| [A-Za-z]|[.,:;] |[0-9/.,-][0-9/.,-])$/.test(word)
       const initial = !shared && /^[A-Z][a-z]$/.test(word)
       const large = /^[A-Z][ A-Za-z.,]$/.test(word) && Math.abs(change) * 25 >= emSize(name)
-      if (!common && !initial && !large) continue
+      if (!full.has(name) && !common && !initial && !large) continue
       if (change) grouped.set(change, (grouped.get(change) ?? '') + word)
     }
     if (!grouped.size) throw Error('Missing pairs for ' + name)
-    cache.set(id, groups.length)
+    cache.set(id, [groups.length, modern])
     groups.push([...grouped].sort(([a], [b]) => a - b))
   }
-  const group = cache.get(id)
-  if (!shared && name !== 'Bell MT') return [group]
+  const [group, modern] = cache.get(id)
+  if (!shared && !extended.has(name) && name !== 'Bell MT') return [group]
   // Dubai italics are synthesized from the upright style by browsers.
   // Estimate fi and fl using six repetitions of fi#, fl#, ffi# and ffl#
   // in Word at 20 and 50pt, standard ligatures on and kerning off.
@@ -178,14 +224,14 @@ function shaping(name, cut, { widths }) {
     throw Error('Unexpected cut for ' + name)
   const [fi, fl] = cut === 1 ? [525, 532] : [570, 574]
   const liga = italicDubai ? { fi, fl, ffi: f + fi, ffl: f + fl } : sample.liga
-  const advances = clusters.map((s) =>
-    lato || /f[il]$/.test(s)
+  const advances = (extended.has(name) ? allClusters : clusters).map((s) =>
+    lato || extended.has(name) || /f[il]$/.test(s)
       ? liga[s]
       : [...s].reduce((sum, c) => sum + widths[alphabet.indexOf(c)], 0),
   )
   if (!advances.every((v) => Number.isInteger(v) && v > 0 && v < emSize(name) * 3))
     throw Error('Invalid clusters for ' + name)
-  return [group, advances]
+  return modern.length ? [group, advances, modern] : [group, advances]
 }
 
 // Share repeated cuts. The base average belongs to the selected style,
@@ -218,11 +264,11 @@ const text = [
   '// Generated by scripts/officeAdvances.mjs from Windows and canvas measurements.',
   '// Cuts in regular, italic, bold, bold italic order. Widths begin at U+0020',
   '// and end with ' + alphabet.slice(95) + '. Ligatures follow the order below.',
-  'export const clusters=' + JSON.stringify(clusters),
+  'export const clusters=' + JSON.stringify(allClusters),
   'export const officeCuts=new Map<string,{style:"serif"|"sans"|"script",cuts:number[]}>(' +
     JSON.stringify(index) +
     ')',
-  'export const officeRows:[em:number,average:number,simulatedBold:boolean,widths:number[],pairs?:number,ligatures?:number[]][]=' +
+  'export const officeRows:[em:number,average:number,simulatedBold:boolean,widths:number[],pairs?:number,ligatures?:number[],modern?:[number,string][]][]=' +
     JSON.stringify(rows),
   'export const officePairs:[number,string][][]=' + JSON.stringify(groups),
 ].join('\n')

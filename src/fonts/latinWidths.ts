@@ -484,21 +484,35 @@ function officeWidths(
 // requests use the same advances as an existing upright or bold cut.
 const officeCache: LatinWidths[] = []
 const officeKerning: Pair[] = []
-function measuredOffice(name: string, cut: number) {
+function measuredOffice(name: string, cut: number, modern = true) {
   const face = officeCuts.get(name)
   if (!face) return
   const index = face.cuts[cut]
-  if (officeCache[index]) return officeCache[index]
-  const [em, average, simulated, widths, group, liga] = officeRows[index]
+  const [em, average, simulated, widths, group, liga, changes] = officeRows[index]
+  const extra = modern && changes
+  const slot = extra ? index + officeRows.length : index
+  if (officeCache[slot]) return officeCache[slot]
   const kern =
     group === undefined
       ? undefined
-      : (officeKerning[group] ??= pair(pairTable(officePairs[group]), 2048 / em))
-  return (officeCache[index] = {
-    ...officeWidths({ widths, average }, liga ? kern : undefined, simulated, em),
+      : extra
+        ? pair(pairTable([...officePairs[group], ...extra]), 2048 / em)
+        : (officeKerning[group] ??= pair(pairTable(officePairs[group]), 2048 / em))
+  const ligatures = liga && new Map(liga.map((v, i) => [clusters[i], v]))
+  // In Candara and Constantia a joined glyph retains its outside
+  // pair adjustments. Only suppress pairs inside the ligature.
+  const joined = ligatures?.has('fb') ? ligatures : undefined
+  const shaped: Pair | undefined =
+    joined && kern
+      ? (a, b) => (a === 0x66 && joined.has(String.fromCharCode(a, b)) ? 0 : kern(a, b))
+      : kern
+  return (officeCache[slot] = {
+    ...officeWidths({ widths, average }, liga ? shaped : undefined, simulated, em),
     office: face.style,
-    classicPair: liga ? undefined : kern,
-    ligatures: liga && new Map(clusters.map((s, i) => [s, liga[i]])),
+    classicPair: liga && !joined ? undefined : kern,
+    // Regular Candara drops the trailing f adjustment on its ff glyph.
+    separateLigatures: name === 'candara' && cut === 0,
+    ligatures,
   })
 }
 
@@ -540,6 +554,8 @@ export function officeStyle(
   }
   if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
   const cells = documentCells(fonts)
+  if (widths.classicPair && widths.substitutePair && kern && cells.matchesClassic(identity, widths))
+    return 'verified'
   if (cells.matchesOffice(identity, widths)) return 'exact'
   if (!identity.italic) return
   const name = identity.name.trim().toLowerCase()
@@ -640,7 +656,7 @@ export function latinWidths(
     }
   }
   if (family !== 'Verdana') {
-    const widths = measuredOffice(name, cut)
+    const widths = measuredOffice(name, cut, modern)
     // Lato positions pairs only in the modern shaping path.
     if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
     return widths
