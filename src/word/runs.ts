@@ -1,7 +1,7 @@
 import { explicitSymbol, symbolSlot } from '../fonts/symbols.js'
 import type { Note, PageField } from './model.js'
 import { supportedMath } from '../drawing/math.js'
-import { children, get, rel, type NodeRef } from '../container/package.js'
+import { children, get, rel, yes, type NodeRef } from '../container/package.js'
 import { edge } from './borders.js'
 import { enabled, property, runSize, value, setting, type WordStyles, type Font } from './styles.js'
 
@@ -34,20 +34,50 @@ export type Inline =
   | { kind: 'hint' }
   | { kind: 'drawing'; node: Element; font: Font; latin: Font }
 
-const fieldName = (code: string) =>
-  /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
+// ECMA-376 §17.16.4. Preserve the cache if any switch changes
+// the result in a way we cannot reproduce.
+const fieldFormats = new Map([
+  ['ROMAN', 'upperRoman'],
+  ['roman', 'lowerRoman'],
+  ['ALPHABETIC', 'upperLetter'],
+  ['alphabetic', 'lowerLetter'],
+])
+export function pageInstruction(code: string): Pick<PageField, 'name' | 'format'> | undefined {
+  if (code.length > 1024) return
+  const [command, ...switches] = code.split(/\\\*/)
+  const name = command.trim().toUpperCase()
+  if (name !== 'PAGE' && name !== 'NUMPAGES' && name !== 'SECTIONPAGES') return
+  let format: string | undefined
+  for (const option of switches) {
+    const token = option.trim()
+    if (/^(MERGEFORMAT|CHARFORMAT)$/i.test(token)) continue
+    if (format) return
+    format = /^Arabic$/i.test(token) ? 'decimal' : fieldFormats.get(token)
+    if (!format) return
+  }
+  return { name, format }
+}
 
-function* inline(parent: NodeRef, depth = 0): Generator<Element> {
+function* inline(parent: NodeRef, depth = 0, cached?: ReadonlySet<Element>): Generator<Element> {
   if (depth > 40) throw Error('Excessive inline nesting')
   for (const n of children(parent)) {
     if (['r', 'oMath', 'oMathPara'].includes(n.localName)) yield n
-    else if (n.localName === 'fldSimple' && fieldName(value(n, 'instr') ?? '')) yield n
+    else if (
+      n.localName === 'fldSimple' &&
+      !cached?.has(n) &&
+      !yes(value(n, 'fldLock')) &&
+      pageInstruction(value(n, 'instr') ?? '') &&
+      !n.parentElement?.closest('*|fldSimple') &&
+      !descendant(n, 'fldChar') &&
+      !descendant(n, 'fldSimple')
+    )
+      yield n
     else if (n.localName === 'AlternateContent') {
       const choice = get(n, 'Choice'),
         fallback = get(n, 'Fallback')
       const useFallback =
         choice?.getElementsByTagNameNS('*', 'oMath').length && !supportedMath(choice)
-      yield* inline(useFallback && fallback ? fallback : (choice ?? fallback), depth + 1)
+      yield* inline(useFallback && fallback ? fallback : (choice ?? fallback), depth + 1, cached)
     } else if (
       [
         'hyperlink',
@@ -62,7 +92,7 @@ function* inline(parent: NodeRef, depth = 0): Generator<Element> {
         'bdo',
       ].includes(n.localName)
     )
-      yield* inline(n, depth + 1)
+      yield* inline(n, depth + 1, cached)
   }
 }
 
@@ -170,6 +200,67 @@ export function indentSize(p: Element, styles: WordStyles, runs: NodeRef[]) {
   }
 }
 
+// A complex field may span runs. Replace only a complete, independent
+// result in this paragraph. Associate the replacement with its first text
+// node (or the closing marker for an empty result), never with later text.
+function complexFields(p: Element) {
+  if (!descendant(p, 'fldChar')) return
+  const results = new Map<Element, PageField | null>()
+  const nested = new Set<Element>()
+  const cache: Element[] = []
+  let depth = 0,
+    instruction = 0,
+    start: Element | undefined,
+    code = ''
+  for (const run of inline(p)) {
+    if (run.localName !== 'r') {
+      if (instruction) results.set(run, null)
+      else if (depth) nested.add(run)
+      start = undefined
+      continue
+    }
+    for (const n of children(run)) {
+      if (n.localName === 'fldChar') {
+        const kind = value(n, 'fldCharType')
+        if (kind === 'begin') {
+          start = depth || yes(value(n, 'fldLock')) || n.closest('*|fldSimple') ? undefined : n
+          depth++
+          instruction ||= depth
+          code = ''
+          cache.length = 0
+        } else if (kind === 'separate' || kind === 'end') {
+          if (instruction === depth) instruction = 0
+          if (kind === 'end' && depth) {
+            depth--
+            const field = start && pageInstruction(code)
+            if (start && field) {
+              for (const part of cache) results.set(part, null)
+              results.set(cache[0] ?? n, {
+                ...field,
+                source: start,
+                cached: cache.map((n) => n.textContent).join(''),
+              })
+            }
+            start = undefined
+          }
+        }
+      } else if (instruction) {
+        if (n.localName === 't') results.set(n, null)
+        if (start && n.localName === 'instrText') {
+          code += n.textContent ?? ''
+          if (code.length > 1024) start = undefined
+        }
+      } else if (start) {
+        if (n.localName === 't') {
+          if (n.textContent) cache.push(n)
+        } else if (n.localName !== 'rPr' && n.localName !== 'lastRenderedPageBreak')
+          start = undefined
+      }
+    }
+  }
+  return { results, nested }
+}
+
 // Resolve the Word run cascade and field markers before measuring the line.
 // Stream complete text runs so tokenization need not allocate a DOM-sized list.
 export function* paragraphRuns(
@@ -183,10 +274,9 @@ export function* paragraphRuns(
     !styles.legacy && (descendant(p, 'hyperlink') || descendant(p, 'tab'))
       ? tocTargets(p)
       : undefined
-  let instruction = '',
-    reading = false,
-    field: string | undefined
-  for (const r of inline(p)) {
+  const fields = complexFields(p)
+  for (const r of inline(p, 0, fields?.nested)) {
+    if (fields?.results.has(r)) continue
     if (r.localName === 'oMath' || r.localName === 'oMathPara') {
       yield { kind: 'math', node: r }
       continue
@@ -194,17 +284,18 @@ export function* paragraphRuns(
     // A simple page field represents one value, whether its cache has
     // no runs, one run, or several. Retain the result's run formatting.
     if (r.localName === 'fldSimple') {
-      if (reading) continue
-      const name = fieldName(value(r, 'instr') ?? '')
-      if (!name) continue
-      const cached = descendant(r, 't')
+      const field = pageInstruction(value(r, 'instr') ?? '')
+      if (!field) continue
+      const texts = Array.from(r.getElementsByTagNameNS('*', 't'))
+      const cached = texts.find((t) => t.textContent) ?? texts[0]
+      const text = texts.map((n) => n.textContent).join('')
       const rp = styles.run(get(cached?.parentElement ?? get(r, 'r'), 'rPr'), runs)
       if (!enabled(property(rp, 'vanish')))
         yield {
           kind: 'text',
-          text: cached?.textContent || '1',
+          text: text || '1',
           font: styles.font(rp, false, r.parentElement?.localName === 'hyperlink'),
-          field: { name, source: r },
+          field: { ...field, source: r, cached: text },
         }
       continue
     }
@@ -272,37 +363,16 @@ export function* paragraphRuns(
           yield { kind: 'hint' }
           break
         case 'fldChar': {
-          const kind = value(n, 'fldCharType')
-          if (kind === 'begin') {
-            instruction = ''
-            reading = true
-          } else if (kind === 'separate') {
-            reading = false
-            field = fieldName(instruction)
-          } else if (kind === 'end') {
-            const name = field ?? (reading ? fieldName(instruction) : undefined)
-            if (name) yield { kind: 'text', text: '1', font: latin, field: { name, source: n } }
-            reading = false
-            field = undefined
-          }
+          const field = fields?.results.get(n)
+          if (field) yield { kind: 'text', text: '1', font: latin, field }
           break
         }
-        case 'instrText':
-          instruction += n.textContent ?? ''
-          break
         case 't': {
-          if (reading) break
-          if (field) {
-            yield {
-              kind: 'text',
-              text: n.textContent || '1',
-              font: latin,
-              field: { name: field, source: n },
-            }
-            field = undefined
+          const field = fields?.results.get(n)
+          if (field !== undefined) {
+            if (field) yield { kind: 'text', text: field.cached || '1', font: latin, field }
             break
           }
-
           yield {
             kind: 'content',
             text: n.textContent ?? '',

@@ -42,7 +42,6 @@ interface LineMetrics {
 function plainText(item: Item): item is TextItem {
   return (
     item.kind === 'text' &&
-    !item.field &&
     !item.note &&
     !item.fitted &&
     (!item.shrink || item.text === ' ') &&
@@ -711,6 +710,7 @@ export function finishLine(
         i < visible &&
         (i || !marker) &&
         plainText(item) &&
+        !item.field &&
         !item.font.noteMark &&
         item.text.length > 1 &&
         westernWord.test(item.text)

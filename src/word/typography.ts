@@ -9,7 +9,7 @@ import { narrowFace } from '../fonts/fallback.js'
 import { asianDesignCells, averageWidthEm, sourceMetrics, textCell } from '../fonts/metrics.js'
 import { syntheticBold } from '../fonts/probe.js'
 import type { TextItem } from './characters.js'
-import type { CaseSpan, Item } from './model.js'
+import type { CaseSpan, FieldValues, Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
@@ -1146,11 +1146,13 @@ export class WordMeasure {
   }
 
   // Repeated decorations already have their final field advances.
-  finishText(item: TextItem, values: Readonly<Record<string, string>>, aligned = false) {
+  finishText(item: TextItem, values: FieldValues, aligned = false) {
     const { field, font } = item
     if (field) {
-      item.text = values[field.name]
-      if (!aligned) item.width = this.advance(item.text, font)
+      const text = values(field)
+      // A measured advance can include the pair with the next run.
+      if (!aligned && text !== item.text) item.width = this.advance(text, font)
+      item.text = text
       item.field = undefined
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]
     }

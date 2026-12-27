@@ -28,9 +28,14 @@ export interface Note {
 
 // The source survives line copies and remeasurement on a later pagination pass.
 export interface PageField {
-  name: string
+  name: 'PAGE' | 'NUMPAGES' | 'SECTIONPAGES'
   source: Element
+  format?: string
+  cached: string
+  /** A change can affect a pair even when the new glyph has the same width. */
+  paired?: boolean
 }
+export type FieldValues = (field: PageField) => string
 
 export interface CaseSpan {
   start: number

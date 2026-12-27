@@ -4,7 +4,8 @@ import { drawingArea, drawingBands, drawingDepth, precedingText } from './drawin
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
 import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
-import type { Item, Line, Paragraph, Note } from './model.js'
+import { sequence } from './sequence.js'
+import type { FieldValues, Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
 import { pageDecorations, storyLines, type Decoration } from './stories.js'
 import { readNotes, noteRule } from './notes.js'
@@ -132,8 +133,22 @@ function place(page: PaperPage, items: Item[], x: number, y: number, physical = 
   }
 }
 
-function pageFields(number: number, total: number, section: number) {
-  return { PAGE: String(number), NUMPAGES: String(total), SECTIONPAGES: String(section) }
+// Section numbering applies to PAGE. Counts stay decimal unless the
+// field's own general format switch requests another representation.
+function pageFields(page: PaperPage, total: number, section: number): FieldValues {
+  const format = value(get(page.section.props, 'pgNumType'), 'fmt') ?? 'decimal'
+  return (field) => {
+    const n = field.name === 'PAGE' ? page.number : field.name === 'NUMPAGES' ? total : section
+    const type = field.format ?? (field.name === 'PAGE' ? format : 'decimal')
+    if (
+      type === 'decimal' ||
+      type === 'decimalZero' ||
+      ((type === 'upperLetter' || type === 'lowerLetter') && n > 0) ||
+      ((type === 'upperRoman' || type === 'lowerRoman') && n > 0 && n < 4000)
+    )
+      return sequence(n, type)
+    return field.cached
+  }
 }
 
 interface Counts {
@@ -268,7 +283,7 @@ function paginateBody(
         end: height - sheet.bottom,
       }
       section.count++
-      const known = counts && pageFields(page.number, counts.total, counts.sections[sectionIndex])
+      const known = counts && pageFields(page, counts.total, counts.sections[sectionIndex])
       for (const side of ['header', 'footer'] as const) {
         const part = (side === 'header' ? section.headers : section.footers).get(variant)
         if (!part) continue
@@ -1363,7 +1378,7 @@ function paginateBody(
   // Repeated table headers share a measured row. Reserve the widest
   // result across physical copies, but print each page's own value.
   const fields = new Map<Element, { text: string; width: number; changed: boolean }>()
-  function finishStory(items: Item[], values: Readonly<Record<string, string>>, aligned = false) {
+  function finishStory(items: Item[], values: FieldValues, aligned = false) {
     for (const item of items) {
       if (item.kind === 'text') {
         const { field, width, text } = item
@@ -1374,7 +1389,7 @@ function paginateBody(
             fields.set(field.source, {
               text: item.text,
               width: item.width,
-              changed: text !== item.text && width !== item.width,
+              changed: text !== item.text && (field.paired || width !== item.width),
             })
         }
       }
@@ -1386,11 +1401,7 @@ function paginateBody(
     }
   }
 
-  function finishDecoration(
-    page: PaperPage,
-    values: Readonly<Record<string, string>>,
-    side: 'header' | 'footer',
-  ) {
+  function finishDecoration(page: PaperPage, values: FieldValues, side: 'header' | 'footer') {
     const target = page[side]
     const slot = placements.get(target)
     if (!slot) return
@@ -1428,7 +1439,7 @@ function paginateBody(
       place(page, line.items, page.noteLeft, offset)
       offset += line.height
     }
-    const values = pageFields(page.number, output.length, page.section.count)
+    const values = pageFields(page, output.length, page.section.count)
     finishDecoration(page, values, 'header')
     finishStory(page.items, values)
     if (page.vertical) finishStory(page.vertical.physical, values)

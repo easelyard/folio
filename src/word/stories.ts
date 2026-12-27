@@ -1,6 +1,6 @@
 import { get, type NodeRef, type Parts } from '../container/package.js'
 import { floatingStory, type FloatingTable, type Exclusion } from './floatingTables.js'
-import type { Item, Line } from './model.js'
+import type { FieldValues as Fields, Item, Line } from './model.js'
 import { noteFragments } from './notes.js'
 import type { Sheet } from './pagination.js'
 import type { Layout } from './paragraph.js'
@@ -9,7 +9,6 @@ import { value } from './styles.js'
 import { splitRow, tableRows } from './table.js'
 
 type Side = 'header' | 'footer'
-type Fields = Readonly<Record<string, string>>
 
 // Headers, footers and notes share block measurement, but only the
 // repeated stories collect floating tables and remeasure page fields.
@@ -110,8 +109,11 @@ function repeatedStory(root: NodeRef, sheet: Sheet, layout: Layout, side: Side) 
     return items.some((item) => {
       if (item.kind === 'image' && item.textBox) return changed(item.textBox, values)
       if (item.kind !== 'text' || !item.field) return false
-      const text = values[item.field.name]
-      return text !== item.text && layout.measurement.advance(text, item.font) !== item.width
+      const text = values(item.field)
+      return (
+        text !== item.text &&
+        (item.field.paired || layout.measurement.advance(text, item.font) !== item.width)
+      )
     })
   }
   return {

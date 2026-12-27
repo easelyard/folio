@@ -164,6 +164,110 @@ test('Word fits body page fields with the same spacing and alignment as literal 
   }
 })
 
+test('Word replaces a complete page field result and preserves locked and nested caches', async (t) => {
+  const page = await openPage(t)
+  const run = (content) => `<w:r>${content}</w:r>`
+  const text = (value) => run(`<w:t>${value}</w:t>`)
+  const begin = (code, lock = '') =>
+    run(`<w:fldChar w:fldCharType="begin" ${lock}/><w:instrText>${code}</w:instrText>`)
+  const separate = run('<w:fldChar w:fldCharType="separate"/>')
+  const end = run('<w:fldChar w:fldCharType="end"/><w:t>!</w:t>')
+  const field = (code, result, lock) => begin(code, lock) + separate + result + end
+  const split = text('') + text('1') + text('2')
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:p>${field('PAGE', split)}${field('PAGE', '')}${text('After')}</w:p>
+    <w:p>${field('PAGE', split, 'w:fldLock="1"')}<w:fldSimple w:instr="PAGE" w:fldLock="true">${split}</w:fldSimple></w:p>
+    <w:p>${field('AUTHOR', split)}${field('IF', field('PAGE', split))}</w:p>
+    <w:p>${field('IF', '<w:fldSimple w:instr="PAGE">' + split + '</w:fldSimple>')}</w:p>
+    <w:p>${begin('IF') + field('PAGE', split) + separate + text('Yes') + end}</w:p>
+    <w:p>${begin('PAGE') + separate + split}${text('After')}</w:p>
+    <w:sectPr><w:pgNumType w:start="103"/></w:sectPr></w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(textLines(items).map(selected), [
+    '103!103!After',
+    '12!12',
+    '12!12!!',
+    '12!',
+    'Yes!',
+    '12After',
+  ])
+})
+
+test('Word measures section and explicit page formats in the body and repeated stories', async (t) => {
+  const page = await openPage(t)
+  const text = (value) => `<w:r><w:t>${value}</w:t></w:r>`
+  const line = (body) =>
+    `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${text('[')}${body}${text(']')}</w:p>`
+  const file = (format, actual, literal) => {
+    const field = (code, value) =>
+      literal ? text(value) : `<w:fldSimple w:instr="${code}">${text('1')}</w:fldSimple>`
+    const complex = literal
+      ? text('viii')
+      : `<w:r><w:fldChar w:fldCharType="begin"/>
+      <w:instrText>PAGE \\* ro</w:instrText></w:r><w:r><w:instrText>man \\* MERGEFORMAT</w:instrText>
+      <w:fldChar w:fldCharType="separate"/></w:r>${text('1')}${text('2')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+    const body =
+      line(field('PAGE', actual)) +
+      line(complex) +
+      line(field('PAGE \\* Arabic', 8)) +
+      line(field('PAGE \\* alphabetic', 'h')) +
+      line(field('PAGE \\* CardText', '1'))
+    const row = line(field('PAGE', actual))
+    return zipSync({
+      'word/_rels/document.xml.rels': relationships('header', 'footer'),
+      'word/header.xml': strToU8(`<w:hdr xmlns:w="${ns}">${line(field('PAGE', actual))}</w:hdr>`),
+      'word/footer.xml': strToU8(
+        `<w:ftr xmlns:w="${ns}">${line(field('NUMPAGES \\* ROMAN', 'I')) + line(field('SECTIONPAGES \\* ALPHABETIC', 'A')) + line(field('NUMPAGES', 1))}</w:ftr>`,
+      ),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>${body}
+      <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3900"/></w:tblGrid>
+        <w:tr><w:tc>${row}</w:tc></w:tr></w:tbl>
+      <w:sectPr><w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>
+       <w:pgNumType w:start="8" w:fmt="${format}"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+  }
+  for (const [fmt, value] of [
+    ['upperRoman', 'VIII'],
+    ['decimalZero', '08'],
+    ['custom', '1'],
+  ]) {
+    const actual = await render(page, file(fmt, value, false))
+    const literal = await render(page, file(fmt, value, true))
+    assert.deepEqual(actual, literal)
+  }
+})
+
+test('Word keeps page fields with adjacent letters and punctuation', async (t) => {
+  const page = await openPage(t)
+  const run = (value) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`
+  const file = (literal) => {
+    const pair = (left, value, right, align = 'left') => {
+      const code = value === 'A' ? 'PAGE \\* ALPHABETIC' : 'PAGE'
+      const field = literal
+        ? run(value)
+        : `<w:fldSimple w:instr="${code}">${run('0')}</w:fldSimple>`
+      return `<w:p><w:pPr><w:jc w:val="${align}"/></w:pPr>${run(left)}${field}${run(right)}</w:p>`
+    }
+    return zipSync({
+      'word/_rels/document.xml.rels': relationships('header', 'footer', 'settings'),
+      'word/settings.xml':
+        strToU8(`<w:settings xmlns:w="${ns}"><w:compat><w:compatSetting w:name="compatibilityMode"
+        w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`),
+      'word/header.xml': strToU8(`<w:hdr xmlns:w="${ns}">${pair('/', 'A', ']', 'center')}</w:hdr>`),
+      'word/footer.xml': strToU8(`<w:ftr xmlns:w="${ns}">${pair('-', '1', '-', 'right')}</w:ftr>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>
+        ${pair('V', 'A', 'V') + pair('Test V', 'A', 'V.') + pair('Test (', '1', ') end', 'right') + pair('-', '1', '-')}
+        <w:sectPr><w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>
+         <w:pgSz w:w="1740" w:h="12000"/><w:pgMar w:left="480" w:right="480" w:top="900" w:bottom="900" w:header="200" w:footer="200"/></w:sectPr>
+        </w:body></w:document>`),
+    })
+  }
+  assert.deepEqual(await render(page, file(false)), await render(page, file(true)))
+})
+
 test('Word resolves shared header and footer fields at each section margin', async (t) => {
   const page = await openPage(t)
   const paragraph = (items, section = '') => `<w:p><w:pPr>
@@ -403,6 +507,27 @@ test('Word wraps both sides of an anchored shape across paragraphs', async (t) =
     textLines(items).map((line) => line.map((item) => Math.round(item.x))),
     [[48, 172], [48, 172], [48]],
   )
+})
+
+test('Word repeats the same letter in list, note and page numbers after Z', async (t) => {
+  const page = await openPage(t)
+  const item = `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>L</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('numbering', 'footnotes'),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="26"/><w:numFmt w:val="upperLetter"/>
+       <w:suff w:val="nothing"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+    'word/footnotes.xml': strToU8(`<w:footnotes xmlns:w="${ns}">
+      <w:footnote w:id="1"><w:p><w:r><w:footnoteRef/><w:t>N</w:t></w:r></w:p></w:footnote></w:footnotes>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${item.repeat(3)}
+      <w:p><w:fldSimple w:instr="PAGE \\* ALPHABETIC"><w:r><w:t>1</w:t></w:r></w:fldSimple>
+       <w:r><w:footnoteReference w:id="1"/></w:r></w:p>
+      <w:sectPr><w:footnotePr><w:numFmt w:val="lowerLetter"/><w:numStart w:val="54"/></w:footnotePr>
+       <w:pgNumType w:start="52"/></w:sectPr></w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.equal(selected(items), 'Z.LAA.LBB.LZZbbbbbbN')
 })
 
 test('Word resolves list number width from the level, paragraph mark and style', async (t) => {

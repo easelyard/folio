@@ -7,7 +7,7 @@ import { layoutTextBox } from './textBox.js'
 import { vmlTextBoxes } from './vml.js'
 import type { Sheet } from './pagination.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
-import type { Item, Line, Paragraph, Note } from './model.js'
+import type { FieldValues, Item, Line, Paragraph, Note } from './model.js'
 import { gridTail, latinToken } from './lines.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { fontParts } from './fontSlots.js'
@@ -164,7 +164,7 @@ export class Layout {
   decoration?: {
     sheet?: Sheet
     styles: WeakMap<Element, ReturnType<typeof paragraphStyle>>
-    values?: Readonly<Record<string, string>>
+    values?: FieldValues
   }
 
   constructor(
@@ -415,9 +415,7 @@ export class Layout {
           const field = run.field
           const value =
             field &&
-            (this.decoration
-              ? this.decoration.values?.[field.name]
-              : this.fields?.get(field.source))
+            (this.decoration ? this.decoration.values?.(field) : this.fields?.get(field.source))
           add(value ?? run.text, run.font, run)
           break
         }

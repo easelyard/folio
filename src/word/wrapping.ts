@@ -694,7 +694,9 @@ export function lineBuilder(
       previous && text && !note && prev?.kind === 'text' && prev.font !== label?.font
         ? measurement.automaticGap(style, previous, text[0], prev.font, font)
         : 0
-    const simple = !field && !note && !vertical && !pad
+    // Keep fields indivisible, but allow a page value to participate
+    // in the same word boundaries and kerning as neighbouring runs.
+    const simple = !note && !vertical && !pad
     const horizontal = simple && !font.shift
     const plainRun = simple && !font.spacing && !style.bidi
     const unspaced = plainRun && !font.shift
@@ -829,10 +831,9 @@ export function lineBuilder(
       (prior !== 'ー' || kanaBefore(cursor.items.at(-2))) &&
       priorFont?.japanese &&
       priorFont.openTypePairs
-    const kern =
+    const canKern =
       (kernPair || latinPair || kana) &&
       prev?.kind === 'text' &&
-      !prev.field &&
       (!priorFont?.spacing || spacePair || samePairs || kana) &&
       priorFont?.classicPair === font.classicPair &&
       !prev.font.border &&
@@ -841,10 +842,17 @@ export function lineBuilder(
       prev.font.widthScale === font.widthScale &&
       (kana || prev.font.kerning === font.kerning) &&
       prev.font.caps === font.caps
-        ? kana
-          ? kanaKerning(prior, text, font.identity) * font.widthScale * font.size
-          : measurement.pairKerning(prior, text, font)
-        : 0
+    // Even a zero pair may change when a field resolves to different
+    // glyphs. Isolated fields can still reuse equal-width results.
+    if (canKern && prior.trim() && text.trim()) {
+      if (field) field.paired = true
+      if (prev.field) prev.field.paired = true
+    }
+    const kern = canKern
+      ? kana
+        ? kanaKerning(prior, text, font.identity) * font.widthScale * font.size
+        : measurement.pairKerning(prior, text, font)
+      : 0
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
     // Classic Word fits unbalanced spaces between half and all of
     // the Latin average. A balanced space uses a half-em average.
@@ -1207,6 +1215,7 @@ export function lineBuilder(
     }
     if (
       overhang &&
+      !field &&
       byLetter &&
       !prev &&
       text.length > 1 &&

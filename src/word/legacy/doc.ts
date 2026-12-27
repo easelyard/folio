@@ -12,6 +12,7 @@ import {
 } from './properties.js'
 import { tableRow } from './table.js'
 import { wordDocument } from '../document.js'
+import { pageInstruction } from '../runs.js'
 
 interface Piece {
   start: number
@@ -317,11 +318,7 @@ export function binaryWord(
               if (fields.length >= 64) throw Error('Excessive Word field nesting')
               fields.push({ instruction: '', result: false, dynamic: false })
             } else if (field) {
-              if (
-                !field.result &&
-                fields.length === 1 &&
-                /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(field.instruction)
-              ) {
+              if (!field.result && fields.length === 1 && pageInstruction(field.instruction)) {
                 const simple = add(start(), 'fldSimple', { instr: field.instruction })
                 const target = add(simple, 'r')
                 properties.character(add(target, 'rPr'), props)

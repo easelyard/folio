@@ -11,11 +11,13 @@ export function sequence(n: number, type: string) {
     if (type === 'decimalFullWidth')
       return String(n).replace(/\d/g, (digit) => String.fromCharCode(0xff10 + Number(digit)))
   }
-  if (type.endsWith('Letter')) {
-    let result = ''
-    for (let i = Math.min(n, 1e8); i > 0; i = Math.floor((i - 1) / 26))
-      result = String.fromCharCode(65 + ((i - 1) % 26)) + result
-    return type === 'upperLetter' ? result : result.toLowerCase()
+  // ECMA-376 §§17.16.4.3.1 and 17.18.59. Each cycle repeats
+  // the same letter one more time (Z, AA, BB, ... ZZ, AAA).
+  if (type === 'upperLetter' || type === 'lowerLetter') {
+    // Bound the label before expanding an arbitrary starting number.
+    if (!Number.isSafeInteger(n) || n < 1 || n > 26 * 256) return String(n)
+    const base = type === 'upperLetter' ? 65 : 97
+    return String.fromCharCode(base + ((n - 1) % 26)).repeat(Math.ceil(n / 26))
   }
   if (type.endsWith('Roman') && n > 0 && n < 4000) {
     let roman = ''
