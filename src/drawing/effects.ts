@@ -1,4 +1,5 @@
 import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
+import { percentage } from './typography.js'
 import { clamp, fillNode, paint, type Theme, type Context } from './style.js'
 
 // Project the shape's local plane. Keep the camera model affine and cap depth
@@ -185,22 +186,31 @@ export async function pictureShadow(
   // A Canvas shadow blur is twice the Gaussian standard deviation.
   const blur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
   const rotate = yes(attr(shadow, 'rotWithShape') ?? '1')
-  c.save()
-  c.setTransform(
-    m.a,
-    m.b,
-    m.c,
-    m.d,
-    m.e + (rotate ? dx * m.a + dy * m.c : dx * scale),
-    m.f + (rotate ? dx * m.b + dy * m.d : dy * scale),
-  )
-  const sx = num(shadow, 'sx', 100000) / 100000,
-    sy = num(shadow, 'sy', 100000) / 100000
+  // DrawingML skew angles and percentages are independent matrix
+  // entries. Composing separate skews would also change the scale.
+  const sx = percentage(shadow, 'sx', 1),
+    sy = percentage(shadow, 'sy', 1)
+  const skew = (v: number) => (Math.abs(v) < 5400000 ? Math.tan((v * Math.PI) / 10800000) : 0)
+  const kx = skew(num(shadow, 'kx')),
+    ky = skew(num(shadow, 'ky'))
   const anchor = attr(shadow, 'algn') ?? 'b'
-  const x = anchor.endsWith('l') ? 0 : anchor !== 'ctr' && anchor.endsWith('r') ? w : w / 2
-  const y = anchor.startsWith('t') ? 0 : anchor.startsWith('b') ? h : h / 2
-  c.translate((1 - sx) * x, (1 - sy) * y)
-  c.scale(sx, sy)
+  const u = anchor.endsWith('l') ? 0 : anchor !== 'ctr' && anchor.endsWith('r') ? 1 : 0.5
+  const v = anchor.startsWith('t') ? 0 : anchor.startsWith('b') ? 1 : 0.5
+  // Fixed shadows use the slide axes and the rotated frame's bounds.
+  // Relative shadows use the original picture axes, including any flip.
+  const pivot = (a: number, b: number, t: number) =>
+    (a + b) / 2 + (t - 0.5) * (Math.abs(a) + Math.abs(b))
+  const x = rotate ? u * w : pivot(m.a * w, m.c * h, u),
+    y = rotate ? v * h : pivot(m.b * w, m.d * h, v)
+  const tx = x * (1 - sx) - y * kx,
+    ty = y * (1 - sy) - x * ky
+  c.save()
+  if (rotate) {
+    c.setTransform(m.multiply(new DOMMatrix([sx, ky, kx, sy, tx + dx, ty + dy])))
+  } else {
+    c.setTransform(sx, ky, kx, sy, m.e + dx * scale + tx, m.f + dy * scale + ty)
+    c.transform(m.a, m.b, m.c, m.d, 0, 0)
+  }
   if (blur) c.filter = 'blur(' + blur / 2 + 'px)'
   c.drawImage(tile, -pad, -pad, width, height)
   c.restore()
