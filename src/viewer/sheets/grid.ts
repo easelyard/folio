@@ -9,7 +9,6 @@ import {
   cellRotations,
   fitLeading,
   fittedLabel,
-  orientLabel,
   paintCellText,
   scaledLabel,
   sheetLayout,
@@ -20,6 +19,7 @@ import { overflowColumns, textOverflow } from './overflow.js'
 import { clipMerge } from './panes.js'
 import { pictureLayer } from './pictures.js'
 import { separator } from './resize.js'
+import { fitDiagonals, orientLabel, type Diagonal } from './orientation.js'
 
 export function sheetReader(
   doc: Workbook,
@@ -107,6 +107,7 @@ export function sheetReader(
       frozenHeight: rows[fy],
     }
     const nodes = document.createDocumentFragment()
+    const diagonals: Diagonal[] = []
     const cell = (
       kind: string,
       l: number,
@@ -176,7 +177,7 @@ export function sheetReader(
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
         let label: HTMLElement = el
-        if (rotation) label = orientLabel(el, rotation, w, h)
+        if (rotation && data) label = orientLabel(el, rotation, w, h, data, diagonals)
         else if (fit?.scale) label = scaledLabel(el, fit.scale)
         else if (spill) {
           label = document.createElement('span')
@@ -250,6 +251,7 @@ export function sheetReader(
       )
     }
     grid.replaceChildren(nodes)
+    fitDiagonals(diagonals)
     if (focused instanceof HTMLElement && grid.contains(focused))
       focused.focus({ preventScroll: true })
   }

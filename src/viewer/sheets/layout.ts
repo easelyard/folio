@@ -14,44 +14,7 @@ import {
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
-export { cellRotations, paintCellText }
-
-// Orient only the label. The cell keeps its borders, hit area and pane clips.
-export function orientLabel(box: HTMLElement, rotation: number, width: number, height: number) {
-  const label = document.createElement('span')
-  const horizontal = box.style.textAlign
-  const vertical = box.style.verticalAlign
-  const wrap = box.style.whiteSpace === 'pre-wrap'
-  box.style.gridTemplate = '100% / 100%'
-  label.style.justifySelf = horizontal === 'center' || horizontal === 'right' ? horizontal : 'left'
-  label.style.alignSelf = vertical === 'top' ? 'start' : vertical === 'middle' ? 'center' : 'end'
-  label.style.width = 'max-content'
-  if (rotation === 255) {
-    // Stack upright graphemes in a single selectable text flow. A fixed
-    // height wraps into columns. Hard line breaks also start new columns.
-    label.style.writingMode = 'vertical-rl'
-    label.style.textOrientation = 'upright'
-    label.style.lineBreak = 'anywhere'
-    label.style.textAlign = label.style.alignSelf
-    label.style.height = wrap ? '100%' : 'max-content'
-    label.style.minHeight = '0'
-  } else {
-    // Values 1..90 turn counterclockwise, 91..180 turn clockwise.
-    const { angle, cos, sin } = rotationAxes(rotation)
-    // Use the length of a line through the center as an approximate wrap limit.
-    if (wrap) label.style.maxWidth = Math.min(width / cos, height / sin) + 'px'
-    // A rotated w by h label occupies (w cos + h sin) by (h cos + w sin).
-    // Offset its center by half the change along each aligned edge. A
-    // quarter turn swaps the percentage axes without forcing DOM layout.
-    const x = horizontal === 'center' ? 0 : horizontal === 'right' ? -50 : 50
-    const y = vertical === 'middle' ? 0 : vertical === 'top' ? 50 : -50
-    label.style.transform =
-      `translate(${x * (cos - 1)}%, ${y * (cos - 1)}%) ` +
-      `rotate(90deg) translate(${y * sin}%, ${-x * sin}%) rotate(${angle - 90}deg)`
-  }
-  box.append(label)
-  return label
-}
+export { cellRotations, paintCellText, rotationAxes }
 
 export type Axis = 'row' | 'column'
 // A missing entry uses the original picture. A collapsed one has no view.

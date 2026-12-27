@@ -88,7 +88,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       <xf numFmtId="12"/><xf numFmtId="175"/><xf numFmtId="176"/>
       <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/>
       <xf><alignment horizontal="center" vertical="center" textRotation="255" wrapText="1"/></xf>
-      <xf><alignment textRotation="90"/></xf><xf><alignment textRotation="180"/></xf></cellXfs>
+      <xf><alignment textRotation="90"/></xf><xf><alignment textRotation="180"/></xf>
+      <xf><alignment horizontal="center" vertical="center" textRotation="30" wrapText="1"/></xf></cellXfs>
       <dxfs><dxf><numFmt numFmtId="178"/></dxf><dxf><numFmt numFmtId="1"/></dxf></dxfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
@@ -114,7 +115,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       <row r="7"><c r="A7" s="15"><v>12.3</v></c><c r="B7" s="16"><v>0</v></c><c r="C7" s="17"><v>12</v></c><c r="E7" s="12"><v>12</v></c>
       <c r="F7" s="13"><v>12</v></c></row>
       <row r="8" ht="75" customHeight="1"><c r="A8" s="18" t="str"><v>春夏秋冬</v></c>
-      <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c></row>
+      <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c>
+      <c r="E8" s="21" t="str"><v>Test Case Up</v></c></row>
       <row r="9"><c r="A9" s="18" t="str"><v>春夏秋冬</v></c></row>
       <row r="10"><c r="A10" s="19" t="str"><v>ABCDEFGH</v></c></row></sheetData>
       <conditionalFormatting sqref="E7"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
@@ -260,6 +262,18 @@ test('offline reader preserves document order, page breaks and stored cell value
     assert.equal(stack.length, 4)
     assert.ok(stack.every(([x, y], i) => Math.abs(x) < 1 && (!i || y > stack[i - 1][1])))
     assert.ok(up[0][1] > up[2][1] && down[0][1] < down[2][1])
+
+    // A centerline through the cell leaves no clearance for the first
+    // and last letters of this angled label.
+    const fits = await page.evaluate(() => {
+      const cell = document.querySelector('.cell[data-row="7"][data-col="4"]')
+      const box = cell.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(cell.firstElementChild)
+      const text = range.getBoundingClientRect()
+      return text.width > 0 && text.left >= box.left && text.right <= box.right
+    })
+    assert.ok(fits)
 
     // Rows without a stored height must fit on first open, including
     // workbooks with no ordinary wrapped labels in the measurement queue.
