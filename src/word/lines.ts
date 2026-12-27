@@ -17,6 +17,7 @@ import { wordUnits } from './typography.js'
 interface LineMetrics {
   base: Font
   footnote?: boolean
+  legacy?: boolean
   balanceWidths?: boolean
   rule: string
   grid: number
@@ -403,12 +404,16 @@ export function finishLine(
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
   const autoHeight = !grid && (above || below) ? pitch : natural
+  // On a WordprocessingML grid the line multiple applies to a single
+  // grid pitch. Tall text still needs enough whole bands for its cell.
   const line =
     rule === 'exact'
       ? twips(spacing, natural)
       : rule === 'atLeast'
         ? Math.max(natural, twips(spacing))
-        : (autoHeight * number(spacing, 240)) / 240
+        : grid > 0 && textOnly && !metrics.legacy
+          ? Math.max(natural, (grid * number(spacing, 240)) / 240)
+          : (autoHeight * number(spacing, 240)) / 240
   // Word rounds the combined extent to twips before counting grid lines.
   // Icons that already fit in the text line keep their normal placement.
   const pictureTwips = Math.round((pictureAbove + pictureBelow) * 15)

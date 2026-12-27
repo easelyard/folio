@@ -153,6 +153,7 @@ export function paragraphStyle(
   const metrics = {
     base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,
+    legacy: styles.legacy,
     balanceWidths: styles.balanceWidths && !bidi,
     rule,
     grid: gridEnabled ? grid : 0,
