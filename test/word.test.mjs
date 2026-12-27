@@ -425,7 +425,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
     <w:body>${paragraph('inline', 228600, 0, true)}${paragraph('anchor', 228600, 5400000)}
-    ${paragraph('inline', 0)}
+    ${paragraph('inline', 0)}${paragraph('inline', 914400, 1800000)}
     <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
       <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/></w:sectPr>
     </w:body></w:document>`),
@@ -444,6 +444,11 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     for (let i = 0; i < file.pageCount; i++) {
       const items = await file.renderPage(i, canvas)
       const blue = (x, y) => c.getImageData(x, y, 1, 1).data[2] === 204
+      if (i === 3) {
+        // A 30-degree picture is clipped above the line but can descend below it.
+        result.push([Math.round(items[0].x), blue(70, 40), blue(70, 52), blue(121, 108)])
+        continue
+      }
       const samples =
         i === 1
           ? [
@@ -468,6 +473,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     [144, true, true, false, false],
     [108, true, true, false, false],
     [144, true, true, true, true],
+    [144, false, true, true],
   ])
 })
 

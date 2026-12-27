@@ -699,9 +699,13 @@ export function finishLine(
             ? baseline - item.box.above * item.scale
             : pictureBottom - item.height
     if (item.kind === 'image') {
-      // Picture ink may overhang the box, up to either line edge.
-      // Unqualified legacy elements keep their displaced ink.
-      if (item.picture && !metrics.vertical) item.picture.clip = { y: -item.y, height }
+      // Rotated ink can descend below an automatic line. Exact
+      // spacing and legacy picture cells still constrain both edges.
+      if (item.picture && !metrics.vertical)
+        item.picture.clip = {
+          y: -item.y,
+          height: rule === 'exact' || metrics.legacy ? height : undefined,
+        }
       else if (inline && item.fill.namespaceURI && item.height > baseline)
         item.clipTop = item.height - baseline
     }

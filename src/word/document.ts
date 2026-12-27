@@ -186,10 +186,18 @@ async function draw(
     const clip = frame?.clip
     const pic = item.fill.localName === 'pic'
     const group = item.fill.localName === 'wgp' || item.fill.localName === 'grpSp'
-    if (clip && (pic || top < clip.y || top + h > clip.y + clip.height)) {
-      // Clip inline ink to its line, with room to overhang on either side.
+    if (
+      clip &&
+      (pic || top < clip.y || (clip.height !== undefined && top + h > clip.y + clip.height))
+    ) {
+      // Allow overhang on either side and below a flexible line.
       c.beginPath()
-      c.rect(-page.size.width, clip.y, item.width + page.size.width * 2, clip.height)
+      c.rect(
+        -page.size.width,
+        clip.y,
+        item.width + page.size.width * 2,
+        clip.height ?? page.size.height,
+      )
       c.clip()
     } else if (item.clipTop) {
       c.beginPath()
