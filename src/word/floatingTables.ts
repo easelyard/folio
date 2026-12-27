@@ -25,7 +25,13 @@ interface Sheet {
 // A whole line can stay to either side of the table. Otherwise clear
 // its bottom. Keep indent and alignment when the original line fits.
 export function besideTables(line: Line, y: number, width: number, areas: Exclusion[]) {
-  let x = 0
+  const intersects = (box: Exclusion) =>
+    y < box.bottom - 0.001 &&
+    y + line.height > box.top + 0.001 &&
+    box.left < width &&
+    box.right > 0 &&
+    box.left < box.right
+  if (!areas.some(intersects)) return { x: 0, y }
   let left = Infinity,
     right = -Infinity
   for (const item of line.items) {
@@ -36,20 +42,30 @@ export function besideTables(line: Line, y: number, width: number, areas: Exclus
   // Round the laid-out span to twips; an exact fit leaves no
   // clearance to the wrapping edge.
   const needed = Math.max(360, Math.round((right - left) * 15))
-  const fits = (room: number) => Math.floor(room * 15) > needed
-  for (const box of areas) {
-    if (y >= box.bottom - 0.001 || y + line.height <= box.top + 0.001) continue
-    if (box.left >= width || box.right <= 0) continue
-    if (fits(box.left)) {
-      if (right + x > box.left && left + x < box.right) x = box.left - right
-    } else if (fits(width - box.right)) {
-      x = Math.max(x, box.right - left)
-    } else {
-      y = box.bottom
-      x = 0
+  const order = areas.length < 2 ? areas : areas.slice().sort((a, b) => a.left - b.left)
+  for (;;) {
+    let bottom = Infinity,
+      start = 0
+    let shift: number | undefined
+    // A line must clear every table it intersects. Prefer its original
+    // position, then the first sufficiently wide gap in the union.
+    function gap(end: number) {
+      if (Math.floor((end - start) * 15) <= needed) return
+      if (left >= start && right <= end) shift = 0
+      else shift ??= Math.max(start - left, Math.min(0, end - right))
     }
+    for (const box of order) {
+      if (!intersects(box)) continue
+      gap(box.left)
+      start = Math.max(start, box.right)
+      bottom = Math.min(bottom, box.bottom)
+    }
+    if (bottom === Infinity) return { x: 0, y }
+    gap(width)
+    if (shift !== undefined) return { x: shift, y }
+    // Retry at the first bottom edge. A new table may begin there.
+    y = bottom
   }
-  return { x, y }
 }
 
 export function floatingStory(
@@ -118,7 +134,6 @@ export function floatingStory(
       box.top = position.y - twips(value(props, 'topFromText'))
       box.bottom = position.y + height + twips(value(props, 'bottomFromText'))
     }
-    areas.sort((a, b) => a.top - b.top)
     let height = 0,
       index = 0
     // Keep the source order for text extraction, even when a relative
