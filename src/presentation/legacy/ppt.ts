@@ -337,12 +337,16 @@ export function binarySlides(
     const atom = find(list, 1007)
     const parent =
       record.type === 1006 && atom && atom.length >= 16 ? masters.get(atom.u32(12)) : undefined
+    // Only a linked main master supplies an implicit style (§2.5.3).
+    // A title master inherits its parent's thresholds.
+    const main =
+      record.type === 1016 && master.id >= 0x80000000 && atom?.length === 24 && atom.u32(12) === 0
     const info: Master = {
       path: 'master' + master.id,
       scheme: colors(list),
       showNumber: showSlideNumber(list),
       styles: masterStyles(list, parent?.styles ?? defaults),
-      kerning: kerning.master(list) ?? parent?.kerning,
+      kerning: kerning.master(list, main ? record.data.length : undefined) ?? parent?.kerning,
       shapes: new Map(),
       placeholders: new Map(),
     }

@@ -33,6 +33,12 @@ function metroBlob(group: ArtRecord[]) {
 const presentation = 'http://schemas.openxmlformats.org/presentationml/2006/main'
 const drawing = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 
+// Use the missing-style threshold for title, body and other text.
+// Binary IndentLevel (§2.2.13) ranges from zero through four.
+const defaultKerning: MasterKerning = new Map(
+  [0, 1, 4].map((type) => [type, Array<number>(5).fill(1200)]),
+)
+
 // MS-PPT §2.9.14 has no kerning field. Newer PowerPoint saves this
 // property in the optional master and shape round-trip packages.
 export class TextKerning {
@@ -67,8 +73,17 @@ export class TextKerning {
   }
 
   // MS-PPT §2.11.19. Extract only the level's kerning threshold.
-  master(records: ArtRecord[]) {
-    const styles = this.read(find(records, 0x0423), true)
+  master(records: ArtRecord[], mainLength?: number) {
+    const data = find(records, 0x0423)
+    // Only a complete list establishes omission. Preserve the existing
+    // fallback for damaged or over-budget packages and truncated lists.
+    if (
+      !data &&
+      mainLength !== undefined &&
+      records.reduce((size, r) => size + 8 + r.data.length, 0) === mainLength
+    )
+      return defaultKerning
+    const styles = this.read(data, true)
     if (!styles) return
     const result: MasterKerning = new Map()
     for (const [type, name] of [
