@@ -246,7 +246,7 @@ export async function sheetShape(
       pr,
       groupFill,
       groupScale: 1,
-      pictureOutline: shape.localName === 'pic',
+      pictureMode: shape.localName === 'pic' ? 'document' : undefined,
       w,
       h,
     })

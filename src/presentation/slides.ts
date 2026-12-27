@@ -266,7 +266,7 @@ async function render(
           pr,
           props,
           groupFill,
-          pictureOutline: picture ? 'slide' : false,
+          pictureMode: picture ? 'slide' : undefined,
           units: picture || (x === 1 && y === 1 && !shear) ? undefined : { x, y, shear },
           w,
           h,

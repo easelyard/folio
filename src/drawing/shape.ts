@@ -37,8 +37,9 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
-  // Slide pictures also use parallel polygon offsets and alpha-masked shadows.
-  pictureOutline?: boolean | 'slide'
+  // Word and Excel place picture borders outside the bitmap.
+  // Slides also offset polygon edges and mask shadows with image alpha.
+  pictureMode?: 'document' | 'slide'
   units?: { x: number; y: number; shear: number }
   w: number
   h: number
@@ -48,7 +49,7 @@ interface ShapeFrame {
 // then transform the path itself so pen widths and dashes stay in points.
 function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean) {
   const { pr, w, h, units } = frame
-  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureOutline === 'slide')
+  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureMode === 'slide')
   const { x, y, shear } = units
   const sourceHeight = h / y
   const result = geometry(pr, w / x, sourceHeight, connector, compound)
@@ -85,6 +86,7 @@ export async function paintShape(
   frame: ShapeFrame,
 ) {
   const { shape, chain, pr, props, groupFill, groupScale, w, h } = frame
+  const slidePicture = frame.pictureMode === 'slide'
   // Resolve each property at its own level before consulting the layout
   // or master. A local matrix reference outranks inherited direct formatting.
   const refs = chain.map((n) => get(n, 'style'))
@@ -121,7 +123,7 @@ export async function paintShape(
     inherited: lines.slice(1),
     connector,
     scale: groupScale,
-    picture: !!frame.pictureOutline,
+    picture: !!frame.pictureMode,
   })
   const effects = throughReference('effectRef')
     .map((n) => get(n, 'effectLst'))
@@ -153,7 +155,7 @@ export async function paintShape(
       )) ?? original
   }
   const shadow = get(effectList, 'outerShdw')
-  const maskShadow = frame.pictureOutline === 'slide' && bitmap && shadow
+  const maskShadow = slidePicture && bitmap && shadow
   if (shadow && !maskShadow) {
     const m = c.getTransform()
     const scale = Math.hypot(m.a, m.b)
@@ -188,13 +190,13 @@ export async function paintShape(
   }
   const d = c.lineWidth
   const polygon =
-    frame.pictureOutline === 'slide' &&
+    slidePicture &&
     outline &&
     paths.length === 1 &&
     paths[0].stroke &&
     outsidePolygon(paths[0], d / 2)
   function border(ctx: Context) {
-    if (!frame.pictureOutline || !outline) return
+    if (!frame.pictureMode || !outline) return
     if (polygon) return outlinePath(ctx, polygon, outline)
     // Picture borders sit outside the bitmap. Keep the original mask
     // and expand only the path followed by the center of the pen.
@@ -207,7 +209,7 @@ export async function paintShape(
       ctx.getLineDash().length &&
       (!kind || kind === 'rect') &&
       !get(pr, 'custGeom') &&
-      (frame.pictureOutline !== 'slide' || !c.getTransform().b)
+      (!slidePicture || !c.getTransform().b)
     ) {
       ctx.translate(0, h + d)
       ctx.scale(1, -1)
@@ -246,7 +248,7 @@ export async function paintShape(
     if (pending) await pending
     if (part.fill && brush) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
-    if (part.stroke && outline && !frame.pictureOutline) outlinePath(c, part, outline)
+    if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
   }
   border(c)
   if (outline && paths.some((p) => p.stroke)) {

@@ -161,7 +161,7 @@ async function draw(
         chain: [shape],
         groupFill: undefined,
         groupScale: 1 / scale,
-        pictureOutline: pic,
+        pictureMode: pic ? 'document' : undefined,
         w,
         h,
       })
