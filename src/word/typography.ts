@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import { kanaFamily } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
@@ -344,7 +345,7 @@ export class WordMeasure {
       const c = this.standard
       c.save()
       try {
-        c.font = face
+        c.font = readyFont(face, c.canvas)
         c.letterSpacing = '0px'
         c.fontKerning = 'none'
         matches = c.measureText('0123456789').width === 5120 * sourceMetrics.Calibri.digit

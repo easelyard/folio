@@ -1,3 +1,5 @@
+import { readyFont } from './ready.js'
+
 // Bounds of the selected canvas font, relative to the current baseline.
 // Fixed-size probes supply their own logical units per sample pixel.
 // Keep the pen advance separate from the glyph's visible extent.
@@ -28,13 +30,14 @@ export function measureBounds(c: CanvasRenderingContext2D, text: string, unit = 
 // Supply a CSS prefix ending in a comma, without the fallback stack.
 // Equal kana advances alone cannot distinguish two full-em substitutes.
 export function fontAvailable(c: CanvasRenderingContext2D, primary: string, kana?: string) {
+  if (readyFont(primary, c.canvas) !== primary) return false
   const sample = kana ? kana + '0' : 'Wim03'
   c.save()
   try {
     c.letterSpacing = '0px'
-    c.font = primary + (kana ? 'monospace, "Noto Sans CJK JP"' : 'monospace')
+    c.font = readyFont(primary + (kana ? 'monospace, "Noto Sans CJK JP"' : 'monospace'), c.canvas)
     const a = c.measureText(sample)
-    c.font = primary + (kana ? 'sans-serif, "Noto Serif CJK JP"' : 'serif')
+    c.font = readyFont(primary + (kana ? 'sans-serif, "Noto Serif CJK JP"' : 'serif'), c.canvas)
     const b = c.measureText(sample)
     return (
       a.width > 0 &&

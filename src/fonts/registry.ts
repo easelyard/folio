@@ -1,3 +1,4 @@
+import { refreshFonts } from './ready.js'
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type NodeRef, type Package } from '../container/package.js'
 import {
@@ -278,6 +279,7 @@ export async function prepareFonts(
   pkg?: Package,
   main?: string,
 ) {
+  refreshFonts()
   for (const [key, value] of Object.entries(options.fontAliases ?? {})) {
     if (typeof value === 'string' && /^[\p{L}\p{N} ._-]{1,100}$/u.test(value))
       aliases.set(key.trim().toLowerCase(), value)

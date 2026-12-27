@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import {
   aptosInk,
   calibriStack,
@@ -83,7 +84,7 @@ export function cellProfile(
     family = cellFamily(display, undefined, tail)
   }
   const weight = bold ? undefined : uiSemilight(substitute(aliases, display) ?? display)?.weight
-  return { name, display, size, family, weight, box }
+  return { name, display, size, family: family && readyFont(family), weight, box }
 }
 
 // The workbook grid has two units per CSS pixel, independent of the

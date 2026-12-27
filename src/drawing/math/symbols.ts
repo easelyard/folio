@@ -1,3 +1,4 @@
+import { readyFont } from '../../fonts/ready.js'
 import { sourceMetrics } from '../../fonts/metrics.js'
 import { attr, children, get, yes } from '../../container/package.js'
 import { measureBounds, paintText } from '../../render/advances.js'
@@ -232,7 +233,7 @@ export function symbols(
       below,
       draw(page, x, y) {
         const ctx = page.canvas
-        ctx.font = face
+        ctx.font = readyFont(face, ctx.canvas)
         ctx.fillStyle = color
         x -= overhang / 2
         if (!spread) paintText(ctx, display, x, y, 1)

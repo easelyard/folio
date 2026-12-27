@@ -1,3 +1,4 @@
+import { readyFont, refreshFonts } from './ready.js'
 import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds } from './probe.js'
 import { invokeWarning } from '../warnings.js'
@@ -83,6 +84,7 @@ function normalCell(font: string) {
 }
 
 function measure(c: CanvasRenderingContext2D | null | undefined, font: string) {
+  font = readyFont(font)
   const normal = normalCell(font)
   if (!c) return normal
   try {
@@ -130,7 +132,9 @@ function substitutedArial(c: CanvasRenderingContext2D) {
     c.font = primaryFont('Arial Narrow')
     const zero = arialWidths(c, false)
     if (!zero) return false
-    c.font = primaryFont('Arial')
+    const arial = primaryFont('Arial')
+    if (readyFont(arial) !== arial) return false
+    c.font = arial
     const regular = arialWidths(c, false)
     return (
       !!regular &&
@@ -189,12 +193,14 @@ export function narrowFace(c: CanvasRenderingContext2D, bold: boolean, italic: b
 // whose ink is independent of the fallback, and check that the fallback
 // stacks actually produce different glyphs without the selected face.
 function coversCjk(c: CanvasRenderingContext2D, primary: string) {
+  if (readyFont(primary) !== primary) return
   const style = primary.slice(0, primary.indexOf('"'))
   function same(prefix: string, glyph: string) {
-    c.font =
-      prefix + '"MS Gothic", "Microsoft YaHei", "Malgun Gothic", "Noto Sans CJK JP", sans-serif'
+    c.font = readyFont(
+      prefix + '"MS Gothic", "Microsoft YaHei", "Malgun Gothic", "Noto Sans CJK JP", sans-serif',
+    )
     const a = measureBounds(c, glyph)
-    c.font = prefix + '"MS Mincho", "SimSun", "Batang", "Noto Serif CJK JP", serif'
+    c.font = readyFont(prefix + '"MS Mincho", "SimSun", "Batang", "Noto Serif CJK JP", serif')
     const b = measureBounds(c, glyph)
     return (
       a.advance === b.advance &&
@@ -241,6 +247,7 @@ class PresenceProbe {
 // The browser cannot enumerate installed faces. A loaded CSS subset can
 // cover the document's text while lacking the Latin sample entirely.
 function availability(c: CanvasRenderingContext2D, primary: string, sample = 'Wim03') {
+  if (readyFont(primary) !== primary) return
   const width = (tail: string) => {
     c.font = primary + tail
     return c.measureText(sample).width
@@ -334,7 +341,9 @@ class DocumentCells {
   // Missing fontBoundingBox metrics are not evidence of a missing face.
   available(name: string) {
     if (!validFamily(name)) return
-    return this.presence(name, this.layout.present(primaryFont(name)))
+    const font = primaryFont(name)
+    if (readyFont(font) !== font) return
+    return this.presence(name, this.layout.present(font))
   }
 
   localFamily(name: string) {
@@ -574,9 +583,9 @@ class DocumentCells {
       if (present && (symbol === '▶' || symbol === '‣')) {
         const family = symbol === '▶' ? 'Cambria Math' : 'Times New Roman'
         if (this.localFamily(family) && this.localFamily('Segoe UI Symbol')) {
-          c.font = font + ', "' + family + '"'
+          c.font = readyFont(font + ', "' + family + '"')
           const a = c.measureText(symbol).width
-          c.font = font + ', "Segoe UI Symbol"'
+          c.font = readyFont(font + ', "Segoe UI Symbol"')
           const b = c.measureText(symbol).width
           fallback = a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
         }
@@ -609,6 +618,7 @@ class DocumentCells {
     if (!this.layout.context) return false
     const font = primaryFont(name, bold, italic)
     const chars = one === undefined ? 'Wim03AVTo' : 'Wim03AVTo1'
+    if (readyFont(font) !== font) return false
     const key = font + chars
     let sample = this.office.get(key)
     if (!sample) {
@@ -730,6 +740,7 @@ class DocumentCells {
     if (this.warned.has(key)) return
     this.warned.add(key)
     invokeWarning(this.listener, { code: 'font-metrics-fallback', family, reason, provenance })
+    refreshFonts()
   }
 
   // Painted runs may supply only glyph advances. An independent width

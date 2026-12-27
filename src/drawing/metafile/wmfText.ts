@@ -1,3 +1,4 @@
+import { readyFont } from '../../fonts/ready.js'
 import type { Binary } from '../../container/binary.js'
 import { explicitSymbol } from '../../fonts/symbols.js'
 import { measureBounds, paintText } from '../../render/advances.js'
@@ -101,7 +102,7 @@ export function textOut(
   if (spaced && end + chars.length * stride !== r.length) return false
   const [x, y] =
     s.align & 1 ? s.current : [r.i16(extended ? 8 : end + 2), r.i16(extended ? 6 : end)]
-  c.font = f.css
+  c.font = readyFont(f.css, c.canvas)
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
   c.direction = flags & 128 || s.align & 256 ? 'rtl' : 'ltr'

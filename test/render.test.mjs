@@ -121,6 +121,20 @@ test('offline reader preserves document order, page breaks and stored cell value
       const reopened = await openDocument(new Uint8Array(word), options)
       await reopened.renderPage(1, document.createElement('canvas'))
       reopened.dispose?.()
+      // A host can replace a font between renders without changing the set size.
+      const prior = new FontFace('Placeholder', 'local("Arial")')
+      const remote = new FontFace('Harbor Alias', 'url("https://example.invalid/host.woff2")')
+      document.fonts.add(prior)
+      const guarded = await openDocument(new Uint8Array(word), {
+        fontAliases: { 'Absent Harbor Face': 'Harbor Alias' },
+      })
+      const before = guarded.renderPage(1, document.createElement('canvas'))
+      document.fonts.delete(prior)
+      document.fonts.add(remote)
+      await Promise.all([before, guarded.renderPage(1, document.createElement('canvas'))])
+      guarded.dispose?.()
+      const pending = remote.status
+      document.fonts.delete(remote)
       const sheet = (await openDocument(new Uint8Array(book))).sheets[0]
       const cell = sheet.cell(0, 0)
       const xls = await openDocument(new Uint8Array(legacy))
@@ -130,6 +144,7 @@ test('offline reader preserves document order, page breaks and stored cell value
       ])
       return {
         first,
+        pending,
         black,
         green,
         wordPages: doc.pageCount,
@@ -152,6 +167,7 @@ test('offline reader preserves document order, page breaks and stored cell value
     },
   )
   assert.equal(result.wordPages, 2)
+  assert.equal(result.pending, 'unloaded')
   const expected = ['font-metrics-fallback', 'Absent Harbor Face', 'font-unavailable']
   assert.deepEqual(result.warnings, [expected, expected])
   assert.deepEqual(diagnostics, [])

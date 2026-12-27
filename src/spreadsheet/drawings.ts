@@ -1,3 +1,4 @@
+import { refreshFonts } from '../fonts/ready.js'
 import { paintShape } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
 import { fillNode, type Theme } from '../drawing/style.js'
@@ -121,6 +122,7 @@ export function drawings(
       width,
       height,
       async render(canvas) {
+        refreshFonts()
         const c = canvas.getContext('2d')
         if (!c) throw Error('Canvas unavailable')
         c.reset()

@@ -1,3 +1,4 @@
+import { refreshFonts } from '../fonts/ready.js'
 import type { TextItem, PageSize, Pages } from '../api.js'
 export type PaintContext = {
   compact: boolean
@@ -71,6 +72,7 @@ export function pages(
     return { ...size(index) }
   }
   async function draw(index: number, target: HTMLCanvasElement, compact: boolean) {
+    refreshFonts()
     const { width, height } = pageSize(index)
     const c = target.getContext('2d')
     if (!c || !target.width || !target.height) throw Error('Canvas unavailable')

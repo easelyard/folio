@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import { uiSemilight } from '../fonts/family.js'
 import {
   calibratedWidth,
@@ -55,7 +56,7 @@ export function setTextFont(
       font = font.replace(/[\d.]+px/, '512px')
     }
   }
-  c.font = font
+  c.font = readyFont(font, c.canvas)
   c.letterSpacing = tracking * scale + 'px'
   return scale
 }
@@ -93,7 +94,7 @@ function boldExpansion(c: CanvasRenderingContext2D, font: MeasuredFont) {
   c.save()
   try {
     c.letterSpacing = '0px'
-    c.font = font.face.replace(/[\d.]+px/, '512px')
+    c.font = readyFont(font.face.replace(/[\d.]+px/, '512px'), c.canvas)
     const extra = c.measureText('山').width - 512
     const expansion =
       extra > 0 && c.measureText('0').width === 256 + extra && installedFace(c, font)
@@ -143,11 +144,11 @@ export function fallbackCalibration(
     const sample =
       kind === 'digits' ? '0123456789' : 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
     const width = (face: string) => {
-      c.font = face
+      c.font = readyFont(face, c.canvas)
       return c.measureText(sample).width
     }
     if (width(primary + ', monospace') === width(primary + ', sans-serif')) return
-    c.font = probe
+    c.font = readyFont(probe, c.canvas)
     if (kind === 'kana')
       return family === 'Meiryo UI' &&
         Array.from('かなカナ').every((ch) => Math.abs(c.measureText(ch).width - 256) < 1 / 64)

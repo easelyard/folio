@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import { prepareRomanWidths } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
@@ -285,7 +286,7 @@ function baselineRatio(
   const cached = cache.get(font)
   if (cached !== undefined) return cached
   c.save()
-  c.font = font
+  c.font = readyFont(font, c.canvas)
   const { fontAscent: a, fontDescent: d } = measureBounds(c, 'Hg')
   c.restore()
   if (a === undefined || d === undefined || a <= 0 || d < 0) return

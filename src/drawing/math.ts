@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import { bundledMath, mathStack } from '../fonts/family.js'
 import { documentCells, warningCells } from '../fonts/fallback.js'
 import { fontIdentity } from '../fonts/metrics.js'
@@ -141,7 +142,7 @@ export function formula(
     }
   }
   const requested = prop(mathProperties, 'mathFont')?.trim() || 'Cambria Math'
-  const family = mathStack(fonts, requested)
+  const family = readyFont(mathStack(fonts, requested), c.canvas)
   const identity = fontIdentity(requested, fonts)
   const preset = identity.family === 'Cambria Math' && !identity.alias
   let budget = 12000

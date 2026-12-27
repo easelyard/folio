@@ -1,3 +1,4 @@
+import { refreshFonts } from '../../fonts/ready.js'
 import { Binary } from '../../container/binary.js'
 import { find, options, records } from '../../container/officeArt.js'
 import { LegacyParts } from '../../container/legacy.js'
@@ -218,6 +219,7 @@ export function sheetPictures(
         width,
         height,
         async render(canvas) {
+          refreshFonts()
           const c = canvas.getContext('2d')
           if (!c) throw Error('Canvas unavailable')
           c.reset()

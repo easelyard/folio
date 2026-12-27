@@ -40,6 +40,8 @@ export class FeatureHost {
       }
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
+      // An inline canvas creates a line box that can load a pending default font.
+      canvas.style.display = 'block'
       canvas.style.fontFeatureSettings = settings
       if (!canvas.style.fontFeatureSettings) return
       this.root.appendChild(canvas)

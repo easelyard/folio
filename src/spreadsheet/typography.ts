@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
 import { sheetStyles } from '../fonts/deviceData.js'
@@ -208,7 +209,7 @@ export function sheetFont(identity: FontIdentity, family: string, size: number):
   const weight = identity.bold ? 'bold' : uiSemilight(identity.alias ?? identity.name)?.weight
   const face =
     (identity.italic ? 'italic ' : '') + (weight ? weight + ' ' : '') + size + 'px ' + family
-  return { identity, face, size, spacing: 0, widthScale: 1 }
+  return { identity, face: readyFont(face), size, spacing: 0, widthScale: 1 }
 }
 
 function fontSize(style?: Style) {
@@ -436,6 +437,7 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
     span.style.fontSize = cell?.style?.fontSize ?? '14px'
     span.style.lineHeight = cell?.style?.lineHeight ?? '1.2'
     Object.assign(span.style, run.style)
+    if (run.style.fontFamily) span.style.fontFamily = readyFont(run.style.fontFamily)
     let label = run.text
     // The break belongs to its own run and can raise the previous line.
     // Give it that run's pitch without adding a second font baseline.

@@ -1,3 +1,4 @@
+import { readyFont } from '../fonts/ready.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { documentCells } from '../fonts/fallback.js'
 import { fontIdentity, type MeasuredFont, type FontIdentity } from '../fonts/metrics.js'
@@ -255,7 +256,7 @@ export function apply(c: Context, r: Run) {
   // Gradient and pattern coordinates are defined in the current text
   // frame. Keep that transform intact for non-solid brushes.
   if (r.brush && typeof r.brush !== 'string') {
-    c.font = r.font.face
+    c.font = readyFont(r.font.face, c.canvas)
     c.letterSpacing = r.font.spacing + 'px'
     return 1
   }
