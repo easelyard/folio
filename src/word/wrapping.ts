@@ -1100,6 +1100,10 @@ export function lineBuilder(
           latin ? end : undefined,
           hanging,
         )
+      // A detached Western stop that crosses a justified grid line
+      // can hang before the interword spaces have to contract.
+      if (overhang === 0 && punctuation && /^[.,]$/.test(text) && hangClosing && next === ' ')
+        overhang = length
       if (
         overhang === undefined &&
         classicJapanese &&
