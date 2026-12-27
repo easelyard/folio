@@ -21,7 +21,7 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
     extent = Math.max(extent, 1 + offset)
   }
   if (!total) return
-  const { sector, depth, rotation, k, cap, visible } = diskProjection(ctx, plot, extent)
+  const { sector, depth, rotation, k, cap, visible, light } = diskProjection(ctx, plot, extent)
   const label = output.ringLabels(g, series, total)
   // Explosion translates a sector along its bisector, keeping it inside
   // its original angular interval. In plan view each sight ray crosses
@@ -65,8 +65,9 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
       : wedges) {
       const fill = pointColor(g, series, p.index)
       const { point, arc, forward, lateral, rim } = sector(offset, mid)
-      // Join same-color side faces in one fill to avoid translucent
-      // hairlines along their shared projected edges.
+      // Always paint the full silhouette first, including shared edges.
+      // Only opaque walls can take a second pass over the radial cuts.
+      const cuts: (() => void)[] = []
       c.beginPath()
       if (surface === 'side' && extent > 1 && slices.length > 1) {
         for (const sign of [-1, 1]) {
@@ -77,11 +78,22 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
           // Outward normal dotted with the vector toward the camera.
           if (sign * (forward * Math.cos(a) - lateral * Math.sin(a)) <= 0) continue
           const from = sign < 0 ? 0 : 1
-          c.moveTo(...point(a, 0, from))
-          c.lineTo(...point(a, 0, 1 - from))
-          c.lineTo(...point(a, depth, 1 - from))
-          c.lineTo(...point(a, depth, from))
-          c.closePath()
+          const cut = () => {
+            c.moveTo(...point(a, 0, from))
+            c.lineTo(...point(a, 0, 1 - from))
+            c.lineTo(...point(a, depth, 1 - from))
+            c.lineTo(...point(a, depth, from))
+            c.closePath()
+          }
+          cut()
+          if (ctx.presentation && c.globalAlpha === 1 && /^#[a-f0-9]{6}(ff)?$/i.test(fill))
+            cuts.push(() => {
+              c.beginPath()
+              cut()
+              // Turn a quarter circle into the slice to light the inward face.
+              c.fillStyle = shade(fill, light(a - (sign * tau) / 4))
+              c.fill()
+            })
         }
       }
       if (surface === 'side') {
@@ -108,6 +120,7 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
         }
         c.fillStyle = gradient ?? shade(fill)
         c.fill()
+        for (const paint of cuts) paint()
       } else {
         // Between the cap planes only the walls face the camera.
         if (visible) {
@@ -171,6 +184,10 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
   const k = radius / focal
   const cx = (plot.l + plot.r) / 2,
     cy = (plot.t + plot.b) / 2
+  function light(angle: number) {
+    const dot = (cos - sin) * Math.sin(angle) - Math.cos(angle)
+    return 0.4 + (0.75 * Math.max(0, dot)) / Math.sqrt(3)
+  }
   function sector(offset: number, mid: number) {
     const dx = offset * Math.cos(mid),
       dz = offset * Math.sin(mid)
@@ -224,9 +241,7 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
       for (let i = 0; i <= steps; i++) {
         const angle = a + ((b - a) * i) / steps
         const t = (point(angle, depth / 2)[0] - left) / (right - left)
-        const dot = (cos - sin) * Math.sin(angle) - Math.cos(angle)
-        const gain = 0.4 + (0.75 * Math.max(0, dot)) / Math.sqrt(3)
-        gradient.addColorStop(Math.min(1, Math.max(0, t)), shade(fill, gain))
+        gradient.addColorStop(Math.min(1, Math.max(0, t)), shade(fill, light(angle)))
       }
       return gradient
     }
@@ -235,7 +250,7 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
   const visible = slide
     ? Math.abs(sin) > k * (depth / 2 + shift)
     : sin < 0 || !k || sin > k * origin
-  return { sector, depth, rotation, k, cap, visible }
+  return { sector, depth, rotation, k, cap, visible, light }
 }
 
 // Retain the alpha channel of each point's authored paint.
