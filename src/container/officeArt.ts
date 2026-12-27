@@ -54,13 +54,16 @@ export function inherit(base: Map<number, number>, local: Map<number, number>) {
   return result
 }
 
-export function options(list: ArtRecord[]) {
+export function options(list: ArtRecord[], bindBlip?: (property: number, index: number) => number) {
   const values = new Map<number, number>()
   for (const { type, data, instance } of list) {
     if (!propertyTables.has(type)) continue
     for (let i = 0; i < instance && i * 6 + 6 <= data.length; i++) {
-      const id = data.u16(i * 6)
-      if (!(id & 0x8000)) applyProperty(values, id & 0x3fff, data.u32(i * 6 + 2))
+      const tag = data.u16(i * 6)
+      if (tag & 0x8000) continue
+      const id = tag & 0x3fff,
+        value = data.u32(i * 6 + 2)
+      applyProperty(values, id, bindBlip && tag & 0x4000 ? bindBlip(id, value) : value)
     }
   }
   return values
@@ -73,14 +76,16 @@ export function pictureStore(drawing?: Binary, pictures?: Binary) {
   const store = find(records(group), 0xf001)
   const entries = records(store)
   const cache = new Map<number, Uint8Array | undefined>()
-  return (index: number) => {
-    if (cache.has(index)) return cache.get(index)
+  // MS-ODRAW §2.2.32. A zero cRef denotes an empty slot.
+  // Lookups themselves never consume references.
+  function referenceCount(index: number) {
     const slot = entries[index - 1]
-    if (slot?.type !== 0xf007) return
-    const bse = slot.data
-    // MS-ODRAW §2.2.32: zero cRef denotes an empty slot. A positive
-    // count does not assign an order or a quota to fillBlip lookups.
-    if (bse.length < 36 || !bse.u32(24)) return
+    return slot?.type === 0xf007 && slot.data.length >= 36 ? slot.data.u32(24) : 0
+  }
+  function picture(index: number) {
+    if (cache.has(index)) return cache.get(index)
+    if (!referenceCount(index)) return
+    const bse = entries[index - 1].data
     const at = 36 + bse.u8(33)
     if (at > bse.length) return
     const entry =
@@ -89,6 +94,7 @@ export function pictureStore(drawing?: Binary, pictures?: Binary) {
     cache.set(index, bytes)
     return bytes
   }
+  return Object.assign(picture, { referenceCount })
 }
 
 // Complex FOPT values are packed after the fixed six-byte property entries.

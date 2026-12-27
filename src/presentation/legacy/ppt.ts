@@ -108,6 +108,7 @@ export function binarySlides(
   const drawingGroup = find(root, 1035)
   const pictures = streams('Pictures')
   const picture = pictureStore(drawingGroup, session ? session.pictures(pictures) : pictures)
+  const blipUses = new Map<number, number>()
   const drawingDefaults = options(records(find(records(drawingGroup), 0xf000)))
   const defaults = masterStyles(environment)
   const kerning = new TextKerning()
@@ -147,7 +148,24 @@ export function binarySlides(
     const used = new Set<number>()
     const drawing = records(find(recordsOnSlide, 1036))
     const dg = records(find(drawing, 0xf002))
-    const defaultsForShapes = inherit(drawingDefaults, options(dg))
+    // PowerPoint recovers an undersized BSE reference count at logical
+    // slide boundaries. If any references remain, the entire slide can
+    // share the image. Count authored pib and fillBlip properties before
+    // visibility checks and inheritance, never repeated master artwork.
+    const shared = new Set<number>()
+    function slideBlip(property: number, index: number) {
+      if (!index || (property !== 260 && property !== 390)) return index
+      const count = blipUses.get(index) ?? 0
+      if (!shared.has(index) && count >= picture.referenceCount(index)) {
+        notice.incompleteFills = true
+        return 0
+      }
+      shared.add(index)
+      blipUses.set(index, count + 1)
+      return index
+    }
+    const bindBlip = isMaster ? undefined : slideBlip
+    const defaultsForShapes = inherit(drawingDefaults, options(dg, bindBlip))
 
     const { fill, outline: drawOutline } = shapePaint(parts, scheme, picture, () => {
       notice.incompleteFills = true
@@ -165,7 +183,7 @@ export function binarySlides(
         kind = sp.instance
       if (flags & 8) return
       if (flags & 4) return parent
-      const local = options(group)
+      const local = options(group, group === master.numberShape ? undefined : bindBlip)
       if (flag(local, 959, 2, false)) return
       const client = records(find(group, 0xf011))
       const animation = find(client, 0x1014)
