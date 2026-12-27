@@ -58,8 +58,11 @@ const sans = (ch: string) => (hangul.test(ch) ? 'Malgun Gothic' : undefined)
 const serif = (ch: string) => (hangul.test(ch) ? 'Batang' : undefined)
 const korean = (ch: string) =>
   /[\u4e00-\u9fff]/u.test(ch) && !koreanHan(ch) ? 'Microsoft YaHei' : undefined
+// An ideographic space uses the same fallback cell as CJK
+// punctuation in a Western font without East Asian coverage.
+const ideographicSpace = (ch: string) => (ch === '\u3000' ? 'SimSun' : undefined)
 const ideograph =
-  /[\u3001-\u301f\u3041-\u30ff\u3400-\u9fff\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff5e]/u
+  /[\u3000-\u301f\u3041-\u30ff\u3400-\u9fff\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff5e]/u
 const western = (ch: string) => (ideograph.test(ch) ? 'SimSun' : serif(ch))
 const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))
 
@@ -71,7 +74,9 @@ export function regionalFace(family: string, latinOnly = false) {
     return
   }
   if (family === 'Malgun Gothic') return korean
-  if (family === 'SimSun' || family === 'Century') return serif
+  if (family === 'Century') return (ch: string) => ideographicSpace(ch) ?? serif(ch)
+  if (family === 'Verdana') return ideographicSpace
+  if (family === 'SimSun') return serif
   if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return western
   if (/^(?:MS Gothic|Yu Gothic(?: Bold)?|Microsoft YaHei|Microsoft JhengHei)$/.test(family))
     return sans

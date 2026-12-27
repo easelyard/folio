@@ -970,7 +970,7 @@ export class WordStyles {
       asian.chinese = true
     const fallback = regionalFace(family, latinOnly)
     if (!fallback) return { latin, asian, slot }
-    const westernSlot = /^(?:Calibri|Century|Cambria|Arial|Times New Roman)$/.test(family)
+    const westernSlot = /^(?:Calibri|Century|Cambria|Arial|Times New Roman|Verdana)$/.test(family)
     const japaneseSource =
       latinOnly && chinese && /^(?:MS Mincho|Yu Gothic(?: Bold)?)$/.test(family) && this.fonts
         ? documentCells(this.fonts)
@@ -1137,7 +1137,19 @@ export class WordStyles {
         : undefined
     const local = ((!alias && !identity.embedded) || !!registered) && !rotate
     const shape = modern && (shapeLatin || (japaneseText && local))
-    const useRunDefaults = shape && local && this.authoredRunDefaults
+    // In older WordprocessingML even an empty rPrDefault cancels
+    // implicit classic kerning. Leave CSS and embedded cuts untouched.
+    const classic =
+      !modern &&
+      !this.legacy &&
+      local &&
+      shapeLatin &&
+      name === authored &&
+      !resolved.stack &&
+      /^(?:Calibri|Arial|Cambria|Times New Roman)$/.test(key ?? '') &&
+      !!this.fonts &&
+      !documentCells(this.fonts).declaredCss(name)
+    const useRunDefaults = (shape || classic) && local && this.authoredRunDefaults
     const kern = number(setting(props, 'kern'), useRunDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
@@ -1179,10 +1191,10 @@ export class WordStyles {
     }
     const legacyKern = !registered && identity.embedded?.legacyKern
     if (shapeLatin) {
-      if (!modern) noLigatures = this.legacy || this.compatibilityMode >= 12
+      if (!modern) noLigatures = this.legacy || classic || this.compatibilityMode >= 12
       // Faces with only classic kern pairs need tracking or legacy shaping.
       if (!noLigatures && !spacing && legacyKern) kerning = 'none'
-      else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
+      else if ((classic || this.compatibilityMode >= 12) && kerning === 'auto') kerning = 'normal'
     }
     const noto =
       shapeLatin &&
@@ -1227,7 +1239,7 @@ export class WordStyles {
       // Binary FFNs share unkerned Nirmala and Korean advances.
       // Retained and inferred pitch substitutions remain DOCX-only.
       if (this.legacy) widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
-      else if (this.compatibilityMode >= 12)
+      else if (classic || this.compatibilityMode >= 12)
         widths =
           registered?.widths ??
           retained ??
