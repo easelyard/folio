@@ -64,7 +64,7 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
       ? sides
       : wedges) {
       const fill = pointColor(g, series, p.index)
-      const { point, arc, forward, lateral } = sector(offset, mid)
+      const { point, arc, forward, lateral, rim } = sector(offset, mid)
       // Join same-color side faces in one fill to avoid translucent
       // hairlines along their shared projected edges.
       c.beginPath()
@@ -86,22 +86,27 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
       }
       if (surface === 'side') {
         // Intersect this sector with the front-facing arc of the cylinder.
+        let gradient: CanvasGradient | undefined
         const length = Math.hypot(forward, lateral)
         if (length > k) {
           const limit = Math.asin(k / length)
           const first = limit - Math.atan2(lateral, forward)
+          const span = Math.PI - 2 * limit
           const turn = Math.floor((start - first) / tau)
           for (let i = turn; i <= turn + 1; i++) {
             const a = Math.max(start, first + i * tau)
-            const b = Math.min(end, first + i * tau + Math.PI - 2 * limit)
+            const b = Math.min(end, first + i * tau + span)
             if (b <= a) continue
+            // A reflex slice may cross both ends of the visible arc.
+            if (ctx.presentation)
+              gradient ??= portion > 0.5 ? rim(fill, first, first + span) : rim(fill, a, b)
             c.moveTo(...point(a, 0))
             arc(a, b, 0)
             arc(b, a, depth, true)
             c.closePath()
           }
         }
-        c.fillStyle = shade(fill)
+        c.fillStyle = gradient ?? shade(fill)
         c.fill()
       } else {
         // Between the cap planes only the walls face the camera.
@@ -207,7 +212,25 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
     }
     const forward = cos - k * dz,
       lateral = -k * dx
-    return { point, arc, forward, lateral }
+    // Project the normals at mid-depth so all slices share one fixed
+    // upper-left light. A slide pie retains 40% ambient illumination.
+    function rim(fill: string, a: number, b: number) {
+      const right = point(a, depth / 2)[0]
+      const left = point(b, depth / 2)[0]
+      if (!(right > left)) return
+      const gradient = c.createLinearGradient(left, 0, right, 0)
+      // At most ten degrees per step, with fewer stops for narrow slices.
+      const steps = Math.ceil(((b - a) * 36) / tau)
+      for (let i = 0; i <= steps; i++) {
+        const angle = a + ((b - a) * i) / steps
+        const t = (point(angle, depth / 2)[0] - left) / (right - left)
+        const dot = (cos - sin) * Math.sin(angle) - Math.cos(angle)
+        const gain = 0.4 + (0.75 * Math.max(0, dot)) / Math.sqrt(3)
+        gradient.addColorStop(Math.min(1, Math.max(0, t)), shade(fill, gain))
+      }
+      return gradient
+    }
+    return { point, arc, forward, lateral, rim }
   }
   const visible = slide
     ? Math.abs(sin) > k * (depth / 2 + shift)
@@ -216,11 +239,11 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
 }
 
 // Retain the alpha channel of each point's authored paint.
-function shade(fill: string) {
+function shade(fill: string, gain = 0.72) {
   if (!/^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(fill)) return fill
   return (
     fill.slice(0, 7).replace(/[a-f0-9]{2}/gi, (v) =>
-      Math.round(parseInt(v, 16) * 0.72)
+      Math.min(255, Math.round(parseInt(v, 16) * gain))
         .toString(16)
         .padStart(2, '0'),
     ) + fill.slice(7)
