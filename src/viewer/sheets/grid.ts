@@ -1,11 +1,12 @@
 import { element, button, reveal } from '../app/dom.js'
-import type { Sheet, Picture, SheetTarget } from '../../api.js'
+import type { Sheet, SheetTarget } from '../../api.js'
 import type { Workbook, CellHit, Reader, Position } from '../app/reader.js'
 import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
 import { t } from '../app/labels.js'
 import { autoFit, paintCellText, sheetLayout, visibleValue, type Axis } from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
+import { pictureLayer } from './pictures.js'
 import { separator } from './resize.js'
 
 export function sheetReader(
@@ -72,6 +73,7 @@ export function sheetReader(
     cols[sheet.frozenColumns] < stage.clientWidth / scale - gutter - 50 ? sheet.frozenColumns : 0
   const frozenRows = () =>
     rows[sheet.frozenRows] < stage.clientHeight / scale - top - 30 ? sheet.frozenRows : 0
+  const pictures = pictureLayer(targetLabel, follow)
   const draw = (sameSheet = true) => {
     const dx = stage.scrollLeft / scale,
       dy = stage.scrollTop / scale
@@ -171,37 +173,14 @@ export function sheetReader(
       }
     }
     let focused = sameSheet && grid.contains(document.activeElement) ? document.activeElement : null
-    const visible = new Set<Picture>()
-    for (const pic of sheet.pictures) {
-      const l = gutter + cols[pic.col] + pic.x,
-        t = top + rows[pic.row] + pic.y
-      if (l + pic.width < dx || l > dx + width || t + pic.height < dy || t > dy + height) continue
-      visible.add(pic)
-      const canvas = pictureCache.get(pic) ?? document.createElement('canvas')
-      if (!pictureCache.has(pic)) {
-        pictureCache.set(pic, canvas)
-        canvas.width = Math.min(2400, Math.ceil(pic.width * 1.5))
-        canvas.height = Math.min(2400, Math.ceil(pic.height * 1.5))
-        Object.assign(canvas.style, {
-          left: l + 'px',
-          top: t + 'px',
-          width: pic.width + 'px',
-          height: pic.height + 'px',
-          zIndex: 1,
-        })
-        const target = pic.target
-        if (target) {
-          canvas.setAttribute('role', 'link')
-          canvas.setAttribute('aria-label', targetLabel(target))
-          canvas.tabIndex = 0
-          canvas.onclick = () => follow(target)
-        }
-        pic.render(canvas).catch(() => canvas.remove())
-      }
-      canvas.classList.toggle('hit', found?.picture === pic)
-      nodes.append(canvas)
-    }
-    for (const pic of pictureCache.keys()) if (!visible.has(pic)) pictureCache.delete(pic)
+    pictures.draw(
+      nodes,
+      sheet.pictures,
+      cols,
+      rows,
+      { dx, dy, width, height, gutter, top, frozenWidth: cols[fx], frozenHeight: rows[fy] },
+      found?.picture,
+    )
     for (const r of y)
       cell(
         'axis' + (r < fy ? ' pinned' : ''),
@@ -232,7 +211,6 @@ export function sheetReader(
     if (focused instanceof HTMLElement && grid.contains(focused))
       focused.focus({ preventScroll: true })
   }
-  const pictureCache = new Map<Picture, HTMLCanvasElement>()
   function open(index: number) {
     if (!Number.isInteger(index) || !doc.sheets[index]) return
     const sameSheet = index === active
@@ -257,7 +235,7 @@ export function sheetReader(
     extend = overflowColumns(sheet, cols)
     grid.style.width = cols[cols.length - 1] + gutter + 'px'
     grid.style.height = rows[rows.length - 1] + top + 'px'
-    pictureCache.clear()
+    pictures.cache.clear()
     restore.disabled = !layout.changed
   }
   function resizeAxis(axis: Axis, index: number, value?: number) {
@@ -355,17 +333,20 @@ export function sheetReader(
       draw()
       onZoom(active, scale)
     },
-    search: (query, signal) => findCells(doc, pictureCache, query, signal),
+    search: (query, signal) => findCells(doc, pictures.cache, query, signal),
     focus(hit) {
       if (hit && !('row' in hit)) return
       found = hit
       if (!hit) return draw()
       if (active !== hit.index) open(hit.index)
-      select(hit.row, hit.col)
       if (hit.picture) {
-        stage.scrollTo(cols[hit.col] * scale, rows[hit.row] * scale)
-        draw()
+        const { x, y } = hit.picture
+        stage.scrollTo(
+          Math.max(0, cols[hit.col] + x - cols[frozenColumns()]) * scale,
+          Math.max(0, rows[hit.row] + y - rows[frozenRows()]) * scale,
+        )
       }
+      select(hit.row, hit.col, !hit.picture)
     },
     destroy() {
       cancelAnimationFrame(frame)
@@ -377,7 +358,7 @@ export function sheetReader(
       showValue()
       layout.reset()
       stage.onkeydown = stage.oncopy = stage.onscroll = null
-      pictureCache.clear()
+      pictures.cache.clear()
       tabs.replaceChildren()
     },
   }

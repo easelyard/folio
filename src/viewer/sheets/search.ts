@@ -3,13 +3,13 @@ import { maxResults, type CellHit, type Workbook } from '../app/reader.js'
 
 export async function findCells(
   doc: Workbook,
-  pictureCache: ReadonlyMap<Picture, HTMLCanvasElement>,
+  pictureCache: ReadonlyMap<Picture, { ready: Promise<void> }>,
   query: RegExp,
   signal: AbortSignal,
 ) {
   const result: CellHit[] = []
   let count = 0
-  const scratch = document.createElement('canvas')
+  let scratch: HTMLCanvasElement | undefined
   const matches = (value: string) => {
     query.lastIndex = 0
     return query.test(value)
@@ -24,12 +24,16 @@ export async function findCells(
     for (const picture of s.pictures) {
       if (signal.aborted) return []
       if (!picture.textItems) continue
-      if (!picture.textItems.length && !pictureCache.has(picture)) {
+      const visible = pictureCache.get(picture)
+      if (visible) await visible.ready
+      else if (!picture.textItems.length) {
+        scratch ??= document.createElement('canvas')
         const ratio = 400 / Math.max(picture.width, picture.height)
         scratch.width = Math.max(1, Math.round(picture.width * ratio))
         scratch.height = Math.max(1, Math.round(picture.height * ratio))
         await picture.render(scratch).catch(() => {})
       }
+      if (signal.aborted) return []
       if (picture.textItems.some((item) => matches(item.text)))
         result.push({ index, row: picture.row, col: picture.col, picture })
       if (result.length === maxResults) return result

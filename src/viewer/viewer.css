@@ -576,11 +576,19 @@ nav {
 .grid .corner {
   z-index: 10;
 }
+/* Pictures follow the last cell layer, below the row and column headers. */
+.grid .picture-clip {
+  overflow: clip;
+}
+.grid .picture-clip,
 .grid canvas {
+  position: absolute;
+  z-index: 7;
   pointer-events: none;
   box-shadow: none;
   background: transparent;
 }
+.grid canvas.picture-link,
 .grid canvas[role='link'] {
   pointer-events: auto;
   cursor: pointer;
