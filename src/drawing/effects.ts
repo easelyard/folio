@@ -666,12 +666,13 @@ export function reflect(
   ends: [number, number] | undefined,
   paint: (ctx: Context) => void | Promise<void>,
   textTile?: HTMLCanvasElement,
+  lineSize = 0,
 ) {
   const m = c.getTransform()
   const scale = Math.hypot(m.a, m.b)
   if (!(scale > 0)) return
-  // Fixed reflections use slide axes, even on a flipped or rotated shape.
-  const fixed = !yes(attr(effect, 'rotWithShape') ?? '1')
+  // Text follows its baseline even when the shape reflection uses slide axes.
+  const fixed = !lineSize && !yes(attr(effect, 'rotWithShape') ?? '1')
   const a = fixed ? m.a / scale : 1,
     b = fixed ? m.b / scale : 0,
     u = fixed ? m.c / scale : 0,
@@ -688,7 +689,9 @@ export function reflect(
   if (!(cols > 0 && rows > 0 && Number.isFinite(cols + rows))) return
   const blur = Math.min(16, scale * px(num(effect, 'blurRad')) * 0.375)
   const sy = Math.min(2, Math.abs(percentage(effect, 'sy', -1)))
-  const dist = px(num(effect, 'dist'))
+  // Slide text scales the gap with the row em. Measured offsets
+  // correspond to the authored distance at approximately 17.5 pt.
+  const dist = px(num(effect, 'dist')) * (lineSize ? (lineSize * 0.75) / 17.5 : 1)
   const start = clamp(percentage(effect, 'stA', 0.5)),
     end = clamp(percentage(effect, 'endA', 0))
   // Skip empty text masks. For axis-aligned text the blur can
@@ -732,7 +735,7 @@ export function reflect(
     // the strip below the frame can extend it (at most half the tile).
     let edge = height
     const band = Math.ceil((pad / rows) * canvas.height)
-    if (band) {
+    if (band && !lineSize) {
       const { data } = ctx.getImageData(0, canvas.height - band, canvas.width, band)
       for (let i = data.length - 1; i >= 0; i -= 4) {
         if (!data[i]) continue
@@ -757,6 +760,8 @@ export function reflect(
     ctx.globalCompositeOperation = 'destination-in'
     ctx.fillStyle = mask
     ctx.fillRect(-pad, -pad, cols, rows)
+    // Trim reflected descenders at the midpoint of the original gap.
+    if (lineSize) ctx.clearRect(-pad, edge + dist / 2, cols, pad)
     c.save()
     if (fixed) c.setTransform(scale, 0, 0, scale, m.e, m.f)
     c.shadowColor = 'transparent'

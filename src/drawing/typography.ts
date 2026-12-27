@@ -482,12 +482,13 @@ export function runFormat(
       yes(attr(linkSetting, 'val') ?? '1')
     const brush =
       !useLink && fill && ['pattFill', 'gradFill'].includes(fill.localName) ? fill : undefined
+    const linear = brush?.localName === 'gradFill' ? get(brush, 'lin') : undefined
     const rowGradient =
       output &&
       presentation &&
       (!vertical || vertical === 'horz') &&
-      brush?.localName === 'gradFill' &&
-      num(get(brush, 'lin'), 'ang') === 5400000
+      linear &&
+      [0, 5400000].includes(num(linear, 'ang', NaN))
         ? brush
         : undefined
     return {
@@ -702,11 +703,9 @@ function measureBullet(
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
     rowGradient: follow ? base.rowGradient : undefined,
+    // A fixed marker color replaces the brush but keeps the reflection.
     reflection:
-      follow &&
-      frame.slide &&
-      bullet.localName === 'buChar' &&
-      (!frame.vertical || frame.vertical === 'horz')
+      frame.slide && bullet.localName === 'buChar' && (!frame.vertical || frame.vertical === 'horz')
         ? base.reflection
         : undefined,
     size,

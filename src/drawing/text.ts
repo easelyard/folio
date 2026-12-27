@@ -8,7 +8,7 @@ import { metricFace, textCell, type DesignCell } from '../fonts/metrics.js'
 import { fallbackCell } from '../fonts/fallback.js'
 import { drawFormula } from './math.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
-import { children, get, px, yes, type NodeRef } from '../container/package.js'
+import { children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
 import {
   type TextFrame,
@@ -55,19 +55,23 @@ function highlightBox(row: Row, theme: Theme, baseline: number, center: number) 
   return { height, top: bottom - height }
 }
 
-// A vertical slide text gradient spans the single-spaced line cell.
-// Reuse one brush across the marker, glyphs and their reflection.
-function rowGradients(c: Context, row: Row, theme: Theme, center: number) {
+// The gradient spans the entire line, including runs with another fill.
+// Reuse its axes for the glyphs, marker and reflected text.
+function rowGradients(c: Context, row: Row, theme: Theme, x: number, center: number) {
   const half = (row.height * singleSpacing) / 2
   let previous: Run | undefined
   function setBrush(run: Run) {
     const fill = run.rowGradient
     if (fill) {
       if (previous?.rowGradient === fill) run.brush = previous.brush
-      else
-        run.brush = textGradient(c, [0, center - half, 0, center + half], (g) =>
-          gradientStops(g, fill, theme),
+      else {
+        const vertical = num(get(fill, 'lin'), 'ang') === 5400000
+        run.brush = textGradient(
+          c,
+          vertical ? [0, center - half, 0, center + half] : [x, 0, x + row.width, 0],
+          (g) => gradientStops(g, fill, theme),
         )
+      }
     }
     previous = run
   }
@@ -270,7 +274,20 @@ function markerX(row: Row, bullet: NonNullable<Row['bullet']>, start: number) {
 // Layout breaks a text run into tokens. Reflect the contiguous
 // tokens together at their existing advances, without recording a
 // second searchable line or casting the run's outer shadow twice.
-function reflectRow(c: Context, row: Row, x: number, y: number, tile: HTMLCanvasElement) {
+function reflectRow(
+  c: Context,
+  row: Row,
+  x: number,
+  y: number,
+  tile: HTMLCanvasElement,
+  slide: boolean,
+) {
+  // Horizontal slide runs share a reflection at the line baseline.
+  // The fade spans the single-spaced ascent, independent of leading.
+  const line =
+    slide && row.inkCenter !== undefined && !row.runs.some((run) => run.shift)
+      ? row.inkCenter + (row.height * singleSpacing) / 2
+      : 0
   for (let i = 0; i < row.runs.length; ) {
     const part = row.runs[i]
     const effect = part.reflection
@@ -290,18 +307,23 @@ function reflectRow(c: Context, row: Row, x: number, y: number, tile: HTMLCanvas
       if (run.reflection !== effect || run.box) break
       const glyphs = run.displayText ?? run.text
       if (glyphs.trim()) {
-        const bounds = measureBounds(c, glyphs, 1 / apply(c, run))
-        const baseline = y - run.shift
-        upper = Math.min(upper, baseline - (bounds.inkAscent ?? run.size))
-        lower = Math.max(lower, baseline + (bounds.inkDescent ?? 0))
+        if (line) {
+          upper = y - line
+          lower = y
+        } else {
+          const bounds = measureBounds(c, glyphs, 1 / apply(c, run))
+          const baseline = y - run.shift
+          upper = Math.min(upper, baseline - (bounds.inkAscent ?? run.size))
+          lower = Math.max(lower, baseline + (bounds.inkDescent ?? 0))
+        }
         pad = Math.max(pad, run.size / 3)
       }
       x += run.width
       i++
     }
     if (lower > upper && x > start) {
-      // Follow-text markers share the first run's reflection plane.
-      // Widen only the mask and keep the text's vertical ink bounds.
+      // A character marker shares the first run's reflection plane.
+      // Widen only the mask and keep the text's vertical bounds.
       const marker =
         first === 0 && row.bullet?.reflection === effect && !row.bullet.symbolHeight
           ? row.bullet
@@ -335,6 +357,7 @@ function reflectRow(c: Context, row: Row, x: number, y: number, tile: HTMLCanvas
           }
         },
         tile,
+        line ? row.height : 0,
       )
     }
     c.restore()
@@ -502,10 +525,10 @@ export function text(
       const selectionTop = (size: number) =>
         row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
       if (row.bullet?.rowGradient || row.runs.some((run) => run.rowGradient))
-        rowGradients(c, row, theme, selectionTop(row.height) + row.height / 2)
+        rowGradients(c, row, theme, x, selectionTop(row.height) + row.height / 2)
       if (c === frame.output && row.runs.some((r) => r.reflection)) {
         tile ??= document.createElement('canvas')
-        reflectRow(c, row, x, baseline, tile)
+        reflectRow(c, row, x, baseline, tile, isSlideShape(frame))
       }
       // Paint the line backgrounds first so italic overhangs stay visible.
       const runs = row.highlightRuns ?? row.runs
