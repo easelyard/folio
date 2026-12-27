@@ -93,7 +93,7 @@ export class Layout {
     grid = 0,
     table: NodeRef[] = [],
     fit?: (items: Item[], end: number, align: number) => void,
-    nextWidth?: (line: Line) => number,
+    nextWidth?: (line: Line, tail?: number) => number,
   ): Paragraph {
     const cache = this.decoration?.styles ?? this.columnStyles
     const prior = cache?.get(p)
@@ -104,15 +104,21 @@ export class Layout {
     if (!prior) cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, align } = metrics
+    // At a page boundary Word can leave the extra leading of a
+    // grid or multiple-spaced text line below the bottom margin.
+    const allowTail =
+      style.gridFit || (!metrics.legacy && metrics.rule === 'auto' && Number(metrics.spacing) > 240)
+    const floats: Item[] = []
     // Unwrapped text boxes align their paragraphs after the longest
     // line has established a common width.
     const builder = lineBuilder(
       fit ? { ...style, metrics: { ...metrics, align: 'left' } } : style,
       this.measurement,
-      nextWidth,
+      nextWidth && allowTail
+        ? (line) => nextWidth(line, floats.length ? 0 : gridTail(line))
+        : nextWidth,
     )
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
-    const floats: Item[] = []
     const { measure, scriptGap } = this.measurement
     let fallbackReserve = 0
     function prepareWord(parts: { text: string; font: Font; width?: number }[]) {
@@ -386,10 +392,7 @@ export class Layout {
       gridFit: !!style.gridFit,
       ...style.pagination,
     })
-    // At a page boundary Word can leave the extra leading of a
-    // multiple-spaced text line below the bottom margin.
-    const multiple = !metrics.legacy && metrics.rule === 'auto' && Number(metrics.spacing) > 240
-    if ((style.gridFit || multiple) && !floats.length) {
+    if (allowTail && !floats.length) {
       // An empty paragraph still advances a full pitch. At the page edge
       // only its invisible mark's natural cell needs to fit.
       for (const line of lines)

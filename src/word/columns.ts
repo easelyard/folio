@@ -44,7 +44,7 @@ export function columnWidths(
   full: number,
 ) {
   let next = index
-  return (line: Line) => {
+  return (line: Line, tail = 0) => {
     // A manual break at the bottom margin takes the place of automatic overflow.
     if (line.pageBreak) next = line.pageBreak === true ? 0 : (index + 1) % columns.frames.length
     if (line.pageBreak || index !== next) {
@@ -53,7 +53,7 @@ export function columnWidths(
       room = height
     }
     room -= line.height
-    if (room + 0.01 < line.height) next = (index + 1) % columns.frames.length
+    if (room + 0.01 < line.height - tail) next = (index + 1) % columns.frames.length
     return columns.frames[next].width
   }
 }

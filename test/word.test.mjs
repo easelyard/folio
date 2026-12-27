@@ -95,7 +95,11 @@ test('Word balances newspaper columns before a continuous section and honors exp
       <w:p><w:pPr>${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3120" w:space="600"/><w:col w:w="7080"/></w:cols>')}</w:pPr></w:p>
       ${p('J').repeat(4)}${p('J', section())}
       ${p('K').repeat(14)}${p('K', section('<w:type w:val="continuous"/><w:cols w:num="3" w:space="540"/>'))}
-      ${p('L')}${section('<w:type w:val="continuous"/>')}
+      ${p('L', section('<w:type w:val="continuous"/>'))}
+      <w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:widowControl w:val="0"/></w:pPr><w:r><w:rPr>
+        <w:rFonts w:eastAsia="SimSun"/><w:sz w:val="20"/>
+      </w:rPr><w:t>${'漢'.repeat(20)}</w:t></w:r></w:p>
+      ${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="720" w:space="9780"/><w:col w:w="300"/></w:cols><w:docGrid w:type="lines" w:linePitch="345"/>')}
     </w:body></w:document>`),
   })
   const pages = await page.evaluate(
@@ -142,6 +146,13 @@ test('Word balances newspaper columns before a continuous section and honors exp
     Array.from({ length: 5 }, (_, i) => ['J', 48, i * 24]),
     [48, 300, 552].flatMap((x) => Array.from({ length: 5 }, (_, i) => ['K', x, i * 24])),
     [['L', 48, 0]],
+    // The sixth line's unused leading extends past the margin.
+    // Its text still uses the wide column before the switch.
+    [
+      ...Array.from({ length: 6 }, (_, i) => ['漢漢漢', 48, i * 23]),
+      ['漢', 748, 0],
+      ['漢', 748, 23],
+    ],
   ])
 })
 
