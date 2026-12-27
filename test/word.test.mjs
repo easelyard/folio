@@ -2216,6 +2216,27 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
   }
 })
 
+test('Word tightens the last intervals before a centered Chinese stop', async (t) => {
+  const page = await openPage(t)
+  const line = '山'.repeat(35) + '00山山，'
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:p><w:r><w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+     <w:lang w:eastAsia="zh-TW"/><w:sz w:val="20"/><w:kern w:val="0"/></w:rPr>
+     <w:t>${line}木林山木</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="9252" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [line, '木林山木'])
+  // The two automatic gaps absorb 2.5 pt. The remaining 1.9 pt
+  // tightens only the last sixteen intervals in printer dots.
+  const digits = lines[0].find((item) => item.text.startsWith('0'))
+  assert.ok(Math.abs((digits.x - items[0].x) * 0.75 - 349.8) < 0.12)
+})
+
 test('Word uses the document East Asian default for punctuation spacing', async (t) => {
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'

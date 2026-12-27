@@ -8,7 +8,7 @@ import { japaneseFamily } from '../fonts/family.js'
 import { narrowFace } from '../fonts/fallback.js'
 import { asianDesignCells, averageWidthEm, sourceMetrics, textCell } from '../fonts/metrics.js'
 import { syntheticBold } from '../fonts/probe.js'
-import type { TextItem } from './characters.js'
+import { dotsPerPixel, type TextItem } from './characters.js'
 import type { CaseSpan, FieldValues, Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
@@ -33,8 +33,7 @@ const boldSamples = new Map([
 const unitsPerPixel = (4096 * 3) / 4
 export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
 
-// Word prints horizontal tab leaders on a 600 dpi page grid.
-export const leaderUnitsPerPixel = 600 / 96
+export const leaderUnitsPerPixel = dotsPerPixel
 
 // Case (§17.3.2.5) and Japanese backslash substitution only affect the
 // displayed glyphs. Preserve one-to-one mapping and selection offsets.

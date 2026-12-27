@@ -1,6 +1,6 @@
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
-import { cellHeight, sideInset, sameBorder } from './characters.js'
+import { cellHeight, sideInset, sameBorder, printerSpacing } from './characters.js'
 import {
   hangable,
   japaneseHang,
@@ -39,14 +39,7 @@ import type { Item, Line, Note, Paragraph, PageField } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Font } from './styles.js'
 import { positionTab, splitRightTab, tabStops } from './tabs.js'
-import {
-  balancedAdvance,
-  east,
-  fixedClusters,
-  leaderUnitsPerPixel as dotsPerPixel,
-  wordUnits,
-  type WordMeasure,
-} from './typography.js'
+import { balancedAdvance, east, fixedClusters, wordUnits, type WordMeasure } from './typography.js'
 import { fitSubstitutes } from './slotProjection.js'
 
 function kanaBefore(item: Item | undefined) {
@@ -390,13 +383,9 @@ export function lineBuilder(
         const anchored = excess <= right + 0.01
         const trim = anchored ? right : tail.shrink
         trimMark(tail, trim, anchored)
-        // Share the released space in printer dots, putting the
-        // remainder at the rightmost intervals.
         const extra = Math.max(0, trim - excess)
-        const count = cursor.items.length - 1
-        const step = Math.floor((extra * dotsPerPixel) / count) / dotsPerPixel
-        for (let i = 1; i <= count; i++)
-          cursor.items[i].x += Math.max(step * i, extra - (count - i) * (step + 1 / dotsPerPixel))
+        const spread = printerSpacing(extra, cursor.items.length - 1)
+        for (let i = 1; i < cursor.items.length; i++) cursor.items[i].x += spread(i)
         cursor.x -= trim - extra
       }
     }

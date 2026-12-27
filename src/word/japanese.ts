@@ -1,4 +1,4 @@
-import type { TextItem } from './characters.js'
+import { printerSpacing, type TextItem } from './characters.js'
 import type { Item } from './model.js'
 
 // JLREQ cl-01, cl-02, cl-05, cl-06 and cl-07. The full-width forms
@@ -221,6 +221,10 @@ export function adjustJapaneseLine(
     need <= tail.font.size / (centered ? 4 : 8) + 0.01
       ? need / (visible - start)
       : 0
+  // With a full centered stop, share the remaining compression in
+  // printer dots once the automatic script gaps have tightened.
+  const tighten =
+    tracking && centered && scripts ? printerSpacing(need, visible - start) : undefined
   let shift = 0
   for (let i = start; i < items.length; i++) {
     const item = items[i]
@@ -250,7 +254,9 @@ export function adjustJapaneseLine(
       shift += trim
     }
     if (tracking && !item.font.vertical && !item.font.border) {
-      const amount = Math.min(tracking, item.width / 4)
+      const share = tighten ? tighten(i + 1 - start) - tighten(i - start) : tracking
+      if (!share) continue
+      const amount = Math.min(share, item.width / 4)
       item.naturalWidth ??= item.width
       item.width -= amount
       item.shrink = undefined

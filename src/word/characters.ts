@@ -8,6 +8,14 @@ export const ascent = (font: Font) => lineAscent(font, font.leading / 2 + 0.36)
 export const cellHeight = lineHeight
 export const selectionBaseline = (size: number) => size * 0.86
 
+// Word distributes whole 600 dpi printer dots first and assigns
+// the remainder to the rightmost intervals.
+export const dotsPerPixel = 600 / 96
+export function printerSpacing(total: number, count: number) {
+  const step = Math.floor((total * dotsPerPixel) / count) / dotsPerPixel
+  return (i: number) => Math.max(step * i, total - (count - i) * (step + 1 / dotsPerPixel))
+}
+
 export function sameBorder(a: Edge, b?: Edge) {
   return (
     b &&
