@@ -7,7 +7,7 @@ import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 // Printable ASCII in native design units, independent of the substitute
 // used to paint the glyphs. The first entry is an ordinary space.
 export interface LatinWidths {
-  readonly office?: 'serif' | 'sans' | 'script'
+  readonly office?: 'serif' | 'sans' | 'script' | 'mono'
   readonly em: number
   readonly ascii: readonly number[]
   readonly average: number
@@ -507,7 +507,21 @@ export function officeStyle(
   widths: LatinWidths,
   kern: boolean,
   modern: boolean,
+  scaled: boolean,
 ) {
+  // Word uses Segoe UI for the Variable name. The verified local cut
+  // has a narrow digit 1 and uses upright advances even in italic.
+  if (
+    !widths.office &&
+    /^Segoe UI Variable$/i.test(identity.name.trim()) &&
+    documentCells(fonts).matchesOffice(
+      identity,
+      identity.bold ? uiBold : ui,
+      identity.bold ? 891 : 776,
+    )
+  )
+    return 'fallback'
+  if ((!identity.italic && !kern && !scaled) || widths.office === 'mono') return
   if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
   const cells = documentCells(fonts)
   if (cells.matchesOffice(identity, widths)) return 'exact'
@@ -550,6 +564,15 @@ const ebrima = [
   { ...ui, substitutePair: undefined },
   { ...uiBold, substitutePair: undefined },
 ]
+// Fixed-pitch Latin faces share a single advance for the nine symbols
+// and printable ASCII except for Word's Typewriter middle dot.
+function fixedLatin(advance: number, dot = advance) {
+  const widths = Array<number>(104).fill(advance)
+  widths[96] = dot
+  return { ...officeWidths({ widths, average: advance }), office: 'mono' as const }
+}
+const cascadia = fixedLatin(1200)
+const typewriter = [fixedLatin(1234, 517), fixedLatin(1234), fixedLatin(1234, 548)]
 let consolas: LatinWidths | undefined
 
 const verdanaWidths: LatinWidths[] = []
@@ -576,6 +599,12 @@ export function latinWidths(
   switch (name) {
     case 'calibri light':
       return italic ? lightItalic : lightBody
+    case 'cascadia code':
+    case 'cascadia mono':
+      return cascadia
+    case 'lucida sans typewriter':
+      return typewriter[bold ? 2 : Number(italic)]
+    case 'segoe ui variable':
     case 'segoe ui':
       return italic ? (bold ? uiBoldSlant : uiSlant) : bold ? uiBold : ui
     case 'leelawadee ui':
@@ -587,11 +616,7 @@ export function latinWidths(
     case 'consolas': {
       const mono = romanMetrics(fonts, identity, kern)
       if (!mono) return
-      const advance = mono.units('0')
-      return (consolas ??= officeWidths({
-        widths: Array<number>(104).fill(advance),
-        average: advance,
-      }))
+      return (consolas ??= fixedLatin(mono.units('0')))
     }
   }
   if (family !== 'Verdana') {

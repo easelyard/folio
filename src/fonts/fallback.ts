@@ -480,13 +480,14 @@ class DocumentCells {
 
   private readonly office = new Map<string, number[]>()
 
-  matchesOffice(identity: FontIdentity, widths: LatinWidths) {
+  matchesOffice(identity: FontIdentity, widths: LatinWidths, one?: number) {
     const name = identity.name.trim()
     if (identity.alias || identity.embedded || !this.localFamily(name) || !this.layout.context)
       return false
     const font = primaryFont(name, identity.bold, identity.italic)
-    let sample = this.office.get(font)
-    const chars = 'Wim03AVTo'
+    const chars = one === undefined ? 'Wim03AVTo' : 'Wim03AVTo1'
+    const key = font + chars
+    let sample = this.office.get(key)
     if (!sample) {
       const c = this.layout.context
       if (this.office.size >= limit) return false
@@ -496,7 +497,7 @@ class DocumentCells {
         c.fontKerning = 'none'
         c.font = font
         sample = Array.from(chars, (ch) => c.measureText(ch).width / em)
-        this.office.set(font, sample)
+        this.office.set(key, sample)
       } catch {
         return false
       } finally {
@@ -504,7 +505,9 @@ class DocumentCells {
       }
     }
     return sample.every(
-      (v, i) => Math.round(v * widths.em) === widths.ascii[chars.charCodeAt(i) - 32],
+      (v, i) =>
+        Math.round(v * widths.em) ===
+        (chars[i] === '1' ? one : widths.ascii[chars.charCodeAt(i) - 32]),
     )
   }
 

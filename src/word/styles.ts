@@ -245,7 +245,8 @@ function family(
   if (office === 'serif') return name + '"Times New Roman", "Liberation Serif", serif'
   if (office === 'sans')
     return name + latinFallback(fonts, face, 'sans') + '"Liberation Sans", sans-serif'
-  if (/Consolas|Courier|Mono/i.test(face)) return name + '"Liberation Mono", monospace'
+  if (office === 'mono' || /Consolas|Courier|Mono/i.test(face))
+    return name + '"Liberation Mono", monospace'
   if (japanese || /ＭＳ|MS P?Gothic|MS P?Mincho|ゴシック|明朝/i.test(face)) {
     return (
       name +
@@ -874,17 +875,31 @@ export class WordStyles {
     const requested = fontIdentity(name, this.pkg.fonts, bold, italic)
     const inferred = name === authored && this.missingFace(requested, east)
     let identity = requested
-    // A missing BatangChe has Batang's line cell and fixed Latin
-    // advances. Keep the original substitute for painting Latin ink.
-    const fixedWidths =
+    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
+    const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
+    const bare = this.noLeading || (!this.legacy && widthScale !== 1)
+    let fixedWidths: LatinWidths | undefined
+    let retained: LatinWidths | undefined
+    let missingPitch: LineMetrics | undefined
+    // Retain verified Latin measurements only for inferred substitutes.
+    // Leave explicit aliases, alternates and CSS subsets authoritative.
+    if (
       typeof inferred === 'string' &&
       !this.legacy &&
-      this.compatibilityMode >= 12 &&
       this.fonts &&
       !substitute(this.fonts, inferred)
-        ? missingBatangChe(identity, this.fonts)
-        : undefined
-    if (typeof inferred === 'string') {
+    ) {
+      const pitch = !east && substitutePitch(requested, bare)
+      if (pitch && documentCells(this.fonts).missingLatin(requested)) {
+        missingPitch = pitch
+        if (this.compatibilityMode >= 12) retained = latinWidths(requested, this.fonts, false)
+      } else if (this.compatibilityMode >= 12) {
+        // A missing BatangChe uses Batang's cell but keeps the original
+        // substitute for painting fixed-width Latin ink.
+        fixedWidths = missingBatangChe(identity, this.fonts)
+      }
+    }
+    if (typeof inferred === 'string' && !retained) {
       name = fixedWidths && east ? 'Batang' : inferred
       // Keep the requested Latin identity for automatic script gaps.
       // The substitute's average width belongs to its ink alone.
@@ -955,26 +970,13 @@ export class WordStyles {
       if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
-    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
-    const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
-    const bare = this.noLeading || (!this.legacy && widthScale !== 1)
     const selected = metricFace(identity)
-    // Only an inferred Latin substitute can retain the authored pitch.
-    // Leave explicit aliases, alternates and CSS subsets authoritative.
-    const missingPitch =
-      typeof inferred === 'string' &&
-      !east &&
-      !this.legacy &&
-      !alias &&
-      substitutePitch(requested, bare)
     const cell =
       fixedWidths && !alias
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
-          : missingPitch && this.fonts && documentCells(this.fonts).missingLatin(requested)
-            ? missingPitch
-            : this.cellMetrics(selected, east, authored, bare)
+          : (missingPitch ?? this.cellMetrics(selected, east, authored, bare))
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'
@@ -997,7 +999,9 @@ export class WordStyles {
         : ''
     const widths =
       shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12
-        ? (fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern))
+        ? (retained ??
+          fixedWidths ??
+          latinWidths(identity, this.fonts, kerning === 'normal', modern))
         : undefined
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = cells?.missingWordLatin(identity)
@@ -1086,8 +1090,7 @@ export class WordStyles {
       const local =
         !missingLatin &&
         name === authored &&
-        (italic || kerning === 'normal' || widthScale !== 1) &&
-        officeStyle(identity, this.fonts, widths, kerning === 'normal', modern)
+        officeStyle(identity, this.fonts, widths, kerning === 'normal', modern, widthScale !== 1)
       if (
         missingLatin ||
         local === 'fallback' ||
