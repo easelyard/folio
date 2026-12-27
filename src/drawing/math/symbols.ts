@@ -227,11 +227,33 @@ export function nativeTracking(c: CanvasRenderingContext2D) {
 
 // Optical script forms have a taller x-height and shorter ascenders.
 // Use the same estimate for an isolated script and a row of script runs.
-export function scriptInk(text: string, em: number, above: number, below: number, deep = false) {
+export function scriptInk(
+  text: string,
+  em: number,
+  above: number,
+  below: number,
+  deep = false,
+  slide = false,
+) {
   let height = above > em * 0.6 ? 0.67 : 0.5
-  if (/^[0-9]+$/.test(text)) height = deep ? 0.604 : 0.635
-  else if (/[ij]/.test(text)) height = 0.695
+  if (/^[0-9]+$/.test(text)) {
+    height = deep ? 0.604 : 0.635
+    // Small differences in first-level figure ascents can move a
+    // centered fence across the threshold for its next display form.
+    if (slide && !deep) {
+      if (text.includes('5')) height = 0.655
+      else if (/^[147]+$/.test(text)) height = /^7+$/.test(text) ? 0.61 : 0.627
+    }
+  } else if (/[ij]/.test(text)) height = 0.695
   return { above: em * height, below: below > em * 0.1 ? em * (deep ? 0.215 : 0.191) : below }
+}
+
+interface GlyphOptions {
+  display?: string
+  color?: string
+  style?: string
+  inset?: number
+  math?: { optical: boolean; bold: boolean; blank?: number; grouped?: boolean }
 }
 
 export function symbols(
@@ -249,17 +271,20 @@ export function symbols(
   function glyph(
     text: string,
     n: number,
-    display = text,
-    color = ink,
-    style = '',
-    math?: { optical: boolean; bold: boolean; blank?: number; grouped?: boolean },
+    { display = text, color = ink, style = '', math, inset = 0 }: GlyphOptions = {},
   ): Formula {
     if (!text) return empty
     const face = style + n + 'px ' + family
     // Measure at a large em to avoid whole-pixel rounding of script bounds.
     // Reserve line height at the row, never at each fragment in a stack.
     c.font = style + '256px ' + family
-    const { advance, inkAscent, inkDescent } = measureBounds(c, display, n / 256)
+    const {
+      advance,
+      inkAscent,
+      inkDescent,
+      inkLeft = 0,
+      inkRight = 0,
+    } = measureBounds(c, display, n / 256)
     const substitute = math && fallback
     const figures = /^\d+$/.test(text)
     let width = advance
@@ -325,7 +350,7 @@ export function symbols(
       above = nominal.above
       below = nominal.below
       if (math?.grouped && math.optical && /^[0-9A-Za-z]+$/.test(text)) {
-        const ink = scriptInk(text, n, above, below, slidePreset && n < size * 0.7)
+        const ink = scriptInk(text, n, above, below, slidePreset && n < size * 0.7, slidePreset)
         above = /^[A-Z]+$/.test(text) ? n * 0.635 : ink.above
         // In script annotations a short ascender (italic t) still
         // rises above the optical x-height.
@@ -355,7 +380,17 @@ export function symbols(
         ctx.font = readyFont(face, ctx.canvas)
         ctx.fillStyle = color
         x -= overhang / 2
-        if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
+        if (inset && inkLeft + inkRight > 0) {
+          // Stretch only the sign's ink. Keep its full advance for selection.
+          ctx.save()
+          try {
+            ctx.translate(x + inset * width, y)
+            ctx.scale((width * (1 - 2 * inset)) / (inkLeft + inkRight), 1)
+            paintText(ctx, display, inkLeft, 0, 1)
+          } finally {
+            ctx.restore()
+          }
+        } else if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
         else if (nativeTracking(ctx)) {
           const previous = ctx.letterSpacing
           try {
@@ -422,7 +457,7 @@ export function symbols(
     const italic = style ? style === 'i' || style === 'bi' : (word && !normal) || enabled('i', true)
     if (!text || text.length > 4096 || normal) {
       const literal = (enabled('i', !!style && italic) ? 'italic ' : '') + (bold ? 'bold ' : '')
-      return glyph(text, run, text, color, literal)
+      return glyph(text, run, { color, style: literal })
     }
     const grouped =
       slidePreset ||
@@ -433,7 +468,7 @@ export function symbols(
     const target = punctuate ? wordTokens : control ? displayTokens : tokensPattern
     // Authored spaces are additive between fraction rules.
     const blank = !!control && /^ +$/.test(text)
-    if (blank && !punctuate) return { ...glyph(text, run, text, color), space: true }
+    if (blank && !punctuate) return { ...glyph(text, run, { color }), space: true }
     // A Word function name follows its own math style. Authored
     // upright names use m:sty="p", including the built-in functions.
     const name = !wordPreset && e.parentElement?.localName === 'fName'
@@ -463,13 +498,10 @@ export function symbols(
                   '',
                 )
         // Optical script bearings apply when the control and run sizes agree.
-        const box = glyph(
-          token,
-          run,
+        const box = glyph(token, run, {
           display,
           color,
-          '',
-          math
+          math: math
             ? {
                 optical: n < size && authored === inherited,
                 grouped,
@@ -477,7 +509,7 @@ export function symbols(
                 blank: punctuate ? punctuationSpace(token, before, after, inherited) : undefined,
               }
             : undefined,
-        )
+        })
         if (punctuate || grouped) {
           if (punctuate && after && /^[.,:;]$/.test(token)) {
             // Keep decimal points and thousands separators inside a number.

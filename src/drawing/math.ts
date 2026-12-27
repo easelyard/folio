@@ -22,17 +22,18 @@ import {
 import { nativeTracking, symbols, runSize, scriptInk } from './math/symbols.js'
 export type { Formula } from './math/boxes.js'
 
-// Center on the math axis. Only a known display variant changes the
-// horizontal advance and stem width.
+// Center on the math axis. A measured slide sign can be shorter
+// than its substitute, including in inline equations.
 function largeOperator(
   symbol: Formula,
   axis: number,
   minHeight: number,
   width = symbol.width,
+  fixedHeight?: number,
 ): Formula {
   const h = symbol.above + symbol.below
   if (!h) return symbol
-  const height = Math.max(h, minHeight)
+  const height = fixedHeight ?? Math.max(h, minHeight)
   return {
     width,
     above: height / 2 - axis,
@@ -51,14 +52,14 @@ function largeOperator(
   }
 }
 
-// Inline Office operator advances in control ems.
+// Inline Office operator advances and ink heights in control ems.
 const inlineOperators = new Map([
-  ['∑', 0.709],
-  ['∏', 0.813],
-  ['∫', 0.59],
-  ['∬', 0.927],
-  ['∭', 1.264],
-  ['⋃', 0.772],
+  ['∑', { width: 0.709, height: 0.91 }],
+  ['∏', { width: 0.813, height: 0.91 }],
+  ['∫', { width: 0.59, height: 1.086 }],
+  ['∬', { width: 0.927, height: 1.086 }],
+  ['∭', { width: 1.264, height: 1.086 }],
+  ['⋃', { width: 0.772, height: 0.762 }],
 ])
 
 // Word and PowerPoint share display variants and italic corrections,
@@ -347,8 +348,11 @@ export function formula(
               lower.above + em * (displayOperator ? 0.07 : 0.065),
             )
           : body.below + lower.above + em * 0.08
-      if (upper.width) parts.push([upper, center + half - upper.width / 2, -rise])
-      if (lower.width) parts.push([lower, center - half - lower.width / 2, drop])
+      // A stacked slide operator retains both attachment baselines
+      // even when one or both limits are hidden.
+      const reserve = operator && slidePreset
+      if (upper.width || reserve) parts.push([upper, center + half - upper.width / 2, -rise])
+      if (lower.width || reserve) parts.push([lower, center - half - lower.width / 2, drop])
       return combine(width, parts)
     }
     function atControlSize(key: string, italic = false) {
@@ -379,7 +383,10 @@ export function formula(
       const text = atControlSize(key)
       if (officePreset && /^[A-Za-z0-9]+$/.test(text)) {
         const opticalSize = wordStyleSize ? scriptSize(childRatio, inherited) : small
-        return { ...part, ...scriptInk(text, opticalSize, part.above, part.below, n !== size) }
+        return {
+          ...part,
+          ...scriptInk(text, opticalSize, part.above, part.below, n !== size, slidePreset),
+        }
       }
       if (n !== size || !/^[\p{L}\p{N}]$/u.test(text)) return part
       return {
@@ -436,8 +443,11 @@ export function formula(
       // Simultaneous scripts share the minimum gap. A raised upper
       // script must also clear the baseline by three eighths of an em.
       const gap = officePreset ? 0.1435 * em : 0.16 * n
+      // Slide operators retain their attachment baseline and split
+      // the minimum clearance even with a hidden upper limit.
+      const sideLimit = slidePreset && tag === 'nary'
       const clearance =
-        above.width && below.width
+        (above.width || sideLimit) && below.width
           ? Math.max(0, above.below + below.above + gap - rise - drop) / 2
           : 0
       const upperShift =
@@ -445,7 +455,7 @@ export function formula(
           ? Math.max(rise + clearance, above.below + em * 0.375)
           : rise + clearance
       if (above.width) parts.push([above, x(above) + upper, -upperShift])
-      if (below.width) parts.push([below, x(below) + lower, drop + clearance])
+      if (below.width || sideLimit) parts.push([below, x(below) + lower, drop + clearance])
       // Side limits share the operator's following space.
       let trailing = 0
       if (controlled && tag !== 'nary' && extra) {
@@ -649,13 +659,10 @@ export function formula(
         function limit(key: string, hidden: boolean) {
           if (hidden) return empty
           const part = child(key, small)
-          // An explicitly empty integral limit still reserves a slot
-          // unless its hide flag is set.
+          // Visible empty limits retain a placeholder on slides and
+          // beside display integrals in Word.
           if (
-            wordPreset &&
-            integral &&
-            large &&
-            location === 'subSup' &&
+            (slidePreset || (wordPreset && integral && large && location === 'subSup')) &&
             !part.width &&
             get(e, key)
           )
@@ -703,19 +710,24 @@ export function formula(
         const initial = integral ? 2.15 : 1.909
         const height = variant?.height ?? initial
         const scale = wide ? displayScale : large ? integralScale : 1
-        const operator = glyph(ch, em * scale)
-        // The substitute sum is much wider than the inline Cambria Math sign.
-        const advance =
-          officePreset && (presentation || integral) && !large
-            ? inlineOperators.get(ch)
-            : wordInline && fallback && ch === '∑'
-              ? 0.709
-              : variant?.width
+        // Word also reserves the nominal inline advance for integrals
+        // and the wider substitute sum.
+        const inline =
+          officePreset &&
+          !large &&
+          (presentation || integral || (wordInline && fallback && ch === '∑'))
+        const metrics = inline ? inlineOperators.get(ch) : variant
+        const fit = slidePreset && metrics && fonts && !documentCells(fonts).declaredCss(requested)
+        // Measured display bearings in control ems. Uniform scaling
+        // of an inline glyph overstates them on tall signs.
+        const side = ch === '∑' ? (height === initial ? 0.015 : 0.08) : ch === '⋃' ? 0.09 : 0.05
+        const inset = fit && variant ? side / variant.width : 0
         const sign = largeOperator(
-          operator,
+          glyph(ch, em * scale, { inset }),
           axis,
           em * (large ? (displayMetrics ? height : 1.8) : 1),
-          advance && em * advance,
+          metrics && em * metrics.width,
+          fit ? em * metrics.height : undefined,
         )
         let gap = word || slidePreset ? em / 6 : n * 0.14
         // A short leading fence already separates the operand from
@@ -751,7 +763,7 @@ export function formula(
           )
           const parts: Piece[] = [[sign, 0, 0]]
           if (top.width) parts.push([top, upperX, -rise])
-          if (bottom.width) parts.push([bottom, lowerX, drop])
+          if (bottom.width || slidePreset) parts.push([bottom, lowerX, drop])
           // The operand can occupy the space above a long lower limit.
           // Keep the usual thin space if their ink overlaps vertically.
           const bearing =
@@ -760,10 +772,12 @@ export function formula(
           symbol = combine(Math.max(right, lowerX + bottom.width), parts)
           if (
             bottom.above + base.below + clearance <= drop &&
-            (!officePreset || !top.width || base.above + top.below + clearance <= rise)
+            (!officePreset ||
+              (wordPreset && !top.width) ||
+              base.above + top.below + clearance <= rise)
           )
             gap =
-              officePreset && bottom.width && top.width
+              slidePreset || (wordPreset && bottom.width && top.width)
                 ? 0
                 : Math.max(0, gap - (symbol.width - right))
         } else {
@@ -773,12 +787,7 @@ export function formula(
             displayMetrics &&
             sign.below + em * 0.15625 >= base.below + bottom.above + clearance
           ) {
-            if (
-              slidePreset &&
-              top.width &&
-              bottom.width &&
-              sign.above - em * 0.225 >= base.above + top.below + clearance
-            )
+            if (slidePreset && sign.above - em * 0.225 >= base.above + top.below + clearance)
               gap = 0
             else if (bottom.width > top.width) gap = Math.max(0, gap - (bottom.width - top.width))
           }

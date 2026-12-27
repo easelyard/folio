@@ -79,13 +79,16 @@ export function delimiter(
     // Beyond the largest variant, the first stem must still fit between
     // the two ends (and, on braces, around the center).
     const requested = span / em
-    const target = presentation
-      ? requested + (single ? Math.min(requested / 10, 1 / 6) : -Math.min(requested / 8, 1 / 6))
-      : requested - Math.min(requested * 0.18, 5 / 12)
+    const target =
+      presentation && single
+        ? requested + Math.min(requested / 10, 1 / 6)
+        : requested - Math.min(requested * 0.18, presentation ? 1 / 6 : 5 / 12)
     const stem = target > 4.54 ? (paren ? 5.55 : brace ? 5.26 : 0) : 0
+    // The first slide parenthesis is shorter than a brace or bracket.
     // Allow one probe pixel when the operand sits on a size boundary.
-    const index = sizes.findIndex((k) => k + 1 / 256 >= target)
-    const size = (sizes[index] ?? Math.max(target, stem)) * em
+    const heightAt = (i: number) => (presentation && paren && i === 0 ? 0.91 : sizes[i])
+    const index = sizes.findIndex((_, i) => heightAt(i) + 1 / 256 >= target)
+    const size = (heightAt(index) ?? Math.max(target, stem)) * em
     // If no fixed variant fits, index -1 selects the assembly.
     if (officePreset && metrics) advance = em * metrics.widths.at(index)!
     const upper = match ? (above + axis) / extent : 0.5
