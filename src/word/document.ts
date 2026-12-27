@@ -173,7 +173,8 @@ async function draw(
     if (frame) c.translate(left, top)
     const legacy = floatingLayers.get(item.fill)
     if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
-    else if (item.fill.localName === 'textpath') paintTextPath(paint, item.fill, w, h, pkg.fonts)
+    else if (item.fill.localName === 'textpath')
+      paintTextPath(paint, item.fill, w, h, page.even, pkg.fonts)
     else if (item.fill.localName === 'wsp' || pic || group) {
       const shape = item.fill,
         pr = get(shape, group ? 'grpSpPr' : 'spPr'),

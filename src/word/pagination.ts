@@ -13,6 +13,7 @@ import { readNotes, noteFragments, noteRule } from './notes.js'
 import { children, get, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
+import { vmlFrame } from './vml.js'
 import { blocks } from './runs.js'
 import { rowStart, tableRows, splitRow, type TableRow } from './table.js'
 
@@ -94,6 +95,7 @@ export interface PaperPage {
   noteTop?: number
   noteLeft: number
   number: number
+  even: boolean
   section: Section
   start: number
   end: number
@@ -342,6 +344,9 @@ function paginateBody(
         noteHeight: 0,
         noteLeft: left,
         section,
+        // The initial page number sets the first side. Later restarts
+        // update PAGE fields without moving a frame to the opposite side.
+        even: output.length ? !output[output.length - 1].even : numberNext % 2 === 0,
         number: numberNext++,
         start: sheet.top,
         end: height - sheet.bottom,
@@ -353,14 +358,16 @@ function paginateBody(
         if (!part) continue
         const edge = header ? sheet.header : sheet.footer
         const key = part + ':' + content
-        // A floating table can depend on the paper, margins and edge
+        // Anchored stories can depend on the paper, margins and edge
         // distance even when the text column width has not changed.
         const anchored = [key, width, height, left, sheet.top, sheet.bottom, edge, header].join(':')
         let story = decorations.get(key) ?? decorations.get(anchored)
         if (!story) {
           const root = pkg.xml(part)
           story = decoration(root, sheet, layout, header)
-          const placed = story.initial.areas || root?.getElementsByTagNameNS('*', 'textbox').length
+          const placed =
+            story.initial.areas ||
+            story.initial.items.some((item) => item.kind === 'image' && item.textBox)
           decorations.set(placed ? anchored : key, story)
         }
         const margin = header ? sheet.top : sheet.bottom
@@ -832,7 +839,8 @@ function paginateBody(
         lines = p.lines
         if (breakAtBoundary && lines.at(-1)?.pageBreak === true) lines.pop()
       }
-      for (const image of p.floats) {
+      for (const floating of p.floats) {
+        const image = vmlFrame(floating, page.even)
         if (image.kind !== 'image') continue
         const anchor = image.fill.closest('*|anchor')
         const horizontal = get(anchor, 'positionH'),
@@ -1217,7 +1225,10 @@ function paginateBody(
     const top = header ? edge : sheetHeight - edge - height
     // Keep the foreground page border above the footer.
     const border = header ? undefined : target.pop()
-    for (const item of items) target.push({ ...item, x: item.x + left, y: item.y + top })
+    for (const original of items) {
+      const item = vmlFrame(original, page.even)
+      target.push({ ...item, x: item.x + left, y: item.y + top })
+    }
     if (border) target.push(border)
     finishStory(target, values, true)
   }

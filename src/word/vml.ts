@@ -26,6 +26,20 @@ function relativeOffset(css: ReturnType<typeof style>, edge: 'left' | 'top') {
   if (raw && Math.abs(value) < 100000) return value / 1000
 }
 
+function alignment(value: string, horizontal: boolean, even: boolean) {
+  if (value !== 'inside' && value !== 'outside') return value
+  const start = (value === 'inside') !== even
+  return horizontal ? (start ? 'left' : 'right') : start ? 'top' : 'bottom'
+}
+
+// The paragraph can move to the opposite page after layout. Preserve
+// any later translation from a repeated story when selecting its frame.
+const evenFrames = new WeakMap<Element, Frame>()
+export function vmlFrame(item: Item, even: boolean): Item {
+  const alt = even && item.kind === 'image' && evenFrames.get(item.fill)
+  return alt ? { ...alt, x: item.x + alt.x, y: item.y + alt.y } : item
+}
+
 // VML groups position their children in a scaled, rotated coordinate
 // system. Word lays out each text story upright in its resulting frame.
 export function vmlTextBoxes(
@@ -35,6 +49,7 @@ export function vmlTextBoxes(
   grid: number,
   cursor: { x: number; top: number; items: Item[] },
   floats: Item[],
+  lineHeight: number,
 ) {
   if (pict.closest('*|txbxContent')) return false
   // Keep the existing picture path when the object also carries a bitmap.
@@ -48,9 +63,14 @@ export function vmlTextBoxes(
   const story = pict.getElementsByTagNameNS('*', 'txbxContent')[0]
   const before = floats.length
   let handledStory = false
-  for (const root of children(pict)) {
-    const css = coordinates(root)
-    if (css('position') !== 'absolute') continue
+  type Placed = { item: Frame; w: number; h: number; ow: number; oh: number }
+  function frame(
+    root: Element,
+    css: ReturnType<typeof coordinates>,
+    first?: Placed,
+  ): Placed | undefined {
+    const even = !!first
+    let alternate = false
     const anchor = pict.ownerDocument.createElement('anchor')
     const z = parseInt(css('z-index'), 10) || 0
     anchor.setAttribute('relativeHeight', String(z))
@@ -61,8 +81,17 @@ export function vmlTextBoxes(
         end = horizontal ? 'right' : 'bottom'
       const dimension = horizontal ? 'width' : 'height'
       const position = horizontal ? 'mso-position-horizontal' : 'mso-position-vertical'
-      const range = (basis: string) => {
+      const range = (basis: string, sizing = false) => {
         const size = sheet[dimension]
+        if (basis === 'inner-margin-area' || basis === 'outer-margin-area') {
+          alternate = true
+          // For a size percentage, Word uses the opposite horizontal
+          // margin and the inside vertical margin for both vertical names.
+          const inside = sizing
+            ? !horizontal || basis === 'outer-margin-area'
+            : basis === 'inner-margin-area'
+          basis = (inside !== even ? start : end) + '-margin-area'
+        }
         if (basis === start + '-margin-area') return [0, sheet[start]]
         if (basis === end + '-margin-area') return [size - sheet[end], sheet[end]]
         return basis === 'page' ? [0, size] : [sheet[start], size - sheet[start] - sheet[end]]
@@ -70,13 +99,16 @@ export function vmlTextBoxes(
       const percent = Number(css('mso-' + dimension + '-percent'))
       const size =
         percent > 0
-          ? (range(css('mso-' + dimension + '-relative'))[1] * percent) / 1000
+          ? (range(css('mso-' + dimension + '-relative'), true)[1] * percent) / 1000
           : length(css(dimension))
       function place(extent: number, original: number) {
         const relative = relativeOffset(css, start)
-        const align = relative === undefined ? css(position) : ''
+        const raw = relative === undefined ? css(position) : ''
+        const align = alignment(raw, horizontal, even)
         const basis = css(position + '-relative')
         const [origin, room] = range(basis)
+        const mirrored = align !== raw
+        alternate ||= mirrored
         // A relative position places the turned frame's leading edge.
         const offset =
           relative === undefined
@@ -95,13 +127,24 @@ export function vmlTextBoxes(
           const previous = cursor.items.at(-1)
           return (
             cursor.top +
-            aligned(previous?.kind === 'text' ? cellHeight(previous.font) : (previous?.height ?? 0))
+            aligned(
+              previous?.kind === 'text'
+                ? cellHeight(previous.font)
+                : (previous?.height ?? lineHeight),
+            )
           )
         }
         if (!basis || basis === 'text') {
-          return horizontal ? aligned(room) : align === 'top' ? 0 : offset
+          return horizontal ? aligned(room) : raw === 'top' ? 0 : offset
         }
-        const value = origin + aligned(room)
+        let value = origin + aligned(room)
+        if (!horizontal && mirrored && basis === 'page') {
+          // Body frames use half the header or footer distance.
+          // Repeating stories use a quarter inch from the page edge.
+          const edge = align === 'top' ? sheet.header : sheet.footer
+          const inset = layout.decoration ? 24 : edge / 2
+          value += align === 'top' ? inset : -inset
+        }
         const bottom = !horizontal && basis === 'margin' && align === 'bottom'
         const pos = add(anchor, horizontal ? 'positionH' : 'positionV', {
           relativeFrom: bottom ? 'margin' : 'page',
@@ -121,7 +164,7 @@ export function vmlTextBoxes(
     const group = add(anchor, 'wgp')
     const w = horizontal.size,
       h = vertical.size
-    if (!(w >= 0 && h >= 0 && w + h > 0 && Math.max(w, h) < 100000)) continue
+    if (!(w >= 0 && h >= 0 && w + h > 0 && Math.max(w, h) < 100000)) return
     function visit(
       node: Element,
       props: typeof css,
@@ -305,27 +348,50 @@ export function vmlTextBoxes(
       frames.push(item)
       return [width, height, turn ? item.height : item.width, turn ? item.width : item.height]
     }
-    const [ow, oh, width, height] =
-      visit(root, css, w, h, new DOMMatrix(), 0) ??
-      (Math.round(degrees(css('rotation')) / 90) % 2 ? [h, w, h, w] : [w, h, w, h])
-    if (!frames.length) continue
+    // Reuse list numbers when measuring a text box at both widths.
+    if (alternate && story && !layout.decoration) layout.columnStyles ??= new WeakMap()
+    // Only a size percentage relative to an alternating margin can
+    // require a second layout of the story or drawing.
+    const reuse = first && first.w === w && first.h === h
+    const [ow, oh, width, height] = reuse
+      ? [first.ow, first.oh, first.item.width, first.item.height]
+      : (visit(root, css, w, h, new DOMMatrix(), 0) ??
+        (Math.round(degrees(css('rotation')) / 90) % 2 ? [h, w, h, w] : [w, h, w, h]))
+    if (!reuse && !frames.length) return
     for (const item of frames) {
       item.x += ow / 2
       item.y += oh / 2
     }
     const x = horizontal.place(width, ow),
       y = vertical.place(height, oh)
-    if (Number.isFinite(x + y))
-      floats.push({
-        kind: 'image',
-        fill: group,
-        behind: z < 0,
-        x,
-        y,
-        width,
-        height,
-        textBox: frames,
-      })
+    if (!Number.isFinite(x + y)) return
+    const item: Frame = {
+      kind: 'image',
+      fill: group,
+      behind: z < 0,
+      x,
+      y,
+      width,
+      height,
+      textBox: reuse ? first.item.textBox : frames,
+    }
+    const placed = { item, w, h, ow, oh }
+    if (!even && alternate) {
+      const other = frame(root, css, placed)?.item
+      if (other) evenFrames.set(group, { ...other, x: other.x - x, y: other.y - y })
+    }
+    return placed
+  }
+  for (const root of children(pict)) {
+    const css = coordinates(root)
+    if (css('position') !== 'absolute') continue
+    const styles = layout.columnStyles
+    try {
+      const placed = frame(root, css)
+      if (placed) floats.push(placed.item)
+    } finally {
+      layout.columnStyles = styles
+    }
   }
   // Decorations may share a pict with an inline or unsupported text box.
   // Preserve the paragraph's text fallback when no story was laid out.
@@ -343,15 +409,20 @@ function alignPath(
   w: number,
   h: number,
   rotation: number,
+  even: boolean,
   draw: (ctx: CanvasRenderingContext2D) => void,
 ) {
   const angle = ((rotation % 180) + 180) % 180
   if (!(angle % 90)) return
-  const x = relativeOffset(shape, 'left') === undefined ? shape('mso-position-horizontal') : ''
+  const x =
+    relativeOffset(shape, 'left') === undefined
+      ? alignment(shape('mso-position-horizontal'), true, even)
+      : ''
   const vertical = relativeOffset(shape, 'top') === undefined ? shape('mso-position-vertical') : ''
   const basis = shape('mso-position-vertical-relative')
   // Story-relative vertical offsets use the paragraph origin.
-  const y = (!basis || basis === 'text') && vertical !== 'top' ? '' : vertical
+  const y =
+    (!basis || basis === 'text') && vertical !== 'top' ? '' : alignment(vertical, false, even)
   if (!/^(left|center|right)$/.test(x) && !/^(top|center|bottom)$/.test(y)) return
   const size = 256
   let mask = masks.get(page)
@@ -423,6 +494,7 @@ export function paintTextPath(
   path: Element,
   w: number,
   h: number,
+  even: boolean,
   fonts?: ReadonlyMap<string, string>,
 ) {
   const node = path.parentElement!
@@ -465,7 +537,7 @@ export function paintTextPath(
     ctx.fillText(text, -measure.width / 2, em / 2 - below)
   }
   c.translate(w / 2, h / 2)
-  if (!axes && text.length <= 4096) alignPath(page, shape, w, h, rotation, draw)
+  if (!axes && text.length <= 4096) alignPath(page, shape, w, h, rotation, even, draw)
   c.globalAlpha *= opacity(node)
   c.fillStyle = '#000'
   const ink = (attr(get(node, 'fill'), 'color') ?? attr(node, 'fillcolor') ?? '').split(' ')[0]

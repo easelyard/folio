@@ -121,7 +121,7 @@ export class Layout {
     const cache = this.decoration?.styles ?? this.columnStyles
     const prior = cache?.get(p)
     const style =
-      prior && nextWidth
+      prior && (nextWidth || prior.metrics.end !== width - prior.right)
         ? { ...prior, metrics: { ...prior.metrics, end: width - prior.right } }
         : (prior ?? paragraphStyle(this.styles, p, width, grid, table))
     if (!prior) cache?.set(p, style)
@@ -359,7 +359,11 @@ export class Layout {
         case 'drawing': {
           const { node: n, font: asian } = run
           const sheet = this.decoration?.sheet ?? this.sheet
-          if (n.localName === 'pict' && sheet && vmlTextBoxes(this, n, sheet, grid, cursor, floats))
+          if (
+            n.localName === 'pict' &&
+            sheet &&
+            vmlTextBoxes(this, n, sheet, grid, cursor, floats, cellHeight(base))
+          )
             break
           const drawing = inlineDrawing(n, width, cursor.x, cursor.top)
           if (!drawing) {
