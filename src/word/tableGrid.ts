@@ -1,12 +1,14 @@
 import { children, get, type NodeRef } from '../container/package.js'
 import { extent } from './borderStyles.js'
+import { fontParts } from './fontSlots.js'
+import { leadingMark, trailingMark } from './japanese.js'
 import type { Note } from './model.js'
 import type { Layout } from './paragraph.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { blocks, paragraphRuns } from './runs.js'
-import { enabled, number, property, twips, value } from './styles.js'
+import { enabled, number, property, twips, value, type Font } from './styles.js'
 import { tableStyles } from './tableStyles.js'
-import { tokens } from './typography.js'
+import { east, tokens } from './typography.js'
 
 interface Widths {
   min: number
@@ -66,27 +68,61 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
       natural = 0,
       word = 0,
       line = 0
+    let previous: Font | undefined,
+      last = ''
+    let attach = false,
+      priorCell = false
+    const modern = layout.styles.compatibilityMode >= 15
     for (const run of paragraphRuns(p, style.runs, layout.styles, notes)) {
       if (run.kind === 'hint') continue
       if (run.kind === 'break') {
+        previous = undefined
+        attach = priorCell = false
         word = line = 0
         continue
       }
       if (run.kind !== 'content' || run.fit || run.latin.vertical || (chars -= run.text.length) < 0)
         return
       for (const [token] of run.text.matchAll(tokens)) {
-        if (--words < 0 || /[^\x20-\x7e]/.test(token)) return
-        // A change in formatting does not itself end an unbreakable word.
-        const w = layout.measurement.measure(token, run.slot?.(token) ?? run.latin)
-        line += w
+        if (--words < 0) return
+        const asian = east.test(token)
+        const font = run.slot?.(token) ?? (asian ? run.asian : run.latin)
+        let width = 0
+        if (run.slot && token.length > 1 && /[^\p{ASCII}]/u.test(token)) {
+          for (const part of fontParts(token, run.slot))
+            width += layout.measurement.measure(part.text, part.font)
+        } else width = layout.measurement.measure(token, font)
+        if (
+          previous &&
+          style.scriptBoundary(last, token[0]) &&
+          !(font.latinOnly && previous.latinOnly)
+        ) {
+          const balanced =
+            style.metrics.balanceWidths && !!(font.japanese || font.chinese) && !font.regional
+          const gap = layout.measurement.scriptGap(previous, balanced, font.regional)
+          line += gap
+          if (!modern) word += gap
+        }
+        previous = font
+        last = token.at(-1)!
+        line += width
         if (token === ' ') {
           word = 0
+          attach = priorCell = false
           continue
         }
-        word += w
+        // Classic AutoFit and Hangul keep a whole word. Modern
+        // Chinese and Japanese allow a break at each text cell,
+        // subject to the paragraph's opening and closing marks.
+        const cell = modern && asian && !font.koreanLanguage
+        if ((cell || priorCell) && !attach && !(style.wrapping.kinsoku && trailingMark.test(token)))
+          word = 0
+        word += width
         min = Math.max(min, word)
         natural = Math.max(natural, line)
-        if (/[-/]$/.test(token)) word = 0
+        attach = cell && style.wrapping.kinsoku && leadingMark.test(token)
+        priorCell = cell
+        if (/[-/‐]$/.test(token)) word = 0
       }
     }
     return { min, natural, padding: 0 }
@@ -143,7 +179,8 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
           if (!j && before) rules += extent(before) / 2
           if (j === count - 1 && after) rules += extent(after) / 2
         }
-        let lower = 20 / 15,
+        // A blank AutoFit cell still reserves six twips of text.
+        let lower = 6 / 15,
           upper = lower,
           childMargins = 0
         for (const item of blocks(node)) {
