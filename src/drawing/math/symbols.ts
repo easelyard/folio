@@ -91,6 +91,36 @@ const displayTokens = new RegExp(tokensPattern.source + '|(:)', 'u')
 // of Cambria Math. A denominator can set the pitch of an entire array.
 const figureAscents = [0.676, 0.676, 0.676, 0.676, 0.672, 0.699, 0.676, 0.668, 0.676, 0.68]
 
+// Nominal display ink for Cambria Math, in 2048ths of an em. Measured
+// from alternating rows of synthetic Word equations. Canvas rounds ink
+// bounds outwards, accumulating excess height in a tall array.
+const displayInk = new Map<string, [number, number]>()
+// prettier-ignore
+for (const [chars, top, bottom] of [
+  ['BDEFHIKLMNPRTXYZΓΣ', 1365, 0], ['AΑΔΩ12', 1381, 0],
+  ['CGOS03689', 1381, 16], ['UVW', 1365, 16], ['Q', 1381, 382], ['J', 1365, 388],
+  ['acemnosuvxαεκνουω', 973, 16], ['bdhklδλ', 1430, 16], ['i', 1347, 16],
+  ['t', 1200, 16], ['wιπστ', 956, 16], ['r', 973, 0], ['z', 956, 0],
+  ['f', 1437, 447], ['g', 973, 447], ['j', 1347, 447], ['pqηρφ', 973, 430],
+  ['y', 973, 435], ['β', 1430, 430], ['γχ', 973, 398], ['μ', 956, 398],
+  ['ζ', 1382, 422], ['ξ', 1430, 422], ['θ', 1402, 16], ['ψ', 1400, 430],
+  ['4', 1372, 0], ['5', 1431, 16], ['7', 1367, 5], ['+', 1229, 56], ['=', 861, 0],
+] as const) {
+  for (const ch of chars) displayInk.set(variant(ch, 'roman', false, true, true), [top, bottom])
+}
+
+function wordInk(display: string, n: number) {
+  let above = 0,
+    below = 0
+  for (const ch of display) {
+    const bounds = displayInk.get(ch)
+    if (!bounds) return
+    above = Math.max(above, bounds[0])
+    below = Math.max(below, bounds[1])
+  }
+  return { above: (n * above) / 2048, below: (n * below) / 2048 }
+}
+
 // Independently measured Cambria Math advances at 256 px, in thousandths
 // of an em. Latin italic, then Greek italic, bold and bold italic.
 // Word display controls use the same advances in joined and split runs.
@@ -158,6 +188,7 @@ export function symbols(
   presentation: boolean,
   control?: number,
   fallback = false,
+  wordPreset = false,
 ) {
   function glyph(
     text: string,
@@ -213,7 +244,11 @@ export function symbols(
     const bottom = inkDescent ?? n * 0.23
     let above = top,
       below = bottom
-    if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
+    const nominal = wordPreset && math && !math.bold && wordInk(display, n)
+    if (nominal) {
+      above = nominal.above
+      below = nominal.below
+    } else if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
     else if (control && figures) {
       above = Math.max(top, n * 0.67)
       if (substitute && display === text)
