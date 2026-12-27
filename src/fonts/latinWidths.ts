@@ -879,8 +879,8 @@ const lightItalic: LatinWidths = {
   ligatures: data.calibriLightItalicLigatures,
 }
 
-// Only inferred missing faces use these profiles. The two light cuts
-// and Microsoft Sans Serif add one design unit for simulated bold.
+// Segoe UI Light has two real cuts. Both share the same device
+// advances with their corresponding simulated bold style.
 const lightPair = (style: 0 | 1) =>
   pair(pairTable(data.segoeLightPairs.map((p) => [p[style], p[2]])))
 const segoeLight = officeWidths(data.segoeLight, lightPair(0), true)
@@ -915,6 +915,15 @@ const uiBoldSlant = {
   legacyPairsOnly: true,
   classicPair: pair(pairTable(data.segoeUIBoldItalicPairs)),
 }
+
+// Simulated bold shares the base advance before the host adds a stroke.
+const windowsSans = new Map<string, LatinWidths[]>([
+  ['segoe ui light', [segoeLight, segoeLightItalic, segoeLight, segoeLightItalic]],
+  ['microsoft sans serif', [microsoftSans, microsoftSans, microsoftSans, microsoftSans]],
+  ['tahoma', [tahoma, tahoma, tahomaBold, tahomaBold]],
+])
+const segoeCuts = [ui, uiSlant, uiBold, uiBoldSlant]
+const segoePairs = data.segoeDevicePairs.map((groups) => pair(pairTable(groups)))
 
 // Both Nirmala families reuse Segoe UI's upright Latin advances.
 // They have different GDI averages but identical modern kerning.
@@ -1081,6 +1090,23 @@ export function deviceLatinWidths(
     return
   const key = name.trim().toLowerCase()
   const cut = Number(bold) * 2 + Number(italic)
+  // PowerPoint uses Windows pairs even when the browser has different
+  // OpenType positioning. Require a match across all printable ASCII
+  // advances for an installed cut. Custom registrations keep their shaping.
+  if (verified === true && !alias) {
+    const segoe = key === 'segoe ui'
+    const profile = segoe ? segoeCuts[cut] : windowsSans.get(key)?.[cut]
+    if (profile) {
+      const cells = documentCells(fonts)
+      if (
+        !cells.missingLatin(identity) &&
+        !(cells.localFamily(name) && cells.matchesAscii(name, cut, profile, true))
+      )
+        return
+      const adjustment = segoe ? segoePairs[cut] : profile.substitutePair
+      return deviceProfile(profile, bold, kern ? adjustment : undefined, false)
+    }
+  }
   const face = officeCuts.get(key)
   const own = alias ? { ...identity, alias: undefined, embedded: undefined } : identity
   const table = face ? measuredOffice(key, cut, false) : latinWidths(own, fonts, kern, false)
@@ -1194,6 +1220,8 @@ export function latinWidths(
   const aptos = aptosWidths(identity, modern)
   if (aptos) return aptos
   const name = identity.name.trim().toLowerCase()
+  const measured = windowsSans.get(name)
+  if (measured) return documentCells(fonts).missingLatin(identity) ? measured[cut] : undefined
   switch (name) {
     case 'calibri light':
       return italic ? lightItalic : lightBody
@@ -1204,17 +1232,9 @@ export function latinWidths(
       return lucidaConsole
     case 'lucida sans typewriter':
       return typewriter[bold ? 2 : Number(italic)]
-    case 'segoe ui light':
-      if (!documentCells(fonts).missingLatin(identity)) return
-      return italic ? segoeLightItalic : segoeLight
-    case 'microsoft sans serif':
-      return documentCells(fonts).missingLatin(identity) ? microsoftSans : undefined
-    case 'tahoma':
-      if (!documentCells(fonts).missingLatin(identity)) return
-      return bold ? tahomaBold : tahoma
     case 'segoe ui variable':
     case 'segoe ui':
-      return italic ? (bold ? uiBoldSlant : uiSlant) : bold ? uiBold : ui
+      return segoeCuts[cut]
     case 'leelawadee ui':
       return bold ? uiBold : ui
     case 'ebrima':

@@ -226,6 +226,8 @@ test('Word and slides substitute missing faces and report the requested family',
   let present = false
   host.createElement = () => ({
     getContext: () => ({
+      save() {},
+      restore() {},
       measureText() {
         return { width: present || this.font.endsWith('monospace') ? 4200 : 3700 }
       },
@@ -281,9 +283,12 @@ test('Word and slides substitute missing faces and report the requested family',
   const profile = (name, bold = false, italic = false, fonts = new Map()) =>
     deviceLatinWidths(fontIdentity(name, fonts, bold, italic), fonts, true, true)
   assert.equal(profile('Segoe UI Light', true, true).units('i'), 428)
+  const adjustment = (face, text) => profile(face).pair(text.charCodeAt(0), text.charCodeAt(1))
+  assert.equal(adjustment('Segoe UI', 'Y.'), -195 / 2048)
+  assert.equal(adjustment('Segoe UI Light', 'Yo'), -274 / 2048)
   assert.equal(profile('Microsoft Sans Serif', true).simulatedBold, true)
   assert.equal(profile('Tahoma', true).units('0'), 1304)
-  assert.equal(profile('Tahoma').pair('T'.charCodeAt(0), 'e'.charCodeAt(0)), -209 / 2048)
+  assert.equal(adjustment('Tahoma', 'Te'), -209 / 2048)
   assert.equal(profile('Tahoma', false, false, new Map([['tahoma', 'Private']])), undefined)
   const subset = { family: 'Segoe UI Light', status: 'loaded' }
   host.fonts.add(subset)
