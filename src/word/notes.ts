@@ -1,6 +1,7 @@
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
-import { number, setting, value, type WordStyles } from './styles.js'
+import { number, setting, value, type Font, type WordStyles } from './styles.js'
 import { finishLine } from './lines.js'
+import { selectionBaseline, type TextItem } from './characters.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { sequence } from './sequence.js'
 import type { Note, Line, Paragraph } from './model.js'
@@ -54,6 +55,23 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
   return { markers, separators, continuationNotice }
 }
 
+// Top above the baseline and stroke thickness in ems, measured
+// independently from Word separators at multiple sizes.
+function ruleMetrics({ family, alias, bold }: Font['identity']) {
+  if (!alias) {
+    if (family === 'Calibri') return [0.25, bold ? 0.09 : 0.065]
+    if (family === 'Cambria') return [0.248, 0.049]
+    if (family === 'Aptos') return [0.356, 0.049]
+    if (family === 'Georgia') return bold ? [0.305, 0.058] : [0.29, 0.049]
+    if (family === 'Verdana') return [0.33, 0.059]
+    if (family === 'SimSun') return [0.25, 0.049]
+    if (family === 'MS Mincho') return [0.258, 0.051]
+    if (family === 'Yu Mincho Demibold') return [0.404, 0.046]
+    if (family === 'Yu Mincho' || family === 'Yu Gothic') return [0.419, 0.046]
+  }
+  return [0.26, 0.049]
+}
+
 // The separator is a rule in a styled paragraph with its own before/after
 // space. It contributes no searchable text.
 export function footnoteRule(
@@ -61,9 +79,10 @@ export function footnoteRule(
   styles: WordStyles,
   width: number,
   pitch: number,
+  normal?: NodeRef,
 ): (Line & { clearance: number }) | undefined {
-  const p = mark?.closest('*|p')
-  if (!p || !mark) return
+  const p = mark ? mark.closest('*|p') : normal
+  if (!p) return
   const { metrics, pagination, left, first, runs, gridFit } = paragraphStyle(
     styles,
     p,
@@ -71,27 +90,32 @@ export function footnoteRule(
     pitch,
     [],
   )
-  const rp = get(mark.parentElement, 'rPr')
+  const rp = get(mark?.parentElement, 'rPr')
   if (rp) metrics.base = styles.font(styles.run(rp, runs), false)
-  // The rule shares the footnote story's natural pitch. The body grid
-  // still controls whether its unused leading can enter the clearance.
-  const line = finishLine([], 0, true, false, { ...metrics, grid: 0 })
+  // An implicit separator inherits Normal indents and alignment.
+  // Its line is single spaced without paragraph gaps.
+  if (!mark) {
+    metrics.rule = 'auto'
+    metrics.spacing = undefined
+    pagination.before = 0
+    pagination.after = 0
+  }
+  // Both separator marks occupy up to two inches. Reuse the line's
+  // baseline and alignment without emitting searchable text.
+  const font = metrics.base
+  const x = left + first
+  const length = Math.max(0, Math.min(2 * 96, metrics.end - x))
+  const cell: TextItem = { kind: 'text', text: '', font, x, y: 0, width: length, height: font.size }
+  const line = finishLine([cell], x + length, true, false, { ...metrics, grid: 0 })
   const height = pagination.before + line.height + pagination.after
-  const room = Math.max(0, metrics.end - left - first)
-  const length = mark.localName === 'continuationSeparator' ? room : Math.min(160, room / 3)
-  const x =
-    left +
-    first +
-    (metrics.align === 'center'
-      ? (room - length) / 2
-      : metrics.align === 'right' || metrics.align === 'end'
-        ? room - length
-        : 0)
-  const y = pagination.before + (line.height - 1) / 2
+  const baseline = pagination.before + cell.y + selectionBaseline(font.size)
+  const [rise, stroke] = ruleMetrics(font.identity)
+  const weight = font.size * stroke
+  const y = baseline - font.size * rise
   return {
     height,
-    clearance: gridFit && length > 0 && y > 0 && y + 1 <= height ? y : 0,
-    items: [{ kind: 'rect', x, y, width: length, height: 1, fill: metrics.base.ink }],
+    clearance: gridFit && length > 0 && y > 0 && y + weight <= height ? y : 0,
+    items: [{ kind: 'rect', x: cell.x, y, width: length, height: weight, fill: font.ink }],
   }
 }
 

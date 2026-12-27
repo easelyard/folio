@@ -219,6 +219,11 @@ function paginateBody(
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
   const gridInTables = enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
   const noteLayout = new Layout(new WordStyles(pkg, path), markers, false, notes)
+  // Without an authored separator Word uses a Normal paragraph.
+  const normalParagraph =
+    !noteLayout.styles.legacy && pkg.link(path, 'footnotes')
+      ? body.ownerDocument.createElement('p')
+      : undefined
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
   type Story = ReturnType<typeof decoration>
@@ -325,7 +330,7 @@ function paginateBody(
     }
 
     function rule(mark: NodeRef, fallback: Line) {
-      const line = footnoteRule(mark, noteLayout.styles, content, pitch)
+      const line = footnoteRule(mark, noteLayout.styles, content, pitch, normalParagraph)
       return line && line.height > 0 && line.height < full() ? line : { ...fallback, clearance: 0 }
     }
     const separator = rule(separators.separator, defaultRule)
