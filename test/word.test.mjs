@@ -377,6 +377,52 @@ test('Word keeps inline pictures and tables upright when a vertical section ends
   assert.ok(second[0].width > second[0].height)
 })
 
+test('Word groups adjacent frame paragraphs and rotates their own text directions', async (t) => {
+  const page = await openPage(t)
+  const p = (s, d = '', x = 0, wrap = 'none') => {
+    const frame = d
+      ? `<w:framePr w:w="1320" w:h="1800" w:hRule="exact" w:hAnchor="page" w:vAnchor="page" w:x="${x}" w:y="720" w:wrap="${wrap}"/><w:textDirection w:val="${d}"/>`
+      : ''
+    return `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>${frame}</w:pPr>
+   <w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:sz w:val="24"/></w:rPr><w:t>${s}</w:t></w:r></w:p>`
+  }
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('開頭')}${p('春日', 'tbRl', 2500)}${p('夏夜', 'tbRl', 2500)}${p('結尾')}
+    ${p('秋天', 'btLr', 4200)}${p('冬雪', 'tbRlV', 5900)}
+    <w:sectPr><w:pgSz w:w="8000" w:h="4800"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const { items, compact, down, up, upright } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas'),
+      c = canvas.getContext('2d')
+    const compact = await file.renderPage(0, canvas, { compact: true })
+    let down = '',
+      up = '',
+      upright = ''
+    const fill = c.fillText.bind(c)
+    c.fillText = (s, ...args) => {
+      const { a, b } = c.getTransform()
+      if (b > Math.abs(a)) down += s
+      else if (b < -Math.abs(a)) up += s
+      else upright += s
+      fill(s, ...args)
+    }
+    const items = await file.renderPage(0, canvas)
+    return { items, compact, down, up, upright }
+  })
+  assert.equal(selected(items), '開頭結尾春日夏夜秋天冬雪')
+  assert.deepEqual(compact, items)
+  assert.equal(down, '春日夏夜')
+  assert.equal(up, '秋天')
+  assert.equal(upright, '開頭結尾冬雪')
+  const [start, end, spring, summer, autumn] = items
+  assert.equal(Math.round(end.y - start.y), 24)
+  assert.equal(Math.round(spring.x - summer.x), 24)
+  assert.equal(Math.round(spring.y), 48)
+  assert.equal(Math.round(autumn.y + autumn.height), 168)
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

@@ -283,23 +283,38 @@ async function draw(
     }
     for (const item of layers) if (!item.behind) await image(item)
   }
-  if (!page.vertical) {
+  if (!page.vertical && !page.frames) {
     await paintItems(paint.compact ? page.items : page.header.concat(page.items, page.footer))
     return
   }
   if (!paint.compact) await paintItems(page.header)
-  const { physical } = page.vertical
-  const behind = (item: Item) => item.kind === 'image' && item.behind
-  if (physical.some(behind)) await paintItems(physical.filter(behind))
-  c.save()
-  try {
-    c.translate(page.size.width, 0)
-    c.rotate(Math.PI / 2)
-    await paintItems(page.items, true)
-  } finally {
-    c.restore()
+  if (page.vertical) {
+    const { physical } = page.vertical
+    const behind = (item: Item) => item.kind === 'image' && item.behind
+    if (physical.some(behind)) await paintItems(physical.filter(behind))
+    c.save()
+    try {
+      c.translate(page.size.width, 0)
+      c.rotate(Math.PI / 2)
+      await paintItems(page.items, true)
+    } finally {
+      c.restore()
+    }
+    if (physical.length) await paintItems(physical.filter((item) => !behind(item)))
+  } else await paintItems(page.items)
+  for (const { turn, vertical, x, y, width, height, items } of page.frames ?? []) {
+    c.save()
+    try {
+      c.beginPath()
+      c.rect(x, y, width, height)
+      c.clip()
+      c.translate(x + (turn > 0 ? width : 0), y + (turn < 0 ? height : 0))
+      if (turn) c.rotate((turn * Math.PI) / 2)
+      await paintItems(items, vertical)
+    } finally {
+      c.restore()
+    }
   }
-  if (physical.length) await paintItems(physical.filter((item) => !behind(item)))
   if (!paint.compact) await paintItems(page.footer)
 }
 

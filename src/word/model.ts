@@ -80,6 +80,8 @@ export type Item = Box &
   )
 
 export interface Line {
+  /** Baseline or column center in line coordinates. */
+  baseline?: number
   items: Item[]
   height: number
   pageBreak?: true | 'column'

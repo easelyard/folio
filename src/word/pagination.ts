@@ -4,6 +4,7 @@ import {
   type Exclusion,
   type FloatingTable,
 } from './floatingTables.js'
+import { paragraphFrames, placeFrame, type TextFrame } from './frames.js'
 import { drawingArea, drawingBands } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
 import { FeatureHost } from './features.js'
@@ -89,6 +90,7 @@ export type Sheet = ReturnType<typeof paper>
 export interface PaperPage {
   // The body uses logical coordinates. Decorations stay in paper space.
   vertical?: { left: number; width: number; physical: Item[] }
+  frames?: TextFrame[]
   size: PageSize
   items: Item[]
   header: Item[]
@@ -293,6 +295,7 @@ function paginateBody(
   )
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
+  const hasFrames = !layout.styles.legacy && body.querySelector('*|framePr')
   const wrapped =
     !layout.styles.legacy &&
     body.querySelector('*|wrapSquare,*|wrapTopAndBottom,*|wrapTight,*|wrapThrough')
@@ -341,7 +344,8 @@ function paginateBody(
     // A table or floating drawing retains its own physical axes.
     const vertical =
       !layout.styles.legacy && !columns && value(get(section.props, 'textDirection')) === 'tbRl'
-    const wrapBody = !columns && (!!wrapped || vertical)
+    const textFrames = hasFrames && !columns ? paragraphFrames(section.content) : undefined
+    const wrapBody = !columns && (!!wrapped || vertical || !!hasFrames)
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
@@ -643,7 +647,7 @@ function paginateBody(
         endsAtHint = false
       scan: for (
         let i = index;
-        i < section.content.length && section.content[i].localName === 'p';
+        i < section.content.length && section.content[i].localName === 'p' && !textFrames?.has(i);
         i++
       ) {
         const p = at(i)
@@ -1290,7 +1294,12 @@ function paginateBody(
     // mark's line spacing on its last line, keeping its own alignment.
     if (!layout.styles.legacy && !splitMark)
       layout.sectionSpacing = (block) => {
-        if (section.content.at(-2) !== block || section.content.at(-1)?.localName !== 'p') return
+        if (
+          section.content.at(-2) !== block ||
+          section.content.at(-1)?.localName !== 'p' ||
+          textFrames?.has(section.content.length - 1)
+        )
+          return
         const i = section.content.length - 1,
           mark = at(i)
         if (sectionMark(i, mark)) return mark.markSpacing
@@ -1339,7 +1348,29 @@ function paginateBody(
       if (wrapBody) layout.columnStyles?.delete(section.content[index])
       pending = undefined
     }
-    for (const [index, block] of section.content.entries()) {
+    for (let index = 0; index < section.content.length; index++) {
+      const block = section.content[index]
+      const group = textFrames?.get(index)
+      if (group) {
+        flush(index - 1, 0)
+        const { count, area } = placeFrame(group, layout, sheet, page, y)
+        remaining -= count
+        if (remaining < 0) throw Error('Document layout too large')
+        if (area) {
+          if (vertical) across(area)
+          else if ((page.drawings?.length ?? 0) < 96) {
+            ;(page.drawings ??= []).push({
+              ...area,
+              left: area.left - left,
+              right: area.right - left,
+            })
+            if (area.right > left && area.left < width - sheet.right && area.top < columnEnd())
+              page.floatBottom = Math.max(page.floatBottom ?? 0, Math.min(columnEnd(), area.bottom))
+          }
+        }
+        index += group.paragraphs.length - 1
+        continue
+      }
       if (block.localName === 'p') {
         const p = at(index)
         const mark = sectionMark(index, p)
@@ -1487,6 +1518,7 @@ function paginateBody(
     finishDecoration(page, values, true)
     finishStory(page.items, values)
     if (page.vertical) finishStory(page.vertical.physical, values)
+    for (const frame of page.frames ?? []) finishStory(frame.items, values)
     finishDecoration(page, values, false)
     // Keep a small visible strip even on intentionally blank pages.
     const size = page.size
