@@ -24,7 +24,7 @@ import {
 import { registerTable } from './table.js'
 import { slidesDocument } from '../slides.js'
 import { persistence, slideList, type Slide } from './persistence.js'
-import { transform } from './shapes.js'
+import { offsetShadow, transform } from './shapes.js'
 import {
   freeform,
   flag,
@@ -278,6 +278,7 @@ export function binarySlides(
         index !== undefined
       )
         used.add(index)
+      offsetShadow(parts, node, pr, opts, scheme)
     }
 
     function visit(parent: Element, items: ArtRecord[], depth: number) {
