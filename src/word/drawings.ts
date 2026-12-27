@@ -14,6 +14,7 @@ export function inlineDrawing(
   lineTop: number,
   body = false,
   column = false,
+  pictureRoom = width,
 ) {
   const anchor = get(n, 'anchor')
   const container = anchor ?? get(n, 'inline')
@@ -77,7 +78,12 @@ export function inlineDrawing(
   }
   // Upright inline pictures advance by their physical height.
   const upright = column && !anchor
-  const scale = anchor ? 1 : Math.min(1, width / (upright ? cy : cx))
+  // A body picture can spill into the outer margin. Keep the existing
+  // fit for constrained frames and pictures too wide for the sheet.
+  const scale =
+    anchor || (picture && !upright && cx <= pictureRoom)
+      ? 1
+      : Math.min(1, width / (upright ? cy : cx))
   const image: Item = {
     kind: 'image',
     fill: fill === pic && bitmap && plainPicture(pic) ? bitmap : fill,

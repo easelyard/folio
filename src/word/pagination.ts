@@ -346,6 +346,9 @@ function paginateBody(
       !layout.styles.legacy && !columns && value(get(section.props, 'textDirection')) === 'tbRl'
     const textFrames = hasFrames && !columns ? paragraphFrames(section.content) : undefined
     const wrapBody = !columns && (!!wrapped || vertical || !!hasFrames)
+    // A single horizontal body column has a free outer margin.
+    const pictureEdge = !columns && !vertical && !layout.styles.legacy ? width - left : undefined
+    const flow = { wrapBody, vertical, pictureEdge }
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
@@ -610,14 +613,7 @@ function paginateBody(
       const cached = measured.get(index)
       if (cached) return cached.paragraph
       const width = columnWidth()
-      const p = layout.paragraph(
-        section.content[index],
-        width,
-        pitch,
-        [],
-        undefined,
-        wrapBody || vertical ? { wrapBody, vertical } : undefined,
-      )
+      const p = layout.paragraph(section.content[index], width, pitch, [], undefined, flow)
       measured.set(index, { paragraph: p, width })
       return p
     }
@@ -1060,8 +1056,7 @@ function paginateBody(
         const bands = drawingBands(page.drawings, y, columnEnd(), lines)
         if (bands) {
           p = layout.paragraph(section.content[index], columnWidth(), pitch, [], undefined, {
-            wrapBody,
-            vertical,
+            ...flow,
             bands,
           })
           lines = p.lines

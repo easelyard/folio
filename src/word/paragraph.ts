@@ -191,6 +191,7 @@ export class Layout {
     flow?: {
       nextWidth?: (line: Line, tail?: number) => number
       wrapBody?: boolean
+      pictureEdge?: number
       vertical?: boolean
       bands?: DrawingBands
     },
@@ -473,6 +474,9 @@ export class Layout {
             cursor.top,
             flow?.wrapBody,
             metrics.vertical,
+            flow?.pictureEdge === undefined
+              ? width
+              : flow.pictureEdge - (cursor.items.length ? left : cursor.x),
           )
           if (!drawing) {
             const box = descendant(n, 'txbxContent')

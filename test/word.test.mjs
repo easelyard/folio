@@ -508,7 +508,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     c.fillRect(0, 0, 4, 4)
     return canvas.toDataURL().split(',')[1]
   })
-  const paragraph = (kind, cx, rotation = 0, first = false) => {
+  const paragraph = (kind, cx, rotation = 0, first = false, extent = 914400) => {
     const floating = kind === 'anchor'
     const position = floating
       ? `<wp:positionH relativeFrom="column"><wp:posOffset>-114300</wp:posOffset></wp:positionH>
@@ -517,7 +517,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     return `<w:p><w:pPr>${first ? '' : '<w:pageBreakBefore/>'}
       <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
       <w:r><w:drawing><wp:${kind} distL="0" distR="0">${position}
-        <wp:extent cx="914400" cy="457200"/>${floating ? '<wp:wrapSquare wrapText="bothSides"/>' : ''}
+        <wp:extent cx="${extent}" cy="457200"/>${floating ? '<wp:wrapSquare wrapText="bothSides"/>' : ''}
         <a:graphic><a:graphicData><pic:pic>
         <pic:blipFill><a:blip r:embed="photo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>
         <pic:spPr><a:xfrm rot="${rotation}"><a:ext cx="${cx}" cy="457200"/></a:xfrm>
@@ -533,6 +533,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
     <w:body>${paragraph('inline', 228600, 0, true)}${paragraph('anchor', 228600, 5400000)}
     ${paragraph('inline', 0)}${paragraph('inline', 914400, 1800000)}
+    ${paragraph('inline', 4572000, 0, false, 4572000)}${paragraph('inline', 4762500, 0, false, 4762500)}
     <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
       <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/></w:sectPr>
     </w:body></w:document>`),
@@ -551,6 +552,12 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     for (let i = 0; i < file.pageCount; i++) {
       const items = await file.renderPage(i, canvas)
       const blue = (x, y) => c.getImageData(x, y, 1, 1).data[2] === 204
+      if (i >= 4) {
+        // Same height and next-line position at the text margin and
+        // 20px beyond it. Both pictures start at x=48.
+        result.push([items[0].y, blue(50, 95), blue(540, 60), blue(550, 60)])
+        continue
+      }
       if (i === 3) {
         // A 30-degree picture is clipped above the line but can descend below it.
         result.push([Math.round(items[0].x), blue(70, 40), blue(70, 52), blue(121, 108)])
@@ -581,6 +588,8 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     [108, true, true, false, false],
     [144, true, true, true, true],
     [144, false, true, true],
+    [results[4][0], true, false, false],
+    [results[4][0], true, true, false],
   ])
 })
 
