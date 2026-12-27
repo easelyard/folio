@@ -347,19 +347,21 @@ const greekPairs: [number, string][] = [
 ]
 let authoredMath: LatinWidths | undefined
 
-// Check each document before consulting the shared design metrics.
-export function wordMathWidths(identity: FontIdentity, fonts: Fonts) {
+// Word can also use a verified installed cut. DrawingML leaves
+// locally available faces and caller-supplied subsets to the browser.
+export function wordMathWidths(identity: FontIdentity, fonts: Fonts, missingOnly = false) {
   const { name, alias, embedded } = identity
   if (alias || embedded) return
   const cells = documentCells(fonts)
   if (
     cells.declaredCss(name) ||
     (!cells.missingLatin(identity) &&
-      !cells.matchesSymbolFace(
-        name,
-        'Wim0(+⇒№ψλ',
-        [1887, 569, 1704, 1134, 850, 1530, 1773, 2127, 1473, 999],
-      ))
+      (missingOnly ||
+        !cells.matchesSymbolFace(
+          name,
+          'Wim0(+⇒№ψλ',
+          [1887, 569, 1704, 1134, 850, 1530, 1773, 2127, 1473, 999],
+        )))
   )
     return
   return (authoredMath ??= mathText())

@@ -8,6 +8,7 @@ async function loadFonts() {
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
+                 export { prepareRomanWidths } from '../drawing/tokenMetrics.ts'
                  export { wordSymbolFace, wordSymbolSlot } from './wordSymbols.ts'
                  export { fontParts } from '../word/fontSlots.ts'
                  export { deviceLatinWidths, latinWidths } from './latinWidths.ts'
@@ -201,4 +202,43 @@ test('Word retains a substitute across missing symbols until a real glyph resume
   )
   assert.equal(parts[0].font, check)
   assert.equal(parts[2].font, arrow)
+})
+
+test('slides fit absent Cambria Math text and preserve supplied faces', async (t) => {
+  const { host, fontIdentity, prepareRomanWidths } = await loadFonts()
+  const family = 'Cambria Math'
+  const css = { family, status: 'loaded' }
+  t.after(() => {
+    delete host.createElement
+    host.fonts.delete(css)
+  })
+  let present = false
+  host.createElement = () => ({
+    getContext: () => ({
+      measureText() {
+        return { width: present || this.font.endsWith('monospace') ? 4000 : 3600 }
+      },
+    }),
+  })
+  function profile(kern = false, traits = {}) {
+    const fonts = new Map()
+    const run = { font: { identity: { ...fontIdentity(family, fonts), ...traits } } }
+    prepareRomanWidths({ theme: { fonts } }, run, kern)
+    return run.substituteWidths
+  }
+  const plain = profile()
+  assert.equal(plain.nominal('U'), 1327 / 2048)
+  assert.equal(plain.nominal(' '), 451 / 2048)
+  assert.equal(plain.nominal('+'), 1530 / 2048)
+  assert.equal(plain.nominal('字'), 0)
+  assert.equal(plain.pairs, undefined)
+  assert.equal(profile(false, { bold: true }).nominal('+'), 1501 / 2048)
+  assert.equal(profile(true).pairs.get('ΥΑ'), -182 / 2048)
+  assert.equal(profile(true, { alias: 'Custom' }), undefined)
+  assert.equal(profile(true, { embedded: {} }), undefined)
+  host.fonts.add(css)
+  assert.equal(profile(), undefined)
+  host.fonts.delete(css)
+  present = true
+  assert.equal(profile(), undefined)
 })

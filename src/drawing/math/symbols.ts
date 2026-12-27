@@ -294,7 +294,10 @@ export function symbols(
     // Canvas does not expose the optical ssty substitution.
     const comparison = wordPreset && math?.optical && /^[≥≤]$/.test(display)
     if (comparison) width = 0.63 * n
-    const overhang = math?.blank || comparison ? 0 : Math.max(0, advance - width)
+    // Keep the authored origin when a slide substitute is wider than
+    // the equation slot. Fit its ink after adding the script bearings.
+    const fit = comparison || (slidePreset && substitute)
+    const overhang = math?.blank || fit ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The optical italic j adds about twice the usual script bearing.
       if (officePreset && display === '𝑗') width = Math.max(width, n * (slidePreset ? 0.5 : 0.47))
@@ -352,7 +355,7 @@ export function symbols(
         ctx.font = readyFont(face, ctx.canvas)
         ctx.fillStyle = color
         x -= overhang / 2
-        if (!spread) paintText(ctx, display, x, y, 1, comparison ? width : undefined)
+        if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
         else if (nativeTracking(ctx)) {
           const previous = ctx.letterSpacing
           try {

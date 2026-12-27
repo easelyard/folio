@@ -192,7 +192,11 @@ function wrapParagraph(
     // An explicit zero switches off inherited kerning.
     const threshold = num(rp, 'kern', inheritedKern)
     const kern = threshold > 0 && Math.round(latin.size * 75) >= threshold
-    if (advances && /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
+    if (
+      advances &&
+      (latin.font.identity.family === 'Cambria Math' ||
+        /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
+    )
       prepareRomanWidths(frame, latin, kern)
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.

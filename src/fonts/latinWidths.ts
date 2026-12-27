@@ -1074,17 +1074,27 @@ export function deviceLatinWidths(
       group === undefined
         ? (table.classicPair ?? table.substitutePair)
         : officePair(group, table.em)
+  return deviceProfile(table, bold, adjustment, !!face?.compressed || key === 'calibri light')
+}
+
+// Adapt design advances to the common device layout and paint path.
+export function deviceProfile(
+  table: LatinWidths,
+  bold: boolean,
+  pair: Pair | undefined,
+  compressed: boolean,
+) {
   return {
     em: table.em,
     simulatedBold: bold && !!table.simulatedBold,
-    compressed: bold && (!!face?.compressed || key === 'calibri light'),
+    compressed: bold && compressed,
     units(ch: string) {
       if (ch.length !== 1) return 0
       if (ch === '¥') return table.yen
       if (ch === '\u00a0') return table.ascii[0]
       return table.ascii[ch.charCodeAt(0) - 32] ?? table.symbols?.[ch] ?? 0
     },
-    pair: adjustment,
+    pair,
     positioned: table.probePair,
   }
 }

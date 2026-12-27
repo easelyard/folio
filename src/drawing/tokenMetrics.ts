@@ -1,7 +1,8 @@
 import { japaneseFamily } from '../fonts/family.js'
-import { century, deviceLatinWidths } from '../fonts/latinWidths.js'
+import { century, deviceLatinWidths, deviceProfile } from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
+import { wordMathWidths } from '../fonts/wordSymbols.js'
 import { documentCells } from '../fonts/fallback.js'
 import { deviceAsianWidths } from '../fonts/wordAsianWidths.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
@@ -183,7 +184,12 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
       ? century
       : romanMetrics(fonts, identity, pairs)
   if (!metrics) {
-    const device = deviceLatinWidths(identity, fonts, pairs, true)
+    // Cambria Math has a single cut. Slides compress its synthetic
+    // bold before rounding each glyph and adding the stroke.
+    const math = identity.family === 'Cambria Math' && wordMathWidths(identity, fonts, true)
+    const device = math
+      ? deviceProfile(math, identity.bold, pairs ? math.classicPair : undefined, true)
+      : deviceLatinWidths(identity, fonts, pairs, true)
     if (device) {
       // Some cuts expose positioning through OpenType alone.
       const positioned = pairs && !device.pair && !run.reduced ? device.positioned : undefined
