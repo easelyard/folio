@@ -274,6 +274,7 @@ export function sheetReader(
     selected = { row: data?.ownerRow ?? row, col: data?.ownerCol ?? col }
     showValue()
     if (scroll) {
+      const owner = data?.covered ? sheet.cell(selected.row, selected.col) : data
       stage.scrollTo(
         offsetFor(
           cols,
@@ -281,6 +282,8 @@ export function sheetReader(
           frozenColumns(),
           stage.scrollLeft / scale,
           stage.clientWidth / scale - gutter,
+          selected.col,
+          owner?.colSpan,
         ) * scale,
         offsetFor(
           rows,
@@ -288,6 +291,8 @@ export function sheetReader(
           frozenRows(),
           stage.scrollTop / scale,
           stage.clientHeight / scale - top,
+          selected.row,
+          owner?.rowSpan,
         ) * scale,
       )
     }

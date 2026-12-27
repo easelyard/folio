@@ -34,7 +34,12 @@ export function offsetFor(
   frozen: number,
   offset: number,
   view: number,
+  owner = i,
+  span = 1,
 ) {
+  // Expose a merge across a frozen boundary unless that would scroll
+  // the requested part of an oversized merge out of view.
+  if (owner < frozen && pos[owner + span] > pos[frozen] && pos[i + 1] <= view) return 0
   if (i < frozen) return offset
   const leading = pos[i] - pos[frozen]
   if (leading < offset || pos[i + 1] - leading > view) return leading
