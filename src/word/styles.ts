@@ -723,6 +723,27 @@ export class WordStyles {
     )
   }
 
+  // ST_Shd specifies foreground coverage over the fill. Its four
+  // fractional eighths use truncated names (pct12, pct37, pct62, pct87).
+  shading(n: NodeRef) {
+    const pattern = value(n)
+    if (!n || pattern === 'nil') return
+    if (pattern === 'solid') return this.paint(n, 'color') ?? '#000000'
+    const fill = this.paint(n, 'fill')
+    if (!pattern || !/^pct(?:[1-9]?5|[1-9]0|12|37|62|87)$/.test(pattern)) return fill
+    const amount = Number(pattern.slice(3))
+    const coverage = amount % 25 === 12 ? amount + 0.5 : amount
+    const ink = this.paint(n, 'color') ?? '#000000'
+    const paper = fill ?? '#ffffff'
+    return paper.replace(/[\da-f]{2}/gi, (pair, index) => {
+      const a = parseInt(pair, 16),
+        b = parseInt(ink.slice(index, index + 2), 16)
+      return Math.floor((a * (100 - coverage) + b * coverage) / 100)
+        .toString(16)
+        .padStart(2, '0')
+    })
+  }
+
   paragraph(p: Element, table: NodeRef[] = []) {
     const direct = get(p, 'pPr')
     const styles = this.chain(value(get(direct, 'pStyle')), this.normal)
@@ -1380,12 +1401,8 @@ export class WordStyles {
         ? paintFamily(target) + measuredAsian.fallback
         : family(target, east, japanese, this.pkg.fonts, alternates, office))
     const underline = property(props, 'u')
-    const shd = property(props, 'shd')
     const background =
-      highlights.get(setting(props, 'highlight') ?? '') ??
-      (shd && value(shd) !== 'nil'
-        ? this.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
-        : undefined)
+      highlights.get(setting(props, 'highlight') ?? '') ?? this.shading(property(props, 'shd'))
     const font: Font = {
       identity,
       face,

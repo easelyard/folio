@@ -14,9 +14,7 @@ import {
 } from './model.js'
 
 export function shading(styles: WordStyles, layers: NodeRef[]) {
-  const shd = property(layers, 'shd')
-  if (!shd || value(shd) === 'nil') return
-  return styles.paint(shd, value(shd) === 'solid' ? 'color' : 'fill')
+  return styles.shading(property(layers, 'shd'))
 }
 
 // Resolve logical names within a layer before moving to inherited properties.
