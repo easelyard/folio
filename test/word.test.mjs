@@ -2704,6 +2704,31 @@ test('Word compresses Western spaces in a classic East Asian text cell', async (
   )
 })
 
+test('Word counts the last paragraph gap in fitted and fixed text boxes', async (t) => {
+  const page = await openPage(t)
+  const box = (text, after, fit) => `<w:p><w:r><w:pict>
+    <v:rect id="${text}" filled="f" stroked="f" style="position:absolute;width:48pt;height:160pt;
+      mso-position-horizontal:center;mso-position-horizontal-relative:page;
+      mso-position-vertical:bottom;mso-position-vertical-relative:margin;v-text-anchor:middle">
+      <v:textbox style="layout-flow:vertical;mso-layout-flow-alt:bottom-to-top;mso-fit-shape-to-text:${fit}">
+        <w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="${after}" w:line="240" w:lineRule="exact"/></w:pPr>
+          <w:r><w:t>${text}</w:t></w:r></w:p></w:txbxContent>
+      </v:textbox>
+    </v:rect></w:pict></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="${ns}" xmlns:v="urn:schemas-microsoft-com:vml">
+      <w:body>${box('A', 0, 't')}${box('B', 200, 't')}${box('C', 0, 'f')}${box('D', 200, 'f')}
+      <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:bottom="1440"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const x = (text) => items.find((item) => item.text === text).x * 0.75
+  // Centering either the frame or its contents halves the 10 pt change.
+  assert.ok(Math.abs(x('A') - x('B') - 5) < 0.01)
+  assert.ok(Math.abs(x('C') - x('D') - 5) < 0.01)
+})
+
 test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {
   const page = await openPage(t)
   const offset = (x, y, w, h) =>
@@ -2756,6 +2781,36 @@ test('Word lays out grouped text boxes outside the anchor paragraph', async (t) 
   near(east.width, 44 / 3)
   near(north.height, east.width)
   assert.ok(east.height > east.width)
+})
+
+test('Word fits a quarter-turned text box along its local width', async (t) => {
+  const page = await openPage(t)
+  const shape = (rotation, after) => `<w:r><w:drawing><wp:anchor>
+    <wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>
+    <wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV>
+    <wp:extent cx="1905000" cy="571500"/><wp:wrapNone/><a:graphic><a:graphicData>
+      <wps:wsp><wps:spPr><a:xfrm rot="${rotation}"/><a:prstGeom prst="rect"/></wps:spPr>
+      <wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:after="${after}" w:line="240" w:lineRule="exact"/></w:pPr>
+        <w:r><w:t>Box</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+      <wps:bodyPr anchor="ctr"><a:spAutoFit/></wps:bodyPr></wps:wsp>
+    </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <w:body><w:p>${shape(5400000, 0)}${shape(5400000, 200)}
+      ${shape(16200000, 0)}${shape(16200000, 200)}</w:p></w:body></w:document>`),
+  })
+  const [[a, b, c, d]] = await render(page, doc)
+  // Both the centered frame and the centered text move half the 10 pt gap.
+  for (const [first, last] of [
+    [a, b],
+    [d, c],
+  ]) {
+    assert.ok(Math.abs((last.x - first.x) * 0.75 - 5) < 0.05)
+    assert.ok(Math.abs((first.y - last.y) * 0.75 - 5) < 0.05)
+  }
 })
 
 test('Word wraps a text box inside its outline and sizes unwrapped paragraphs together', async (t) => {

@@ -9,6 +9,17 @@ import { blocks } from './runs.js'
 import { number } from './styles.js'
 import { splitRow, tableRows } from './table.js'
 
+// Wrapped standalone DrawingML frames grow along the page's vertical
+// axis. At a quarter turn that is their local width. Nested shapes and
+// unwrapped stories have separate size and origin rules.
+function fitsRotatedWidth(shape: Element) {
+  return (
+    shape.parentElement?.localName === 'graphicData' &&
+    Math.abs(num(get(shape, 'spPr', 'xfrm'), 'rot') % 10800000) === 5400000 &&
+    attr(get(shape, 'bodyPr'), 'wrap') !== 'none'
+  )
+}
+
 // Header and footer items carry their story's origin. Page anchors use the
 // sheet instead, including when the same header repeats on different paper.
 export function pageTextBoxes(page: PaperPage) {
@@ -38,7 +49,7 @@ export function pageTextBoxes(page: PaperPage) {
       const turn =
         item.fill.localName === 'wsp' && pictureTurn(num(get(item.fill, 'spPr', 'xfrm'), 'rot'))
       const shift =
-        turn && extent
+        turn && extent && !fitsRotatedWidth(item.fill)
           ? (item.height - px(num(extent, 'cy')) - (item.width - px(num(extent, 'cx')))) / 2
           : 0
       item.x = axis(true, item.x, size.width - item.width) + shift
@@ -252,11 +263,20 @@ export function layoutTextBox(layout: Layout, image: Frame, content: Element, gr
       for (const item of items) item.x += (natural - end) * ratio
     }
   }
+  // The last paragraph's after spacing is part of the story's height
+  // for both automatic sizing and alignment within a fixed frame.
+  y += after
   if (fit && y > 0) {
-    image.height = Math.max(1, Math.min(y, height) + top + bottom)
-    return
-  }
-  image.textBottom = h - bottom
+    const fitted = Math.max(1, Math.min(y, height) + top + bottom)
+    if (!fitsRotatedWidth(image.fill)) {
+      image.height = fitted
+      return
+    }
+    // Use the authored height for alignment. The clip must include
+    // both bottom-aligned short stories and the last line of taller ones.
+    image.width = Math.max(1, Math.min(6000, w + fitted - h))
+    image.textBottom = Math.max(h - bottom, fitted)
+  } else image.textBottom = h - bottom
   const anchor = attr(body, 'anchor')
   const extra = Math.max(0, h - top - bottom - y)
   const offset = anchor === 'b' ? extra : anchor === 'ctr' ? extra / 2 : 0
