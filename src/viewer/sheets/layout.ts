@@ -255,11 +255,31 @@ export function fittedLabel(cell: Cell | undefined, width: number) {
   return { scale, text: metrics.spacing ? undefined : text }
 }
 
+// Excel draws horizontal rules inside the line pitch. If only the rules
+// make the line too tall, share the lost leading across both edges.
+// Keep the last line in that track even when earlier lines overflow.
+export function fitLeading(box: HTMLElement, style: Cell['style'], height: number) {
+  if (
+    !style?.lineHeight?.endsWith('px') ||
+    (!style.borderTop && !style.borderBottom) ||
+    (style.verticalAlign && style.verticalAlign !== 'bottom')
+  )
+    return
+  const room = height - parseFloat(style.paddingTop ?? '1') - parseFloat(style.paddingBottom ?? '1')
+  const rules = parseFloat(style.borderTop ?? '0') + parseFloat(style.borderBottom ?? '0')
+  const pitch = parseFloat(style.lineHeight)
+  if (room >= pitch && room - rules < pitch) {
+    box.style.gridTemplateRows = style.lineHeight
+    box.style.alignContent = 'center'
+    box.style.alignItems = 'unsafe end'
+  }
+}
+
 export function scaledLabel(box: HTMLElement, ratio: number) {
   const label = document.createElement('span')
   const align = box.style.textAlign
   const x = align === 'center' || align === 'right' ? align : 'left'
-  const y = box.style.verticalAlign
+  const y = box.style.verticalAlign || 'bottom'
   // Align the unscaled grid track first, preserving that edge as the
   // transform origin even when the track overflows the cell.
   box.style.gridTemplateColumns = 'max-content'

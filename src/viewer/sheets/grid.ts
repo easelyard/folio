@@ -7,6 +7,7 @@ import { t } from '../app/labels.js'
 import {
   autoFit,
   cellRotations,
+  fitLeading,
   fittedLabel,
   orientLabel,
   paintCellText,
@@ -185,6 +186,7 @@ export function sheetReader(
           el.replaceChildren(label)
         }
         paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
+        if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.title = data?.text ?? ''

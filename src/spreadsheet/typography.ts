@@ -430,6 +430,9 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string, inline?: HT
             ? (fit.height - 3) / ink
             : 1
       if (!(scale > 0 && scale <= 1 && (!gaps || ink * scale <= fit.height))) return
+      // A fitted multiline label fills the row. Split any change in
+      // leading between its two edges to keep the measured ink inside.
+      if (gaps) box.style.alignContent = 'center'
       const span = inline ?? document.createElement('span')
       const dy = (line + up - down) / 2 - baseline(line)
       span.style.translate = '0 ' + (dy * scale + (!gaps ? padding / 2 : 0)) + 'px'
