@@ -30,6 +30,20 @@ const yaheiBold = [
   610, 1106, 2212, 2048, 2048, 2048, 2048, 900, 1972, 1251, 1251,
 ]
 
+// All four Arial Black styles gave the same widths and pair deltas at
+// 1024 and 2048 px. Both regular and bold requests select weight 900.
+// prettier-ignore
+const arialBlack = [
+  683, 682, 1024, 1352, 1366, 2048, 1821, 569, 797, 797, 1139, 1352, 682, 682, 682, 569,
+  1366, 1366, 1366, 1366, 1366, 1366, 1366, 1366, 1366, 1366, 682, 682, 1352, 1352, 1352, 1251,
+  1516, 1593, 1593, 1593, 1593, 1479, 1366, 1706, 1706, 797, 1366, 1706, 1366, 1933, 1706, 1706,
+  1479, 1706, 1593, 1479, 1479, 1706, 1593, 2048, 1593, 1593, 1479, 797, 569, 797, 1352, 1024,
+  682, 1366, 1366, 1366, 1366, 1366, 797, 1366, 1366, 682, 682, 1366, 682, 2048, 1366, 1366,
+  1366, 1366, 909, 1251, 909, 1366, 1251, 1933, 1366, 1251, 1139, 797, 569, 797, 1352, 819,
+  683, 1024, 2048, 569, 569, 1024, 1024, 1024, 2048, 1366, 1366, 1366, 683,
+]
+const arialBlackExtra = extra + '¥·'
+
 // prettier-ignore
 const lucida = [
   648, 648, 765, 1295, 1295, 1369, 1428, 469, 666, 666, 987, 1628, 648, 1185, 648, 1074,
@@ -357,6 +371,57 @@ const yaheiBoldPairs = pairTable([
 ])
 
 // prettier-ignore
+const arialBlackPairs = pairTable([
+  [-385, "P."],
+  [-369, "P,"],
+  [-348, "Y."],
+  [-332, "Y,"],
+  [-313, "F.T."],
+  [-299, "F,T,"],
+  [-262, "V."],
+  [-246, "V,"],
+  [-193, "FAYAYdYey."],
+  [-190, "v."],
+  [-176, "Y-Ya"],
+  [-174, "AYPAYoYqv,w.y,"],
+  [-158, "LYr.w,"],
+  [-141, "AT"],
+  [-139, "A”OYT-TAToTsr,“A"],
+  [-137, "A’"],
+  [-123, "TcTeY:Y;YCYGYOYuf.‘A"],
+  [-117, "VA"],
+  [-113, "AV"],
+  [-106, "OXW.f,"],
+  [-104, "LTLVL’L”QYTaVeVoYp"],
+  [-88, "DAOVQVRYTmTrTuV-VaW,YS"],
+  [-72, "ox"],
+  [-70, "AUDVDYFeFoFrKCKGKOKeKoOAT:T;TCTGTOTQTzU.UAVCVGVOVQVrVuXCXGXOkekoov"],
+  [-55, "nv"],
+  [-53, "BUFaJ.JAJeJoJuKuLUO.OTPePoRoU,V:V;WdWeWoYvbvclevexpwswvcvevo’s"],
+  [-51, "Revq"],
+  [-41, "RQ"],
+  [-39, "AQ"],
+  [-37, "ACAGAOJ,QTRCRGow"],
+  [-35, "AvBAD.JaJyKvKyLCLGLOLWLwO,OWPaRORURVRuTyWCWGWOWaWuatavchckcyfefon’o.oyp.pyvdwowqxcxdxexoyaycydyeyo’d"],
+  [-23, "wawdwe"],
+  [-20, "AuD,LyNATwW-ebfao,p,wczczdzezo"],
+  [-18, "RT"],
+  [16, "AWFl"],
+  [20, "G.abapbbdddwfkgggl’r"],
+  [33, "B.G,Viagrero"],
+  [35, "ApC.DWQ.QARwgykylyozrarcwh’l’v"],
+  [37, "gr"],
+  [39, "Tl"],
+  [51, "B,C,egffrdrgrqrs"],
+  [55, "Th"],
+  [68, "Q,WhWirkrlru"],
+  [86, "r:r;rjrprr"],
+  [102, "rmrnrt"],
+  [119, "f rvry"],
+  [170, "f!f?f’f”"],
+])
+
+// prettier-ignore
 const verdanaPairs = pairTable([
   [-300, "F,F.F…P,P.P…"],
   [-290, "T,T.T…V,V.V…W,Y,Y.Y…r,r.r…"],
@@ -515,6 +580,9 @@ export function romanMetrics(
   if (family === 'Microsoft YaHei') {
     widths = bold ? yaheiBold : yahei
     adjustments = bold ? yaheiBoldPairs : yaheiPairs
+  } else if (/^Arial Black$/i.test(name.trim())) {
+    widths = arialBlack
+    adjustments = arialBlackPairs
   } else if (family === 'Verdana') {
     widths = bold ? (italic ? verdanaBoldItalic : verdanaBold) : italic ? verdanaItalic : verdana
     if (!bold && !italic) adjustments = verdanaPairs
@@ -545,7 +613,7 @@ export function romanMetrics(
       }
       let index = ch.charCodeAt(0) - 32
       if (index < 0 || index >= 95) {
-        const offset = extra.indexOf(ch)
+        const offset = (widths === arialBlack ? arialBlackExtra : extra).indexOf(ch)
         if (offset < 0) return 0
         index = 95 + offset
       }
