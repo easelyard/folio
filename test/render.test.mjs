@@ -86,7 +86,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"><alignment shrinkToFit="1"/></xf>
       <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/>
       <xf numFmtId="12"/><xf numFmtId="175"/><xf numFmtId="176"/>
-      <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/></cellXfs>
+      <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/>
+      <xf><alignment horizontal="center" vertical="center" textRotation="255" wrapText="1"/></xf>
+      <xf><alignment textRotation="90"/></xf><xf><alignment textRotation="180"/></xf></cellXfs>
       <dxfs><dxf><numFmt numFmtId="178"/></dxf><dxf><numFmt numFmtId="1"/></dxf></dxfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
@@ -110,10 +112,12 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="C6" s="11"><v>0</v></c><c r="D6" s="11"><v>123456</v></c>
       <c r="E6" s="12"><v>12</v></c><c r="F6" s="13"><v>12</v></c><c r="G6" s="14"><v>12</v></c></row>
       <row r="7"><c r="A7" s="15"><v>12.3</v></c><c r="B7" s="16"><v>0</v></c><c r="C7" s="17"><v>12</v></c><c r="E7" s="12"><v>12</v></c>
-      <c r="F7" s="13"><v>12</v></c></row></sheetData>
+      <c r="F7" s="13"><v>12</v></c></row>
+      <row r="8" ht="75" customHeight="1"><c r="A8" s="18" t="str"><v>春夏秋冬</v></c>
+      <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c></row></sheetData>
       <conditionalFormatting sqref="E7"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F7"><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
-      <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
+      <mergeCells><mergeCell ref="A1:B1"/><mergeCell ref="A8:B8"/></mergeCells>
       <hyperlinks><hyperlink ref="C2" location="'Bay'!$D$1"/>
         <hyperlink ref="D1" location="[other.xlsx]Bay!A1"/></hyperlinks></worksheet>`),
     })
@@ -234,6 +238,27 @@ test('offline reader preserves document order, page breaks and stored cell value
       buffer: Buffer.from(book),
     })
     const at = (row, col) => page.locator(`.cell[data-row="${row}"][data-col="${col}"]`)
+    // Measure one draw of the grid. A resize can replace the visible cells.
+    await at(7, 0).click()
+    assert.equal(await page.locator('#cell-value').textContent(), '春夏秋冬')
+    const [stack, up, down] = await page.evaluate(() =>
+      [0, 2, 3].map((col) => {
+        const cell = document.querySelector(`.cell[data-row="7"][data-col="${col}"]`)
+        const box = cell.getBoundingClientRect()
+        const node = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT).nextNode()
+        const range = document.createRange()
+        return Array.from(node.textContent, (_, i) => {
+          range.setStart(node, i)
+          range.setEnd(node, i + 1)
+          const rect = range.getBoundingClientRect()
+          return [rect.x + rect.width / 2 - box.x - box.width / 2, rect.y + rect.height / 2]
+        })
+      }),
+    )
+    assert.equal(stack.length, 4)
+    assert.ok(stack.every(([x, y], i) => Math.abs(x) < 1 && (!i || y > stack[i - 1][1])))
+    assert.ok(up[0][1] > up[2][1] && down[0][1] < down[2][1])
+
     const value = at(0, 3)
     await at(5, 0).click()
     assert.equal((await page.locator('#cell-value').textContent()).trim(), '$12.30')

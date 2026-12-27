@@ -139,6 +139,7 @@ export function wrapCell(
   name: string,
   mdw: number,
   aliases?: ReadonlyMap<string, string>,
+  rotation = 0,
 ) {
   style.whiteSpace = 'pre-wrap'
   style.overflowWrap = 'anywhere'
@@ -152,7 +153,8 @@ export function wrapCell(
     !uiSemilight(name) &&
     !substitute(aliases, name)
   ) {
-    style.fontSize = parseFloat(style.fontSize) * wrapScale(mdw) + 'pt'
+    // The allowance is horizontal. An upright stack advances by one em.
+    if (rotation !== 255) style.fontSize = parseFloat(style.fontSize) * wrapScale(mdw) + 'pt'
     style.fontKerning = 'none'
   }
   // ECMA-376 §18.3.1.13: wide borders overlap the cell margins.

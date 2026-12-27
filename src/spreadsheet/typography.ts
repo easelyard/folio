@@ -270,6 +270,18 @@ export function cellPadding(style: Style | undefined, side: 'paddingLeft' | 'pad
 export const displayText = (text: string) =>
   text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text
 
+// SpreadsheetML textRotation and BIFF8 XF.trot share an encoding.
+// Conditional formatting can replace a cell's style after import.
+export const cellRotations = new WeakMap<Cell, number>()
+
+export function setCellRotation(cell: Cell, rotation = 0) {
+  if (
+    !cell.blank &&
+    (rotation === 255 || (Number.isInteger(rotation) && rotation > 0 && rotation <= 180))
+  )
+    cellRotations.set(cell, rotation)
+}
+
 // Store only parsed properties. Shared string runs can be reused by many
 // cells without retaining the worksheet DOM or changing the public Cell.
 export type CellRun = {

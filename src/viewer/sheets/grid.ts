@@ -6,7 +6,9 @@ import { findCells } from './search.js'
 import { t } from '../app/labels.js'
 import {
   autoFit,
+  cellRotations,
   fittedLabel,
+  orientLabel,
   paintCellText,
   scaledLabel,
   sheetLayout,
@@ -146,8 +148,10 @@ export function sheetReader(
           bottom = rows[row + (data?.rowSpan ?? 1)]
         const w = right - cols[col],
           h = bottom - rows[row]
+        const rotation = data && cellRotations.get(data)
         const fit = fittedLabel(data, w)
-        const spill = fit ? undefined : textOverflow(sheet, row, col, cols, fx, occupied, data)
+        const spill =
+          rotation || fit ? undefined : textOverflow(sheet, row, col, cols, fx, occupied, data)
         if (spill) occupied = cols[col + 1] + spill.right
         if (
           col >= fx &&
@@ -155,7 +159,7 @@ export function sheetReader(
             right + (spill?.right ?? 0) <= dx + cols[fx])
         )
           continue
-        const modelSize = !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
+        const modelSize = !!rotation || !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
         const el = cell(
           'cell',
           gutter + cols[col] + (col < fx ? dx : 0),
@@ -171,7 +175,8 @@ export function sheetReader(
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
         let label: HTMLElement = el
-        if (fit?.scale) label = scaledLabel(el, fit.scale)
+        if (rotation) label = orientLabel(el, rotation, w, h)
+        else if (fit?.scale) label = scaledLabel(el, fit.scale)
         else if (spill) {
           label = document.createElement('span')
           label.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`

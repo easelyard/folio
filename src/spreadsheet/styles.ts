@@ -206,12 +206,13 @@ export function styles(
               : 'solid'
       style[`border${side}`] = width + 'px ' + rule + ' ' + (color(get(edge, 'color')) ?? 'black')
     }
-    if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases)
+    const rotation = num(align, 'textRotation')
+    if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases, rotation)
     const id = index('numFmtId')
-    const rotated = num(align, 'textRotation')
-    const shrink = !rotated && yes(attr(align, 'shrinkToFit'))
+    const shrink = !rotation && yes(attr(align, 'shrinkToFit'))
     return {
-      measurable: !rotated && !shrink,
+      measurable: !rotation && !shrink,
+      rotation,
       shrink,
       style,
       pitch,

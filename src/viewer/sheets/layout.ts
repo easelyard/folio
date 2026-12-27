@@ -2,15 +2,59 @@ import type { Cell, Sheet, Picture } from '../../api.js'
 import {
   cellMetrics,
   cellPadding,
+  cellRotations,
   displayText,
   fitColumnText,
   measureBox,
+  paintCellText,
   sheetMetrics,
   shrinkToFit,
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
-export { paintCellText } from '../../spreadsheet/typography.js'
+export { cellRotations, paintCellText }
+
+// Orient only the label. The cell keeps its borders, hit area and pane clips.
+export function orientLabel(box: HTMLElement, rotation: number, width: number, height: number) {
+  const label = document.createElement('span')
+  const horizontal = box.style.textAlign
+  const vertical = box.style.verticalAlign
+  const wrap = box.style.whiteSpace === 'pre-wrap'
+  box.style.gridTemplate = '100% / 100%'
+  label.style.justifySelf = horizontal === 'center' || horizontal === 'right' ? horizontal : 'left'
+  label.style.alignSelf = vertical === 'top' ? 'start' : vertical === 'middle' ? 'center' : 'end'
+  label.style.width = 'max-content'
+  if (rotation === 255) {
+    // Stack upright graphemes in a single selectable text flow. A fixed
+    // height wraps into columns. Hard line breaks also start new columns.
+    label.style.writingMode = 'vertical-rl'
+    label.style.textOrientation = 'upright'
+    label.style.lineBreak = 'anywhere'
+    label.style.textAlign = label.style.alignSelf
+    label.style.height = wrap ? '100%' : 'max-content'
+    label.style.minHeight = '0'
+  } else {
+    // Values 1..90 turn counterclockwise, 91..180 turn clockwise.
+    const angle = rotation <= 90 ? -rotation : rotation - 90
+    const theta = (Math.abs(angle) * Math.PI) / 180
+    const cos = Math.cos(theta),
+      sin = Math.sin(theta)
+    // Use the length of a line through the center as an approximate wrap limit.
+    if (wrap) label.style.maxWidth = Math.min(width / cos, height / sin) + 'px'
+    // A rotated w by h label occupies (w cos + h sin) by (h cos + w sin).
+    // Offset its center by half the change along each aligned edge. A
+    // quarter turn swaps the percentage axes without forcing DOM layout.
+    const x = horizontal === 'center' ? 0 : horizontal === 'right' ? -50 : 50
+    const y = vertical === 'middle' ? 0 : vertical === 'top' ? 50 : -50
+    label.style.transform =
+      `translate(${x * (cos - 1)}%, ${y * (cos - 1)}%) ` +
+      `rotate(90deg) translate(${y * sin}%, ${-x * sin}%) rotate(${angle - 90}deg)`
+  }
+  // The AutoFit probe already contains the formatted runs.
+  while (box.firstChild) label.append(box.firstChild)
+  box.append(label)
+  return label
+}
 
 export type Axis = 'row' | 'column'
 // A missing entry uses the original picture. A collapsed one has no view.
@@ -161,7 +205,8 @@ function fillText(
 
 export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLElement) {
   if (!cell?.text) return ''
-  if (!cell.numberKind) return displayText(cell.text)
+  if (!cell.numberKind || (cellRotations.has(cell) && cell.numberKind !== 'invalid-date'))
+    return displayText(cell.text)
   const metrics = cellMetrics(cell)
   const available = width - metrics.inset
   const fits = (label: string) => metrics.width(label) <= available + 0.5
@@ -235,16 +280,12 @@ export function autoFit(
 ) {
   const floors = axis === 'row' && sheetMetrics.get(sheet)
   let required = floors ? (floors.exceptions?.get(index) ?? floors.standard ?? 0) : 0
-  // A single temporary cell measures browser line breaks, including East Asian
-  // text and explicit newlines. Column fitting only needs the longest line.
+  // Bind the temporary measurement box only for rows and oriented labels.
   const probe = document.createElement('div')
   probe.className = 'cell'
   const host = document.createElement('div')
-  if (axis === 'row') {
-    host.className = 'grid measure'
-    host.append(probe)
-    document.body.append(host)
-  }
+  host.className = 'grid measure'
+  host.append(probe)
   try {
     for (const { row, col, cell } of sheet.entries()) {
       const first = axis === 'row' ? row : col
@@ -257,7 +298,8 @@ export function autoFit(
       // Only assign the part of a merged cell that the other rows/columns do not cover.
       const occupied = sizes[end] - sizes[first] - (sizes[index + 1] - sizes[index])
       let size
-      if (axis === 'column') {
+      const rotation = cellRotations.get(cell)
+      if (axis === 'column' && !rotation) {
         const metrics = cellMetrics(cell)
         const label = cell.general ? visibleValue(cell, Infinity) : cell.text
         // A decimal point or minus may be narrower than the General
@@ -265,8 +307,22 @@ export function autoFit(
         const positions = cell.general ? label.length * Math.max(1, metrics.width('0')) : 0
         size = metrics.inset + fitColumnText(cell, Math.max(positions, metrics.width(label)))
       } else {
+        if (!host.isConnected) document.body.append(host)
         measureBox(probe, cell, width, visibleValue(cell, width))
-        size = probe.getBoundingClientRect().height
+        if (rotation) {
+          // For stacked column fitting keep the current row height.
+          // Otherwise size to the rotated bounds of the natural lines.
+          if (rotation === 255 && axis === 'column') probe.style.height = height + 'px'
+          else probe.style.whiteSpace = 'pre'
+          const label = orientLabel(probe, rotation, width, height)
+          const rect = label.getBoundingClientRect()
+          size =
+            axis === 'column'
+              ? rect.width + cellMetrics(cell).inset
+              : rect.height +
+                parseFloat(probe.style.paddingTop) +
+                parseFloat(probe.style.paddingBottom)
+        } else size = probe.getBoundingClientRect().height
       }
       required = Math.max(required, size - occupied)
     }

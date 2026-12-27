@@ -3,6 +3,7 @@ import {
   displayText,
   indexedLookup,
   richCells,
+  setCellRotation,
   shrinkToFit,
   sheetMetrics,
   rowPixels,
@@ -286,6 +287,7 @@ export function workbook(pkg: Package, path: string) {
               ? 'center'
               : undefined
         cell.style = aligned(xf?.style, align)
+        setCellRotation(cell, xf?.rotation)
         if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
         if (active.length) {
           if ((budget -= active.length) < 0) throw Error('Workbook too large')
