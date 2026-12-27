@@ -879,6 +879,28 @@ const lightItalic: LatinWidths = {
   ligatures: data.calibriLightItalicLigatures,
 }
 
+// Only inferred missing faces use these profiles. The two light cuts
+// and Microsoft Sans Serif add one design unit for simulated bold.
+const lightPair = (style: 0 | 1) =>
+  pair(pairTable(data.segoeLightPairs.map((p) => [p[style], p[2]])))
+const segoeLight = officeWidths(data.segoeLight, lightPair(0), true)
+const segoeLightItalic = officeWidths(data.segoeLightItalic, lightPair(1), true)
+const tahoma = officeWidths(data.tahoma, pair(pairTable(data.tahomaPairs)))
+const tahomaBold = officeWidths(data.tahomaBold)
+// Microsoft Sans Serif shares Arial's printable ASCII except for five glyphs.
+// prettier-ignore
+const microsoftSans = officeWidths(
+  {
+    average: 901,
+    widths: [
+      ...slant(data.arialAscii[0], { ' ': 544, _: 1130, i: 467, j: 467, l: 467 }),
+      1139, 569, 455, 455, 682, 682, 600, 1200, 1158,
+    ],
+  },
+  undefined,
+  true,
+)
+
 const ui = officeWidths(data.segoeUI, pair(pairTable(data.segoeUIPairs)))
 const uiBold = officeWidths(data.segoeUIBold, pair(pairTable(data.segoeUIBoldPairs)))
 // Modern Word normally leaves Segoe UI italics unkerned. Keep the
@@ -1182,6 +1204,14 @@ export function latinWidths(
       return lucidaConsole
     case 'lucida sans typewriter':
       return typewriter[bold ? 2 : Number(italic)]
+    case 'segoe ui light':
+      if (!documentCells(fonts).missingLatin(identity)) return
+      return italic ? segoeLightItalic : segoeLight
+    case 'microsoft sans serif':
+      return documentCells(fonts).missingLatin(identity) ? microsoftSans : undefined
+    case 'tahoma':
+      if (!documentCells(fonts).missingLatin(identity)) return
+      return bold ? tahomaBold : tahoma
     case 'segoe ui variable':
     case 'segoe ui':
       return italic ? (bold ? uiBoldSlant : uiSlant) : bold ? uiBold : ui

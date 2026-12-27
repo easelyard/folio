@@ -208,7 +208,15 @@ test('Word retains a substitute across missing symbols until a real glyph resume
 })
 
 test('Word and slides substitute missing faces and report the requested family', async (t) => {
-  const { host, runFormat, WordStyles, documentCells, fontWarnings } = await loadFonts()
+  const {
+    host,
+    runFormat,
+    WordStyles,
+    documentCells,
+    fontWarnings,
+    deviceLatinWidths,
+    fontIdentity,
+  } = await loadFonts()
   const family = 'Myriad Pro'
   const css = { family, status: 'loaded' }
   t.after(() => {
@@ -265,6 +273,25 @@ test('Word and slides substitute missing faces and report the requested family',
     ['font-metrics-fallback', family, 'font-unavailable'],
   ])
 
+  const light = run('Myriad Pro Light')
+  assert.equal(light.identity.name, 'Segoe UI Light')
+  assert.ok(light.latinWidths)
+  assert.equal(light.latinWidths, run('Segoe UI Light').latinWidths)
+  assert.equal(light.latinWidths.ascii['i'.charCodeAt(0) - 32], 420)
+  const profile = (name, bold = false, italic = false, fonts = new Map()) =>
+    deviceLatinWidths(fontIdentity(name, fonts, bold, italic), fonts, true, true)
+  assert.equal(profile('Segoe UI Light', true, true).units('i'), 428)
+  assert.equal(profile('Microsoft Sans Serif', true).simulatedBold, true)
+  assert.equal(profile('Tahoma', true).units('0'), 1304)
+  assert.equal(profile('Tahoma').pair('T'.charCodeAt(0), 'e'.charCodeAt(0)), -209 / 2048)
+  assert.equal(profile('Tahoma', false, false, new Map([['tahoma', 'Private']])), undefined)
+  const subset = { family: 'Segoe UI Light', status: 'loaded' }
+  host.fonts.add(subset)
+  try {
+    assert.equal(profile('Segoe UI Light'), undefined)
+  } finally {
+    host.fonts.delete(subset)
+  }
   assert.equal(select('MYRIAD PRO LIGHT').identity.name, 'Segoe UI Light')
   assert.equal(select('Helvetica Neue').identity.name, 'Arial')
   assert.equal(select('Myriad Pro Light Cond').identity.name, 'Segoe UI Light')
@@ -279,6 +306,7 @@ test('Word and slides substitute missing faces and report the requested family',
   assert.equal(select(family).identity.name, family)
   host.fonts.delete(css)
   present = true
+  assert.equal(profile('Tahoma'), undefined)
   assert.equal(select(family).identity.name, family)
 })
 
