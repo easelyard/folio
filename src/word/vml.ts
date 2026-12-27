@@ -3,6 +3,7 @@ import { LegacyParts } from '../container/legacy.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
 import { fontWarnings } from '../fonts/fallback.js'
+import { localCjkFallback, substitute } from '../fonts/family.js'
 import { readyFont } from '../fonts/ready.js'
 import { record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
@@ -337,15 +338,17 @@ export function paintTextPath(
   const bold = weight === 'bold' || Number(weight) >= 600,
     italic = props('font-style') === 'italic'
   const identity = fontIdentity(font, fonts, bold, italic)
+  const face = identity.alias || font
+  // The supplementary Song faces omit most basic Han. Keep their
+  // own glyphs first, then use the document's SimSun for missing ones.
+  const song = /^(?:SimSun|宋体)-Ext[BG]$/i.test(font)
+  const fallback = song
+    ? '"' + (substitute(fonts, 'SimSun') || 'SimSun') + '", "Noto Serif CJK SC", serif'
+    : localCjkFallback(font, face) + 'sans-serif'
   const c = page.canvas
   const em = 256
   c.font = readyFont(
-    (italic ? 'italic ' : '') +
-      (bold ? 'bold ' : '') +
-      em +
-      'px "' +
-      (identity.alias || font) +
-      '", sans-serif',
+    (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px "' + face + '", ' + fallback,
     c.canvas,
   )
   const measure = c.measureText(text)
