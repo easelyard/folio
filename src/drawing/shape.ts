@@ -60,18 +60,23 @@ interface ShapeFrame {
 
 // Evaluate guides and absolute path coordinates in their authored units,
 // then transform the path itself so pen widths and dashes stay in points.
-function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean) {
+function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean, dashed: boolean) {
   const { pr, w, h, units } = frame
-  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureMode === 'slide')
+  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureMode === 'slide', dashed)
   const { x, y, shear } = units
   const sourceHeight = h / y
-  const result = geometry(pr, w / x, sourceHeight, connector, compound)
+  const result = geometry(pr, w / x, sourceHeight, connector, compound, false, dashed)
   const shift = (v: number) => (v - sourceHeight / 2) * shear
   const map = new DOMMatrix([x, 0, shear, y, shift(0), 0])
   for (const part of result.paths) {
     const path = new Path2D()
     path.addPath(part.path, map)
     part.path = path
+    if (part.dashed) {
+      const stroke = new Path2D()
+      stroke.addPath(part.dashed, map)
+      part.dashed = stroke
+    }
     if (part.segment) {
       const [a, b, c, d] = part.segment
       part.segment = [x * a + shift(b), y * b, x * c + shift(d), y * d]
@@ -195,14 +200,23 @@ export async function paintShape(
   const radius = px(num(glow, 'rad'))
   const inner = scene && get(props[0], 'sp3d', 'bevelT') ? undefined : get(effectList, 'innerShdw')
   const capture = !!reflection || !!inner || radius > 0
+  const dashed = !!(outline && frame.presentation && !frame.pictureMode && c.getLineDash().length)
   const { paths, rect } = shapeGeometry(
     frame,
     connector,
     capture || combined || typeof outline === 'string',
+    dashed,
   )
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
+  // PowerPoint square caps project at the ends of solid lines. Dashed
+  // marks are flat unless round caps occupy half a width at each end.
+  if (dashed && c.lineCap === 'square') c.lineCap = 'butt'
+  if (dashed && c.lineCap === 'round') {
+    c.setLineDash(c.getLineDash().map((v, i) => (i % 2 ? v + d : Math.max(0, v - d))))
+    if (paths.some((part) => part.dashed)) c.lineDashOffset = -d
+  }
   // Brushes are lit directly on the page. Only opaque ones can
   // receive light without tinting the background.
   function opaqueBrush() {

@@ -2,6 +2,7 @@ import { attr, children, get, num, px, type NodeRef } from '../container/package
 
 export type ShapePath = {
   path: Path2D
+  dashed?: Path2D
   fill: boolean
   stroke: boolean
   mode?: string
@@ -219,6 +220,7 @@ export function evaluate(
   overrides?: NodeRef,
   compound = false,
   polygon = false,
+  dashed = false,
 ): Geometry {
   const value = guides(geom, width, height, overrides)
   const paths = children(get(geom, 'pathLst'), 'path').map((n): ShapePath => {
@@ -230,6 +232,26 @@ export function evaluate(
       startX = 0,
       startY = 0
     const commands = children(n)
+    // PowerPoint starts each closed contour on its closing edge. Keep
+    // the fill path and the geometry used for bounds in authored order.
+    const strokes =
+      dashed && commands.some((cmd) => cmd.localName === 'close') ? new Path2D() : undefined
+    const pending: (() => void)[] = []
+    let lastLine: [number, number] | undefined
+    function flush(closed = false) {
+      if (!strokes || !pending.length) return
+      if (closed) {
+        // An explicit line back to the start already closes the contour.
+        const joined = x === startX && y === startY ? lastLine : undefined
+        if (joined) pending.pop()
+        const [u, v] = joined ?? [x, y]
+        strokes.moveTo(u, v)
+        if (u !== startX || v !== startY) strokes.lineTo(startX, startY)
+      } else strokes.moveTo(startX, startY)
+      for (const draw of pending) draw()
+      if (closed) strokes.closePath()
+      pending.length = 0
+    }
     const bounds = compound ? new PathBounds(commands.at(-1)?.localName === 'close') : undefined
     const vertices: ShapePath['vertices'] =
       polygon &&
@@ -251,35 +273,51 @@ export function evaluate(
         vertices.push([a, b])
       switch (cmd.localName) {
         case 'moveTo':
+          flush()
           startX = a
           startY = b
           path.moveTo(a, b)
           break
         case 'lnTo':
           path.lineTo(a, b)
+          if (strokes) {
+            lastLine = [x, y]
+            pending.push(() => strokes.lineTo(a, b))
+          }
           break
         case 'quadBezTo':
           path.quadraticCurveTo(a, b, d, e)
+          if (strokes) pending.push(() => strokes.quadraticCurveTo(a, b, d, e))
           break
         case 'cubicBezTo':
           path.bezierCurveTo(a, b, d, e, f, g)
+          if (strokes) pending.push(() => strokes.bezierCurveTo(a, b, d, e, f, g))
           break
         case 'close':
+          flush(true)
           path.closePath()
           x = startX
           y = startY
           break
         case 'arcTo':
+          if (strokes) {
+            const u = x,
+              v = y
+            pending.push(() => arc(strokes, cmd, value, sx, sy, u, v))
+          }
           ;[x, y] = arc(path, cmd, value, sx, sy, x, y, bounds)
           break
       }
+      if (cmd.localName !== 'lnTo') lastLine = undefined
       if (points.length) [x, y] = points.at(-1)!
     }
+    flush()
     const last = vertices?.at(-1)
     if (vertices && last && last[0] === startX && last[1] === startY) vertices.pop()
     const mode = attr(n, 'fill')
     return {
       path,
+      dashed: strokes,
       mode,
       vertices,
       bounds,

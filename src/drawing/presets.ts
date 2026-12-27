@@ -10,9 +10,10 @@ export function geometry(
   connector = false,
   compound = false,
   polygon = false,
+  dashed = false,
 ): Geometry {
   const custom = get(pr, 'custGeom')
-  if (custom) return evaluate(custom, w, h, undefined, compound, polygon)
+  if (custom) return evaluate(custom, w, h, undefined, compound, polygon, dashed)
   const preset = get(pr, 'prstGeom')
   const name = attr(preset, 'prst') ?? (connector ? 'line' : 'rect')
   return evaluate(
@@ -22,6 +23,7 @@ export function geometry(
     get(preset, 'avLst'),
     compound,
     polygon && name !== 'rect',
+    dashed,
   )
 }
 
