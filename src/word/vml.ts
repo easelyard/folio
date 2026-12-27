@@ -1,4 +1,4 @@
-import { attr, children, get, num, yes } from '../container/package.js'
+import { attr, children, get, num, rel, yes } from '../container/package.js'
 import { LegacyParts } from '../container/legacy.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
@@ -10,54 +10,10 @@ import { cellHeight } from './characters.js'
 import type { Layout } from './paragraph.js'
 import type { Sheet } from './pagination.js'
 import { layoutTextBox } from './textBox.js'
+import { decoration, pair, shapeType } from './vmlGeometry.js'
+import { coordinates, degrees, disabled, length, opacity, style, vmlPaint } from './vmlStyle.js'
 
 type Frame = Extract<Item, { kind: 'image' }>
-
-function style(n: Element) {
-  const values = new Map<string, string>()
-  for (const part of attr(n, 'style')?.split(';') ?? []) {
-    const [name, value] = part.split(':')
-    const key = name.trim().toLowerCase()
-    if (value) values.set(key, (key === 'font-family' ? value : value.toLowerCase()).trim())
-  }
-  return (key: string) => values.get(key) ?? ''
-}
-
-function length(value: string) {
-  const match = /^([-+]?(?:\d+\.?\d*|\.\d+))(pt|in|px|pc|cm|mm)?$/i.exec(value)
-  return match
-    ? Number(match[1]) *
-        ({ pt: 4 / 3, in: 96, px: 1, pc: 16, cm: 96 / 2.54, mm: 96 / 25.4 }[
-          match[2]?.toLowerCase()
-        ] ?? 1)
-    : 0
-}
-
-const disabled = (n: Element, key: string) =>
-  ['0', 'f', 'false', 'off'].includes(attr(n, key)?.toLowerCase() ?? '')
-const plainText = (n: Element) =>
-  Array.from(n.attributes).some((a) => a.localName === 'spt' && a.value === '136')
-
-function opacity(node: Element) {
-  const fill = get(node, 'fill')
-  if (disabled(node, 'filled') || (fill && disabled(fill, 'on'))) return 0
-  const value = attr(fill, 'opacity')?.toLowerCase() ?? '1'
-  return Math.min(
-    1,
-    parseFloat(value) / (value.endsWith('f') ? 65536 : value.endsWith('%') ? 100 : 1),
-  )
-}
-
-function degrees(value: string) {
-  return (parseFloat(value) || 0) / (value.endsWith('fd') ? 65536 : 1)
-}
-
-function pair(n: Element, key: string, fallback: string) {
-  return (attr(n, key) ?? fallback)
-    .trim()
-    .split(/[\s,]+/)
-    .map(Number)
-}
 
 // VML groups position their children in a scaled, rotated coordinate
 // system. Word lays out each text story upright in its resulting frame.
@@ -69,25 +25,20 @@ export function vmlTextBoxes(
   cursor: { x: number; top: number; items: Item[] },
   floats: Item[],
 ) {
-  if (
-    (!pict.getElementsByTagNameNS('*', 'txbxContent').length &&
-      !pict.getElementsByTagNameNS('*', 'textpath').length) ||
-    pict.closest('*|txbxContent')
-  )
-    return false
+  if (pict.closest('*|txbxContent')) return false
   // Keep the existing picture path when the object also carries a bitmap.
   const picture = pict.getElementsByTagNameNS('*', 'imagedata')[0]
   if (picture && !picture.closest('*|txbxContent')) return false
-  const types = new Set(
-    children(pict, 'shapetype')
-      .filter(plainText)
-      .map((t) => '#' + attr(t, 'id')),
+  const types = new Map(
+    Array.from(pict.getElementsByTagNameNS('*', 'shapetype'), (t) => ['#' + attr(t, 'id'), t]),
   )
   const parts = new LegacyParts()
   const add = parts.add.bind(parts)
+  const story = pict.getElementsByTagNameNS('*', 'txbxContent')[0]
   const before = floats.length
+  let handledStory = false
   for (const root of children(pict)) {
-    const css = style(root)
+    const css = coordinates(root)
     if (css('position') !== 'absolute') continue
     const anchor = pict.ownerDocument.createElement('anchor')
     const z = parseInt(css('z-index'), 10) || 0
@@ -154,7 +105,7 @@ export function vmlTextBoxes(
     const group = add(anchor, 'wgp')
     const w = horizontal.size,
       h = vertical.size
-    if (!(w > 0 && h > 0 && Math.max(w, h) < 100000)) continue
+    if (!(w >= 0 && h >= 0 && w + h > 0 && Math.max(w, h) < 100000)) continue
     function visit(
       node: Element,
       props: typeof css,
@@ -164,6 +115,11 @@ export function vmlTextBoxes(
       depth: number,
     ) {
       if (depth > 40) throw Error('Excessive drawing nesting')
+      if (props('visibility') === 'hidden' || props('display') === 'none') {
+        // Prevent the paragraph fallback from making a hidden story inline.
+        handledStory ||= !!story && node.contains(story)
+        return
+      }
       const flip = props('flip')
       const axes = parent
         .scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
@@ -175,17 +131,29 @@ export function vmlTextBoxes(
           sy = height / cy
         if (!(sx > 0 && sy > 0 && Number.isFinite(sx + sy))) return
         for (const child of children(node)) {
-          const loc = style(child)
-          const cw = length(loc('width')) * sx,
-            ch = length(loc('height')) * sy
-          const x = (length(loc('left')) - ox) * sx + (cw - width) / 2
-          const y = (length(loc('top')) - oy) * sy + (ch - height) / 2
-          if (cw > 0 && ch > 0 && Math.max(cw, ch, Math.abs(x), Math.abs(y)) < 100000)
+          const loc = coordinates(child)
+          // The center stays in group coordinates. A quarter-turned
+          // drawing takes the other axis's scale for each local edge.
+          // Text frames already apply their own orientation below.
+          const dx = length(loc('width')),
+            dy = length(loc('height'))
+          const x = (length(loc('left')) - ox) * sx + (dx * sx - width) / 2
+          const y = (length(loc('top')) - oy) * sy + (dy * sy - height) / 2
+          const swap = Math.round(degrees(loc('rotation')) / 90) % 2 !== 0 && !get(child, 'textbox')
+          const cw = dx * (swap ? sy : sx),
+            ch = dy * (swap ? sx : sy)
+          if (
+            cw >= 0 &&
+            ch >= 0 &&
+            cw + ch > 0 &&
+            Math.max(cw, ch, Math.abs(x), Math.abs(y)) < 100000
+          )
             visit(child, loc, cw, ch, axes.translate(x, y), depth + 1)
         }
         return
       }
       const path = get(node, 'textpath')
+      const type = types.get(attr(node, 'type') ?? '')
       if (
         !depth &&
         path &&
@@ -193,15 +161,16 @@ export function vmlTextBoxes(
         attr(path, 'string') &&
         node.localName === 'shape' &&
         (attr(node, 'type') === '#_x0000_t136' ||
-          types.has(attr(node, 'type') ?? '') ||
-          plainText(node))
+          shapeType(type) === '136' ||
+          shapeType(node) === '136')
       ) {
         const label = attr(path, 'string')!
         if (
           label.length > 65536 ||
           !label.trim() ||
-          props('visibility') === 'hidden' ||
-          disabled(path, 'on') ||
+          !width ||
+          !height ||
+          disabled(attr(path, 'on')) ||
           !(opacity(node) > 0)
         )
           return
@@ -222,7 +191,48 @@ export function vmlTextBoxes(
       }
       const box = get(node, 'textbox'),
         content = get(box, 'txbxContent')
-      if (!box || !content || !['shape', 'rect', 'oval'].includes(node.localName)) return
+      const fill = add(group, 'wsp')
+      const pr = add(fill, 'spPr')
+      if (!box) {
+        if (path || node.namespaceURI !== 'urn:schemas-microsoft-com:vml') return
+        const brush = get(node, 'fill') ?? get(type, 'fill')
+        // Only solid brushes can be translated here. Never resolve a link.
+        if (
+          brush &&
+          (rel(brush) ||
+            attr(brush, 'src') ||
+            (attr(brush, 'type') ?? 'solid').toLowerCase() !== 'solid')
+        )
+          return
+        const kind = decoration(add, pr, node, type, width, height)
+        if (!kind) return
+        let rot = Math.round((Math.atan2(axes.b, axes.a) * 10800000) / Math.PI)
+        let mirrored = axes.a * axes.d < axes.b * axes.c
+        // Axis-aligned VML rectangles start their dash pattern at their
+        // lower-left corner even after a rotation or reflection.
+        if (kind === 'rect' && rot % 5400000 === 0) {
+          if (rot % 10800000) [width, height] = [height, width]
+          rot = 0
+          mirrored = true
+        }
+        add(pr, 'xfrm', {
+          rot,
+          flipV: mirrored ? '1' : undefined,
+        })
+        vmlPaint(add, pr, node, type, kind)
+        frames.push({
+          kind: 'image',
+          fill,
+          width,
+          height,
+          x: axes.e - width / 2,
+          y: axes.f - height / 2,
+          behind: false,
+        })
+        return
+      }
+      if (!width || !height || !content || !['shape', 'rect', 'oval'].includes(node.localName))
+        return
       const flow = style(box)
       const turn =
         flow('layout-flow') === 'vertical'
@@ -238,25 +248,10 @@ export function vmlTextBoxes(
       if (swap) [width, height] = [height, width]
       // Rotate the frame only for vertical flow. Keep the original
       // XML story for run styles, relationships, numbering and fields.
-      const fill = add(group, 'wsp')
-      const pr = add(fill, 'spPr')
       if (turn) add(pr, 'xfrm', { rot: turn * 5400000 })
       const oval = node.localName === 'oval'
       add(pr, 'prstGeom', { prst: oval ? 'ellipse' : 'rect' })
-      function paint(color: string, off: string, line = false) {
-        const enabled = !disabled(node, off)
-        const parent = line
-          ? add(pr, 'ln', { w: enabled ? length(attr(node, 'strokeweight') ?? '1pt') * 9525 : 0 })
-          : pr
-        if (!enabled) add(parent, 'noFill')
-        else
-          add(add(parent, 'solidFill'), 'srgbClr', {
-            val:
-              /^#([a-f0-9]{6})/i.exec(attr(node, color) ?? '')?.[1] ?? (line ? '000000' : 'FFFFFF'),
-          })
-      }
-      paint('fillcolor', 'filled')
-      paint('strokecolor', 'stroked', true)
+      vmlPaint(add, pr, node, type)
       const inset = attr(box, 'inset')?.split(',')
       const ins = [9.6, 4.8, 9.6, 4.8].map((d, k) =>
         inset?.[k]?.trim() ? length(inset[k].trim()) : d,
@@ -289,6 +284,7 @@ export function vmlTextBoxes(
         behind: false,
       }
       layoutTextBox(layout, item, content, grid)
+      handledStory = true
       const shift = turn ? (item.height - item.width) / 2 : 0
       item.x = axes.e - width / 2 + shift
       item.y = axes.f - height / 2 - shift
@@ -317,7 +313,9 @@ export function vmlTextBoxes(
         textBox: frames,
       })
   }
-  return floats.length > before
+  // Decorations may share a pict with an inline or unsupported text box.
+  // Preserve the paragraph's text fallback when no story was laid out.
+  return handledStory || (!story && floats.length > before)
 }
 
 // VML plain text WordArt maps the whole advance to the frame width
