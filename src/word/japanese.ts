@@ -232,10 +232,12 @@ export function adjustJapaneseLine(
           ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * fraction)
           : item.shrink * fraction
       if (trim > 0) {
-        // A leading middle dot gives up only its trailing bearing.
-        // Centered Chinese stops keep their ink centered in the new cell.
+        // Taking only the trailing bearing of a Japanese middle dot
+        // at a line edge leaves its ink at the original position.
         const anchored =
-          (i === start && middleDot.test(item.text)) || (item === tail && !!edge.overhang)
+          (item === tail && !!edge.overhang) ||
+          (middleDot.test(item.text) &&
+            (i === start || (item === tail && item.font.japanese && trim === edge.trim)))
         trimMark(item, trim, anchored)
       }
       shift += trim
