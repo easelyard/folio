@@ -558,6 +558,7 @@ const kyokasho: JapaneseWidths = {
 // native design units. HGP has eight units per measured step.
 const gothic = {
   ascii: gothicAscii,
+  symbols: { '·': 52 },
   kana: gothicKana,
   wide: gothicWide,
   doubleAngle: 128,
@@ -641,6 +642,7 @@ export const japaneseWidths: ReadonlyMap<string, JapaneseWidths> = new Map<strin
     'MS PMincho',
     {
       ascii: minchoAscii,
+      symbols: { '·': 57 },
       kana: minchoKana,
       wide: minchoWide,
       doubleAngle: 128,

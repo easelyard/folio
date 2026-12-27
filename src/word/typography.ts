@@ -48,7 +48,7 @@ export function displayText(text: string, font: Font) {
 }
 
 const reduced = /[\p{Ll} ]/u
-const cellText = /^[\x20-\x7e\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
+const cellText = /^[\x20-\x7e\u00b7\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
 type CellProfile = {
   scale: number
   ink: Font
@@ -64,6 +64,14 @@ type CellProfile = {
 function fullCell(text: string, font: Font) {
   return cellText.test(text) || ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text))
 }
+
+// Use the design advance before weight and scale. The fixed-pitch
+// Japanese families use a narrow U+00B7, the Chinese families a full cell.
+function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
+  if (table) return (japaneseAdvance(text[0], table) * em) / 256
+  return text.charCodeAt(0) < 128 || (text === '·' && font.fixedJapanese) ? em / 2 : em
+}
+
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
 
 // Width percentages in Word are integral. Scale the face's average
@@ -536,18 +544,14 @@ export class WordMeasure {
   }
 
   private substituteWidth(text: string, font: Font, profile: CellProfile) {
-    const { table, em, ligatures, latin } = profile
+    const { em, ligatures, latin } = profile
     const glyph = text.length > 1 ? ligatures?.get(text) : undefined
     const units =
       glyph ??
       (text === '¥' || (text === '\\' && displayText(text, font) === '¥')
         ? latin?.yen
         : (latin?.ascii[text.charCodeAt(0) - 32] ?? latin?.symbols?.[text])) ??
-      (table
-        ? (japaneseAdvance(text[0], table) * em) / 256
-        : text.charCodeAt(0) < 128
-          ? em / 2
-          : em)
+      cellUnits(text, font, profile)
     const width =
       (this.scaledCell(units, profile) * font.size) / em + font.spacing * font.widthScale
     return Math.max(0, width) * (glyph === undefined ? text.length : 1)
@@ -987,19 +991,16 @@ export class WordMeasure {
     const { widthScale, size, spacing, identity } = font
     const plain = widthScale === 1 && !spacing ? font : { ...font, spacing: 0, widthScale: 1 }
     const em = Math.round(size * leaderUnitsPerPixel)
-    // Missing fixed-pitch faces reserve a full cell for the middle dot
-    // and a half cell for ASCII. Use the unemboldened cell here since
-    // the print path adds its own weight adjustment after rounding.
-    const profile = this.cellProfile(plain)
+    // The print path adds synthetic weight after rounding. Start
+    // from unemboldened design advances even with a substitute face.
+    const single = !identity.alias && !identity.embedded && singleWeight.test(identity.family ?? '')
+    const profile = single ? this.cellProfile(plain) : undefined
     const nominal =
-      profile?.substitute && !profile.latin && !profile.table
-        ? text.charCodeAt(0) < 128
-          ? 0.5
-          : 1
+      profile?.substitute && !profile.latin
+        ? cellUnits(text, font, profile) / profile.em
         : this.advance(text, plain) / size
     // The print path rounds through sixteenths of a device unit.
     let advance = Math.round(Math.round(nominal * em * 16) / 16)
-    const single = !identity.alias && !identity.embedded && singleWeight.test(identity.family ?? '')
     if (single && identity.bold) advance++
     if (widthScale !== 1) {
       const latin = font.latinWidths ?? font.localLatin
