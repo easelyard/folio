@@ -59,7 +59,15 @@ export type Item = Box &
         overhang?: number
         inkOffset?: number
       }
-    | { kind: 'image'; fill: Element; behind: boolean; textBox?: Item[]; clipTop?: number }
+    | {
+        kind: 'image'
+        fill: Element
+        behind: boolean
+        textBox?: Item[]
+        clipTop?: number
+        /** Original picture and center offset inside its inline advance. */
+        picture?: Box & { advance: number; clip?: { y: number; height: number } }
+      }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )
 

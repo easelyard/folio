@@ -1,4 +1,5 @@
 import { attr, get, num, px, yes } from '../container/package.js'
+import { plainPicture, pictureTurn } from '../drawing/shape.js'
 import { floatingLayers } from './legacy/pictures.js'
 import type { Item } from './model.js'
 import { descendant, wordShape } from './runs.js'
@@ -10,11 +11,14 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
   const anchor = get(n, 'anchor')
   const container = anchor ?? get(n, 'inline')
   const extent = get(container, 'extent')
+  const pic = get(container, 'graphic', 'graphicData', 'pic')
+  const bitmap = get(pic, 'blipFill')
   const fill =
     (anchor && floatingLayers.has(anchor) ? anchor : undefined) ??
     wordShape(n) ??
     descendant(n, 'chart') ??
     descendant(n, 'relIds') ??
+    (bitmap && pic) ??
     descendant(n, 'blipFill') ??
     descendant(n, 'imagedata')
 
@@ -32,14 +36,33 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
   const w = px(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
     h = px(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
   if (!(w > 0 && h > 0) && !(anchor && floatingLayers.has(anchor))) return
-  const scale = anchor ? 1 : Math.min(1, width / w)
+  // Word gives an inline picture a quarter-turned line box when its
+  // rotation is closer to vertical. Its effects participate in alignment.
+  // An anchored picture rotates about the original floating frame.
+  let picture
+  let cx = w,
+    cy = h
+  if (fill === pic && !anchor) {
+    const turn = pictureTurn(num(get(pic, 'spPr', 'xfrm'), 'rot'))
+    const effect = get(container, 'effectExtent')
+    const left = px(num(effect, 'l')),
+      top = px(num(effect, 't'))
+    const right = px(num(effect, 'r')),
+      bottom = px(num(effect, 'b'))
+    cx = (turn ? h : w) + left + right
+    cy = (turn ? w : h) + top + bottom
+    if (!(cx > 0 && cy > 0 && Number.isFinite(cx + cy))) return
+    picture = { x: (left - right) / 2, y: (top - bottom) / 2, width: w, height: h, advance: cx }
+  }
+  const scale = anchor ? 1 : Math.min(1, width / cx)
   const image: Item = {
     kind: 'image',
-    fill,
+    fill: fill === pic && bitmap && plainPicture(pic) ? bitmap : fill,
     x,
     y: 0,
-    width: w * scale,
-    height: h * scale,
+    width: cx * scale,
+    height: cy * scale,
+    picture,
     behind: false,
   }
 

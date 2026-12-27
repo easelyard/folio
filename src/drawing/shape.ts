@@ -7,6 +7,29 @@ import { geometry, fillPath, arrow } from './presets.js'
 import type { ShapePath } from './geometry.js'
 import { Images } from './images.js'
 
+// DrawingML angles use 60,000 units per degree. Frames closer to a
+// quarter turn exchange the horizontal and vertical layout dimensions.
+export const pictureTurn = (rotation: number) => Math.round(rotation / 5400000) % 2 !== 0
+
+// A rectangular bitmap with no outline or effects can use the image
+// decoder directly, avoiding a second antialiased mask at its edges.
+export function plainPicture(shape: Element) {
+  const pr = get(shape, 'spPr'),
+    fill = fillNode(get(pr, 'ln')),
+    xf = get(pr, 'xfrm')
+  return (
+    (attr(get(pr, 'prstGeom'), 'prst') ?? 'rect') === 'rect' &&
+    !get(pr, 'custGeom') &&
+    (!fill || fill.localName === 'noFill') &&
+    !get(shape, 'style') &&
+    !get(pr, 'effectLst')?.childElementCount &&
+    !get(pr, 'sp3d') &&
+    !num(xf, 'rot') &&
+    !yes(attr(xf, 'flipH')) &&
+    !yes(attr(xf, 'flipV'))
+  )
+}
+
 interface ShapeFrame {
   shape: Element
   props: NodeRef[]
@@ -14,6 +37,7 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
+  pictureOutline?: boolean
   units?: { x: number; y: number; shear: number }
   w: number
   h: number
@@ -96,6 +120,7 @@ export async function paintShape(
     inherited: lines.slice(1),
     connector,
     scale: groupScale,
+    picture: frame.pictureOutline,
   })
   const effects = throughReference('effectRef')
     .map((n) => get(n, 'effectLst'))
@@ -170,7 +195,22 @@ export async function paintShape(
     if (pending) await pending
     if (part.fill && brush) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
-    if (part.stroke && outline) outlinePath(c, part, outline)
+    if (part.stroke && outline && !frame.pictureOutline) outlinePath(c, part, outline)
+  }
+  if (frame.pictureOutline && outline) {
+    // Picture borders sit outside the bitmap. Keep the original mask
+    // and expand only the path followed by the center of the pen.
+    const d = c.lineWidth
+    const extended = geometry(pr, w + d, h + d, connector, typeof outline === 'string')
+    c.save()
+    c.translate(-d / 2, -d / 2)
+    // The preset rectangle starts its dashes along the bottom edge.
+    if ((!kind || kind === 'rect') && !get(pr, 'custGeom') && c.getLineDash().length) {
+      c.translate(0, h + d)
+      c.scale(1, -1)
+    }
+    for (const part of extended.paths) if (part.stroke) outlinePath(c, part, outline)
+    c.restore()
   }
   if (outline && paths.some((p) => p.stroke)) {
     const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)

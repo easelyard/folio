@@ -257,6 +257,7 @@ export function stroke(
     scale?: number
     geometry?: NodeRef
     placeholder?: string
+    picture?: boolean
   },
 ) {
   const def = matrix(theme, ref, true)
@@ -271,7 +272,7 @@ export function stroke(
     (options?.inherited || !line)
   )
     return false
-  const width =
+  let width =
     px(
       num(
         chain.find((n) => attr(n, 'w') != null),
@@ -279,6 +280,11 @@ export function stroke(
         9525,
       ),
     ) / (options?.scale ?? 1)
+  if (options?.picture && width === 0) {
+    // A zero-width picture line is a device hairline.
+    const { a, b } = c.getTransform()
+    width = 1 / (Math.hypot(a, b) || 1)
+  }
   if (fill?.localName === 'noFill' || width <= 0) return false
   c.lineWidth = width
   const base = options?.placeholder ?? color(ref, theme)
@@ -290,7 +296,12 @@ export function stroke(
   c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
   lineJoin(c, chain, options?.geometry ?? line?.parentElement)
   const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
-  c.setLineDash(dashPattern(dash, width))
+  const pattern = dashPattern(dash, width)
+  if (options?.picture && c.lineCap !== 'butt') {
+    // A projecting cap contributes half a pen width at each end.
+    for (let i = 0; i < pattern.length; i++) pattern[i] += i % 2 ? width : -width
+  }
+  c.setLineDash(pattern)
   const compound = attr(
     chain.find((n) => attr(n, 'cmpd') != null),
     'cmpd',

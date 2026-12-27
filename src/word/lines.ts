@@ -221,6 +221,7 @@ export function finishLine(
     pictureBelow = 0,
     above = 0,
     below = 0
+  let hasPicture = false
   let decorated = false,
     runAbove = 0,
     runBelow = 0
@@ -323,7 +324,8 @@ export function finishLine(
       below = Math.max(below, item.box.below * item.scale)
     } else {
       imageHeight = Math.max(imageHeight, item.height)
-      if (item.kind === 'image' && rule === 'auto' && grid > 0) {
+      if (item.kind === 'image' && item.picture) hasPicture = true
+      else if (item.kind === 'image' && rule === 'auto' && grid > 0) {
         const inline = item.fill.closest('*|inline')
         if (inline) {
           // Include wp:effectExtent at the same scale as the drawing.
@@ -384,7 +386,7 @@ export function finishLine(
   // Word rounds the combined extent to twips before counting grid lines.
   // Icons that already fit in the text line keep their normal placement.
   const pictureTwips = Math.round((pictureAbove + pictureBelow) * 15)
-  const snapPicture = pictureAbove > 0 && pictureTwips > Math.round(line * 15)
+  const snapPicture = !hasPicture && pictureAbove > 0 && pictureTwips > Math.round(line * 15)
   if (snapPicture) imageHeight = Math.ceil(pictureTwips / Math.max(1, Math.round(grid * 15))) * grid
   let height = Math.max(1, line, imageHeight, above + below)
   // Exact spacing sets its own baseline. A grid centers the natural
@@ -397,21 +399,37 @@ export function finishLine(
   let baseline: number
   const inline =
     imageHeight > 0 &&
-    rule === 'auto' &&
-    !grid &&
     !above &&
     !below &&
-    items.some((item) => item.kind === 'image' && item.fill.closest('*|inline'))
+    (hasPicture ||
+      (rule === 'auto' &&
+        !grid &&
+        items.some((item) => item.kind === 'image' && item.fill.closest('*|inline'))))
   if (inline) {
     // A picture sits on the text baseline. With no visible text it uses
     // the whole line cell and leaves no separate descent.
     const top = dominant ? ascent : cellHeight(base)
-    const factor = Math.max(0, number(spacing, 240) / 240)
-    // Space the font cell only. The part of the picture that extends
-    // above the ascent contributes its full height at any line spacing.
-    const excess = Math.max(0, imageHeight - top)
-    baseline = excess + top * Math.min(1, factor)
-    height = Math.max(1, excess + (top + descent) * factor)
+    if (rule === 'exact') {
+      height = Math.max(1, line)
+      baseline = height * 0.8
+    } else if (grid || rule === 'atLeast') {
+      // Align the complete inline cell, including visible text descenders.
+      // Minimum spacing adds room above the last occupied grid band.
+      // Without visible text the grid centers the picture alone.
+      const cell = Math.max(imageHeight, grid ? ascent : top) + descent
+      const snapped = grid
+        ? Math.ceil(Math.round(cell * 15) / Math.max(1, Math.round(grid * 15))) * grid
+        : cell
+      height = Math.max(1, snapped, grid ? line : twips(spacing))
+      baseline = height - descent - ((rule === 'auto' ? height : snapped) - cell) / 2
+    } else {
+      const factor = Math.max(0, number(spacing, 240) / 240)
+      // Space only the font cell. The part of the picture above the
+      // ascent contributes its full height at any line spacing.
+      const excess = Math.max(0, imageHeight - top)
+      baseline = excess + top * Math.min(1, factor)
+      height = Math.max(1, excess + (top + descent) * factor)
+    }
   } else if (textOnly && rule === 'exact') baseline = height * 0.8
   else if (textOnly && textAscent !== undefined) {
     if (grid) baseline = textAscent + (height - pitch) / 2
@@ -439,14 +457,6 @@ export function finishLine(
     height = Math.max(height, baseline + runBelow)
   }
   const pictureBottom = inline ? baseline : snappedBottom
-  // WordprocessingML clips compressed inline pictures at the line top.
-  // LegacyParts uses unqualified elements and keeps the displaced ink.
-  if (inline && imageHeight > baseline) {
-    for (const item of items) {
-      if (item.kind === 'image' && item.fill.namespaceURI && item.height > baseline)
-        item.clipTop = item.height - baseline
-    }
-  }
   let used = x,
     visible = items.length
   for (let i = items.length - 1; i >= 0; i--) {
@@ -572,6 +582,13 @@ export function finishLine(
         : item.kind === 'formula'
           ? baseline - item.box.above * item.scale
           : pictureBottom - item.height
+    if (item.kind === 'image') {
+      // Picture ink may overhang the box, up to either line edge.
+      // Unqualified legacy elements keep their displaced ink.
+      if (item.picture) item.picture.clip = { y: -item.y, height }
+      else if (inline && item.fill.namespaceURI && item.height > baseline)
+        item.clipTop = item.height - baseline
+    }
     if (justify && i >= start && (!japanese || i + 1 < visible)) {
       if (gaps === 0 && visible - start > 1) offset += extra / (visible - start - 1)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))

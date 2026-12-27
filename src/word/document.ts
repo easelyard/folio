@@ -122,18 +122,31 @@ async function draw(
   async function image(item: ImageItem) {
     c.save()
     c.translate(item.x, item.y)
-    if (item.clipTop) {
+    const frame = item.picture
+    const scale = frame ? item.width / frame.advance : 1
+    const w = frame ? frame.width * scale : item.width
+    const h = frame ? frame.height * scale : item.height
+    const left = frame ? (item.width - w) / 2 + frame.x * scale : 0
+    const top = frame ? (item.height - h) / 2 + frame.y * scale : 0
+    const clip = frame?.clip
+    const pic = item.fill.localName === 'pic'
+    if (clip && (pic || top < clip.y || top + h > clip.y + clip.height)) {
+      // Clip inline ink to its line, with room to overhang on either side.
+      c.beginPath()
+      c.rect(-page.size.width, clip.y, item.width + page.size.width * 2, clip.height)
+      c.clip()
+    } else if (item.clipTop) {
       c.beginPath()
       c.rect(0, item.clipTop, item.width, item.height - item.clipTop)
       c.clip()
     }
+    if (frame) c.translate(left, top)
     const legacy = floatingLayers.get(item.fill)
     if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
-    else if (item.fill.localName === 'wsp') {
+    else if (item.fill.localName === 'wsp' || pic) {
       const shape = item.fill,
         pr = get(shape, 'spPr'),
         xf = get(pr, 'xfrm')
-      const { width: w, height: h } = item
       const flipX = yes(attr(xf, 'flipH')) ? -1 : 1
       const flipY = yes(attr(xf, 'flipV')) ? -1 : 1
       c.translate(w / 2, h / 2)
@@ -147,7 +160,8 @@ async function draw(
         props: [pr],
         chain: [shape],
         groupFill: undefined,
-        groupScale: 1,
+        groupScale: 1 / scale,
+        pictureOutline: pic,
         w,
         h,
       })
@@ -166,7 +180,7 @@ async function draw(
       if (chart) await drawChart(paint, pkg, chart, theme, item.width, item.height, images)
     } else if (item.fill.localName === 'relIds')
       await diagram(paint, pkg, images, item.fill, theme, item.width, item.height)
-    else await images.draw(c, item.fill, item.width, item.height, theme)
+    else await images.draw(c, item.fill, w, h, theme)
     c.restore()
   }
   async function paintItems(items: Item[]) {
