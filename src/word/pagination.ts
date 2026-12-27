@@ -747,7 +747,7 @@ function paginateBody(
       after = p.after
     }
 
-    function floatTable(block: Element, rows: TableRow[]) {
+    function floatTable(block: Element, rows: TableRow[], previous?: Paragraph) {
       const props = get(block, 'tblPr', 'tblpPr')
       if (
         !props ||
@@ -776,7 +776,7 @@ function paginateBody(
       if (
         box.right <= 0 ||
         box.left >= content ||
-        box.top < y - 0.001 ||
+        box.top < page.start - 0.001 ||
         box.bottom > page.end - page.noteHeight ||
         page.exclusions?.some(
           (b) =>
@@ -784,6 +784,29 @@ function paginateBody(
         )
       )
         return false
+      if (box.top < y - 0.001) {
+        // A table anchored above the cursor can reach the preceding line.
+        // Only move a complete text line sideways, preserving all
+        // vertical positions and the current page break.
+        if (!previous || previous.floats.length || previous.fallbackReserve) return false
+        const last = previous.lines.at(-1)
+        if (
+          !last ||
+          page.exclusions ||
+          page.notes.length ||
+          last.pageBreak ||
+          !last.items.length ||
+          last.items.length > page.items.length ||
+          last.items.some((item) => item.kind !== 'text' || item.note) ||
+          box.top < y - last.height - 0.001
+        )
+          return false
+        const lineTop = y - last.height
+        const move = besideTables(last, lineTop, content, [box])
+        if (move.y !== lineTop) return false
+        for (let i = page.items.length - last.items.length; i < page.items.length; i++)
+          page.items[i].x += move.x
+      }
       place(page, items, left, top)
       ;(page.exclusions ??= []).push(box)
       page.floatBottom = Math.max(page.floatBottom ?? 0, box.bottom)
@@ -897,8 +920,9 @@ function paginateBody(
         pending = p
       } else {
         const rows = tableRows(block, content, layout, tablePitch, 0, centeredWidth)
+        const previous = pending
         if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
-        if (!floatTable(block, rows)) table(rows)
+        if (!floatTable(block, rows, previous)) table(rows)
       }
     }
     // Defer only the terminal manual break so the next section owns

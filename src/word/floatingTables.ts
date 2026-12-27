@@ -113,7 +113,8 @@ export function floatingStory(
     // Word includes an outer pixel in the horizontal wrapping frame.
     const box = {
       left: left + x - twips(value(props, 'leftFromText')),
-      right: right + x + 1 + twips(value(props, 'rightFromText')),
+      // Even a zero right gutter leaves half a point before the text.
+      right: right + x + 1 + Math.max(10 / 15, twips(value(props, 'rightFromText'))),
       top: 0,
       bottom: 0,
     }
