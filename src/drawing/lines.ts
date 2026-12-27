@@ -377,18 +377,35 @@ function alignLine(
   align: string,
   width: number,
   last: boolean,
+  keepHighlight: boolean,
   rtlMargin?: number,
   keepBlanks = false,
   space?: { left: number; right: number },
 ) {
-  // Keep trailing whitespace searchable even when it has no painted ink.
+  // Keep the full text for copying. Only the background needs the
+  // measured runs through the last highlighted blank.
   let end = line.runs.length
   let trailing = 0
   while (end && /^\s+$/.test(line.runs[end - 1].text)) end--
   if (end < line.runs.length) {
-    const tail = line.runs.splice(end)
-    line.trailing = tail.map((r) => r.text).join('')
-    trailing = tail.reduce((sum, r) => sum + r.width, 0)
+    let text = ''
+    let painted = end
+    for (let i = end; i < line.runs.length; i++) {
+      const run = line.runs[i]
+      text += run.text
+      trailing += run.width
+      if (keepHighlight && run.highlight && run.text !== '\t') {
+        painted = i + 1
+        line.highlightExtra = trailing
+      }
+    }
+    line.trailing = text
+    line.runs.length = painted
+    if (painted > end) {
+      // Both arrays share the visible runs so justification moves the background too.
+      line.highlightRuns = line.runs
+      line.runs = line.runs.slice(0, end)
+    }
     line.width -= trailing
   }
   let extra = width - line.left - line.width
@@ -603,6 +620,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
         align,
         width - right - separator - (centeredEquation ? size * 0.224 : 0),
         line === lines.at(-1),
+        horizontal && !!frame.output,
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',
         space,

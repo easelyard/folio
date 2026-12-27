@@ -31,7 +31,7 @@ function highlightBox(row: Row, theme: Theme, baseline: number, center: number) 
   }
   if (row.endCell) include(row.height, row.endCell)
   let previous: Run['font'] | undefined
-  for (const { font, box } of row.runs) {
+  for (const { font, box } of row.highlightRuns ?? row.runs) {
     if (box) return
     if (font === previous) continue
     previous = font
@@ -427,7 +427,7 @@ export function text(
     let pad = Math.max(0, -top - offset, top + offset + y - h)
     for (const row of rows) {
       const x = left + row.left
-      pad = Math.max(pad, -x, x + row.width - w)
+      pad = Math.max(pad, -x, x + row.width + (row.highlightExtra ?? 0) - w)
       if (row.bullet) {
         const bx = x + (row.bullet.rtl ? row.width : 0) + row.bullet.offset
         pad = Math.max(pad, -bx, bx + row.bullet.width - w)
@@ -463,21 +463,22 @@ export function text(
       const selectionTop = (size: number) =>
         row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
       // Paint the line backgrounds first so italic overhangs stay visible.
-      if (row.runs.some((run) => run.highlight)) {
+      const runs = row.highlightRuns ?? row.runs
+      if (runs.some((run) => run.highlight)) {
         let cursor = x
         const band =
           !vertical || vertical === 'horz'
             ? highlightBox(row, theme, baseline, selectionTop(row.height) + row.height / 2)
             : undefined
-        for (let i = 0; i < row.runs.length; i++) {
-          const run = row.runs[i]
+        for (let i = 0; i < runs.length; i++) {
+          const run = runs[i]
           const start = cursor
           cursor += run.width
           if (!run.highlight || run.box || run.text === '\t') continue
           // Join adjacent tokens before rasterization to avoid hairline gaps.
           if (band)
-            while (i + 1 < row.runs.length) {
-              const next = row.runs[i + 1]
+            while (i + 1 < runs.length) {
+              const next = runs[i + 1]
               if (next.highlight !== run.highlight || next.box || next.text === '\t') break
               cursor += next.width
               i++

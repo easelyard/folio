@@ -87,6 +87,8 @@ export type Row = {
   inkCenter?: number
   columnCenter?: number
   trailing?: string
+  highlightRuns?: Run[]
+  highlightExtra?: number
   manualBreak?: boolean
   endCell?: DesignCell
 }
