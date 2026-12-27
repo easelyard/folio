@@ -15,7 +15,7 @@ import { substitute } from '../fonts/family.js'
 import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import { symbolSlot, symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
-import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, type NodeRef } from '../container/package.js'
 import {
   type GlyphWidths,
   type Run,
@@ -31,6 +31,8 @@ import {
   listLayout,
   paragraphProperties,
 } from './typography.js'
+
+const japaneseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 function paragraphContent(
   para: Element,
@@ -86,7 +88,7 @@ function wrapParagraph(
   const { c } = frame
   const defs = ps.map((n) => get(n, 'defRPr'))
   const { marker, right } = list
-  const { lines, japaneseLineRules, addText, addEquation, newline, finish } = lineBuilder(
+  const { lines, japaneseLineRules, slideLtr, addText, addEquation, newline, finish } = lineBuilder(
     frame,
     ps,
     list,
@@ -127,6 +129,7 @@ function wrapParagraph(
   // Keep mixed-script paragraphs, tabs and math on their existing paths.
   // The sign may be in its own run. Preserve shaping across the whole
   // paragraph when a custom face supplies any part of the measurement.
+  let japanese: boolean | undefined
   let degree = false
   let ascii = true
   let hyphenated = false
@@ -144,10 +147,13 @@ function wrapParagraph(
         return true
       }
       ascii = false
+      if (r.localName === 'r' && japaneseScript.test(text)) {
+        japanese = true
+        return false
+      }
       degree ||= text.includes('°')
       return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
     })
-  let mixed: boolean | undefined
   // A missing threshold leaves diagram shaping to the browser.
   // Distinguish it from an explicit zero, which disables kerning.
   let inheritedKern = diagram ? number(defs, 'kern', -1) : 0
@@ -236,28 +242,6 @@ function wrapParagraph(
       (family === 'Cambria Math' || /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
     )
       prepareRomanWidths(frame, latin, kern)
-    // An ASCII span can occupy a separate run or share one with Japanese.
-    // Keep other scripts, tracked text and custom faces on their own paths.
-    if (
-      advances &&
-      !plain &&
-      kern &&
-      latin.meiryoLatin &&
-      !latin.font.spacing &&
-      latin.caps !== 'small' &&
-      !embedded &&
-      !typeface &&
-      /[ -~]/.test(content) &&
-      /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content) &&
-      (mixed ??=
-        !yes(prop(ps, 'rtl')) &&
-        runs.some(
-          (run) =>
-            run.localName === 'r' &&
-            /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(runText(run)),
-        ))
-    )
-      latin.kernAscii = true
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
     const plainLatin = plain && device && !latin.shift && latin.caps !== 'small'
@@ -282,19 +266,26 @@ function wrapParagraph(
         advances.set(latin.font.face, widths)
       }
     }
-    // A hard hyphen stops Meiryo pair positioning on either side.
-    // Apply the same lookup to adjacent runs even if the hyphen is alone.
+    // Only mixed Japanese text and all-ASCII paragraphs with a hard
+    // hyphen need explicit Meiryo pairs across punctuation and run breaks.
     if (
-      widths &&
-      ascii &&
-      hyphenated &&
+      advances &&
+      slideLtr &&
       kern &&
       latin.meiryoLatin &&
       !embedded &&
       !latin.font.spacing &&
-      !yes(prop(ps, 'rtl'))
-    )
-      latin.kernAscii = true
+      latin.caps !== 'small' &&
+      !typeface
+    ) {
+      latin.kernAscii = plain
+        ? !!widths && ascii && hyphenated
+        : /[ -~]/.test(content) &&
+          /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content) &&
+          (japanese ??= runs.some(
+            (run) => run.localName === 'r' && japaneseScript.test(runText(run)),
+          ))
+    }
     // Persisted diagrams retain shaped advances. Apply their threshold
     // to measurement and paint without rounding individual glyphs.
     const setKerning = widths || (diagram && plainLatin && threshold >= 0)

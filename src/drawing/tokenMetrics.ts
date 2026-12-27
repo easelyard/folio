@@ -143,16 +143,20 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     return
   }
   const cells = documentCells(fonts)
-  if (cells.available(identity.name)) {
+  const installed = cells.available(identity.name)
+  if (!installed && !cells.missingCjk(identity)) return
+  const explicit = run.kernAscii && !cells.declaredCss(identity.name)
+  const kern = kerning === 'normal' || !!run.reduced?.pairs
+  const metrics =
+    family !== 'MS PGothic' && (!installed || explicit)
+      ? meiryoMetrics(bold, italic, explicit || kern)
+      : undefined
+  if (explicit) run.meiryoPairs = metrics?.adjustments
+  if (installed) {
     run.slideWidths = new Map()
   } else {
-    if (!cells.missingCjk(identity)) return
     const regular = japaneseWidths.get(family)!
     let table = (bold && regular.bold) || regular
-    const metrics =
-      family !== 'MS PGothic'
-        ? meiryoMetrics(bold, italic, kerning === 'normal' || !!run.reduced?.pairs)
-        : undefined
     if (metrics?.ascii) table = { ...table, ascii: metrics.ascii }
     const extra = Number(bold && !regular.bold)
     run.substituteWidths = {
@@ -161,15 +165,10 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
         return units && (units + extra) / 256
       },
       steps: new Map(),
-      pairs: metrics?.adjustments,
+      pairs: kern ? metrics?.adjustments : undefined,
     }
     // The substitute face cannot supply the requested kana pair spacing.
     run.kernFace = undefined
-  }
-  if (run.kernAscii && !cells.declaredCss(identity.name)) {
-    const { adjustments } = meiryoMetrics(bold, italic, true)
-    // PowerPoint stops pair positioning on both sides of a hard hyphen.
-    run.meiryoPairs = { get: (pair) => (pair.includes('-') ? undefined : adjustments?.get(pair)) }
   }
   // Both paths supersede the approximate Meiryo class advances.
   run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
@@ -229,6 +228,12 @@ function substituteGlyph(
   return { ...measured, advance, end: advance }
 }
 
+// PowerPoint stops Meiryo pair positioning on both sides of a hard hyphen.
+export function pairOffset(run: Run, a: string, b: string) {
+  if (run.meiryoPairs && (a === '-' || b === '-')) return 0
+  return (run.meiryoPairs ?? run.substituteWidths?.pairs)?.get(a + b) ?? 0
+}
+
 // DrawingML places each glyph on an eighth-point grid. Tracking follows
 // the rounding. Keep complex clusters on the original shaping path.
 function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
@@ -237,7 +242,6 @@ function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
   const { steps } = profile
   let width = 0
   let previous = ''
-  const kern = style.meiryoPairs ?? profile.pairs
   for (const ch of text) {
     let step = steps.get(ch)
     if (!step) {
@@ -247,7 +251,7 @@ function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
       if (profile.latin || ch.charCodeAt(0) <= 126) steps.set(ch, step)
     }
     if (text.length === 1) return step
-    if (kern && previous) width += (kern.get(previous + ch) ?? 0) * font.size
+    if (previous) width += pairOffset(style, previous, ch) * font.size
     previous = ch
     width += step.advance
   }
@@ -363,18 +367,26 @@ function designFont(font: MeasuredFont): MeasuredFont {
 
 // Tokenization splits words, spaces, punctuation and formatted runs.
 // Keep pair positioning across those boundaries only on the same line.
-export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: GlyphWidths) {
+export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: GlyphWidths) {
+  const a = (left.displayText ?? left.text).at(-1)!
+  const b = (right.displayText ?? right.text)[0]
+  if (right.reduced?.pairs && left.reduced === right.reduced)
+    return reducedPair(frame.c, right, a, b)
+  if (right.meiryoPairs) {
+    if ((!left.meiryoPairs && left.font.kerning !== 'normal') || left.font.face !== right.font.face)
+      return 0
+    return pairOffset(right, a, b) * right.font.size
+  }
+  if (!widths || right.font.kerning !== 'normal')
+    return right.kernFace ? kanaKerning(frame, left, right) : 0
   if (
     left.font.kerning !== 'normal' ||
     left.font.face !== right.font.face ||
+    (left.meiryoPairs && a === '-') ||
     simulation(frame.c, left.font)
   )
     return 0
-  const a = (left.displayText ?? left.text).at(-1)!
-  const b = (right.displayText ?? right.text)[0]
-  if (left.meiryoPairs && a === '-') return 0
-  if (right.substituteWidths)
-    return (right.substituteWidths.pairs?.get(a + b) ?? 0) * right.font.size
+  if (right.substituteWidths) return pairOffset(right, a, b) * right.font.size
   const first = widths.get(a),
     second = widths.get(b)
   if (!first || !second) return 0
@@ -504,7 +516,7 @@ function roundedAdvance(
       if (widths.size < 256) widths.set(ch, glyph)
     }
     if (style.meiryoPairs) {
-      if (previous) adjustment += style.meiryoPairs.get(previous + ch) ?? 0
+      if (previous) adjustment += pairOffset(style, previous, ch)
       previous = ch
     }
     units += Math.round(glyph.advance * 6)
@@ -525,7 +537,7 @@ function roundedAdvance(
 
 // A pair uses the size of the leading glyph, which may be a small capital.
 // Cache only printable ASCII pairs and share them between layout and paint.
-export function reducedPair(c: TextFrame['c'], run: Run, a: string, b: string) {
+function reducedPair(c: TextFrame['c'], run: Run, a: string, b: string) {
   const reduced = run.reduced
   const pairs = reduced?.pairs
   if (!pairs || !reduced) return 0

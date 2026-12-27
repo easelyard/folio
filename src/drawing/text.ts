@@ -17,6 +17,7 @@ import {
 import { isSlideShape, layoutText, singleSpacing } from './lines.js'
 import { effectMask, reflect } from './effects.js'
 import { gradientStops } from './colors.js'
+import { pairOffset } from './tokenMetrics.js'
 
 // A horizontal highlight covers the union of the bare font cells.
 // Each cell ends at its single-spaced descent, before baseline shifts.
@@ -230,9 +231,8 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
   } else if (steps && glyphs.length > 1) {
     let cursor = x
     let previous = ''
-    const kern = r.meiryoPairs ?? r.substituteWidths?.pairs
     for (const ch of glyphs) {
-      if (kern && previous) cursor += (kern.get(previous + ch) ?? 0) * r.font.size
+      if (previous) cursor += pairOffset(r, previous, ch) * r.font.size
       previous = ch
       paintAdvance(c, ch, r.font, cursor, y, r.substituteWidths?.steps.get(ch), factor, outline)
       cursor += steps.get(ch)!.advance + (r.slideWidths ? r.font.spacing : 0)

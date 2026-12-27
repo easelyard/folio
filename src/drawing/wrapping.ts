@@ -4,15 +4,14 @@ import { documentCells } from '../fonts/fallback.js'
 import type { Formula } from './math.js'
 import {
   kanaKerning,
-  latinKerning,
   notoGlyphs,
   keepStop,
   measureToken,
   meiryoWidths,
   prepareEastAsianWidths,
-  reducedPair,
   recoverTracking,
   splitWidth,
+  tokenKerning,
   tokenWidth,
 } from './tokenMetrics.js'
 import {
@@ -74,20 +73,6 @@ function* separateSymbols(parts: string[], { raw, symbols }: SymbolSlots) {
     if (start < token.length) yield token.slice(start)
     offset += token.length
   }
-}
-
-// Punctuation and formatting can split an ASCII pair into two tokens.
-function mixedPair(left: Run, right: Run) {
-  const pairs = right.meiryoPairs
-  if (
-    !pairs ||
-    (!left.meiryoPairs && left.font.kerning !== 'normal') ||
-    left.font.face !== right.font.face
-  )
-    return 0
-  const a = (left.displayText ?? left.text).at(-1)!
-  const b = (right.displayText ?? right.text)[0]
-  return (pairs.get(a + b) ?? 0) * right.font.size
 }
 
 // Walk back to the first legal boundary. Commit the move only if the
@@ -158,7 +143,9 @@ function carryRuns(
   // Interior pairs retain their original widths. Only the pair across
   // the chosen break loses its adjustment.
   const before = runs[start - 1]
-  const delta = mixedPair(before, tail[0]) || kanaKerning(frame, before, tail[0])
+  const delta = tail[0].meiryoPairs
+    ? tokenKerning(frame, before, tail[0])
+    : kanaKerning(frame, before, tail[0])
   before.width -= delta
   row.width -= delta
   const height = tail.reduce((m, r) => Math.max(m, r.size), 0)
@@ -284,7 +271,7 @@ export function lineBuilder(
     if (!start || start === row.runs.length) return false
     const tail = row.runs.splice(start)
     const before = row.runs[start - 1]
-    const delta = mixedPair(before, tail[0])
+    const delta = tail[0].meiryoPairs ? tokenKerning(frame, before, tail[0]) : 0
     before.width -= delta
     row.width -= advance + delta
     row.height = row.runs.reduce((max, run) => Math.max(max, run.size), 0)
@@ -374,21 +361,7 @@ export function lineBuilder(
       }
       const len = measured.width
       const previous = row.runs.at(-1)
-      const delta =
-        previous && measured.reduced?.pairs && previous.reduced === measured.reduced
-          ? reducedPair(
-              c,
-              measured,
-              (previous.displayText ?? previous.text).at(-1)!,
-              (measured.displayText ?? token)[0],
-            )
-          : previous && measured.meiryoPairs
-            ? mixedPair(previous, measured)
-            : previous && widths && measured.font.kerning === 'normal'
-              ? latinKerning(frame, previous, measured, widths)
-              : previous && measured.kernFace
-                ? kanaKerning(frame, previous, measured)
-                : 0
+      const delta = previous ? tokenKerning(frame, previous, measured, widths) : 0
       // Fit the complete Latin span in whole PowerPoint master units.
       // Keep fractional pair spacing for layout and ink after the break.
       const span = row.width + len + delta
@@ -575,5 +548,5 @@ export function lineBuilder(
     if (elastic) for (const line of lines) recoverTracking(c, line, width - right)
     return row
   }
-  return { lines, japaneseLineRules, addText, addEquation, newline, finish }
+  return { lines, japaneseLineRules, slideLtr, addText, addEquation, newline, finish }
 }
