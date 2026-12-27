@@ -3,6 +3,7 @@ import { fallbackCalibration } from '../render/advances.js'
 import { documentCells } from '../fonts/fallback.js'
 import type { Formula } from './math.js'
 import {
+  explicitPairs,
   kanaKerning,
   notoGlyphs,
   keepStop,
@@ -143,7 +144,7 @@ function carryRuns(
   // Interior pairs retain their original widths. Only the pair across
   // the chosen break loses its adjustment.
   const before = runs[start - 1]
-  const delta = tail[0].meiryoPairs
+  const delta = explicitPairs(tail[0])
     ? tokenKerning(frame, before, tail[0])
     : kanaKerning(frame, before, tail[0])
   before.width -= delta
@@ -271,7 +272,7 @@ export function lineBuilder(
     if (!start || start === row.runs.length) return false
     const tail = row.runs.splice(start)
     const before = row.runs[start - 1]
-    const delta = tail[0].meiryoPairs ? tokenKerning(frame, before, tail[0]) : 0
+    const delta = explicitPairs(tail[0]) ? tokenKerning(frame, before, tail[0]) : 0
     before.width -= delta
     row.width -= advance + delta
     row.height = row.runs.reduce((max, run) => Math.max(max, run.size), 0)
@@ -409,7 +410,7 @@ export function lineBuilder(
         if (row.runs.length && !canHang) {
           const join =
             slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
-          if (!join || !carryWord(token, measured.meiryoPairs ? len + delta : len))
+          if (!join || !carryWord(token, explicitPairs(measured) ? len + delta : len))
             breakBefore(token, len + delta, !!kinsoku)
         }
       }

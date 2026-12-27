@@ -30,6 +30,19 @@ const yaheiBold = [
   610, 1106, 2212, 2048, 2048, 2048, 2048, 900, 1972, 1251, 1251,
 ]
 
+// Keep stable views for the document's per-cut verification cache.
+export const yaheiMarks = '·▪•–—‘’“”…'
+const yaheiCuts = [yahei, yaheiBold].map((row, bold) => ({
+  em: 2048,
+  ascii: row.slice(0, 95),
+  marks: Array.from(yaheiMarks, (ch) => {
+    if (ch === '▪') return bold ? 782 : 783
+    // The middle dot matches a period in regular and a bullet in bold.
+    if (ch === '·') ch = bold ? '•' : '.'
+    return ch === '.' ? row[14] : row[95 + extra.indexOf(ch)]
+  }),
+}))
+
 // All four Arial Black styles gave the same widths and pair deltas at
 // 1024 and 2048 px. Both regular and bold requests select weight 900.
 // prettier-ignore
@@ -565,7 +578,7 @@ export function romanMetrics(
   fonts: ReadonlyMap<string, string>,
   identity: FontIdentity,
   kern: boolean,
-  marks = false,
+  marks: boolean | 'mixed' = false,
 ) {
   const { family, name, bold, italic, alias, embedded } = identity
   if (alias || embedded) return
@@ -592,13 +605,25 @@ export function romanMetrics(
   else if (marks || !/^Consolas$/i.test(name.trim())) return
   const cells = documentCells(fonts)
   const serif = widths === notoSerif || widths === notoSerifBold
-  // The PowerPoint Noto Serif cuts keep nominal positions above the kerning threshold.
-  if (!cells.missingLatin(identity) && !(serif && cells.notoSerifCut(bold))) return
+  const missing = cells.missingLatin(identity)
   // The localized spellings can resolve independently in the CSS stack.
   if (family === 'Microsoft YaHei') {
     const alternate = name.trim() === '微软雅黑' ? family : '微软雅黑'
-    if (fonts.has(alternate.toLowerCase()) || !cells.missingLatin({ ...identity, name: alternate }))
-      return
+    if (fonts.has(alternate.toLowerCase())) return
+    if (!missing || !cells.missingLatin({ ...identity, name: alternate })) {
+      if (marks !== 'mixed' || cells.declaredCss(alternate)) return
+      const target = missing ? alternate : name.trim()
+      const cut = 2 * Number(bold) + Number(italic)
+      const profile = yaheiCuts[Number(bold)]
+      if (
+        !cells.matchesSymbolFace(target, yaheiMarks, profile.marks, cut) ||
+        !cells.matchesAscii(target, cut, profile, true)
+      )
+        return
+    }
+  } else {
+    // The PowerPoint Noto Serif cuts keep nominal positions above the kerning threshold.
+    if (!missing && !(serif && cells.notoSerifCut(bold))) return
   }
   return {
     em: 2048,
@@ -606,13 +631,12 @@ export function romanMetrics(
     adjustments,
     units(ch: string) {
       if (ch.length !== 1) return 0
-      if (marks && family === 'Microsoft YaHei') {
-        if (ch === '▪') return bold ? 782 : 783
-        // The middle dot matches a period in regular and a bullet in bold.
-        if (ch === '·') ch = bold ? '•' : '.'
-      }
       let index = ch.charCodeAt(0) - 32
       if (index < 0 || index >= 95) {
+        if (marks && family === 'Microsoft YaHei') {
+          const mark = yaheiMarks.indexOf(ch)
+          if (mark >= 0) return yaheiCuts[Number(bold)].marks[mark]
+        }
         const offset = (widths === arialBlack ? arialBlackExtra : extra).indexOf(ch)
         if (offset < 0) return 0
         index = 95 + offset

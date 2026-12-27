@@ -203,7 +203,12 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
 
 // Use the same per-glyph fitting and paint steps as the Japanese profiles.
 // PowerPoint adds one native design unit when it simulates bold.
-export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean, marks = false) {
+export function prepareRomanWidths(
+  frame: TextFrame,
+  run: Run,
+  kern: boolean,
+  marks: boolean | 'mixed' = false,
+) {
   const fonts = frame.theme.fonts
   if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
   const pairs = run.reduced ? !!run.reduced.pairs : kern
@@ -228,6 +233,7 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean, ma
     }
     return
   }
+  if (marks === 'mixed') run.kernAscii = pairs
   const extra = Number(metrics.simulatedBold && run.font.identity.bold)
   run.substituteWidths = {
     latin: true,
@@ -259,6 +265,11 @@ function substituteGlyph(
   if (advance <= 0) return
   const measured = measureAdvance(c, ch, font, { maxWidth: advance })
   return { ...measured, advance, end: advance }
+}
+
+// Mixed Latin text keeps explicit pairs across tokens and run boundaries.
+export function explicitPairs(run: Run) {
+  return !!(run.meiryoPairs || (run.kernAscii && run.substituteWidths?.pairs))
 }
 
 // PowerPoint stops Meiryo pair positioning on both sides of a hard hyphen.
@@ -405,8 +416,11 @@ export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: G
   const b = (right.displayText ?? right.text)[0]
   if (right.reduced?.pairs && left.reduced === right.reduced)
     return reducedPair(frame.c, right, a, b)
-  if (right.meiryoPairs) {
-    if ((!left.meiryoPairs && left.font.kerning !== 'normal') || left.font.face !== right.font.face)
+  if (explicitPairs(right)) {
+    if (
+      (!explicitPairs(left) && left.font.kerning !== 'normal') ||
+      left.font.face !== right.font.face
+    )
       return 0
     return pairOffset(right, a, b) * right.font.size
   }
@@ -736,7 +750,7 @@ export function tokenWidth(
 ) {
   const recover = canRecover && romanText(token)
   if (!recover && !address(token)) return
-  if (style.nominal || style.meiryoPairs) return splitWidth(c, token, style, widths)
+  if (style.nominal || explicitPairs(style)) return splitWidth(c, token, style, widths)
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part

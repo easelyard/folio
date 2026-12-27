@@ -1,4 +1,5 @@
 import { readyFont } from '../fonts/ready.js'
+import { yaheiMarks } from '../fonts/romanAdvances.js'
 import { prepareRomanWidths, romanMark } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
@@ -36,7 +37,10 @@ const romanText = new RegExp(
   '^(?:[ -~°\\p{Script=Latin}\\u2010-\\u201f…\\n]|' + romanMark.source + ')*$',
   'u',
 )
-const yaheiText = /^[ -~·▪•–—‘’“”…\u3000-\u301f\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]*$/u
+const yaheiText = new RegExp(
+  '^[ -~' + yaheiMarks + '\\u3000-\\u301f\\u3400-\\u9fff\\uf900-\\ufaff\\uff01-\\uff60]*$',
+  'u',
+)
 const japaneseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 function paragraphContent(
@@ -141,6 +145,7 @@ function wrapParagraph(
   // width profile before rounding nominal advances in these paragraphs.
   let japanese: boolean | undefined
   let simpleHan: boolean | undefined
+  let han = false
   let degree = false
   let marks = false
   let ascii = true
@@ -256,27 +261,30 @@ function wrapParagraph(
         !embedded &&
         frame.theme.fonts &&
         !documentCells(frame.theme.fonts).declaredCss(name))
-    // Han text uses separate East Asian tokens. Its Latin face can
-    // still supply proportional marks without rounding the paragraph.
-    const marked =
-      (simple && marks && romanMark.test(content)) ||
-      (family === 'Microsoft YaHei' &&
+    if (advances && device) {
+      const roman = /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content)
+      let marked: boolean | 'mixed' = !!simple && marks && romanMark.test(content)
+      // Latin text can occupy a separate run from the Han characters.
+      // Check the whole paragraph once, preserving standalone marks.
+      if (
+        !plain &&
         slideLtr &&
+        family === 'Microsoft YaHei' &&
         plainFace &&
-        /[·▪]/u.test(content) &&
-        (simpleHan ??= runs.every((run) =>
-          run.localName === 'r' || run.localName === 'fld'
-            ? yaheiText.test(runText(run))
-            : ['pPr', 'br', 'endParaRPr'].includes(run.localName),
-        )))
-    if (
-      advances &&
-      device &&
-      (marked ||
-        family === 'Cambria Math' ||
-        /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
-    )
-      prepareRomanWidths(frame, latin, kern, marked)
+        (roman || content.includes('▪'))
+      ) {
+        simpleHan ??= runs.every((run) => {
+          if (run.localName !== 'r' && run.localName !== 'fld')
+            return ['pPr', 'br', 'endParaRPr'].includes(run.localName)
+          const text = runText(run)
+          han ||= /\p{Script=Han}/u.test(text)
+          return yaheiText.test(text)
+        })
+        if (simpleHan) marked = han ? 'mixed' : /[·▪]/u.test(content)
+      }
+      if (marked || family === 'Cambria Math' || roman)
+        prepareRomanWidths(frame, latin, kern, marked)
+    }
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
     const plainLatin = simple && device && regular
