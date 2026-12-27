@@ -1420,12 +1420,12 @@ export class WordStyles {
       features,
       openTypePairs,
       measuredAsian,
-      // Local BatangChe bitmap strikes round half-width letters up at odd
-      // pixel sizes. Use the same design scale for layout and painting.
+      // Bitmap strikes can change individual advances at text sizes.
+      // Select the same outline scale for measurement and painting.
       forceLargeEm:
         local &&
-        !key &&
-        /^(BatangChe|바탕체)$/i.test(name.trim()) &&
+        ((!key && /^(BatangChe|바탕체)$/i.test(name.trim())) ||
+          (key === 'Cambria' && !east && !registered && !resolved.stack)) &&
         !!this.fonts &&
         documentCells(this.fonts).localFamily(name),
       registeredLatin: !!registered,
