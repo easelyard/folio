@@ -232,7 +232,9 @@ export function symbols(
     }
     const overhang = Math.max(0, advance - width)
     if (math?.optical) {
-      if (figures) width += (text.length * n) / 36
+      // The optical italic j adds about twice the usual script bearing.
+      if (wordPreset && display === '𝑗') width = Math.max(width, n * 0.47)
+      else if (figures) width += (text.length * n) / 36
       else if ((presentation || text.length === 1) && /^[A-Za-zα-ωΑ-Ω]+$/.test(text))
         width += (text.length * n) / 18
     }

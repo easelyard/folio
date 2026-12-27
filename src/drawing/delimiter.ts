@@ -1,6 +1,49 @@
 import type { Formula } from './math.js'
 import { record } from '../render/pages.js'
 
+// Word display variants in control ems, measured in synthetic equations.
+// Each advance list includes the assembled form as its last entry.
+const bracketHeights = [1.208, 1.643, 2, 2.526, 2.961, 3.666, 4.275]
+const fences = {
+  angle: {
+    sizes: [0.91, 1.193, 1.932, 2.904, 4.209],
+    widths: [0.36, 0.36, 0.36, 0.382, 0.415, 0.415],
+  },
+  paren: {
+    sizes: [0.925, 1.21, 1.65, 1.967, 2.548, 2.957, 3.717, 4.337],
+    widths: [0.415, 0.453, 0.491, 0.493, 0.577, 0.611, 0.677, 0.732, 0.756],
+  },
+  brace: {
+    sizes: [0.925, 1.205, 1.643, 2, 2.533, 2.957, 3.684, 4.297],
+    widths: [0.393, 0.393, 0.425, 0.382, 0.502, 0.393, 0.589, 0.644, 0.688],
+  },
+  bar: {
+    sizes: [0.91, ...bracketHeights],
+    widths: [0.316, 0.316, 0.317, 0.327, 0.327, 0.327, 0.338, 0.349, 0.349],
+  },
+  square: {
+    sizes: [0.925, ...bracketHeights],
+    widths: [0.355, 0.36, 0.37, 0.382, 0.382, 0.393, 0.404, 0.425, 0.35],
+  },
+}
+
+export function fenceMetrics(symbol: string) {
+  if (symbol.length !== 1) return
+  if ('⟨⟩〈〉'.includes(symbol)) return fences.angle
+  if ('()'.includes(symbol)) return fences.paren
+  if ('{}'.includes(symbol)) return fences.brace
+  if (symbol === '|') return fences.bar
+  if ('[]'.includes(symbol)) return fences.square
+}
+
+interface DelimiterOptions {
+  axis?: number
+  match?: boolean
+  presentation?: boolean
+  wordPreset?: boolean
+  advance?: number
+}
+
 // Assemble extensible symbols from em-sized ends and variable stems.
 // Keep strokes inside the reported box, including the brace's midpoint.
 export function delimiter(
@@ -8,7 +51,7 @@ export function delimiter(
   body: Formula,
   em: number,
   ink: string,
-  { axis, match, presentation }: { axis?: number; match?: boolean; presentation?: boolean } = {},
+  { axis, match, presentation, wordPreset, advance }: DelimiterOptions = {},
 ): Formula {
   let { above, below } = body
   const angle = '⟨⟩〈〉'.includes(symbol)
@@ -18,23 +61,20 @@ export function delimiter(
   // follows the argument's asymmetric ascent and descent (§22.1.2.97).
   if (axis !== undefined && symbol !== '√') {
     const brace = '{}'.includes(symbol)
-    const small = '|‖'.includes(symbol) || angle ? 0.91 : 0.925
+    const metrics = fenceMetrics(symbol)
+    const sizes = metrics?.sizes ?? fences.bar.sizes
     const span = match ? extent : 2 * Math.max(above + axis, below - axis)
     // Approximate Word's display variants and shortfall in control ems.
     // Beyond the largest variant, the first stem must still fit between
     // the two ends (and, on braces, around the center).
-    const sizes = angle
-      ? [small, 1.193, 1.932, 2.904, 4.209]
-      : paren
-        ? [small, 1.21, 1.65, 1.967, 2.548, 2.957, 3.717, 4.337]
-        : brace
-          ? [small, 1.205, 1.643, 2, 2.533, 2.957, 3.684, 4.297]
-          : [small, 1.208, 1.643, 2, 2.526, 2.961, 3.666, 4.275]
     const requested = span / em
     const target = requested - Math.min(requested * 0.18, 5 / 12)
     const stem = target > 4.54 ? (paren ? 5.55 : brace ? 5.26 : 0) : 0
     // Allow one probe pixel when the operand sits on a size boundary.
-    const size = (sizes.find((k) => k + 1 / 256 >= target) ?? Math.max(target, stem)) * em
+    const index = sizes.findIndex((k) => k + 1 / 256 >= target)
+    const size = (sizes[index] ?? Math.max(target, stem)) * em
+    // If no fixed variant fits, index -1 selects the assembly.
+    if (wordPreset && metrics) advance = em * metrics.widths.at(index)!
     const upper = match ? (above + axis) / extent : 0.5
     above = size * upper - axis
     below = size * (1 - upper) + axis
@@ -42,13 +82,14 @@ export function delimiter(
   const height = above + below
   const weight = Math.min(em * (symbol === '√' ? 0.068 : 0.055), height / 12)
   const width =
-    axis === undefined
+    advance ??
+    (axis === undefined
       ? em * (symbol === '√' ? 0.8 : '{}'.includes(symbol) ? 0.68 : 0.46)
       : '{}'.includes(symbol)
         ? Math.min(em * 0.64, em * 0.32 + extent * 0.04)
         : paren
           ? Math.min(em * 0.62, extent / 5)
-          : em * 0.32
+          : em * 0.32)
   return {
     width,
     above,
