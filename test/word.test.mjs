@@ -762,6 +762,26 @@ test('Word extends frame shading into indents and paints horizontal rules over c
   )
 })
 
+test('Word fits runs with automatic spacing around numbers', async (t) => {
+  const page = await openPage(t)
+  const run = (text) => `<w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic"/>
+    <w:sz w:val="24"/><w:fitText w:id="1" w:val="1080"/><w:lang w:eastAsia="ja-JP"/>
+    </w:rPr><w:t>${text}</w:t></w:r>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body><w:p>
+      ${run('東京')}${run('12')}${run('月')}
+    </w:p><w:sectPr/></w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  // The 54 pt group needs 3 pt on each side of the two digits.
+  const start = items[0].x
+  assert.deepEqual(
+    items.map(({ x }) => Math.round((x - start) * 0.75)),
+    [0, 12, 27, 33, 42],
+  )
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

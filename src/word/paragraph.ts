@@ -239,7 +239,7 @@ export class Layout {
     let leading: boolean | 'raisedNote' = !!balance && !prefix && !style.label
     let trailingBreak: 'page' | 'line' | undefined
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
-    const fitted = fitRuns(inline, this.measurement)
+    const fitted = fitRuns(inline, this.measurement, style)
     // A script boundary can fall between adjacent runs of the same word.
     const stream = legacyWords
       ? legacyTokens(fitted)

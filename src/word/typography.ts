@@ -10,6 +10,7 @@ import { asianDesignCells, averageWidthEm, sourceMetrics, textCell } from '../fo
 import { syntheticBold } from '../fonts/probe.js'
 import type { TextItem } from './characters.js'
 import type { CaseSpan, Item } from './model.js'
+import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
@@ -146,6 +147,12 @@ function classicText(text: string, font: Font) {
 
 function scaledLatin(text: string, font: Font) {
   if (font.localLatin && font.widthScale !== 1 && classicText(text, font)) return font.localLatin
+}
+
+// Superscripts and subscripts still form script boundaries (§17.3.1.2–3).
+// Use their reduced em for spacing, except on raised note labels.
+function allowsScriptGap(font: Font) {
+  return !font.shift || (font.referenceSize !== undefined && !font.noteMark)
 }
 
 // One font cache and work budget per document layout.
@@ -414,6 +421,25 @@ export class WordMeasure {
 
   scriptAverage(font: Font, regional = false) {
     return this.averageWidth(font) ?? this.substitutedAverage(font, regional)
+  }
+
+  automaticGap(
+    style: ReturnType<typeof paragraphStyle>,
+    left: string,
+    right: string,
+    previous: Font,
+    font: Font,
+  ) {
+    if (
+      (previous.latinOnly && font.latinOnly) ||
+      !style.scriptBoundary(left, right) ||
+      !allowsScriptGap(previous) ||
+      !allowsScriptGap(font)
+    )
+      return 0
+    const balanced =
+      style.wrapping.balanceWidths && !!(font.japanese || font.chinese) && !font.regional
+    return this.scriptGap(previous, balanced, font.regional)
   }
 
   // Automatic DE/DN spacing uses a quarter of the preceding
@@ -1075,7 +1101,7 @@ export function balancedAdvance(text: string, font: Font, length: number) {
   return { font, length }
 }
 
-type Grapheme = { text: string; font: Font; width: number }
+type Grapheme = { text: string; font: Font; ink: Font; width: number; before: number }
 export interface FittedRun {
   kind: 'fit'
   fitted: Grapheme[]
@@ -1087,6 +1113,7 @@ export interface FittedRun {
 export function* fitRuns(
   runs: Iterable<Inline>,
   measurement: WordMeasure,
+  style: ReturnType<typeof paragraphStyle>,
 ): Generator<Inline | FittedRun> {
   let fitted: Grapheme[] = []
   let fitId: string | undefined,
@@ -1108,7 +1135,15 @@ export function* fitRuns(
           const slot = run.slot?.(segment) ?? (east.test(segment) ? run.asian : run.latin)
           const font = measurement.latinFont(segment, slot)
           const width = measurement.measure(segment, font)
-          fitted.push({ text: segment, font: measurement.cellInk(segment, font, width), width })
+          // Automatic spacing uses the original em before fitText stretches
+          // the group (§17.3.2.14) or substitute glyphs are scaled to fit.
+          const prev = fitted.at(-1)
+          const before =
+            prev && !style.metrics.legacy
+              ? measurement.automaticGap(style, prev.text, segment, prev.font, font)
+              : 0
+          const ink = measurement.cellInk(segment, font, width)
+          fitted.push({ text: segment, font, ink, width, before })
         }
         continue
       }
@@ -1121,12 +1156,13 @@ export function* fitRuns(
 // Expand inter-grapheme spacing or compress the run horizontally.
 export function placeFit(items: Item[], x: number, run: FittedRun) {
   const { fitted, target } = run
-  const natural = fitted.reduce((sum, g) => sum + g.width, 0)
+  const natural = fitted.reduce((sum, g) => sum + g.before + g.width, 0)
   const scale = natural > 0 && (natural > target || fitted.length === 1) ? target / natural : 1
   const gap = fitted.length > 1 ? Math.max(0, target - natural) / (fitted.length - 1) : 0
   const start = x
   for (const g of fitted) {
-    const font = scale === 1 ? g.font : { ...g.font, widthScale: g.font.widthScale * scale }
+    x += g.before * scale
+    const font = scale === 1 ? g.ink : { ...g.ink, widthScale: g.ink.widthScale * scale }
     const width = g.width * scale
     items.push({
       kind: 'text',

@@ -42,12 +42,6 @@ import { number, twips, value, type Font } from './styles.js'
 import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
 import { fitSubstitutes } from './slotProjection.js'
 
-// Superscripts and subscripts still form script boundaries (§17.3.1.2–3).
-// Use their reduced em for spacing, except on raised note labels.
-function allowsScriptGap(font: Font) {
-  return !font.shift || (font.referenceSize !== undefined && !font.noteMark)
-}
-
 function kanaBefore(item: Item | undefined) {
   return !item || (item.kind === 'text' && /[ぁ-ゖゝゞァ-ヺー]$/u.test(item.text))
 }
@@ -642,20 +636,8 @@ export function lineBuilder(
       prev?.kind === 'text' && !prev.note && !prev.fitted ? (prev.text.at(-1) ?? '') : ''
     const prior = prev?.kind === 'text' && prev.font.shift ? '' : previous
     let gap =
-      previous &&
-      text &&
-      !note &&
-      prev?.kind === 'text' &&
-      prev.font !== label?.font &&
-      !(prev.font.latinOnly && font.latinOnly) &&
-      scriptBoundary(previous, text[0]) &&
-      allowsScriptGap(prev.font) &&
-      allowsScriptGap(font)
-        ? measurement.scriptGap(
-            prev.font,
-            balanceWidths && !!(font.japanese || font.chinese) && !font.regional,
-            font.regional,
-          )
+      previous && text && !note && prev?.kind === 'text' && prev.font !== label?.font
+        ? measurement.automaticGap(style, previous, text[0], prev.font, font)
         : 0
     const simple = !field && !note && !vertical && !pad
     const horizontal = simple && !font.shift
