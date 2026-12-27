@@ -105,7 +105,7 @@ function fontList(pkg: Package, main: string) {
   if (base) return { list: pkg.xml(base), base, word: true }
 }
 
-declare const LATIN_FALLBACK: readonly string[]
+declare const LATIN_FALLBACK: readonly [latin: string, vietnamese: string][]
 declare const MATH_FALLBACK: string
 
 async function bundled(
@@ -114,25 +114,37 @@ async function bundled(
   loaded: FontFace[],
   math: boolean,
 ) {
-  async function add(family: string, source: string, i = 0) {
+  async function add(family: string, source: string, i = 0, unicodeRange?: string) {
     try {
       const bytes = Uint8Array.from(atob(source), (ch) => ch.charCodeAt(0))
       const face = new FontFace(family, bytes, {
         weight: i % 2 ? '700' : '400',
         style: i < 2 ? 'normal' : 'italic',
+        unicodeRange,
       })
       await face.load()
       fonts.add(face)
       loaded.push(face)
-      return true
+      return face
     } catch {
       // A browser without WOFF2 support can still use system fonts.
-      return false
+      return undefined
     }
   }
   if (typeof LATIN_FALLBACK !== 'undefined' && LATIN_FALLBACK.length) {
     const family = 'FolioCarlito' + ++serial
-    for (const [i, source] of LATIN_FALLBACK.entries()) await add(family, source, i)
+    // Include the marks needed for decomposed vowels. CSS gives the last
+    // matching face priority, so register Latin last for shared characters.
+    const extra =
+      'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,' +
+      'U+0300-0301,U+0303,U+0306,U+0309,U+031B,U+0323,U+1EA0-1EF9,U+20AB'
+    for (const [i, [latin, vietnamese]] of LATIN_FALLBACK.entries()) {
+      const accents = await add(family, vietnamese, i, extra)
+      if (!(await add(family, latin, i)) && accents) {
+        fonts.delete(accents)
+        loaded.pop()
+      }
+    }
     if (loaded.length) bundledFamilies.set(aliases, family)
   }
   if (math && typeof MATH_FALLBACK !== 'undefined') {

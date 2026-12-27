@@ -12,7 +12,10 @@ const stix = 'node_modules/@fontsource/stix-two-math'
 const math = await readFile(stix + '/files/stix-two-math-latin-400-normal.woff2', 'base64')
 const latin = await Promise.all(
   ['400-normal', '700-normal', '400-italic', '700-italic'].map((face) =>
-    readFile(`${carlito}/files/carlito-latin-${face}.woff2`, 'base64'),
+    Promise.all([
+      readFile(`${carlito}/files/carlito-latin-${face}.woff2`, 'base64'),
+      readFile(`${carlito}/files/carlito-vietnamese-${face}.woff2`, 'base64'),
+    ]),
   ),
 )
 const notice = [
@@ -21,7 +24,7 @@ const notice = [
   zipLicense.trim(),
   'STIX Two Math (SIL Open Font License 1.1)',
   (await readFile(stix + '/LICENSE', 'utf8')).trim(),
-  'Carlito Latin (SIL Open Font License 1.1)',
+  'Carlito Latin and Vietnamese (SIL Open Font License 1.1)',
   (await readFile(carlito + '/LICENSE', 'utf8')).trim(),
   '@noble/hashes',
   (await readFile('node_modules/@noble/hashes/LICENSE', 'utf8')).trim(),
