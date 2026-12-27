@@ -922,13 +922,38 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
-    if (item.caseSpans) {
+    // Classic SimSun text can assign a half-cell bullet or full-cell
+    // dashes even without a profile for those substitute glyphs.
+    const symbols = font.identity.family === 'SimSun' && (font.chinese || font.fullWidthSymbols)
+    let spans = item.caseSpans
+    let limit = width
+    if (
+      !spans &&
+      !item.fitted &&
+      symbols &&
+      (text === '•' || /^—+$/u.test(text)) &&
+      !this.cellProfile(font, text) &&
+      this.cellProfile(font)?.substitute
+    ) {
+      limit = item.naturalWidth ?? width
+      spans = [{ start: 0, end: text.length, x: 0, font }]
+    }
+    if (spans) {
       // Leave complex clusters to the shaper and ASCII to its own profile.
       if (!/[ -~\p{M}\p{Cf}\u{10000}-\u{10ffff}]/u.test(text)) {
-        for (const [i, span] of item.caseSpans.entries()) {
-          const advance = (item.caseSpans[i + 1]?.x ?? width) - span.x
-          span.font = this.fittedInk(text.slice(span.start, span.end), font, advance)
+        // Repeated headers can share the original span positions.
+        if (item.caseSpans && symbols && text.includes('•'))
+          spans = spans.map((span) => ({ ...span }))
+        for (const [i, span] of spans.entries()) {
+          const advance = (spans[i + 1]?.x ?? limit) - span.x
+          const fragment = text.slice(span.start, span.end)
+          // Keep the bullet round. Fit a shaped dash sequence as one.
+          if (symbols && fragment === '•') {
+            const natural = this.measure(fragment, font)
+            if (natural > 0 && Number.isFinite(natural)) span.x += (advance - natural) / 2
+          } else span.font = this.fittedInk(fragment, font, advance)
         }
+        item.caseSpans = spans
         return
       }
       item.caseSpans = undefined

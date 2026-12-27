@@ -1686,6 +1686,47 @@ test('Word preserves East Asian cell origins when painting a substitute', async 
     return x.map((value) => Math.round(value - x[0]))
   })
   assert.deepEqual(origins, [0, 16, 32, 48, 64, 80, 0, 28, 42])
+
+  // Model a substitute with a full-cell bullet and a shaped double dash.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const measure = proto.measureText
+    proto.measureText = function (text) {
+      if (text !== '•' && text !== '——') return measure.call(this, text)
+      const em = parseFloat(this.font.match(/[\d.]+px/)[0])
+      return { width: text === '•' ? em : 1.5 * em }
+    }
+  })
+  const symbols = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:r><w:rPr><w:rFonts w:eastAsia="SimSun" w:hint="eastAsia"/>
+        <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/>
+      </w:rPr><w:t>•山——山•。</w:t></w:r></w:p>
+    </w:body></w:document>`),
+  })
+  const painted = await render(page, symbols, async (file) => {
+    const canvas = document.createElement('canvas')
+    Object.assign(canvas, file.pageSize(0))
+    const c = canvas.getContext('2d')
+    const runs = []
+    c.fillText = (text, x, y) => {
+      if (text !== '•' && text !== '——') return
+      const m = c.getTransform()
+      runs.push([text, m.transformPoint({ x, y }).x, c.measureText(text).width * m.a])
+    }
+    const [first] = await file.renderPage(0, canvas)
+    return runs.map(([text, left, width]) => [text, Math.round(left - first.x), Math.round(width)])
+  })
+  // Both bullets remain round and centered in their half cells.
+  assert.deepEqual(painted, [
+    ['•', -4, 16],
+    ['——', 24, 32],
+    ['•', 68, 16],
+  ])
 })
 
 test('Word fits a SimSun bullet in half a cell with punctuation compression', async (t) => {
