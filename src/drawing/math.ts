@@ -19,7 +19,8 @@ import {
   type Formula,
   type Piece,
 } from './math/boxes.js'
-import { nativeTracking, symbols, runSize, scriptInk, scriptKern } from './math/symbols.js'
+import { scriptInk, scriptKern } from './math/metrics.js'
+import { nativeTracking, symbols, runSize } from './math/symbols.js'
 export type { Formula } from './math/boxes.js'
 
 // Center on the math axis. A measured slide sign can be shorter
