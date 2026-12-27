@@ -30,12 +30,12 @@ export function bearingSide(text: string, font: TextItem['font']) {
   } else if (middleDot.test(text) || text === '·') return 'center'
 }
 
-export function hangingMark(text: string, font: TextItem['font']) {
+export function hangingMark(text: string, font: TextItem['font'], terminal = false) {
   if (!font.markScript) return japaneseHang.test(text)
   if (!font.chinese) return japaneseHang.test(text) || /^[”’]$/u.test(text)
   return (
     /^[、。，；：！？”’）」』】〕〉》］｝]$/u.test(text) ||
-    (font.markScript === 'Hans' ? text === '〗' : text === '．')
+    (font.markScript === 'Hans' ? text === '〗' || (terminal && text === '．') : text === '．')
   )
 }
 
@@ -53,8 +53,21 @@ export function trimMark(item: TextItem, amount: number, atStart = false) {
 // JLREQ §3.1. Remove just one half-em at an adjacent pair, even on
 // a ragged line. A positive value trims the left mark, a negative one
 // trims the right mark. A full cell can have zero optional compression.
-export function pairReduction(left: Item | undefined, right: string, bearing: number) {
-  if (left?.kind !== 'text' || left.naturalWidth === undefined || !left.font.japanese) return 0
+export function pairReduction(
+  left: Item | undefined,
+  right: string,
+  bearing: number,
+  font: TextItem['font'],
+) {
+  if (left?.kind !== 'text' || left.naturalWidth === undefined) return 0
+  // In Chinese the side with spare width depends on the language.
+  // A right bearing meets any other full-width punctuation cell.
+  if (left.font.chinese && left.font.markScript) {
+    const side = bearingSide(left.text, left.font)
+    if (side === 'right') return left.naturalWidth / 2
+    return side && bearingSide(right, font) === 'left' ? -bearing : 0
+  }
+  if (!left.font.japanese) return 0
   if (trailingMark.test(left.text) && punctuationMark(right)) return left.naturalWidth / 2
   // Both an opening mark and a centered mark consume the leading
   // bearing of a following opening mark.

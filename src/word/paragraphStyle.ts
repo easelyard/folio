@@ -141,7 +141,8 @@ export function paragraphStyle(
   const hangClosing = compress && canHang
   // Before Word 2013 a Japanese mark can hang on a ragged line even
   // without compression. Newer Word requires justification.
-  const hangJapanese = !styles.legacy && !compress && (classicJapanese || adjustJapanese) && canHang
+  const classicHanging = classicJapanese || (!styles.compatibilityMode && styles.useFELayout)
+  const hangJapanese = !styles.legacy && !compress && (classicHanging || adjustJapanese) && canHang
 
   const end = width - right
   // A lone binary picture still has a character run. Use its font for
@@ -218,15 +219,21 @@ export function paragraphStyle(
     wrapping: {
       compress,
       punctuationSpacing,
+      noPunctuationKerning: styles.noPunctuationKerning,
       compressKana: !styles.legacy && styles.compressKana,
       classicJapanese,
+      classicSpaces: !styles.legacy && (classicJapanese || !styles.compatibilityMode),
       legacy: styles.legacy,
       kinsoku,
       overflow,
       hangJapanese,
       hangWestern: bodyText && (wordWrap || classicJapanese) && canHang,
       wholeWords: bodyText && wordWrap,
-      betweenLetters: bodyText && !wordWrap,
+      betweenLetters:
+        simple &&
+        body &&
+        (styles.compatibilityMode >= 12 || (classicJapanese && styles.useFELayout)) &&
+        !wordWrap,
       wrapWords,
       compressSpaces,
       strictBreaks: styles.strictBreaks,

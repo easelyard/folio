@@ -348,12 +348,24 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   const page = await browser.newPage({ offline: true })
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
   const prefix = '春風和煦，山綠水秋日斜，黃河長江花開滿園風雨如晦'
-  const run = (s, extra = '') => `<w:r><w:rPr>
+  const run = (s, extra = '', language = 'zh-CN') => `<w:r><w:rPr>
     <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
-    <w:lang w:eastAsia="zh-CN"/><w:sz w:val="20"/>${extra}</w:rPr><w:t>${s}</w:t></w:r>`
+    <w:lang w:eastAsia="${language}"/><w:sz w:val="20"/>${extra}</w:rPr><w:t>${s}</w:t></w:r>`
   const raised = '<w:vertAlign w:val="superscript"/>'
   const paragraph = (digits) => `<w:p><w:pPr><w:jc w:val="both"/><w:autoSpaceDN w:val="0"/></w:pPr>
     ${run(prefix)}${digits}${run('。日月星辰')}
+  </w:p>`
+  const range = prefix.slice(1) + '00～00甲乙'
+  const interval = (language) => `<w:p><w:pPr><w:autoSpaceDN w:val="0"/></w:pPr>
+    ${run(range, '', language)}
+  </w:p>`
+  const leader = '漢'.repeat(9) + '（漢漢︰甲乙'
+  const vertical = (language) => `<w:p><w:pPr><w:ind w:right="2440"/></w:pPr>
+    ${run(leader, '', language)}
+  </w:p>`
+  const pair = '春夏秋），' + '漢'.repeat(10)
+  const kerned = (threshold) => `<w:p><w:pPr><w:ind w:right="2392"/></w:pPr>
+    ${run(pair, `<w:kern w:val="${threshold}"/>`)}
   </w:p>`
   const question = '青山綠水秋日斜陽黃河長？'
   const ask = (ending) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="2440"/></w:pPr>
@@ -372,6 +384,9 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
       ${paragraph(run('1', raised) + run('2', raised))}
       ${paragraph(run('1', raised))}
       ${ask('')}${ask('丙')}
+      ${kerned(2)}${kerned(0)}
+      ${vertical('zh-TW')}${vertical('zh-CN')}
+      ${interval('zh-TW')}${interval('zh-CN')}
       <w:sectPr><w:pgSz w:w="6252" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
@@ -387,7 +402,21 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   )
   assert.equal(
     items.map((item) => item.text).join(''),
-    prefix + '12。日月星辰' + prefix + '1。日月星辰' + question + question + '丙',
+    [
+      prefix,
+      '12。日月星辰',
+      prefix,
+      '1。日月星辰',
+      question,
+      question,
+      '丙',
+      pair,
+      pair,
+      leader,
+      leader,
+      range,
+      range,
+    ].join(''),
   )
   // A multi-digit number needs room for its first digit at the
   // margin. Move both digits to the next line with the full stop.
@@ -408,6 +437,182 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
       .map((item) => item.text)
       .join('')
   assert.deepEqual(questions.map(line), ['長？', question])
+  // Kerning the adjacent closing marks frees half a cell before
+  // Word chooses how much more punctuation to compress.
+  const pairs = items.filter((item) => item.text.includes('）'))
+  assert.deepEqual(pairs.map(line), [pair.slice(0, 13), pair.slice(0, 12)])
+  const leaders = items.filter((item) => item.text.includes('︰'))
+  assert.deepEqual(leaders.map(line), ['漢︰甲乙', '︰甲乙'])
+  const tildes = items.filter((item) => item.text.includes('～'))
+  assert.deepEqual(tildes.map(line), ['～00甲乙', range.slice(0, -4)])
+})
+
+test('Word hangs an uncompressed Chinese closing quote at the margin', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const text = '漢'.repeat(33) + '。”'
+  const pair = '漢'.repeat(24) + '，“' + '漢'.repeat(14)
+  const mixed = '漢，0000漢•漢0000' + '漢'.repeat(19) + '“漢漢漢”'
+  const quoted = (
+    props,
+    content = pair,
+  ) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:firstLine="480"/></w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+    <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/>${props}</w:rPr><w:t>${content}</w:t></w:r></w:p>`
+  const paragraph = (props) => `<w:p><w:pPr><w:jc w:val="both"/>${props}</w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun"/>
+    <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const settings = (disable) =>
+    strToU8(`<w:settings xmlns:w="${ns}">
+      <w:noPunctuationKerning w:val="${disable}"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+    </w:settings>`)
+  const parts = {
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+      <Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+    </Relationships>`),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
+      <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="24"/></w:rPr></w:rPrDefault></w:docDefaults>
+    </w:styles>`),
+    'word/settings.xml': settings(0),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph('')}${paragraph('<w:overflowPunct w:val="0"/>')}
+      ${quoted('')}${quoted('<w:kern w:val="2"/>')}
+      ${quoted('', mixed + '——甲乙')}
+      <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1800" w:right="1800"/></w:sectPr>
+    </w:body></w:document>`),
+  }
+  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const render = (doc) =>
+    page.evaluate(
+      async ({ code, bytes }) => {
+        const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+        const file = await api.openDocument(new Uint8Array(bytes))
+        const items = await file.renderPage(0, document.createElement('canvas'))
+        file.dispose?.()
+        return items
+      },
+      { code, bytes: [...doc] },
+    )
+  const items = await render(zipSync(parts))
+  const lines = Map.groupBy(items, (item) => item.y)
+  const selected = (line) => line.map((item) => item.text).join('')
+  // Run defaults keep the full comma before an opening quote.
+  // An explicit kerning threshold frees half a cell for the next Han.
+  assert.deepEqual([...lines.values()].map(selected), [
+    text,
+    text.slice(0, -3),
+    '漢。”',
+    pair.slice(0, 32),
+    pair.slice(32),
+    pair.slice(0, 33),
+    pair.slice(33),
+    mixed,
+    '——甲乙',
+  ])
+  assert.ok(Math.abs(items.find((item) => item.text.includes('”')).x * 0.75 - 505.3) < 0.01)
+  // The document setting disables punctuation pairs even with explicit w:kern.
+  const disabled = await render(zipSync({ ...parts, 'word/settings.xml': settings(1) }))
+  assert.equal(
+    selected([...Map.groupBy(disabled, (item) => item.y).values()][5]),
+    pair.slice(0, 32),
+  )
+})
+
+test('Word compresses Western spaces in a classic East Asian text cell', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const words = (n) => Array(n).fill('AA').join(' ')
+  const prefix = '漢漢，漢（漢00漢+AAAA='
+  const phrase = '「漢漢漢漢」；漢漢漢 '
+  const lead = '漢漢（漢22漢'
+  const long = '{' + 'A'.repeat(25) + '='
+  const mixed = (
+    tail,
+  ) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="1487"/></w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+    <w:lang w:eastAsia="zh-CN"/><w:sz w:val="20"/><w:kern w:val="0"/></w:rPr><w:t>${phrase + tail}</w:t></w:r></w:p>`
+  const paragraph = (
+    text,
+    right = 0,
+    family = 'SimSun',
+  ) => `<w:p><w:pPr><w:ind w:right="${right}"/></w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:eastAsia="SimSun" w:hint="eastAsia"/>
+    <w:lang w:eastAsia="zh-TW"/><w:sz w:val="21"/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+    </Relationships>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/><w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph('　　' + lead + long, 1560)}
+      ${paragraph('　　' + lead + long, 1560).replace('<w:pPr>', '<w:pPr><w:wordWrap w:val="0"/>')}
+      ${paragraph(words(22))}${paragraph(prefix + ' Ⅲ　甲乙', 1615)}${paragraph(prefix + ' A　甲乙', 1615)}
+      ${mixed("ABC', ZZZZ")}${mixed('A~B，甲乙')}${mixed('2, W. 2）甲乙')}
+      ${paragraph('0000 0 0000. 000', 2924)}${paragraph('0000 0 0000% 000', 2924)}
+      ${paragraph('00 ' + 'A'.repeat(14) + ' AAA', 1684, 'Times New Roman')}
+      <w:sectPr><w:pgSz w:w="7647" w:h="16838"/><w:pgMar w:left="1800" w:right="1800"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const items = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      const items = await file.renderPage(0, document.createElement('canvas'))
+      file.dispose?.()
+      return items
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  const lines = Map.groupBy(items, (item) => item.y)
+  const selected = (line) =>
+    line
+      .map((item) => item.text)
+      .join('')
+      .trim()
+  // Only the space before the Western letter can tighten here.
+  assert.deepEqual([...lines.values()].map(selected), [
+    // Even a word wider than a fresh line moves there before splitting.
+    lead,
+    long.slice(0, 23),
+    long.slice(23),
+    // w:wordWrap off fills the remaining space with individual letters.
+    lead + long.slice(0, 7),
+    long.slice(7),
+    words(14),
+    words(8),
+    prefix,
+    'Ⅲ　甲乙',
+    prefix + ' A',
+    '甲乙',
+    // Words with punctuation still use the preceding marks' spare width.
+    phrase + "ABC',",
+    'ZZZZ',
+    phrase + 'A~B，',
+    '甲乙',
+    phrase + '2, W. 2）',
+    '甲乙',
+    // A period can hang in Traditional Chinese, a percent sign cannot.
+    '0000 0 0000.',
+    '000',
+    '0000 0',
+    '0000% 000',
+    // The pair with the trailing space makes the final A fit.
+    '00 ' + 'A'.repeat(14),
+    'AAA',
+  ])
 })
 
 test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {

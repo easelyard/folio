@@ -28,9 +28,10 @@ const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flag
 // space. A single space between Western words keeps its shaped width.
 function balancedSpace(
   measurement: WordMeasure,
-  { latin, asian, latinOnly }: Extract<Inline, { kind: 'content' }>,
+  { latin, asian, latinOnly, slot }: Extract<Inline, { kind: 'content' }>,
   base: Font,
   leading: boolean,
+  classic: boolean,
   previous?: Item,
   next?: string,
 ) {
@@ -57,6 +58,28 @@ function balancedSpace(
     }
     return latin.size / 2
   }
+  // The balanced space next to a double-byte cell keeps its full
+  // half em. A hinted symbol can also select the East Asian slot.
+  if (
+    classic &&
+    asian.eastAsianCell &&
+    (previous.font.chinese ||
+      east.test(previous.text) ||
+      (slot ? slot(next) === asian : east.test(next)))
+  )
+    return latin.size / 2
+}
+
+// In uncompressed Chinese text a closing quote in the high ANSI
+// slot stays with the preceding punctuation. When the two slots
+// request the same face, use the East Asian fallback's full cell.
+function closingQuote(font: Font, asian: Font, previous?: Item) {
+  if (font.chinese || !asian.chinese || previous?.kind !== 'text' || !previous.font.chinese)
+    return font
+  // A high ANSI quote does not kern against an East Asian mark.
+  const chosen =
+    asian.eastAsianCell && asian.identity.family === font.identity.family ? asian : font
+  return { ...chosen, chinese: true, markScript: asian.markScript, kerning: 'none' as const }
 }
 
 export class Layout {
@@ -231,6 +254,7 @@ export class Layout {
                 run,
                 base,
                 leading,
+                style.wrapping.classicSpaces,
                 cursor.items.at(-1),
                 after,
               )
@@ -248,7 +272,9 @@ export class Layout {
               }
             }
             if (!run.slot || (!project && text.length === 1) || !/[^\p{ASCII}]/u.test(text)) {
-              const font = run.slot?.(text) ?? (east.test(text) ? asian : run.latin)
+              let font = run.slot?.(text) ?? (east.test(text) ? asian : run.latin)
+              if (!style.wrapping.punctuationSpacing && /^[”’]$/u.test(text))
+                font = closingQuote(font, asian, cursor.items.at(-1))
               addToken(text, font, after, asian.japanese)
               continue
             }

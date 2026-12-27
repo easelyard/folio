@@ -134,6 +134,7 @@ export interface Font extends MeasuredFont, LineFont {
   japanese?: boolean
   japaneseLanguage?: boolean
   koreanLanguage?: boolean
+  chineseLanguage?: 'Hans' | 'Hant'
   chinese?: boolean
   markScript?: string
   keepMarkOrigin?: boolean
@@ -322,6 +323,7 @@ export class WordStyles {
   private readonly defaultKerning: CanvasFontKerning
   private readonly authoredRunDefaults: boolean
   readonly compressPunctuation: boolean
+  readonly noPunctuationKerning: boolean
   readonly useFELayout: boolean
   readonly compressKana: boolean
   readonly noGridCompression: boolean
@@ -392,6 +394,7 @@ export class WordStyles {
     this.reportPresets = !!warningCells(pkg.fonts)
     this.alternates = pkg.fonts && wordAlternates.get(pkg.fonts)
     this.useFELayout = enabled(get(settings, 'compat', 'useFELayout'))
+    this.noPunctuationKerning = enabled(get(settings, 'noPunctuationKerning'))
     const compression = value(get(settings, 'characterSpacingControl'))
     this.compressKana = compression === 'compressPunctuationAndJapaneseKana'
     this.compressPunctuation = compression === 'compressPunctuation' || this.compressKana
@@ -981,6 +984,7 @@ export class WordStyles {
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
+    if (chinese && !latinOnly) latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
     // A Latin-only run can still need an individual symbol fallback.
     const slot = latinOnly
       ? (text: string) => (text.charCodeAt(0) >= 128 ? ansiGlyph(text[0]) : latin)
@@ -1001,12 +1005,8 @@ export class WordStyles {
       !documentCells(this.fonts).declaredCss(asian.identity.name)
     )
       asian.chinese = true
-    if (
-      this.useFELayout &&
-      this.compressPunctuation &&
-      !latinOnly &&
-      (asian.chinese || asian.japanese)
-    ) {
+    // The language also selects hanging marks without compression.
+    if (this.useFELayout && !latinOnly && (asian.chinese || asian.japanese)) {
       asian.markScript = script
       // With the implicit modern run defaults Word trims the advance
       // without moving the punctuation ink relative to the text cell.
@@ -1192,7 +1192,16 @@ export class WordStyles {
     const local = ((!alias && !identity.embedded) || !!registered) && !rotate
     const shape = modern && (shapeLatin || (japaneseText && local))
     const useRunDefaults = (shape || classic) && local && this.authoredRunDefaults
-    const kern = number(setting(props, 'kern'), useRunDefaults ? 0 : -1)
+    // Authored run defaults also suppress implicit kerning of
+    // Chinese punctuation, independently of the Latin shaping mode.
+    const chineseDefaults =
+      east &&
+      local &&
+      !this.legacy &&
+      this.useFELayout &&
+      this.authoredRunDefaults &&
+      /^zh(?:-|$)/i.test(this.language(props) ?? '')
+    const kern = number(setting(props, 'kern'), useRunDefaults || chineseDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'

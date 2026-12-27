@@ -32,6 +32,7 @@ import { fitSubstitutes } from './slotProjection.js'
 // wrapping keeps the same set off the beginning of the next line.
 const westernClosing = /^[.,!?;:)\]}%’”]$/u
 const closing = /^[，。！？、：；）】》”’…」』〉〕々・゛゜ゝゞヽヾ］｝,.!?:;)]$/u
+const quotedDash = /^[”’]—+$/u
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
 const hangable = /^[、。，．]$/u
@@ -48,6 +49,14 @@ function closingMark(text: string, font: Font) {
   const primary = lid & 0x3ff
   if (primary === 0x09 && east.test(text)) return false
   return primary !== 0x04 || !/^[々・゛゜ゝゞヽヾ]$/u.test(text)
+}
+
+// Western hanging punctuation follows the run's East Asian
+// language even when all of the visible text uses the Latin slot.
+function westernHangingMark(text: string, font: Font) {
+  if (font.japaneseLanguage) return /[.,]$/.test(text)
+  if (!font.chineseLanguage && !font.koreanLanguage) return false
+  return /[.,!?;:)\]]$/.test(text) || (font.chineseLanguage !== 'Hant' && text.endsWith('%'))
 }
 
 function kanaBefore(item: Item | undefined) {
@@ -95,6 +104,21 @@ export function lineBuilder(
     style.wrapping
   const { classicJapanese, punctuationSpacing, hangJapanese } = style.wrapping
   const compressJapanese = adjustJapanese && punctuationSpacing
+  // In uncompressed Chinese text automatic DE/DN spaces cannot
+  // shrink. A justified line can still double their width.
+  const classicUncompressed = !punctuationSpacing && style.wrapping.classicSpaces
+  const expandGaps = classicUncompressed && align === 'both'
+  const adjustsGap = (font: Font) =>
+    adjustJapanese
+      ? font.japanese || (classicJapanese && font.markScript)
+      : expandGaps && font.chinese && font.markScript
+  // In a classic East Asian face, Western words still use the
+  // half-cell space even before the first ideograph on the line.
+  const cellWords = (font: Font) =>
+    punctuationSpacing && style.wrapping.classicSpaces && font.eastAsianCell
+  // A balanced Western space can shrink to one quarter em.
+  // Otherwise use half of the actual face's average advance.
+  const spaceAverage = balanceWidths ? () => 0.5 : measurement.averageWidth
   const tabs = tabStops(style.props)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
@@ -119,6 +143,8 @@ export function lineBuilder(
   ) =>
     kinsoku &&
     (opening.test(before) ||
+      (classicUncompressed && quotedDash.test(after)) ||
+      (classicJapanese && !legacy && after === '}') ||
       (byLetter ? westernClosing.test(after) : closingMark(after, font)) ||
       japaneseClosing ||
       (strictBreaks && strictClosing.test(after)))
@@ -138,9 +164,8 @@ export function lineBuilder(
     // A break after spaces leaves them on the line, but their advances
     // and stretch disappear from the measure of the shorter alternative.
     if (
-      compressJapanese &&
-      japanese &&
       (item.text === ' ' || item.text === '\u3000') &&
+      ((compressJapanese && japanese) || cellWords(item.font)) &&
       !item.fitted &&
       !item.field &&
       !item.font.vertical &&
@@ -184,7 +209,8 @@ export function lineBuilder(
             : item.font.size) / 64
     }
     stretch += item.spaceStretch ?? 0
-    if (!compressJapanese || !item.shrink) return
+    if (!item.shrink) return
+    if (!compressJapanese && (item.text !== ' ' || !cellWords(item.font))) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
     else capacity += item.shrink
   }
@@ -286,7 +312,7 @@ export function lineBuilder(
       cursor.items.length > 1 &&
       tail?.kind === 'text' &&
       (tail.font.japanese || tail.font.chinese) &&
-      hangingMark(tail.text, tail.font) &&
+      hangingMark(tail.text, tail.font, last && !punctuationSpacing) &&
       cursor.x - end > capacity + middleSpace + scripts / 2 + 0.01
     ) {
       // Without a Japanese spacing pass, reserve the hanging cell
@@ -313,13 +339,18 @@ export function lineBuilder(
     }
     // Even a ragged or final classic line distributes the spaces
     // before a hanging Western mark. Exclude the trailing word space.
-    if (style.wrapping.hangWestern && classicJapanese && tail?.kind === 'text') {
+    if (style.wrapping.classicSpaces && tail?.kind === 'text') {
       const mark = tail.text === ' ' ? cursor.items.at(-2) : tail
-      if (mark?.kind === 'text' && mark.overhang) layout = { ...metrics, align: 'distribute' }
+      if (mark?.kind === 'text' && mark.overhang) {
+        if (mark !== tail) tail.shrink = undefined
+        layout = { ...layout, align: 'distribute' }
+      }
     }
     if (cursor.provisional < 0 && cursor.x > end)
       cursor.x -= fitSubstitutes(cursor.items, cursor.x - end)
     cursor.provisional = 0
+    if (expandGaps && cursor.items.some((item) => item.kind === 'text' && item.autoGap))
+      layout = { ...layout, compress: true }
     const line = finishLine(
       cursor.items,
       cursor.x,
@@ -557,6 +588,19 @@ export function lineBuilder(
     const horizontal = simple && !font.shift
     const plainRun = simple && !font.spacing && !style.bidi
     const unspaced = plainRun && !font.shift
+    // A fallback can give SimSun's full-width quotes and em dashes
+    // proportional advances. Its bullet takes a half cell.
+    if (
+      classicUncompressed &&
+      unspaced &&
+      !font.identity.embedded &&
+      !font.identity.alias &&
+      font.widthScale === 1 &&
+      font.identity.family === 'SimSun'
+    ) {
+      if (text === '•') length = font.size / 2
+      else if (/^(?:[“”‘’]|[”’]?—+)$/u.test(text)) length = font.size * text.length
+    }
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
     // Kerning between adjacent marks is independent of justification.
@@ -579,14 +623,15 @@ export function lineBuilder(
       !legacy &&
       !font.identity.embedded &&
       !font.identity.bold &&
-      font.widthScale !== 1 &&
-      (fullMark || /^[\u3000０-９]$/u.test(text))
+      ((font.widthScale !== 1 && (fullMark || /^[\u3000０-９]$/u.test(text))) ||
+        (!punctuationSpacing && font.markScript && /^[”’]$/u.test(text)))
     )
       length = measurement.fixedAdvance(font)
     const bearing = fullMark ? length / 2 : 0
     let shrink = japaneseText ? bearing : Math.min(bearing, (font.size * font.widthScale) / 2)
     if (!punctuationSpacing) shrink = 0
-    const japaneseClosing = (font.japanese || font.chinese) && hangingMark(text, font)
+    const japaneseClosing =
+      (font.japanese || font.chinese) && hangingMark(text, font, !next && !punctuationSpacing)
     // Classic Chinese punctuation compression keeps a paragraph-final
     // mark inside the margin when it has no compressible bearing.
     const canHangJapanese =
@@ -598,10 +643,11 @@ export function lineBuilder(
     const pair =
       japaneseText &&
       bearing &&
+      !style.wrapping.noPunctuationKerning &&
       font.kerning !== 'none' &&
       priorFont &&
       priorFont.kerning !== 'none'
-        ? pairReduction(prev, text, bearing)
+        ? pairReduction(prev, text, bearing, font)
         : 0
     const boldAdvance =
       horizontal && length > 0 && !profile
@@ -614,11 +660,21 @@ export function lineBuilder(
     // including an opening bracket. A hyphen or en dash permits a break
     // after it. U+2011 (also w:noBreakHyphen) joins both neighbours.
     const western =
-      japanese && !font.japanese && /^(?:[a-z0-9.:/‑]+[–,;!?-]?|[–,;!?-])$/i.test(text)
-    // In classic Chinese text a full-width tilde stays with the
-    // preceding character. A break is legal after it.
-    const range = !legacy && classicJapanese && font.chinese && text === '～'
-    const linked = prior === '‑' || text.startsWith('‑') || (range && kinsoku)
+      japanese &&
+      !font.japanese &&
+      (/^(?:[a-z0-9.:/‑]+[–,;!?-]?|[–,;!?-])$/i.test(text) ||
+        // Classic Word includes apostrophes and internal symbols in
+        // the word, but treats stand-alone symbols separately.
+        (classicJapanese &&
+          !legacy &&
+          (latinToken.test(text) || text === '}' || (text.length > 1 && westernWord.test(text)))))
+    // In classic Simplified Chinese a full-width tilde stays with
+    // the preceding character. Traditional Chinese treats it as a cell.
+    const range = classicJapanese && font.markScript === 'Hans' && text === '～'
+    // In traditional Chinese the vertical two-dot leader and related
+    // marks follow the preceding character but do not hang.
+    const leader = font.markScript === 'Hant' && /^[︰‥︱︳﹕…]$/u.test(text)
+    const linked = prior === '‑' || text.startsWith('‑') || ((range || leader) && kinsoku)
     // Superscripts and subscripts suppress automatic script gaps, but
     // a number still forms one group with its closing punctuation.
     const continuation = western && split && /^[a-z0-9.:/]$/i.test(legacy ? prior : previous)
@@ -681,14 +737,13 @@ export function lineBuilder(
           : measurement.pairKerning(prior, text, font)
         : 0
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
-    // Word 97–2010 uses quarter- and half-em bounds for unbalanced
-    // spaces. Modern Word permits 75–150% of the shaped space. A cell
-    // already balanced to half an em can only use the remaining stretch.
+    // Classic Word fits unbalanced spaces between half and all of
+    // the Latin average. A balanced space uses a half-em average.
+    // Modern Word permits 75–150% of the shaped space.
     let spaceStretch: number | undefined
     if (
       text === ' ' &&
-      compressJapanese &&
-      japanese &&
+      ((compressJapanese && japanese) || cellWords(font)) &&
       unspaced &&
       !tabField &&
       savedAt < 0 &&
@@ -697,8 +752,13 @@ export function lineBuilder(
       next
     ) {
       if (!naturalSpace) {
-        shrink = classicJapanese ? Math.max(0, length - font.size / 4) : length / 4
-        spaceStretch = classicJapanese ? Math.max(0, font.size / 2 - length) : length / 2
+        const classic = classicJapanese || style.wrapping.classicSpaces
+        const average =
+          classic && !legacy && !balanceWidths && !font.eastAsianCell
+            ? (measurement.scriptAverage(font, true) ?? 0.5)
+            : 0.5
+        shrink = classic ? Math.max(0, length - (font.size * average) / 2) : length / 4
+        spaceStretch = classic ? Math.max(0, font.size * average - length) : length / 2
       } else if (
         !classicJapanese &&
         prev?.kind === 'text' &&
@@ -724,7 +784,13 @@ export function lineBuilder(
       !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, classicJapanese)
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
-    const spaces = japaneseText && (prior === ' ' || prior === '\u3000') ? trailing : undefined
+    // A Western word can also win the space-delimited break.
+    // Its closing mark then uses the remaining punctuation budget.
+    const spaces =
+      (japaneseText || (classicJapanese && !legacy && western)) &&
+      (prior === ' ' || prior === '\u3000')
+        ? trailing
+        : undefined
     if (!plainJapanese) group = undefined
     else if (
       !group ||
@@ -740,8 +806,7 @@ export function lineBuilder(
         // adjacent closing mark's removed trailing bearing.
         room:
           end -
-          (spaces?.x ?? cursor.x) +
-          space +
+          (spaces?.x ?? cursor.x - space) +
           (classicJapanese && pair > 0 && leadingMark.test(text) ? pair : 0),
         // The shorter line drops its trailing word space.
         stretch:
@@ -769,17 +834,18 @@ export function lineBuilder(
       else if (prev.font.face !== font.face || prev.font.widthScale !== font.widthScale)
         numberStart = -1
     } else numberStart = -1
-    // Classic punctuation pairs adjust the mark itself. The following
-    // space can trail the line, so include its pair before testing fit.
+    // A trailing space can affect the last letter or punctuation
+    // advance even when the space itself falls outside the measure.
     const trailingPair =
       next === ' ' &&
-      (font.latinWidths ?? font.localLatin)?.office &&
       horizontal &&
       !style.bidi &&
       !japanese &&
       !tabField &&
-      font.classicPair &&
-      /[.,:;]$/.test(text)
+      ((font.classicPair &&
+        (font.latinWidths ?? font.localLatin)?.office &&
+        /[.,:;]$/.test(text)) ||
+        (style.wrapping.classicSpaces && unspaced && !font.eastAsianCell && /[a-z]$/i.test(text)))
         ? measurement.pairKerning(text, ' ', font)
         : 0
     const exceedsWidth = () => {
@@ -788,12 +854,25 @@ export function lineBuilder(
       const projected = position + cursor.provisional + (options.provisional ?? 0)
       const need = projected - end
       if (need <= 0) return false
+      // In classic East Asian cells a Western word can tighten the
+      // line if the shorter text still fits without its trailing space.
+      if (
+        prior === ' ' &&
+        trailing &&
+        unspaced &&
+        !tabField &&
+        savedAt < 0 &&
+        cellWords(font) &&
+        latinToken.test(text)
+      )
+        return trailing.x > end + 0.01 || need > capacity + middleSpace + scripts / 2 + 0.01
       // Use Word's layout units when no bearings or gaps can compress.
       // A fixed pixel tolerance can admit the next cell past the margin.
       if (
         horizontal &&
         !mandatory &&
         !japanese &&
+        !(japaneseClosing && hangJapanese) &&
         !capacity &&
         !middleSpace &&
         ((!font.japanese && !gap && latinToken.test(text)) ||
@@ -831,7 +910,7 @@ export function lineBuilder(
           kinsoku &&
           group &&
           group.index < cursor.items.length &&
-          (japaneseClosing || range || middleDot.test(text) || group.afterSpace)
+          (japaneseClosing || range || leader || middleDot.test(text) || group.afterSpace)
         // Older Word keeps a character after an opening mark once
         // half the cell fits. An uncompressed hanging mark needs no room.
         const followsOpening =
@@ -884,8 +963,14 @@ export function lineBuilder(
           classicJapanese &&
           japaneseText &&
           shorter &&
-          /^[a-z0-9]$/i.test(prior) &&
-          /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(text) &&
+          (/^[a-z0-9]$/i.test(prior) ||
+            (!legacy &&
+              font.chinese &&
+              prev?.kind === 'text' &&
+              !prev.font.chinese &&
+              /^[”’]$/u.test(prior))) &&
+          (/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(text) ||
+            (font.markScript === 'Hant' && text === '～')) &&
           need > length / 4 + gap / 2 + 0.01
         )
           return true
@@ -940,6 +1025,7 @@ export function lineBuilder(
     const compressSpace =
       plain &&
       style.wrapping.compressSpaces &&
+      !cellWords(font) &&
       unspaced &&
       !japanese &&
       font.widthScale === 1 &&
@@ -978,7 +1064,7 @@ export function lineBuilder(
           cursor.items,
           text,
           excess,
-          compressSpace ? measurement.averageWidth : undefined,
+          compressSpace ? spaceAverage : undefined,
           kern,
           latin ? end : undefined,
           hanging,
@@ -998,6 +1084,22 @@ export function lineBuilder(
           !cursor.items.some((item) => item.kind === 'text' && item.text === ' ')
         overhang = singleWord ? 0 : hanging
       }
+    }
+    // Without punctuation compression, a final Western mark may
+    // also hang at paragraph end. A wrapped space stays outside it.
+    if (
+      overhang === undefined &&
+      plain &&
+      unspaced &&
+      !japanese &&
+      (hangJapanese || hangClosing) &&
+      style.wrapping.classicSpaces &&
+      (next === ' ' || (!next && !punctuationSpacing)) &&
+      (!trailing || trailing.x <= end + 0.01) &&
+      westernHangingMark(text, font)
+    ) {
+      const mark = measurement.advance(text.at(-1)!, font)
+      if (wordUnits(excess) <= wordUnits(mark + capacity)) overhang = mark
     }
     if (
       overhang &&
@@ -1058,8 +1160,17 @@ export function lineBuilder(
         !field &&
         !note
       ) {
+        // A long Western word following Asian text starts on
+        // its own line. Recheck its fit if the column changed.
+        if (plain && classicJapanese && !legacy && western && !byLetter && group?.index) {
+          wrapAt(group.index)
+          if (!cursor.items.length) return add(text, original, options)
+        }
         // Explicit letter wrapping still respects Japanese kinsoku.
-        const breakAnywhere = start >= 0 || (byLetter && !font.japaneseLanguage)
+        const breakAnywhere =
+          start >= 0 ||
+          (byLetter && !font.japaneseLanguage) ||
+          (classicJapanese && !legacy && font.eastAsianCell && westernWord.test(text))
         const part = { split: false, japaneseRun, breakAnywhere }
         if (
           breakAnywhere &&
@@ -1161,7 +1272,10 @@ export function lineBuilder(
     }
     if (retained && pair > 0 && prev?.kind === 'text') {
       trimMark(prev, pair)
-      if (compressJapanese) capacity -= pair
+      if (compressJapanese) {
+        if (middleDot.test(prev.text)) middleSpace -= pair
+        else capacity -= pair
+      }
       cursor.x -= pair
     }
     cursor.x += gap + (joined && retained ? -pad : pad)
@@ -1193,7 +1307,7 @@ export function lineBuilder(
       field,
       note,
       autoGap:
-        adjustJapanese && gap && (font.japanese || (prev?.kind === 'text' && prev.font.japanese))
+        gap && (adjustsGap(font) || (prev?.kind === 'text' && adjustsGap(prev.font)))
           ? gap
           : undefined,
       shrink: shrink || undefined,
@@ -1244,6 +1358,18 @@ export function lineBuilder(
   // Keep Western words shaped together. Isolate a terminal period or
   // comma so it can hang by its own advance on a Japanese line.
   function addToken(text: string, font: Font, next = '', japaneseRun = false) {
+    // Simplified Chinese can leave the quote at the margin before
+    // the dashes move together to the next line.
+    if (
+      classicUncompressed &&
+      font.chinese &&
+      font.markScript === 'Hans' &&
+      quotedDash.test(text)
+    ) {
+      add(text[0], font, { next: text[1], japaneseRun })
+      add(text.slice(1), font, { next, japaneseRun })
+      return
+    }
     if (
       japanese &&
       hangClosing &&
