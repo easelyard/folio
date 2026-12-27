@@ -498,6 +498,32 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
   assert.doesNotMatch(result.text, /&/)
 })
 
+test('Word keeps a hyphenated suffix that exactly fills an AutoFit cell', async (t) => {
+  const page = await openPage(t)
+  const cell = (text, width) => `<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="${width}"/></w:tcPr>
+    <w:p><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="20"/></w:rPr>
+    <w:t>${text}</w:t></w:r></w:p></w:tc>`
+  for (const mode of [12, 15]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+      </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="1400"/><w:tblCellMar>
+          <w:left w:type="dxa" w:w="108"/><w:right w:type="dxa" w:w="108"/>
+        </w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="6160"/></w:tblGrid>
+        <w:tr>${cell('long-preference', 3200)}${cell('W', 6160)}</w:tr></w:tbl>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    assert.deepEqual(
+      items.map((item) => item.text),
+      ['long-', 'preference', 'W'],
+    )
+  }
+})
+
 test('Word AutoFit reserves nested table margins and omits the closing paragraph', async (t) => {
   const page = await openPage(t)
   const paragraph = (

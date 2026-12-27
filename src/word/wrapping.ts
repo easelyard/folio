@@ -1184,7 +1184,11 @@ export function lineBuilder(
       if (
         split &&
         !vertical &&
-        (start >= 0 || byLetter ? exceedsWidth() : length + 2 * pad > end - left) &&
+        // A token at an AutoFit minimum can differ from its available
+        // width by a floating-point subtraction of the cell margins.
+        (start >= 0 || byLetter
+          ? exceedsWidth()
+          : wordUnits(length + 2 * pad) > wordUnits(end - left)) &&
         text.length > 1 &&
         !field &&
         !note
