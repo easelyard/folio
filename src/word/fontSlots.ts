@@ -56,8 +56,32 @@ export function japaneseHan(ch: string) {
 const hangul = /[\uac00-\ud7a3]/u
 const sans = (ch: string) => (hangul.test(ch) ? 'Malgun Gothic' : undefined)
 const serif = (ch: string) => (hangul.test(ch) ? 'Batang' : undefined)
-const korean = (ch: string) =>
-  /[\u4e00-\u9fff]/u.test(ch) && !koreanHan(ch) ? 'Microsoft YaHei' : undefined
+const korean = (fallback: string) => (ch: string) =>
+  /[\u4e00-\u9fff]/u.test(ch) && !koreanHan(ch) ? fallback : undefined
+const sansKorean = korean('Microsoft YaHei')
+const serifKorean = korean('SimSun')
+
+// A supplied theme with an empty East Asian slot has different
+// fallbacks from Word's built-in theme. Both use themeFontLang.
+export function defaultEastFace(script: string, major: boolean, customTheme: boolean) {
+  if (customTheme) {
+    if (script === 'Jpan') return major ? 'MS Gothic' : 'MS Mincho'
+    if (script === 'Hang') return major ? 'Microsoft YaHei' : 'Batang'
+    if (script === 'Hant') return major ? 'MingLiU' : 'PMingLiU'
+    return major ? 'SimHei' : 'SimSun'
+  }
+  if (script === 'Jpan') return major ? 'Yu Gothic Light' : 'Yu Mincho'
+  if (script === 'Hang') return 'Malgun Gothic'
+  if (script === 'Hant') return 'PMingLiU'
+  return major ? 'DengXian Light' : 'DengXian'
+}
+
+const linkedToYaHei = /^(?:MS Mincho|MS Gothic|Meiryo|Yu Gothic(?: Bold| Light)?)$/
+export function japaneseSubstitute(family: string) {
+  if (family === 'Yu Mincho') return 'SimSun'
+  if (linkedToYaHei.test(family)) return 'Microsoft YaHei'
+}
+
 // An ideographic space uses the same fallback cell as CJK
 // punctuation in a Western font without East Asian coverage.
 const ideographicSpace = (ch: string) => (ch === '\u3000' ? 'SimSun' : undefined)
@@ -68,17 +92,21 @@ const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sa
 
 export function regionalFace(family: string, latinOnly = false) {
   if (latinOnly) {
-    if (family === 'Arial' || family === 'Calibri') return westernSans
-    if (family === 'Times New Roman' || family === 'Cambria') return western
-    if (/^(?:MS Mincho|Yu Gothic(?: Bold)?)$/.test(family)) return sans
+    if (/^(?:Arial|Calibri|Aptos|Verdana)$/.test(family)) return westernSans
+    if (/^(?:Times New Roman|Cambria|Georgia)$/.test(family)) return western
+    if (/^(?:MS Mincho|Meiryo|Yu Gothic(?: Bold)?)$/.test(family)) return sans
     return
   }
-  if (family === 'Malgun Gothic') return korean
+  if (family === 'Malgun Gothic') return sansKorean
+  if (family === 'Batang') return serifKorean
   if (family === 'Century') return (ch: string) => ideographicSpace(ch) ?? serif(ch)
   if (family === 'Verdana') return ideographicSpace
-  if (family === 'SimSun') return serif
+  if (/^(?:SimSun|DengXian(?: Light)?|PMingLiU|Yu Mincho)$/.test(family)) return serif
   if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return western
-  if (/^(?:MS Gothic|Yu Gothic(?: Bold)?|Microsoft YaHei|Microsoft JhengHei)$/.test(family))
+  if (
+    linkedToYaHei.test(family) ||
+    /^(?:MingLiU|SimHei|Microsoft YaHei|Microsoft JhengHei)$/.test(family)
+  )
     return sans
 }
 

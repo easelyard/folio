@@ -266,6 +266,49 @@ test('Word splits a table row on the section line grid when enabled', async (t) 
   assert.deepEqual(pages, ['ABCD', 'EFGHI'])
 })
 
+test('Word resolves East Asian theme slots independently of the run language', async (t) => {
+  const page = await openPage(t)
+  const minor = 'w:eastAsiaTheme="minorEastAsia"'
+  const major = 'w:eastAsiaTheme="majorEastAsia"'
+  const latin = 'w:ascii="Arial" w:hAnsi="Arial"'
+  const positions = async (defaults, language, slots) => {
+    const paragraph = (fonts) => `<w:p><w:r><w:rPr>
+      <w:rFonts ${fonts}/><w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/>
+    </w:rPr><w:t>字</w:t></w:r></w:p>`
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">${language}</w:settings>`),
+      'word/styles.xml': strToU8(
+        `<w:styles xmlns:w="${ns}"><w:docDefaults>${defaults}</w:docDefaults></w:styles>`,
+      ),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        ${slots.map(paragraph).join('')}${paragraph('w:eastAsia="SimSun"')}
+        <w:sectPr/>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc, renderPages, { bundledFonts: false })
+    assert.equal(selected(items), '字'.repeat(slots.length + 1))
+    return items.map(({ y }) => y)
+  }
+  // A missing rPrDefault selects the minor scheme. An empty one
+  // uses the Latin slot when ASCII and high ANSI agree.
+  for (const [defaults, language, expected] of [
+    ['', '', ['DengXian', 'DengXian', 'DengXian', 'DengXian Light']],
+    ['', '<w:themeFontLang w:eastAsia="ko-KR"/>', Array(4).fill('Malgun Gothic')],
+    [
+      '<w:rPrDefault/>',
+      '<w:themeFontLang w:eastAsia="zh-CN"/>',
+      ['SimSun', 'Microsoft YaHei', 'DengXian', 'DengXian Light'],
+    ],
+  ]) {
+    const explicit = expected.map((name) => `w:eastAsia="${name}"`)
+    assert.deepEqual(
+      await positions(defaults, language, ['', latin, minor, major]),
+      await positions(defaults, language, explicit),
+    )
+  }
+})
+
 test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {
   const page = await openPage(t)
   const text = '桜と梅（「樹木」）、第３号。'

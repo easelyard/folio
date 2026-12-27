@@ -24,7 +24,13 @@ import {
   wordSymbolFace,
   wordSymbolSlot,
 } from '../fonts/wordSymbols.js'
-import { japaneseHan, fontSelector, regionalFace } from './fontSlots.js'
+import {
+  japaneseHan,
+  fontSelector,
+  regionalFace,
+  defaultEastFace,
+  japaneseSubstitute,
+} from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
@@ -124,7 +130,7 @@ const highlights = new Map(
   }),
 )
 
-type FontRequest = { name: string; declared: boolean }
+type FontRequest = { name: string; declared: boolean; themed?: boolean }
 type ResolvedFace = { name: string; charset?: string; stack?: string[] }
 
 export interface Font extends MeasuredFont, LineFont {
@@ -285,7 +291,7 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   readonly theme: NodeRef
   private eastLanguage?: string
-  private readonly eastTheme?: (string | undefined)[]
+  private readonly eastTheme?: FontRequest[]
   private readonly noLeading: boolean
   private readonly yenSign: boolean
   private readonly defaultKerning: CanvasFontKerning
@@ -351,20 +357,25 @@ export class WordStyles {
     const tab = number(value(get(settings, 'defaultTabStop')))
     this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
-    // Word selects East Asian theme faces once for the document. A
-    // script entry takes precedence over the generic DrawingML ea face.
-    // The run language still governs text shaping and line breaking.
-    const lang = eastLanguage(this.eastLanguage)
-    if (lang && this.theme) {
+    // Word selects East Asian theme faces once for the document. An
+    // explicit theme language prefers a script entry to the generic ea
+    // face. Run language still governs text shaping and line breaking.
+    if (!this.legacy) {
+      const lang = eastLanguage(this.eastLanguage)
       const script = scriptFor(lang)
-      this.eastTheme = ['minorFont', 'majorFont'].map((slot) =>
-        attr(
-          children(get(this.theme, 'fontScheme', slot), 'font').find(
-            (entry) => attr(entry, 'script') === script,
-          ),
-          'typeface',
-        ),
-      )
+      this.eastTheme = ['minorFont', 'majorFont'].map((slot) => {
+        const major = slot === 'majorFont'
+        const group = get(this.theme, 'fontScheme', slot)
+        const entry = children(group, 'font').find((font) => attr(font, 'script') === script)
+        const regional = attr(entry, 'typeface')
+        const generic = attr(get(group, 'ea'), 'typeface')
+        const name = lang ? regional || generic : generic || regional
+        return {
+          name: name || defaultEastFace(script, major, !!this.theme),
+          declared: !!name,
+          themed: true,
+        }
+      })
     }
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
@@ -804,29 +815,29 @@ export class WordStyles {
           name = cs?.getAttribute('typeface') || name
         } else {
           const themeEast = ref.endsWith('EastAsia') || (east && !/(?:Ascii|HAnsi)$/.test(ref))
-          name =
-            (themeEast && this.eastTheme?.[Number(major)]) ||
-            themeFace(this.theme, major, themeEast, script) ||
-            name
+          if (themeEast && this.eastTheme) {
+            const themed = this.eastTheme[Number(major)]
+            if (themed.declared || (!name && east)) return themed
+          } else name = themeFace(this.theme, major, themeEast, script) || name
           if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
         }
       }
       if (name) return { name, declared: true }
     }
     if (slot === 'cs') return
-    // Without run defaults Word uses the minor Latin theme. An authored
-    // rPrDefault instead starts each omitted Latin slot at Times New Roman.
-    if (!east && !this.legacy && this.authoredRunDefaults)
+    // Authored run defaults start every omitted text slot at
+    // Times New Roman, including the East Asian slot.
+    if (!this.legacy && this.authoredRunDefaults)
       return { name: 'Times New Roman', declared: false }
+    if (east && this.eastTheme) return this.eastTheme[0]
     const minor = !this.legacy && themeFace(this.theme, false, east, script)
     if (minor) return { name: minor, declared: true }
     return { name: this.defaultFace(east, script), declared: false }
   }
 
   private defaultFace(east: boolean, script: string) {
-    const modern = !this.legacy && this.compatibilityMode >= 15
     if (!east) return this.legacy ? 'Calibri' : 'Aptos'
-    if (script === 'Jpan') return modern ? 'Yu Mincho' : 'MS Gothic'
+    if (script === 'Jpan') return 'MS Gothic'
     if (script === 'Hang') return 'Malgun Gothic'
     if (script === 'Hant') return 'Microsoft JhengHei'
     return 'SimSun'
@@ -961,15 +972,17 @@ export class WordStyles {
           chinese,
           charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
         )
-    const { family, alias } = asian.identity
-    if (alias || !family || asian.identity.embedded) return { latin, asian, slot }
-    if (
-      chinese &&
-      !latinOnly &&
-      this.fonts &&
-      !documentCells(this.fonts).declaredCss(asian.identity.name)
-    )
-      asian.chinese = true
+    const { alias, embedded, name } = asian.identity
+    // Preserve a Ming theme slot's regional fallback even when the
+    // missing face uses SimSun for its ink.
+    const family =
+      east.themed && /^P?MingLiU$/.test(east.name) && (name === east.name || name === 'SimSun')
+        ? east.name
+        : asian.identity.family
+    if (alias || !family || embedded) return { latin, asian, slot }
+    const cells = this.fonts && documentCells(this.fonts)
+    const registered = cells?.declaredCss(name)
+    if (chinese && !latinOnly && cells && !registered) asian.chinese = true
     // The language also selects hanging marks without compression.
     if (this.useFELayout && !latinOnly && (asian.chinese || asian.japanese)) {
       asian.markScript = script
@@ -978,12 +991,11 @@ export class WordStyles {
       asian.keepMarkOrigin = this.compatibilityMode >= 15 && !this.authoredRunDefaults
     }
     const fallback = regionalFace(family, latinOnly)
-    if (!fallback) return { latin, asian, slot }
-    const westernSlot = /^(?:Calibri|Century|Cambria|Arial|Times New Roman|Verdana)$/.test(family)
-    const japaneseSource =
-      latinOnly && chinese && /^(?:MS Mincho|Yu Gothic(?: Bold)?)$/.test(family) && this.fonts
-        ? documentCells(this.fonts)
-        : undefined
+    if (!fallback || registered) return { latin, asian, slot }
+    const westernSlot =
+      /^(?:Aptos|Georgia|Calibri|Century|Cambria|Arial|Times New Roman|Verdana)$/.test(family)
+    const missingKanji =
+      (east.themed || (latinOnly && (chinese || family === 'Meiryo'))) && japaneseSubstitute(family)
 
     // Resolve only an East Asian grapheme that needs another face.
     // Preserve the original request and any decorations applied later.
@@ -994,11 +1006,12 @@ export class WordStyles {
       const chosen = slot(segment)
       if (chosen !== asian || (latinOnly && segment.charCodeAt(0) < 128)) return chosen
       const name =
-        japaneseSource &&
+        missingKanji &&
+        cells &&
         /^[\u3400-\u9fff]$/u.test(segment) &&
-        (japaneseSource.missingIdeograph(asian.identity, segment) ??
-          (japaneseSource.missingCjk(asian.identity) && !japaneseHan(segment)))
-          ? 'Microsoft YaHei'
+        (cells.missingIdeograph(asian.identity, segment) ??
+          (cells.missingCjk(asian.identity) && !japaneseHan(segment)))
+          ? missingKanji
           : fallback(segment[0])
       if (!name) return asian
       if (first?.identity.name === name) return first
@@ -1007,7 +1020,6 @@ export class WordStyles {
       // Check coverage once, preserving every CSS subset.
       if (westernSlot) {
         if (keepAsian === undefined) {
-          const cells = this.fonts && documentCells(this.fonts)
           const face = asian.identity
           keepAsian =
             !cells ||
@@ -1303,7 +1315,12 @@ export class WordStyles {
       missingLatin && (name === authored || name === substitute(this.alternates?.names, authored))
         ? widths?.office
         : undefined
-    const { stack } = resolved
+    // A missing fixed-pitch Ming face still owns the theme slot.
+    // Keep it ahead of the substitute on the paint stack.
+    const stack =
+      east && request.themed && !resolved.stack && missingPitch && name !== authored
+        ? [authored, name]
+        : resolved.stack
     const target = stack?.at(-1) ?? name
     const paintAlias = stack ? substitute(this.fonts, target) : alias
     const face =
