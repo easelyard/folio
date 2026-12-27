@@ -1,27 +1,33 @@
 import type { Formula } from './math.js'
 import { record } from '../render/pages.js'
 
-// Word display variants in control ems, measured in synthetic equations.
+// Office display variants in control ems, measured in synthetic equations.
+// Slide path bearings inset the stroke from the measured advance.
 // Each advance list includes the assembled form as its last entry.
 const bracketHeights = [1.208, 1.643, 2, 2.526, 2.961, 3.666, 4.275]
 const fences = {
   angle: {
+    bearing: 0.07,
     sizes: [0.91, 1.193, 1.932, 2.904, 4.209],
     widths: [0.36, 0.36, 0.36, 0.382, 0.415, 0.415],
   },
   paren: {
+    bearing: 0.09,
     sizes: [0.925, 1.21, 1.65, 1.967, 2.548, 2.957, 3.717, 4.337],
     widths: [0.415, 0.453, 0.491, 0.493, 0.577, 0.611, 0.677, 0.732, 0.756],
   },
   brace: {
+    bearing: 0.05,
     sizes: [0.925, 1.205, 1.643, 2, 2.533, 2.957, 3.684, 4.297],
     widths: [0.393, 0.393, 0.425, 0.382, 0.502, 0.393, 0.589, 0.644, 0.688],
   },
   bar: {
+    bearing: 0,
     sizes: [0.91, ...bracketHeights],
     widths: [0.316, 0.316, 0.317, 0.327, 0.327, 0.327, 0.338, 0.349, 0.349],
   },
   square: {
+    bearing: 0.105,
     sizes: [0.925, ...bracketHeights],
     widths: [0.355, 0.36, 0.37, 0.382, 0.382, 0.393, 0.404, 0.425, 0.35],
   },
@@ -37,10 +43,11 @@ export function fenceMetrics(symbol: string) {
 }
 
 interface DelimiterOptions {
+  single?: boolean
   axis?: number
   match?: boolean
   presentation?: boolean
-  wordPreset?: boolean
+  officePreset?: boolean
   advance?: number
 }
 
@@ -51,30 +58,36 @@ export function delimiter(
   body: Formula,
   em: number,
   ink: string,
-  { axis, match, presentation, wordPreset, advance }: DelimiterOptions = {},
+  { axis, match, presentation, officePreset, advance, single }: DelimiterOptions = {},
 ): Formula {
   let { above, below } = body
   const angle = '⟨⟩〈〉'.includes(symbol)
   const paren = '()'.includes(symbol)
+  const metrics = fenceMetrics(symbol)
   const extent = above + below
   // Center scalable fences on the math axis. A matching fence instead
   // follows the argument's asymmetric ascent and descent (§22.1.2.97).
   if (axis !== undefined && symbol !== '√') {
     const brace = '{}'.includes(symbol)
-    const metrics = fenceMetrics(symbol)
     const sizes = metrics?.sizes ?? fences.bar.sizes
+    // On slides, a strongly asymmetric operand (for example a fraction
+    // nested in its numerator) also uses the matching axis.
+    if (presentation && Math.abs(above - below + 2 * axis) > em / 2) match = true
     const span = match ? extent : 2 * Math.max(above + axis, below - axis)
-    // Approximate Word's display variants and shortfall in control ems.
+    // Paired fences tolerate a small shortfall. A lone slide fence
+    // extends beyond the argument by up to a thin space instead.
     // Beyond the largest variant, the first stem must still fit between
     // the two ends (and, on braces, around the center).
     const requested = span / em
-    const target = requested - Math.min(requested * 0.18, 5 / 12)
+    const target = presentation
+      ? requested + (single ? Math.min(requested / 10, 1 / 6) : -Math.min(requested / 8, 1 / 6))
+      : requested - Math.min(requested * 0.18, 5 / 12)
     const stem = target > 4.54 ? (paren ? 5.55 : brace ? 5.26 : 0) : 0
     // Allow one probe pixel when the operand sits on a size boundary.
     const index = sizes.findIndex((k) => k + 1 / 256 >= target)
     const size = (sizes[index] ?? Math.max(target, stem)) * em
     // If no fixed variant fits, index -1 selects the assembly.
-    if (wordPreset && metrics) advance = em * metrics.widths.at(index)!
+    if (officePreset && metrics) advance = em * metrics.widths.at(index)!
     const upper = match ? (above + axis) / extent : 0.5
     above = size * upper - axis
     below = size * (1 - upper) + axis
@@ -98,14 +111,15 @@ export function delimiter(
       const c = page.canvas
       const top = baseline - above
       const reverse = '}])⟩〉'.includes(symbol)
+      const bearing = presentation && metrics ? em * metrics.bearing : 0
       const h = height - weight,
-        w = width - weight
+        w = width - weight - 2 * bearing
       const hook = Math.min(em * 0.55, h / 4)
       const mid = h / 2
       c.save()
       c.translate(x + (reverse ? width : 0), top)
       if (reverse) c.scale(-1, 1)
-      c.translate(weight / 2, weight / 2)
+      c.translate(weight / 2 + bearing, weight / 2)
       c.lineWidth = weight
       c.strokeStyle = ink
       c.lineCap = 'round'

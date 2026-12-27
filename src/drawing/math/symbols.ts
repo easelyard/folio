@@ -238,8 +238,10 @@ export function symbols(
   presentation: boolean,
   control?: number,
   fallback = false,
-  wordPreset = false,
+  officePreset = false,
 ) {
+  const wordPreset = officePreset && !presentation
+  const slidePreset = officePreset && presentation
   function glyph(
     text: string,
     n: number,
@@ -291,7 +293,7 @@ export function symbols(
     const overhang = math?.blank || comparison ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The optical italic j adds about twice the usual script bearing.
-      if (wordPreset && display === '𝑗') width = Math.max(width, n * 0.47)
+      if (officePreset && display === '𝑗') width = Math.max(width, n * (slidePreset ? 0.5 : 0.47))
       else if (figures) width += (text.length * n) / 36
       else if (
         (presentation || math.grouped || text.length === 1) &&
@@ -307,7 +309,7 @@ export function symbols(
     const bottom = inkDescent ?? n * 0.23
     let above = top,
       below = bottom
-    const nominal = wordPreset && math && !math.bold && wordInk(display, n)
+    const nominal = officePreset && math && !math.bold && wordInk(display, n)
     if (comparison) {
       above = n * 0.56
       below = 0
@@ -315,7 +317,7 @@ export function symbols(
       above = nominal.above
       below = nominal.below
       if (math?.grouped && math.optical && /^[0-9A-Za-z]+$/.test(text)) {
-        const ink = scriptInk(text, n, above, below)
+        const ink = scriptInk(text, n, above, below, slidePreset && n < size * 0.7)
         above = /^[A-Z]+$/.test(text) ? n * 0.635 : ink.above
         below = ink.below
       }
@@ -412,9 +414,10 @@ export function symbols(
       return glyph(text, run, text, color, literal)
     }
     const grouped =
-      wordPreset &&
-      n < size &&
-      (e.parentElement?.parentElement?.localName === 'eqArr' || !!e.closest('*|groupChr'))
+      slidePreset ||
+      (wordPreset &&
+        n < size &&
+        (e.parentElement?.parentElement?.localName === 'eqArr' || !!e.closest('*|groupChr')))
     const punctuate = wordPreset && n === size
     const target = punctuate ? wordTokens : control ? displayTokens : tokensPattern
     // Authored spaces are additive between fraction rules.
@@ -500,8 +503,9 @@ export function symbols(
         // A script is already tightly set. Within a display object Word
         // measures spaces in the outer control em, even for smaller runs.
         if (control && n < size) return box
-        // Slide operators use twentieths of the math face's line cell.
-        const unit = presentation ? sourceMetrics['Cambria Math'].leading / 20 : 1 / 18
+        // Preserve the line-cell estimate for alternate slide math faces.
+        const unit =
+          presentation && !slidePreset ? sourceMetrics['Cambria Math'].leading / 20 : 1 / 18
         const gap = (relation ? 5 : 4) * unit
         const controlGap = wordPreset || (control && e.parentElement?.localName !== 'oMath')
         const space = (neighbor: string) =>
