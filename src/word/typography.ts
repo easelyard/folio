@@ -62,7 +62,11 @@ type CellProfile = {
 }
 // Simulated weight also advances the full-width punctuation cells.
 function fullCell(text: string, font: Font) {
-  return cellText.test(text) || ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text))
+  return (
+    cellText.test(text) ||
+    ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text)) ||
+    (font.fullWidthQuotes && /^[\x20-\x7e“”‘’]+$/u.test(text))
+  )
 }
 
 // Use the design advance before weight and scale. The fixed-pitch

@@ -460,9 +460,12 @@ test('Word uses the document East Asian default for punctuation spacing', async 
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'
   const stops = '，2222漢漢。漢，2222漢漢。'
-  const p = (text) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
-    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
+  const p = (text, hint = true) => {
+    const latin = hint ? 'Times New Roman' : 'SimSun'
+    return `<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="${latin}" w:hAnsi="${latin}" w:eastAsia="SimSun"${hint ? ' w:hint="eastAsia"' : ''}/>
     <w:lang w:eastAsia="zh-CN"/><w:sz w:val="21"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  }
   const doc = zipSync({
     'word/_rels/document.xml.rels': relationships('settings', 'styles'),
     'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
@@ -473,12 +476,18 @@ test('Word uses the document East Asian default for punctuation spacing', async 
       <w:rPr><w:rFonts w:eastAsia="宋体"/></w:rPr>
     </w:rPrDefault></w:docDefaults></w:styles>`),
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
-      ${p(quote)}${p(stops)}
+      ${p(quote)}${p(stops)}${p(quote, false)}
       <w:sectPr><w:pgSz w:w="3925" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
   const [items] = await render(page, doc)
-  assert.deepEqual(textLines(items).map(selected), [quote, stops.slice(0, -2), '漢。'])
+  assert.deepEqual(textLines(items).map(selected), [
+    quote,
+    stops.slice(0, -2),
+    '漢。',
+    quote.slice(0, -2),
+    '漢”',
+  ])
 })
 
 test('Word can tighten balanced script gaps in modern Chinese text', async (t) => {
