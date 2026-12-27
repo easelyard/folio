@@ -1,6 +1,9 @@
-import { attr, children, get, yes } from '../container/package.js'
+import { attr, children, get, num, yes } from '../container/package.js'
 import { LegacyParts } from '../container/legacy.js'
 import type { Item } from './model.js'
+import { fontIdentity, windowsCell } from '../fonts/metrics.js'
+import { readyFont } from '../fonts/ready.js'
+import { record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
 import type { Layout } from './paragraph.js'
 import type { Sheet } from './pagination.js'
@@ -27,6 +30,25 @@ function length(value: string) {
     : 0
 }
 
+const disabled = (n: Element, key: string) =>
+  ['0', 'f', 'false', 'off'].includes(attr(n, key)?.toLowerCase() ?? '')
+const plainText = (n: Element) =>
+  Array.from(n.attributes).some((a) => a.localName === 'spt' && a.value === '136')
+
+function opacity(node: Element) {
+  const fill = get(node, 'fill')
+  if (disabled(node, 'filled') || (fill && disabled(fill, 'on'))) return 0
+  const value = attr(fill, 'opacity')?.toLowerCase() ?? '1'
+  return Math.min(
+    1,
+    parseFloat(value) / (value.endsWith('f') ? 65536 : value.endsWith('%') ? 100 : 1),
+  )
+}
+
+function degrees(value: string) {
+  return (parseFloat(value) || 0) / (value.endsWith('fd') ? 65536 : 1)
+}
+
 function pair(n: Element, key: string, fallback: string) {
   return (attr(n, key) ?? fallback)
     .trim()
@@ -44,11 +66,20 @@ export function vmlTextBoxes(
   cursor: { x: number; top: number; items: Item[] },
   floats: Item[],
 ) {
-  if (!pict.getElementsByTagNameNS('*', 'txbxContent').length || pict.closest('*|txbxContent'))
+  if (
+    (!pict.getElementsByTagNameNS('*', 'txbxContent').length &&
+      !pict.getElementsByTagNameNS('*', 'textpath').length) ||
+    pict.closest('*|txbxContent')
+  )
     return false
   // Keep the existing picture path when the object also carries a bitmap.
   const picture = pict.getElementsByTagNameNS('*', 'imagedata')[0]
   if (picture && !picture.closest('*|txbxContent')) return false
+  const types = new Set(
+    children(pict, 'shapetype')
+      .filter(plainText)
+      .map((t) => '#' + attr(t, 'id')),
+  )
   const parts = new LegacyParts()
   const add = parts.add.bind(parts)
   const before = floats.length
@@ -133,7 +164,7 @@ export function vmlTextBoxes(
       const flip = props('flip')
       const axes = parent
         .scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
-        .rotate(parseFloat(props('rotation')) || 0)
+        .rotate(degrees(props('rotation')))
       if (node.localName === 'group') {
         const [cx, cy] = pair(node, 'coordsize', '1000,1000')
         const [ox, oy] = pair(node, 'coordorigin', '0,0')
@@ -151,9 +182,44 @@ export function vmlTextBoxes(
         }
         return
       }
+      const path = get(node, 'textpath')
+      if (
+        !depth &&
+        path &&
+        !get(node, 'textbox') &&
+        attr(path, 'string') &&
+        node.localName === 'shape' &&
+        (attr(node, 'type') === '#_x0000_t136' ||
+          types.has(attr(node, 'type') ?? '') ||
+          plainText(node))
+      ) {
+        const label = attr(path, 'string')!
+        if (
+          label.length > 65536 ||
+          !label.trim() ||
+          props('visibility') === 'hidden' ||
+          disabled(path, 'on') ||
+          !(opacity(node) > 0)
+        )
+          return
+        frames.push({
+          kind: 'image',
+          fill: path,
+          width,
+          height,
+          x: -width / 2,
+          y: -height / 2,
+          behind: false,
+        })
+        const a = Math.abs(axes.a),
+          b = Math.abs(axes.b)
+        const w = a * width + b * height,
+          h = b * width + a * height
+        return [w, h, w, h]
+      }
       const box = get(node, 'textbox'),
         content = get(box, 'txbxContent')
-      if (!box || !content || !['shape', 'rect'].includes(node.localName)) return
+      if (!box || !content || !['shape', 'rect', 'oval'].includes(node.localName)) return
       const flow = style(box)
       const turn =
         flow('layout-flow') === 'vertical'
@@ -172,9 +238,10 @@ export function vmlTextBoxes(
       const fill = add(group, 'wsp')
       const pr = add(fill, 'spPr')
       if (turn) add(pr, 'xfrm', { rot: turn * 5400000 })
-      add(pr, 'prstGeom', { prst: 'rect' })
+      const oval = node.localName === 'oval'
+      add(pr, 'prstGeom', { prst: oval ? 'ellipse' : 'rect' })
       function paint(color: string, off: string, line = false) {
-        const enabled = !['0', 'f', 'false', 'off'].includes(attr(node, off) ?? '')
+        const enabled = !disabled(node, off)
         const parent = line
           ? add(pr, 'ln', { w: enabled ? length(attr(node, 'strokeweight') ?? '1pt') * 9525 : 0 })
           : pr
@@ -193,12 +260,18 @@ export function vmlTextBoxes(
       )
       // VML insets are physical edges in the unrotated shape.
       const [l, t, r, b] = ins.map((_, k) => ins[(direction * (k + turn) - angle + 8) % 4] * 9525)
+      // VML inscribes the text rectangle after insetting the ellipse.
+      // DrawingML applies the insets to the inscribed rectangle.
+      const pen = num(get(pr, 'ln'), 'w')
+      const cut = oval ? (1 - Math.SQRT1_2) / 2 : 0
+      const dx = (l + r + pen) * cut,
+        dy = (t + b + pen) * cut
       const align = props('v-text-anchor')
       const body = add(fill, 'bodyPr', {
-        lIns: l,
-        tIns: t,
-        rIns: r,
-        bIns: b,
+        lIns: l - dx,
+        tIns: t - dy,
+        rIns: r - dx,
+        bIns: b - dy,
         anchor: align === 'middle' ? 'ctr' : align === 'bottom' ? 'b' : 't',
       })
       const fit = flow('mso-fit-shape-to-text')
@@ -221,7 +294,7 @@ export function vmlTextBoxes(
     }
     const [ow, oh, width, height] =
       visit(root, css, w, h, new DOMMatrix(), 0) ??
-      (Math.round((parseFloat(css('rotation')) || 0) / 90) % 2 ? [h, w, h, w] : [w, h, w, h])
+      (Math.round(degrees(css('rotation')) / 90) % 2 ? [h, w, h, w] : [w, h, w, h])
     if (!frames.length) continue
     for (const item of frames) {
       item.x += ow / 2
@@ -242,4 +315,50 @@ export function vmlTextBoxes(
       })
   }
   return floats.length > before
+}
+
+// VML plain text WordArt maps the whole advance to the frame width
+// and one em to its height. Descenders fall below the baseline.
+export function paintTextPath(
+  page: PaintContext,
+  path: Element,
+  w: number,
+  h: number,
+  fonts?: ReadonlyMap<string, string>,
+) {
+  const node = path.parentElement!
+  const text = attr(path, 'string')!
+  const shape = style(node),
+    props = style(path)
+  const font = props('font-family').replace(/["'\\]/g, '') || 'Arial'
+  const weight = props('font-weight')
+  const bold = weight === 'bold' || Number(weight) >= 600,
+    italic = props('font-style') === 'italic'
+  const identity = fontIdentity(font, fonts, bold, italic)
+  const c = page.canvas
+  const em = 256
+  c.font = readyFont(
+    (italic ? 'italic ' : '') +
+      (bold ? 'bold ' : '') +
+      em +
+      'px "' +
+      (identity.alias || font) +
+      '", sans-serif',
+    c.canvas,
+  )
+  const measure = c.measureText(text)
+  if (!(measure.width > 0)) return
+  const cell = windowsCell(identity)
+  const below = cell ? (cell.leading - cell.ascent) * em : measure.fontBoundingBoxDescent
+  c.translate(w / 2, h / 2)
+  const flip = shape('flip')
+  c.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
+  c.rotate((degrees(shape('rotation')) * Math.PI) / 180)
+  c.scale(w / measure.width, h / em)
+  c.globalAlpha *= opacity(node)
+  c.fillStyle = '#000'
+  const ink = (attr(get(node, 'fill'), 'color') ?? attr(node, 'fillcolor') ?? '').split(' ')[0]
+  if (/^(#[a-f0-9]{3}(?:[a-f0-9]{3})?|[a-z]+)$/i.test(ink)) c.fillStyle = ink
+  c.fillText(text, -measure.width / 2, em / 2 - below)
+  record(page, text, -measure.width / 2, -em / 2, measure.width, em)
 }
