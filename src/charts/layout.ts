@@ -289,12 +289,19 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     const angle = axisAngle(axis) ?? 0
     const sin = Math.abs(Math.sin(angle)),
       cos = Math.abs(Math.cos(angle))
+    const digit = alongX ? ctx.tickDigit(ticks.size, ticks.bold, ticks.rp) : undefined
     for (const value of [domain.ticks[0], domain.ticks.at(-1)!]) {
       // With an authored maximum between ticks, XY axes still keep full end margins.
       const ratio = domain.ratio(value)
       const u = ctx.xy ? Math.round(ratio) : ratio
-      const slot = (alongX ? width : height) / Math.max(2, domain.ticks.length)
-      const measured = ticks.measure(formatted(value, domain.format, epoch))
+      // Horizontal number labels sit on interval boundaries. Allow a
+      // full spacing at each end before reserving half of its width.
+      const slots = domain.ticks.length - Number(ctx.categoryPlot && alongX)
+      const slot = (alongX ? width : height) / Math.max(2, slots)
+      // Keep the same fallback digit width used to choose the major unit.
+      const text = formatted(value, domain.format, epoch)
+      const rest = digit ? text.replace(/\d/g, '') : text
+      const measured = ticks.measure(rest) + (digit ?? 0) * (text.length - rest.length)
       const length = ctx.xy ? measured : Math.min(slot, measured)
       if (alongX) {
         // A tilted XY label reserves a cell at the start of the

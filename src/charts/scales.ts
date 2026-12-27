@@ -41,8 +41,9 @@ function digitWidth(ctx: ChartContext, axis: NodeRef, size: number) {
   // Measure at an integral em to avoid fractional CSS font-size rounding.
   // Round the wider digit to 1/200 pt, then to a whole EMU.
   // Round each padded cell outwards.
-  const probe = tickText(ctx, axis, 512).measure
-  const digit = Math.round((Math.max(probe('0'), probe('8')) * size * 150) / 512)
+  const { measure, rp, bold } = tickText(ctx, axis, 512)
+  const width = ctx.tickDigit(512, bold, rp) ?? Math.max(measure('0'), measure('8'))
+  const digit = Math.round((width * size * 150) / 512)
   const advance = Math.round((digit * 12700) / 200)
   const cell = Math.ceil(advance * 1.25)
   return px(cell) || size * 0.75

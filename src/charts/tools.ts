@@ -1,6 +1,7 @@
 import { measureAdvance, paintAdvance } from '../render/advances.js'
-import { browserTextCell, fallbackCell, fontWarnings } from '../fonts/fallback.js'
+import { browserTextCell, documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import {
+  digitEm,
   fontIdentity,
   metricFace,
   sourceMetrics,
@@ -162,6 +163,14 @@ export function chartContext(
     title?: { family?: string },
   ) {
     return measureAdvance(layout, text, font(n, bold, style, title)).advance
+  }
+  // A missing face can make measured fallback digits wider than the
+  // numeric cells used to choose the major unit. Keep caller overrides.
+  function tickDigit(n: number, bold: boolean, style?: NodeRef) {
+    if (!categoryPlot || !theme.fonts) return
+    const { identity } = font(n, bold, style)
+    const em = !identity.alias && digitEm(identity)
+    if (em && documentCells(theme.fonts).missingLatin(identity)) return em * n
   }
   let textBudget = 8000
   function label(
@@ -354,6 +363,7 @@ export function chartContext(
     size,
     ink,
     measure,
+    tickDigit,
     lineCell,
     label,
     line,

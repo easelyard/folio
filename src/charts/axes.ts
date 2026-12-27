@@ -134,7 +134,10 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
         if (pos === 'none') continue
         const value = formatted(mark, domain.format, epoch)
         const limit = horizontal
-          ? width / domain.ticks.length
+          ? width /
+            (ctx.categoryPlot && classic
+              ? Math.max(2, domain.ticks.length - 1)
+              : domain.ticks.length)
           : angle
             ? height / domain.ticks.length
             : span - (ticks?.sideSpace ?? (ctx.autoPlot ? axisSize : size) * 0.4)
