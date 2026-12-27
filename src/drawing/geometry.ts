@@ -250,6 +250,57 @@ const mix = (p: Point, q: Point, t = 0.5): Point => [
   p[1] + (q[1] - p[1]) * t,
 ]
 
+// When the flattened cubic misses the start, even by one subpixel,
+// dashes start at the short closing line. Estimate this on a 1/16 px
+// grid with 13 extra bits for the three forward differences.
+function extraClosingEdge(
+  m: DOMMatrixReadOnly,
+  start: Point,
+  first: Point,
+  second: Point,
+  end: Point,
+) {
+  const unit = 2 ** 13
+  function axis(a: number, b: number, c: number) {
+    const [p, q, r, s] = [start, first, second, end].map(
+      ([x, y]) => Math.floor((a * x + b * y + c) * 16) * unit,
+    )
+    return {
+      offset: p - s,
+      first: s - p,
+      second: 6 * (s - 2 * r + q),
+      third: 6 * (s - 3 * r + 3 * q - p),
+    }
+  }
+  const axes = [axis(m.a, m.c, m.e), axis(m.b, m.d, m.f)]
+  // Second differences vary linearly and are six times the control
+  // polygon differences. Advance all steps within tolerance at once.
+  const limit = (6 * 16 * unit) / 4
+  let left = 1
+  for (let depth = 0; depth <= 8; depth++) {
+    let n = left
+    for (const { second: r, third: s } of axes) {
+      if (Math.max(Math.abs(r), Math.abs(r - s)) > limit) n = 0
+      else if (s) n = Math.min(n, 1 + Math.floor((limit - Math.sign(s) * r) / Math.abs(s)))
+    }
+    const pairs = (n * (n - 1)) / 2,
+      triples = (pairs * (n - 2)) / 3
+    for (const a of axes) {
+      a.offset += n * a.first + pairs * a.second + triples * a.third
+      a.first += n * a.second + pairs * a.third
+      a.second += n * a.third
+      // Reduce the step only when needed. Two integer steps already
+      // give the same sum as one doubled step if the curve flattens.
+      a.third = Math.floor(a.third / 8)
+      a.second = Math.floor(a.second / 4) - a.third
+      a.first = Math.floor((a.first - a.second) / 2)
+    }
+    left = (left - n) * 2
+    if (!left) return axes.some((a) => Math.round(a.offset / unit) !== 0)
+  }
+  return false
+}
+
 // A closing curve starts the dash cycle at its final flattened chord.
 // Follow only the last half until the cubic control polygon's second
 // differences fit a quarter device pixel. Keep the rest as one curve.
@@ -371,7 +422,13 @@ export function evaluate(
         case 'cubicBezTo':
           path.bezierCurveTo(a, b, d, e, f, g)
           if (strokes) {
-            if (closing && f === startX && g === startY) closingCurve(closing, [a, b], [d, e])
+            if (
+              closing &&
+              f === startX &&
+              g === startY &&
+              !extraClosingEdge(closing, [x, y], [a, b], [d, e], [f, g])
+            )
+              closingCurve(closing, [a, b], [d, e])
             else pending.push(() => strokes.bezierCurveTo(a, b, d, e, f, g))
           }
           break
