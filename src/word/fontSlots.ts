@@ -50,7 +50,7 @@ const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
 export function fontSelector(
   latin: Font,
   asian: Font,
-  highAnsi: () => Font,
+  highAnsi: (ch: string) => Font,
   eastHint: boolean,
   chineseLanguage: boolean,
   chineseCharset: boolean,
@@ -66,7 +66,7 @@ export function fontSelector(
           ((chineseLanguage || chineseCharset) && extended.test(ch))))
     )
       return asian
-    return highAnsi()
+    return highAnsi(ch)
   }
 }
 

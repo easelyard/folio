@@ -837,12 +837,36 @@ export class WordStyles {
       }
       return ansi
     }
+    // Word falls back to Cambria for Bell MT's missing middle dot.
+    // Resolve a real slot so its ascent, advance and paint stay together.
+    let dot: Font | undefined
+    const ansiGlyph = (ch: string) => {
+      const font = highAnsi()
+      if (ch !== '·' || !this.fonts || this.compatibilityMode < 12) return font
+      if (dot) return dot
+      const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
+      if (!identity.alias && !identity.embedded && /^Bell MT$/i.test(identity.name.trim())) {
+        const cells = documentCells(this.fonts)
+        if (
+          cells.missingLatin(identity) ||
+          (cells.localFamily(identity.name) && cells.missingSymbol(identity, ch))
+        )
+          return (dot = Object.assign(make({ name: 'Cambria', declared: false }), {
+            ink,
+            underline,
+            underlineColor,
+            border,
+            declaredPreset: highPreset === undefined ? declaredPreset : highPreset,
+          }))
+      }
+      return (dot = font)
+    }
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
     const slot = fontSelector(
       latin,
       asian,
-      highAnsi,
+      ansiGlyph,
       hint,
       /^zh(?:-|$)/i.test(language ?? ''),
       charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',

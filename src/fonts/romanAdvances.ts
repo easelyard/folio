@@ -455,7 +455,7 @@ function aptosCut(index: number, modern: boolean) {
     substitutePair: pair,
     adjustments,
     ligatures: modern ? new Map(aptosClusters.map((s, i) => [s, liga[i]])) : undefined,
-    separateLigatures: modern,
+    separateLigatures: modern ? ('ff' as const) : undefined,
     units(ch: string) {
       // PowerPoint measures the middle dot like a period. Word uses
       // the canvas advance, which differs for two Aptos Narrow cuts.

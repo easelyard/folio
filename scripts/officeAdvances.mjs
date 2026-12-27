@@ -118,16 +118,9 @@ const full = new Set([
   'French Script MT',
   'Juice ITC',
   'Franklin Gothic Medium',
-])
-const kerned = new Set([
-  'Rockwell',
-  'Gill Sans MT',
-  'Garamond',
-  'Broadway',
   'Bell MT',
-  'Dubai',
-  ...full,
 ])
+const kerned = new Set(['Rockwell', 'Gill Sans MT', 'Garamond', 'Broadway', 'Dubai', ...full])
 for (const [name, index, size, actual, height, weight, italic, count, ...values] of await tsv(
   process.argv[3],
 )) {
@@ -189,6 +182,9 @@ const allClusters = [...clusters, 'fb', 'fh', 'fk', 'ffb', 'ffh', 'ffj', 'ffk']
 // as separate glyphs. Keep the survey order for pair validation.
 const joinedClusters = allClusters.filter((s) => !['ft', 'ti', 'tt'].includes(s))
 const modernClusters = [...joinedClusters, 'tt']
+// Bell MT joins only fi and fl. Standalone ff retains its own pairs,
+// including before a following ligature in ffi or ffl.
+const isolatedClusters = ['fi', 'fl']
 const groups = []
 const cache = new Map()
 const unique = new Map()
@@ -315,7 +311,9 @@ function shaping(name, cut, { widths }) {
     throw Error('Unexpected cut for ' + name)
   const [fi, fl] = cut === 1 ? [525, 532] : [570, 574]
   const liga = italicDubai ? { fi, fl, ffi: f + fi, ffl: f + fl } : sample.liga
-  const advances = (extended.has(name) ? joinedClusters : clusters).map((s) =>
+  const keys =
+    name === 'Bell MT' ? isolatedClusters : extended.has(name) ? joinedClusters : clusters
+  const advances = keys.map((s) =>
     lato || extended.has(name) || /f[il]$/.test(s)
       ? liga[s]
       : [...s].reduce((sum, c) => sum + widths[alphabet.indexOf(c)], 0),
@@ -361,6 +359,7 @@ for (const [name, cuts] of runs) {
     {
       style: families.get(name),
       cuts: indices,
+      isolated: name === 'Bell MT' || undefined,
       joined:
         extended.has(name) ||
         ((positioned.has(name) || name === 'Sylfaen') && indices.some((i) => rows[i][5])) ||
@@ -376,7 +375,8 @@ const text = [
   '// and end with ' + alphabet.slice(95) + '. Ligatures follow the order below.',
   'export const clusters=' + JSON.stringify(clusters),
   'export const joinedClusters=' + JSON.stringify(modernClusters),
-  'export const officeCuts=new Map<string,{style:"serif"|"sans"|"script",cuts:number[],joined?:boolean}>(' +
+  'export const isolatedClusters=' + JSON.stringify(isolatedClusters),
+  'export const officeCuts=new Map<string,{style:"serif"|"sans"|"script",cuts:number[],joined?:boolean,isolated?:boolean}>(' +
     JSON.stringify(index) +
     ')',
   'export const officeRows:[em:number,average:number,simulatedBold:boolean,widths:number[],pairs?:number|null,ligatures?:number[]|null,modern?:number|[number,string][]][]=' +

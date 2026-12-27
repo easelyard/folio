@@ -71,17 +71,12 @@ function supportedLatin(text: string, widths?: Font['latinWidths']) {
   return true
 }
 
-// Mask ff and the last letter of standalone fl for cuts that suppress
-// those pairs. A following letter in a longer ligature keeps its own
-// pairs. Keep all indices aligned with the source text.
+// Keep pair indices aligned with the source text. Some cuts isolate
+// fi and fl, while others isolate ff and only the last letter of fl.
 function kerningText(text: string, font: Font) {
-  if (
-    font.noLigatures ||
-    font.spacing ||
-    !(font.latinWidths ?? font.localLatin)?.separateLigatures ||
-    !text.includes('f')
-  )
-    return text
+  const separate = (font.latinWidths ?? font.localLatin)?.separateLigatures
+  if (!separate || font.noLigatures || font.spacing || !text.includes('f')) return text
+  if (separate === 'fi') return text.replace(/f[il]/g, '\ufffc\ufffc')
   return text.replace(/ff/g, '\ufffc\ufffc').replace(/fl/g, 'f\ufffc')
 }
 

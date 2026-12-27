@@ -1,4 +1,11 @@
-import { clusters, joinedClusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
+import {
+  clusters,
+  joinedClusters,
+  isolatedClusters,
+  officeCuts,
+  officeRows,
+  officePairs,
+} from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
 import { missingAsian } from './wordAsianWidths.js'
@@ -16,7 +23,7 @@ export interface LatinWidths {
   readonly symbols?: Readonly<Record<string, number>>
   readonly simulatedBold?: boolean
   readonly ligatures?: ReadonlyMap<string, number>
-  readonly separateLigatures?: boolean
+  readonly separateLigatures?: 'ff' | 'fi'
   readonly legacyPairsOnly?: boolean
   readonly substitutePair?: DesignCell['classicPair']
   readonly classicPair?: DesignCell['classicPair']
@@ -301,7 +308,7 @@ const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   average: [sourceMetrics.Cambria.averageWidth * 2048, 1111, 1228, 1198][cut],
   substitutePair: adjustments[cut],
   classicPair: adjustments[cut],
-  symbols: { '–': 1024, '—': 2048 },
+  symbols: { '·': [578, 494, 565, 551][cut], '–': 1024, '—': 2048 },
   yen: [1248, 1227, 1313, 1251][cut],
 }))
 
@@ -495,7 +502,7 @@ function measuredOffice(name: string, cut: number, modern = true) {
     modern && Array.isArray(changes) && group != null
       ? pair(pairTable([...officePairs[group], ...changes]), 2048 / em)
       : ((modern ? probePair : undefined) ?? classic)
-  const keys = face.joined ? joinedClusters : clusters
+  const keys = face.isolated ? isolatedClusters : face.joined ? joinedClusters : clusters
   const ligatures = liga ? new Map(liga.map((v, i) => [keys[i], v])) : undefined
   // In Candara and Constantia a joined glyph retains its outside
   // pair adjustments. Only suppress pairs inside the ligature.
@@ -509,7 +516,11 @@ function measuredOffice(name: string, cut: number, modern = true) {
     classicPair: liga && !face.joined ? undefined : kern,
     probePair,
     // Palatino and regular Candara drop the trailing f adjustment on ff.
-    separateLigatures: name === 'palatino linotype' || (name === 'candara' && cut === 0),
+    separateLigatures: face.isolated
+      ? 'fi'
+      : name === 'palatino linotype' || (name === 'candara' && cut === 0)
+        ? 'ff'
+        : undefined,
     ligatures,
   })
 }
