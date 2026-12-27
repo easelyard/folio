@@ -7,9 +7,11 @@ import {
   fontIdentity,
   metricFace,
   windowsCell,
+  type DesignCell,
   type FontIdentity,
   type MeasuredFont,
 } from '../fonts/metrics.js'
+import { officeCell } from '../fonts/wordMetrics.js'
 import { measureAdvance, setTextFont } from '../render/advances.js'
 
 type Style = Partial<CSSStyleDeclaration>
@@ -69,10 +71,15 @@ function gridPitch(em: number, ascent: number, descent: number, external = 0) {
 
 // Private and installed faces use the same grid. Resolve the selected
 // face's device bounds first, then its own Windows design cell.
-function fontPitch(selected: FontIdentity, em: number, sheet?: readonly number[]) {
-  const device = deviceMetrics(selected, em, sheet)
+function fontPitch(
+  selected: FontIdentity,
+  em: number,
+  sheet?: readonly number[],
+  fallback?: DesignCell,
+) {
+  const device = deviceMetrics(selected, em, sheet, fallback)
   if (device) return gridPitch(em, device.ascent, device.descent, device.externalLeading)
-  const face = windowsCell(selected)
+  const face = windowsCell(selected) ?? fallback
   if (!face) return
   const { ascent, leading, externalLeading = 0 } = face
   const units = (ratio: number) => Math.round(em * ratio)
@@ -86,6 +93,11 @@ function fontPitch(selected: FontIdentity, em: number, sheet?: readonly number[]
   return gridPitch(em, units(ascent), descent, units(externalLeading))
 }
 
+function sheetAliasTarget(key: string, aliases: ReadonlyMap<string, string>) {
+  for (const face of aliases.values()) if (face.trim().toLowerCase() === key) return true
+  return false
+}
+
 // Use the worksheet-only device styles for the selected local face.
 // A CSS override or the target of an alias may have different metrics.
 export function localSheetStyles(name: string, aliases?: ReadonlyMap<string, string>) {
@@ -94,7 +106,7 @@ export function localSheetStyles(name: string, aliases?: ReadonlyMap<string, str
   if (!variants || !aliases) return
   const cells = documentCells(aliases)
   if (!cells.localFamily(name)) return
-  for (const face of aliases.values()) if (face.trim().toLowerCase() === key) return
+  if (sheetAliasTarget(key, aliases)) return
   // A system substitute such as regular Arial for Arial Narrow
   // can pass the browser's family presence check.
   return cells.officeAvailable(name) ? variants : false
@@ -127,15 +139,29 @@ export function rowMetrics(
   if (metrics) return metrics
   const cells = aliases && documentCells(aliases)
   const present = variants !== false && cells?.available(selected.name)
-  // A substitute can supply the actual pitch without authorizing a
-  // reduction in a cached row height.
-  if (present === false && fallback && cells?.available(fallback)) {
-    const substitute = fontPitch(fontIdentity(fallback, undefined, bold, italic), em)
+  // An Office installation may supply a face absent in the browser.
+  // Preserve taller cached heights with either kind of substitute.
+  if (present === false && aliases && cells) {
+    const key = name.trim().toLowerCase()
+    const sheet = sheetStyles.get(key)
+    const design = sheet ? undefined : officeCell(identity)
+    const grid =
+      (sheet || design) &&
+      !identity.alias &&
+      !sheetAliasTarget(key, aliases) &&
+      cells.missingLatin(identity)
+        ? fontPitch(identity, em, sheet, design)
+        : undefined
+    const substitute =
+      grid ??
+      (fallback && cells.available(fallback)
+        ? fontPitch(fontIdentity(fallback, undefined, bold, italic), em)
+        : undefined)
     if (substitute) {
       const warning: RowWarning | undefined = cells.listener
         ? { family: name, present, provenance: 'preset' }
         : undefined
-      return { ...substitute, estimated: true, fallback, warning }
+      return { ...substitute, estimated: true, fallback: grid ? undefined : fallback, warning }
     }
   }
   // CSS normal can include part of the Windows ascender in its gap.

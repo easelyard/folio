@@ -1,4 +1,4 @@
-import { windowsCell, type FontIdentity } from './metrics.js'
+import { windowsCell, type DesignCell, type FontIdentity } from './metrics.js'
 import { deltas, digits, profiles, styles } from './deviceData.js'
 
 // Decode each distinct device profile once, only when requested. Deltas
@@ -25,7 +25,13 @@ function unpack(profile: string) {
 
 // The caller supplies the selected face and an integral grid em. Private
 // faces use their own Windows bounds and exact VDMX entries only.
-export function deviceMetrics(identity: FontIdentity, em: number, sheet?: readonly number[]) {
+// Worksheets can supply a measured design for a missing Office face.
+export function deviceMetrics(
+  identity: FontIdentity,
+  em: number,
+  sheet?: readonly number[],
+  fallback?: DesignCell,
+) {
   if (!Number.isInteger(em) || em < 8 || em > 255) return
   const { family, name, bold, italic, alias, embedded } = identity
   if (alias && !embedded) return
@@ -34,7 +40,7 @@ export function deviceMetrics(identity: FontIdentity, em: number, sheet?: readon
   const face = family && family !== 'Times New Roman' ? family : name.trim()
   const variants = embedded ? undefined : (sheet ?? styles.get(face.toLowerCase()))
   if (!variants) {
-    const cell = windowsCell(identity)
+    const cell = windowsCell(identity) ?? fallback
     if (!cell?.unitsPerEm) return
     // GDI rounds the scale to 16.16 before rounding design distances.
     // For power-of-two em sizes this is already exact.
