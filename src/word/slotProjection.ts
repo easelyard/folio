@@ -1,7 +1,7 @@
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { ascent, cellHeight } from './characters.js'
 import { fontParts } from './fontSlots.js'
-import type { Item, Line } from './model.js'
+import type { Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import type { Font } from './styles.js'
@@ -19,21 +19,9 @@ function isolatedLetters(text: string, index: number, step: 2 | -2) {
   return count
 }
 
-function firstTwoLines(lines: Line[]) {
-  if (lines.length < 2) return Infinity
-  let count = 0
-  for (let i = 0; i < 2; i++) {
-    for (const item of lines[i].items) {
-      if (item.kind !== 'text') return Infinity
-      count += item.text.length
-    }
-  }
-  return count
-}
-
 // Modern Word can break a carried substitution at an intermediate
 // buffer boundary, then restore the complete cluster for painting.
-// Estimate the early buffers of plain fixed-pitch body text only.
+// Estimate these boundaries for plain fixed-pitch body text only.
 export function projectSymbols(
   { latin, slot, text: content }: Extract<Inline, { kind: 'content' }>,
   { left, first, bidi, label, metrics }: ReturnType<typeof paragraphStyle>,
@@ -76,69 +64,80 @@ export function projectSymbols(
   const span = (17 * width) / (16 * measure('0', latin)) + lookahead
   const limit = Math.floor(span)
   if (!(limit > 0 && limit < content.length)) return
-  let restart = 0
-  let stop = false
-  let resume = limit
-  let earlyRestart = false
-  // Estimate a third scan only when the first scan still reaches line
-  // three, allowing a trailing space and isolated letters.
-  function continuation(edge: number, needed: number) {
-    const space = (index: number) => content[index] === ' '
-    const singles = (i: number) => isolatedLetters(content, i + Number(space(i)), 2)
-    const initial = singles(limit)
-    const count = firstTwoLines(lines)
-    edge += initial
-    if (count > limit + 1 + 2 * initial) return edge
-    const origin = resume + Number(space(limit)) + initial
-
-    // A carried position can bring the second scan within reach.
-    edge += Number(earlyRestart && resume < limit)
-    if (edge >= needed) return edge
-    // At a separator after two uninterrupted scans, the observed
-    // carry threshold is the fraction of the scan used for lookahead.
-    const carry = edge === origin + limit && space(edge) && span - limit >= lookahead / limit
-    const second = carry ? 1 : singles(edge)
-    // If line two consumed the isolated letters, resume after their
-    // last space. An overlap into the lookahead adds one position.
-    const next =
-      initial && count > origin
-        ? count + Number(!space(limit))
-        : origin + Number(space(edge) || space(edge - 1)) + second
-    const overlap = edge + Number(space(edge)) + second - origin
-    return next + limit + Number(overlap > limit - lookahead)
-  }
+  const space = (index: number) => Number(content[index] === ' ')
+  const singles = (i: number) => isolatedLetters(content, i + space(i), 2)
+  const substitutions: { index: number; end: number }[] = []
+  const scans = [limit]
+  let edge = limit,
+    start = 0,
+    line = 0
   return (index: number, text: string, font: Font) => {
-    if (!font.wordSymbol || text.length > 128 || (stop && index > limit)) return
+    if (!scans.length || !font.wordSymbol || text.length > 128) return
     const length = measure(text, font)
     if (!(length > 0 && length <= width)) return
-    // A substitute on a continuation may start the next buffer. Count
-    // intervening font boundaries. A line made entirely of substitutes
-    // leaves the next starting position ambiguous.
-    if (index < limit && !stop) {
-      const wraps = length + cursor.x > end + 0.01
-      if (!restart && (lines.length || wraps)) {
-        restart = index + Number(content[limit] === ' ' || content[limit - 1] === ' ')
-        earlyRestart = index + 1 < lookahead
-      } else if (
-        restart &&
-        wraps &&
-        cursor.items.every(
-          (item) => item.kind === 'text' && (item.text === ' ' || !!item.font.wordSymbol),
-        )
-      )
-        stop = true
-      else if (restart) restart++
-      if (lines.length + Number(wraps) >= 2) resume = Math.min(resume, index)
-    }
-    // The scan can include a leading space and isolated letters.
     const slack = 1 + 2 * isolatedLetters(content, index - 2, -2)
-    let edge =
-      index <= limit + slack ? limit : limit + (restart || limit + Number(content[limit] === ' '))
-    // Only the first substitute past the initial scan has a known origin.
-    if (index >= limit && resume) {
-      if (index > edge + slack) edge = continuation(edge, index - slack)
-      resume = 0
+    // Each completed line can start one more scan at the first
+    // unconsumed boundary. It may be a previous buffer edge or
+    // a change of substitute face inside that buffer.
+    while (index > edge + slack && line < lines.length) {
+      for (const item of lines[line++].items) {
+        if (item.kind !== 'text') return
+        start += item.text.length
+      }
+      while (scans.length && start > scans[0] + 1 + 2 * singles(scans[0])) scans.shift()
+      let consumed = 0
+      while (substitutions[consumed]?.index < start) consumed++
+      if (consumed) substitutions.splice(0, consumed)
+      if (!scans.length) return
+      const boundary = scans[0]
+      const letters = singles(boundary)
+      const first = substitutions[0]?.index
+      const symbol = first < boundary
+      let origin = (symbol ? first : boundary) + space(boundary)
+      if (line === 1) {
+        // A substitute interrupts the first scan. Count intervening
+        // face changes and retain a position inside the lookahead.
+        // The saved start and the current exclusive end differ by one.
+        edge = origin + limit
+        if (symbol) {
+          edge += space(boundary - 1)
+          for (let i = 1; i < substitutions.length && substitutions[i].index < boundary; i++) edge++
+        }
+        // An uninterrupted scan retains the trailing word separator.
+        scans.push(edge + letters + (symbol ? Number(first < lookahead) : space(edge - 1)))
+        if (symbol && first + 1 < lookahead) edge++
+        if (index > edge + slack) edge += letters
+        continue
+      }
+      if (boundary === scans.at(-1) && !symbol) edge = origin + limit
+      else {
+        origin += letters
+        if (symbol) origin = Math.max(origin, edge - limit)
+        // At a separator after a full scan the carry threshold is the
+        // fraction used for lookahead, including a continued word.
+        const carry =
+          edge === origin + limit &&
+          space(edge) &&
+          span - limit >= lookahead / (limit + 1 - space(boundary - 1))
+        const second = carry ? 1 : singles(edge)
+        const next =
+          letters && start > origin
+            ? start + 1 - space(boundary)
+            : origin + (space(edge) || space(edge - 1)) + second
+        const overlap = edge + space(edge) + second - origin
+        const previous = edge
+        edge = next + limit + Number(overlap > limit - lookahead)
+        // Count only complete intervening substitutions in the overlap.
+        for (
+          let i = Number(symbol);
+          i < substitutions.length && substitutions[i].end <= previous;
+          i++
+        )
+          if (substitutions[i].index >= origin) edge++
+      }
+      scans.push(edge)
     }
+    substitutions.push({ index, end: index + text.length })
     const split = Math.max(1, edge - index)
     if (index > edge + slack || split >= text.length) return
 
