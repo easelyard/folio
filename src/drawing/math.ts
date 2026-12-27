@@ -2,7 +2,7 @@ import { readyFont } from '../fonts/ready.js'
 import { bundledMath, mathStack } from '../fonts/family.js'
 import { documentCells, warningCells } from '../fonts/fallback.js'
 import { fontIdentity } from '../fonts/metrics.js'
-import { delimiter, fenceMetrics, groupArrow } from './delimiter.js'
+import { delimiter, fenceMetrics, groupMark, fractionSlash } from './delimiter.js'
 import { children, get, yes, type NodeRef } from '../container/package.js'
 import { measureBounds } from '../render/advances.js'
 import type { PaintContext } from '../render/pages.js'
@@ -19,7 +19,7 @@ import {
   type Formula,
   type Piece,
 } from './math/boxes.js'
-import { nativeTracking, symbols, runSize } from './math/symbols.js'
+import { nativeTracking, symbols, runSize, scriptInk } from './math/symbols.js'
 export type { Formula } from './math/boxes.js'
 
 // Center on the math axis. Only a known display variant changes the
@@ -339,7 +339,12 @@ export function formula(
       return combine(width, parts)
     }
     function atControlSize(key: string, italic = false) {
-      const arg = get(e, key)
+      const slot = get(e, key)
+      // A superscript attached to a subscript leaves its base next
+      // to the main variable for the italic corner correction.
+      const inner =
+        italic && key === 'sub' && slot?.childElementCount === 1 && get(slot, 'sSup', 'e')
+      const arg = inner || slot
       const run = arg?.childElementCount === 1 && get(arg, 'r')
       if (!run || (authoredSize(run) ?? defaultSize) !== inherited) return ''
       if (
@@ -361,15 +366,7 @@ export function formula(
       const text = atControlSize(key)
       if (wordPreset && /^[A-Za-z0-9]+$/.test(text)) {
         const opticalSize = wordStyleSize ? scriptSize(childRatio, inherited) : small
-        let height = part.above > opticalSize * 0.6 ? 0.67 : 0.5
-        if (/^[0-9]+$/.test(text)) height = n === size ? 0.635 : 0.604
-        else if (/[ij]/.test(text)) height = 0.695
-        const depth = n === size ? 0.191 : 0.215
-        return {
-          ...part,
-          above: opticalSize * height,
-          below: part.below > 0.1 * opticalSize ? depth * opticalSize : part.below,
-        }
+        return { ...part, ...scriptInk(text, opticalSize, part.above, part.below, n !== size) }
       }
       if (n !== size || !/^[\p{L}\p{N}]$/u.test(text)) return part
       return {
@@ -379,7 +376,8 @@ export function formula(
       }
     }
     function scripts(base: Formula, above: Formula, below: Formula, before = false) {
-      const cramped = controlled && !!e?.closest('*|rad,*|den,*|sub')
+      // In Word a superscript inside a subscript keeps the normal rise.
+      const cramped = controlled && !!e?.closest(wordPreset ? '*|rad,*|den' : '*|rad,*|den,*|sub')
       // Simple runs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
       const baseText = controlled && tag !== 'nary' ? atControlSize('e') : ''
@@ -388,7 +386,7 @@ export function formula(
         /^.$/u.test(baseText) ||
         (wordPreset && /^[A-Za-z0-9]+$/.test(baseText))
       // A differently sized base can still have control-size script arguments.
-      const mixed = wordStyleSize && inherited !== size
+      const mixed = wordStyleSize && (inherited !== size || n < size)
       if (wordPreset ? simple || mixed : simple && n === size) {
         above = optical(above, 'sup')
         below = optical(below, 'sub')
@@ -406,12 +404,14 @@ export function formula(
         else if (sub.startsWith('j')) lower = -em * 0.1
       }
       const extra = Math.max(above.width + upper, below.width + lower)
-      const x = (script: Formula) => (before ? extra - script.width : base.width)
-      const parts: Piece[] = [[base, before ? extra : 0, 0]]
+      // Prescripts consume the script space at the leading edge.
+      const lead = wordPreset && before && extra ? em * 0.04 : 0
+      const x = (script: Formula) => (before ? lead + extra - script.width : base.width)
+      const parts: Piece[] = [[base, before ? lead + extra : 0, 0]]
       const rise = Math.max(
         controlled ? (cramped ? 0.3 : presentation ? 0.34 : 0.366) * em : 0.36 * n,
         simple ? 0 : base.above - (controlled ? em * 0.225 : n * 0.38),
-        above.below + 0.2 * em,
+        above.below + (wordPreset ? 0.113 : 0.2) * em,
       )
       const drop = Math.max(
         controlled ? 0.204 * em : 0.21 * n,
@@ -496,17 +496,23 @@ export function formula(
       }
       case 'f': {
         const type = prop(props, 'type')
-        const nested = !!e.parentElement?.closest('*|num,*|den')
-        const large = display && n === size && !nested
-        // Inline fractions use smaller arguments. Word display equations
-        // also reduce nested fractions with smallFrac (MS-OI29500 §2.1.1700).
+        const diagonal = type === 'lin' || type === 'skw'
+        const argument = e.parentElement?.closest('*|num,*|den')
+        const nested =
+          !!argument && !(wordPreset && prop(get(argument.parentElement, 'fPr'), 'type') === 'lin')
+        // Inside a group character the argument can be a script em
+        // while retaining display fraction shifts.
+        const grouped = wordPreset && e.parentElement?.parentElement?.localName === 'groupChr'
+        const large = display && (n === size || grouped) && !nested
+        // Inline stacks use smaller arguments. Linear and skewed Word
+        // fractions preserve their argument sizes. See MS-OI29500 §2.1.1700.
         const reduce = presentation
           ? !display
-          : wordInline || (nested && on(mathProperties, 'smallFrac'))
+          : !(wordPreset && diagonal) && (wordInline || (nested && on(mathProperties, 'smallFrac')))
         const fractionSize = controlled ? (reduce ? small : n) : large ? n : n * 0.85
         let a = child('num', fractionSize)
         let b = child('den', fractionSize)
-        if (wordInline && wordPreset) {
+        if (wordInline && wordPreset && !diagonal) {
           a = optical(a, 'num')
           b = optical(b, 'den')
         }
@@ -516,7 +522,30 @@ export function formula(
           const scale = a.above < fractionSize * 0.55 ? 1.06 : 0.938
           a = { ...a, above: a.above * scale }
         }
-        if (type === 'lin' || type === 'skw') return row([a, glyph('⁄', n), b], 0.08 * n)
+        if (diagonal) {
+          if (!wordPreset) return row([a, glyph('⁄', n), b], 0.08 * n)
+          if (type === 'lin') {
+            const span = Math.max(a.above, b.above) + Math.max(a.below, b.below)
+            return { ...row([a, fractionSlash(span, em, axis, ink), b]), fraction: em }
+          }
+          // Keep half a rule of clearance either side of the math axis.
+          const half = (em * ruleThickness) / 2
+          const up = a.below - axis + half
+          const down = b.above + axis + half
+          const above = a.above + up,
+            below = b.below + down
+          // A skewed slash can overlap the two arguments horizontally.
+          const mark = fractionSlash(above + below, em, axis, ink, above)
+          const gap = em * 0.39
+          return {
+            ...combine(a.width + b.width + gap, [
+              [a, 0, -up],
+              [mark, a.width + (gap - mark.width) / 2, 0],
+              [b, a.width + gap, down],
+            ]),
+            fraction: em,
+          }
+        }
         // The outer rule projects on both sides of a nested fraction.
         // Slides include only the right projection in the advance.
         const nestedRule = get(e, 'num', 'f') || get(e, 'den', 'f')
@@ -596,6 +625,17 @@ export function formula(
         function limit(key: string, hidden: boolean) {
           if (hidden) return empty
           const part = child(key, small)
+          // An explicitly empty integral limit still reserves a slot
+          // unless its hide flag is set.
+          if (
+            wordPreset &&
+            integral &&
+            large &&
+            location === 'subSup' &&
+            !part.width &&
+            get(e, key)
+          )
+            return { ...empty, width: (em * 2) / 3, above: em * 0.575 }
           // Control-size limits use optical forms, with a taller
           // x-height and slightly shorter ascenders and descenders.
           if (!wordPreset || n !== size || !/^[A-Za-z0-9=]+$/.test(atControlSize(key))) return part
@@ -605,8 +645,6 @@ export function formula(
             below: part.below * 0.89,
           }
         }
-        const top = limit('sup', hideTop)
-        const bottom = limit('sub', hideBottom)
         const defaultLocation =
           prop(mathProperties, integral ? 'intLim' : 'naryLim') ??
           (!display || integral ? 'subSup' : 'undOvr')
@@ -616,6 +654,8 @@ export function formula(
           : get(props, 'limLoc')
             ? (prop(props, 'limLoc') ?? 'undOvr')
             : defaultLocation
+        const top = limit('sup', hideTop)
+        const bottom = limit('sub', hideBottom)
         // MS-OI29500 §§2.1.1707, 2.1.1709. Nonempty hidden limits
         // rejoin the base argument in Word, at the normal run size.
         const base =
@@ -639,6 +679,14 @@ export function formula(
           wordInline && fallback && ch === '∑' ? em * 0.709 : variant && em * variant.width,
         )
         let gap = word ? em / 6 : n * 0.14
+        // A short leading fence already separates the operand from
+        // the symbol. Retain the space beside enlarged delimiters.
+        if (
+          wordPreset &&
+          get(e, 'e')?.firstElementChild?.localName === 'd' &&
+          base.above + base.below < 1.5 * em
+        )
+          gap = 0
         // Integral variants share the slant of one stem, including
         // double and triple signs. Approximate the offset in control ems.
         const correction =
@@ -664,13 +712,18 @@ export function formula(
           if (bottom.width) parts.push([bottom, lowerX, drop])
           // The operand can occupy the space above a long lower limit.
           // Keep the usual thin space if their ink overlaps vertically.
-          const right = upperX + top.width
+          const bearing =
+            wordPreset && /^[A-Za-z]+$/.test(atControlSize('sup', true)) ? small / 40 : 0
+          const right = upperX + top.width + bearing
           symbol = combine(Math.max(right, lowerX + bottom.width), parts)
           if (
             bottom.above + base.below + clearance <= drop &&
             (!wordPreset || !top.width || base.above + top.below + clearance <= rise)
           )
-            gap = Math.max(0, gap - (symbol.width - right))
+            gap =
+              wordPreset && bottom.width && top.width
+                ? 0
+                : Math.max(0, gap - (symbol.width - right))
         } else {
           symbol = scripts(sign, top, bottom)
           if (
@@ -718,11 +771,41 @@ export function formula(
       case 'bar':
       case 'acc':
       case 'groupChr': {
-        const body = child('e')
         const ch = prop(props, 'chr') ?? (tag === 'groupChr' ? '⏟' : '̂')
+        const bottom = tag !== 'acc' && prop(props, 'pos') !== 'top'
+        const alignBottom = !!get(props, 'vertJc') && (prop(props, 'vertJc') ?? 'bot') === 'bot'
+        const brace = wordPreset && tag === 'groupChr' && /^[⏟⏞]$/.test(ch)
+        const aligned = bottom === alignBottom
+        const body = child('e', brace && aligned ? small : n)
+        if (wordPreset && tag === 'bar') {
+          // Reserve one additional rule of leading beyond the bar.
+          const rule = bar(body.width, em)
+          const gap = em / 6 + rule.above
+          const dy = bottom ? body.below + gap : -body.above - gap
+          const result = combine(body.width, [
+            [body, 0, 0],
+            [rule, 0, dy],
+          ])
+          return bottom
+            ? { ...result, below: result.below + em * ruleThickness }
+            : { ...result, above: result.above + em * ruleThickness }
+        }
+        if (brace) {
+          // With matching position and alignment the brace owns the
+          // baseline and its base becomes a reduced annotation.
+          const mark = groupMark(ch, body.width, em, ink)
+          const width = Math.max(mark.width, body.width)
+          const shift = aligned ? (bottom ? -em * 0.783 : em * 0.577) : 0
+          const offset = bottom
+            ? Math.max(em * 0.488, (aligned ? 0 : body.below) + em * 0.375) - mark.below
+            : -(aligned ? em * 0.835 : body.above + em * 0.375) + mark.above
+          const first: Piece = [body, (width - body.width) / 2, shift]
+          const second: Piece = [mark, (width - mark.width) / 2, offset]
+          return combine(width, aligned ? [second, first] : [first, second])
+        }
         const mark =
           tag === 'groupChr' && /^[←→↔]$/.test(ch)
-            ? groupArrow(ch, body.width, n, ink)
+            ? groupMark(ch, body.width, n, ink)
             : tag === 'bar' || ch === '̅' || ch === '¯' || ch === '‾'
               ? bar(body.width, n)
               : glyph(
@@ -731,9 +814,7 @@ export function formula(
                   ] ?? ch,
                   n * 0.7,
                 )
-        const bottom = tag !== 'acc' && prop(props, 'pos') !== 'top'
-        const alignBottom = !!get(props, 'vertJc') && (prop(props, 'vertJc') ?? 'bot') === 'bot'
-        if (tag === 'groupChr' && bottom === alignBottom) {
+        if (tag === 'groupChr' && aligned) {
           return bottom ? limits(mark, body, empty) : limits(mark, empty, body)
         }
         return bottom ? limits(body, empty, mark) : limits(body, mark, empty)

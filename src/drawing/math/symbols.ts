@@ -221,6 +221,15 @@ export function nativeTracking(c: CanvasRenderingContext2D) {
   return !!prototype && 'letterSpacing' in prototype
 }
 
+// Optical script forms have a taller x-height and shorter ascenders.
+// Use the same estimate for an isolated script and a row of script runs.
+export function scriptInk(text: string, em: number, above: number, below: number, deep = false) {
+  let height = above > em * 0.6 ? 0.67 : 0.5
+  if (/^[0-9]+$/.test(text)) height = deep ? 0.604 : 0.635
+  else if (/[ij]/.test(text)) height = 0.695
+  return { above: em * height, below: below > em * 0.1 ? em * (deep ? 0.215 : 0.191) : below }
+}
+
 export function symbols(
   c: CanvasRenderingContext2D,
   family: string,
@@ -237,7 +246,7 @@ export function symbols(
     display = text,
     color = ink,
     style = '',
-    math?: { optical: boolean; bold: boolean; blank?: number },
+    math?: { optical: boolean; bold: boolean; blank?: number; grouped?: boolean },
   ): Formula {
     if (!text) return empty
     const face = style + n + 'px ' + family
@@ -275,12 +284,19 @@ export function symbols(
       width = Math.round(width * 6) / 6
     }
     if (math?.blank) width = math.blank
-    const overhang = math?.blank ? 0 : Math.max(0, advance - width)
+    // The script forms of the inequality signs use narrower advances.
+    // Canvas does not expose the optical ssty substitution.
+    const comparison = wordPreset && math?.optical && /^[≥≤]$/.test(display)
+    if (comparison) width = 0.63 * n
+    const overhang = math?.blank || comparison ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The optical italic j adds about twice the usual script bearing.
       if (wordPreset && display === '𝑗') width = Math.max(width, n * 0.47)
       else if (figures) width += (text.length * n) / 36
-      else if ((presentation || text.length === 1) && /^[A-Za-zα-ωΑ-Ω]+$/.test(text))
+      else if (
+        (presentation || math.grouped || text.length === 1) &&
+        /^[A-Za-zα-ωΑ-Ω]+$/.test(text)
+      )
         width += (text.length * n) / 18
     }
     const count = width > advance ? Array.from(display).length : 0
@@ -292,9 +308,17 @@ export function symbols(
     let above = top,
       below = bottom
     const nominal = wordPreset && math && !math.bold && wordInk(display, n)
-    if (nominal) {
+    if (comparison) {
+      above = n * 0.56
+      below = 0
+    } else if (nominal) {
       above = nominal.above
       below = nominal.below
+      if (math?.grouped && math.optical && /^[0-9A-Za-z]+$/.test(text)) {
+        const ink = scriptInk(text, n, above, below)
+        above = /^[A-Z]+$/.test(text) ? n * 0.635 : ink.above
+        below = ink.below
+      }
     } else if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
     else if (control && figures) {
       above = Math.max(top, n * 0.67)
@@ -318,7 +342,7 @@ export function symbols(
         ctx.font = readyFont(face, ctx.canvas)
         ctx.fillStyle = color
         x -= overhang / 2
-        if (!spread) paintText(ctx, display, x, y, 1)
+        if (!spread) paintText(ctx, display, x, y, 1, comparison ? width : undefined)
         else if (nativeTracking(ctx)) {
           const previous = ctx.letterSpacing
           try {
@@ -387,14 +411,25 @@ export function symbols(
       const literal = (enabled('i', !!style && italic) ? 'italic ' : '') + (bold ? 'bold ' : '')
       return glyph(text, run, text, color, literal)
     }
+    const grouped =
+      wordPreset &&
+      n < size &&
+      (e.parentElement?.parentElement?.localName === 'eqArr' || !!e.closest('*|groupChr'))
     const punctuate = wordPreset && n === size
     const target = punctuate ? wordTokens : control ? displayTokens : tokensPattern
     // Authored spaces are additive between fraction rules.
     const blank = !!control && /^ +$/.test(text)
     if (blank && !punctuate) return { ...glyph(text, run, text, color), space: true }
-    const name = e.parentElement?.localName === 'fName'
+    // A Word function name follows its own math style. Authored
+    // upright names use m:sty="p", including the built-in functions.
+    const name = !wordPreset && e.parentElement?.localName === 'fName'
     const correctItalic =
-      punctuate && !name && italic && !bold && authored === inherited && script === 'roman'
+      (punctuate || grouped) &&
+      !name &&
+      italic &&
+      !bold &&
+      authored === inherited &&
+      script === 'roman'
     const tokens = text.split(target).filter(Boolean)
     const result = row(
       tokens.map((token, i) => {
@@ -423,13 +458,14 @@ export function symbols(
           math
             ? {
                 optical: n < size && authored === inherited,
+                grouped,
                 bold,
                 blank: punctuate ? punctuationSpace(token, before, after, inherited) : undefined,
               }
             : undefined,
         )
-        if (punctuate) {
-          if (after && /^[.,:;]$/.test(token)) {
+        if (punctuate || grouped) {
+          if (punctuate && after && /^[.,:;]$/.test(token)) {
             // Keep decimal points and thousands separators inside a number.
             const decimal =
               /[.,]/.test(token) &&
@@ -444,7 +480,7 @@ export function symbols(
             const terminal = after
               ? operators.includes(after[0]) || '.,:;/()[]{}\ufffc'.includes(after[0])
               : !/^s(?:Sub|Sup|Pre)/.test(e.parentElement?.parentElement?.localName ?? '')
-            if (terminal) return { ...box, width: box.width + inherited / 40 }
+            if (terminal) return { ...box, width: box.width + run / 40 }
           }
         } else if (control && n === size && token === ':' && after) {
           const em = e.parentElement?.localName === 'oMath' ? run : inherited

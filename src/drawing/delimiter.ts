@@ -155,18 +155,62 @@ export function delimiter(
   }
 }
 
-// Group characters span the base. Extend only the shaft, keeping the
-// arrowheads proportional to the math em.
-export function groupArrow(symbol: string, span: number, em: number, ink: string): Formula {
-  const width = Math.max(span, em)
-  const weight = em * 0.055,
-    head = em * 0.28
-  const above = em * 0.24,
-    below = above
+// Linear fractions use a narrow slash. Skewed ones have additional
+// display variants. Use a constant stroke, including for substitutes
+// whose generic fraction slash can overhang both neighboring arguments.
+export function fractionSlash(
+  span: number,
+  em: number,
+  axis: number,
+  ink: string,
+  ascent?: number,
+): Formula {
+  const linear = ascent === undefined
+  const normal = span / em
+  const index =
+    !linear && normal >= 2.88 ? 3 : !linear && normal >= 1.9 ? 2 : normal > 9 / 8 ? 1 : 0
+  const height = em * [0.917, 1.12, 1.909, 2.885][index]
+  const stroke = em * 0.073
+  const extent = em * [0.465, 0.5, 0.75, 1.012][index]
+  const width = linear ? em * 0.554 : extent
+  // Make the slash cross the math axis in proportion to the
+  // argument spans on either side, even for a shorter variant.
+  const above = height * (linear || !span ? 0.5 : (ascent + axis) / span) - axis
   return {
     width,
     above,
-    below,
+    below: height - above,
+    draw(page, x, y) {
+      const c = page.canvas
+      const left = x + (width - extent) / 2,
+        top = y - above
+      c.beginPath()
+      c.moveTo(left, top + height)
+      c.lineTo(left + stroke, top + height)
+      c.lineTo(left + extent, top)
+      c.lineTo(left + extent - stroke, top)
+      c.closePath()
+      c.fillStyle = ink
+      c.fill()
+      record(page, '⁄', left, top, extent, height)
+    },
+  }
+}
+
+// Group characters span the base. Stretch the shaft, keeping the
+// arrowheads or the brace's hooks and midpoint at the control size.
+export function groupMark(symbol: string, span: number, em: number, ink: string): Formula {
+  const brace = symbol === '⏟' || symbol === '⏞'
+  // Short braces use the widest fixed form that fits.
+  let width = Math.max(span, em)
+  if (brace && span < 2 * em)
+    width = em * ([1.735, 1.46, 1].find((size) => size * em <= span) ?? 0.62)
+  const weight = em * 0.055
+  const above = em * (brace ? 0.1575 : 0.24)
+  return {
+    width,
+    above,
+    below: above,
     draw(page, x, y) {
       const c = page.canvas
       c.save()
@@ -178,18 +222,32 @@ export function groupArrow(symbol: string, span: number, em: number, ink: string
       const left = x + weight / 2,
         right = x + width - weight / 2
       c.beginPath()
-      c.moveTo(left, y)
-      c.lineTo(right, y)
-      for (const dir of [-1, 1]) {
-        if ((dir === 1 && symbol === '←') || (dir === -1 && symbol === '→')) continue
-        const tip = dir === 1 ? right : left
-        c.moveTo(tip - dir * head, y - em * 0.18)
-        c.lineTo(tip, y)
-        c.lineTo(tip - dir * head, y + em * 0.18)
+      if (brace) {
+        const center = (left + right) / 2
+        const arc = Math.min((right - left) / 4, em * 0.34)
+        const offset = (above - weight / 2) * (symbol === '⏟' ? 1 : -1)
+        c.moveTo(left, y - offset)
+        c.quadraticCurveTo(left, y, left + arc, y)
+        c.lineTo(center - arc, y)
+        c.quadraticCurveTo(center, y, center, y + offset)
+        c.quadraticCurveTo(center, y, center + arc, y)
+        c.lineTo(right - arc, y)
+        c.quadraticCurveTo(right, y, right, y - offset)
+      } else {
+        const head = em * 0.28
+        c.moveTo(left, y)
+        c.lineTo(right, y)
+        for (const dir of [-1, 1]) {
+          if ((dir === 1 && symbol === '←') || (dir === -1 && symbol === '→')) continue
+          const tip = dir === 1 ? right : left
+          c.moveTo(tip - dir * head, y - em * 0.18)
+          c.lineTo(tip, y)
+          c.lineTo(tip - dir * head, y + em * 0.18)
+        }
       }
       c.stroke()
       c.restore()
-      record(page, symbol, x, y - above, width, above + below)
+      record(page, symbol, x, y - above, width, 2 * above)
     },
   }
 }
