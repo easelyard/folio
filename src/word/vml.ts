@@ -15,6 +15,9 @@ import { coordinates, degrees, disabled, length, opacity, style, vmlPaint } from
 
 type Frame = Extract<Item, { kind: 'image' }>
 
+// Keep each grouped label's orientation with its original XML path.
+const groupAxes = new WeakMap<Element, DOMMatrixReadOnly>()
+
 // VML groups position their children in a scaled, rotated coordinate
 // system. Word lays out each text story upright in its resulting frame.
 export function vmlTextBoxes(
@@ -155,7 +158,6 @@ export function vmlTextBoxes(
       const path = get(node, 'textpath')
       const type = types.get(attr(node, 'type') ?? '')
       if (
-        !depth &&
         path &&
         !get(node, 'textbox') &&
         attr(path, 'string') &&
@@ -179,10 +181,14 @@ export function vmlTextBoxes(
           fill: path,
           width,
           height,
-          x: -width / 2,
-          y: -height / 2,
+          x: axes.e - width / 2,
+          y: axes.f - height / 2,
           behind: false,
         })
+        if (depth) {
+          groupAxes.set(path, axes)
+          return
+        }
         const a = Math.abs(axes.a),
           b = Math.abs(axes.b)
         const w = a * width + b * height,
@@ -432,16 +438,20 @@ export function paintTextPath(
   if (!(measure.width > 0)) return
   const cell = windowsCell(identity)
   const below = cell ? (cell.leading - cell.ascent) * em : measure.fontBoundingBoxDescent
+  const axes = groupAxes.get(path)
   const flip = shape('flip').split(/\s+/)
   const rotation = degrees(shape('rotation'))
   const draw = (ctx: CanvasRenderingContext2D) => {
-    ctx.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
-    ctx.rotate((rotation * Math.PI) / 180)
+    if (axes) ctx.transform(axes.a, axes.b, axes.c, axes.d, 0, 0)
+    else {
+      ctx.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
+      ctx.rotate((rotation * Math.PI) / 180)
+    }
     ctx.scale(w / measure.width, h / em)
     ctx.fillText(text, -measure.width / 2, em / 2 - below)
   }
   c.translate(w / 2, h / 2)
-  if (text.length <= 4096) alignPath(page, shape, w, h, rotation, draw)
+  if (!axes && text.length <= 4096) alignPath(page, shape, w, h, rotation, draw)
   c.globalAlpha *= opacity(node)
   c.fillStyle = '#000'
   const ink = (attr(get(node, 'fill'), 'color') ?? attr(node, 'fillcolor') ?? '').split(' ')[0]
