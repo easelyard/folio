@@ -37,6 +37,26 @@ function span(cell: Element) {
   return Math.max(1, Math.min(512, Math.floor(number(value(get(cell, 'tcPr', 'gridSpan')), 1))))
 }
 
+function emptyMark(p: Element) {
+  for (const node of children(p)) {
+    if (['pPr', 'bookmarkStart', 'bookmarkEnd', 'proofErr'].includes(node.localName)) continue
+    if (node.localName !== 'r') return false
+    for (const part of children(node)) {
+      if (part.localName === 'rPr') continue
+      if (part.localName !== 't') return false
+      const text = part.textContent
+      if (!text) continue
+      if (/[^ ]/.test(text)) return false
+      for (let e: Element | null = part; e; e = e.parentElement) {
+        const space = e.getAttribute('xml:space')
+        if (space === 'preserve') return false
+        if (space) break
+      }
+    }
+  }
+  return true
+}
+
 interface MergePart {
   cell: CellLayout
   row: TableRow
@@ -372,23 +392,40 @@ export function tableRows(
       bottomPadding = Math.max(bottomPadding, bottom)
       const lines: Line[] = [{ items: [], height: top }]
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
-      const cellBlocks = hideMark ? Array.from(blocks(node)) : undefined
+      const cellBlocks = blocks(node)
+      let currentBlock = cellBlocks.next()
+      let previousWasTable = false
       let priorAfter = 0
-      for (const block of cellBlocks ?? blocks(node)) {
+      while (!currentBlock.done) {
+        const block = currentBlock.value
+        currentBlock = cellBlocks.next()
+        const afterTable = previousWasTable
+        previousWasTable = block.localName === 'tbl'
         if (block.localName === 'p') {
           const para = layout.paragraph(block, content, linePitch, style.context)
           if (para.floats.length) para.lines[0].items.push(...para.floats)
-          // ECMA-376 §17.4.21. Only the final empty cell mark can disappear.
-          // A manual line break may itself have produced an empty line.
-          if (
-            block === cellBlocks?.at(-1) &&
-            para.lines.length === 1 &&
-            !para.lines[0].items.length &&
-            !para.breakBefore &&
-            !block.getElementsByTagNameNS('*', 'br').length &&
-            !block.getElementsByTagNameNS('*', 'cr').length
-          )
-            continue
+          // The empty closing mark immediately after a nested table
+          // consumes no line. Keep a separate content control or a run
+          // with hidden text, an explicit break or preserved spaces.
+          if (currentBlock.done && para.lines.length === 1 && !para.breakBefore) {
+            const { items } = para.lines[0]
+            if (
+              afterTable &&
+              !layout.styles.legacy &&
+              block.parentElement === node &&
+              items.every((item) => item.kind === 'text' && /^ *$/.test(item.text)) &&
+              emptyMark(block)
+            )
+              continue
+            // ECMA-376 §17.4.21. A manual break can create an empty line.
+            if (
+              hideMark &&
+              !items.length &&
+              !block.getElementsByTagNameNS('*', 'br').length &&
+              !block.getElementsByTagNameNS('*', 'cr').length
+            )
+              continue
+          }
           // Only a marker before the first cell's opening text can signal a
           // row boundary. Word ignores widowControl and keepLines in cells
           // (MS-OI29500 §§2.1.46, 2.1.66).
