@@ -9,12 +9,20 @@ export function geometry(
   h: number,
   connector = false,
   compound = false,
+  polygon = false,
 ): Geometry {
   const custom = get(pr, 'custGeom')
-  if (custom) return evaluate(custom, w, h, undefined, compound)
+  if (custom) return evaluate(custom, w, h, undefined, compound, polygon)
   const preset = get(pr, 'prstGeom')
   const name = attr(preset, 'prst') ?? (connector ? 'line' : 'rect')
-  return evaluate(presetDefinition(name), w, h, get(preset, 'avLst'), compound)
+  return evaluate(
+    presetDefinition(name),
+    w,
+    h,
+    get(preset, 'avLst'),
+    compound,
+    polygon && name !== 'rect',
+  )
 }
 
 // Path-level light/dark variants modulate the existing paint, including

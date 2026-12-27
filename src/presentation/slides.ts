@@ -3,7 +3,7 @@ import type { Timeline } from './timing.js'
 import type { Storyboard } from '../api.js'
 import { LegacyParts } from '../container/legacy.js'
 import { slideColor } from '../drawing/colors.js'
-import { paintShape } from '../drawing/shape.js'
+import { paintShape, pictureTurn } from '../drawing/shape.js'
 import { table } from './table.js'
 import { tableBounds } from './legacy/table.js'
 import { supportedMath } from '../drawing/math.js'
@@ -43,6 +43,14 @@ const titleType = (type: string) => type === 'title' || type === 'ctrTitle'
 // both the canvas fit and arbitrarily small child units out of layout.
 // Keep chOff in source units to subtract it before converting to pixels.
 const slideSpace = { x: 1, y: 1, shear: 0, left: 0, top: 0, halfHeight: 0 }
+
+// A picture stays rectangular in a nonuniformly scaled group. Size the
+// frame before rotation and exchange its scales near odd quarter turns.
+function pictureAxes({ x, y }: { x: number; y: number }, rotation: number) {
+  const turn = pictureTurn(rotation)
+  const a = (rotation * Math.PI) / 10800000
+  return { x: turn ? y : x, y: turn ? x : y, skew: 0, u: Math.cos(a), v: Math.sin(a) }
+}
 
 function axes(space: typeof slideSpace, angle: number) {
   // Keep the unrotated factors in double precision. Canvas and DOMMatrix
@@ -111,6 +119,7 @@ async function render(
     depth = 0,
     groupFill: NodeRef = fillNode(get(parent, 'grpSpPr')),
     space = slideSpace,
+    pictureParent?: { x: number; y: number; map: DOMMatrix },
   ) {
     if (depth > 48) throw Error('Excessive group nesting')
     if (!(space.x > 0 && space.y > 0)) return
@@ -126,6 +135,7 @@ async function render(
           depth + 1,
           groupFill,
           space,
+          pictureParent,
         )
         continue
       }
@@ -155,9 +165,12 @@ async function render(
         rawH = cell?.height ?? Math.max(0, px(num(extent, 'cy')))
       const localX = px(num(origin, 'x') - space.left) + rawW / 2
       const localY = (cell ? cell.y - px(space.top) : px(num(origin, 'y') - space.top)) + rawH / 2
-      const cx = localX * space.x + (localY - space.halfHeight) * space.shear
-      const cy = localY * space.y
-      const unit = axes(space, num(xf, 'rot') / 60000)
+      const picture = shape.localName === 'pic'
+      const rotation = num(xf, 'rot')
+      const scale = picture && pictureParent ? pictureParent : space
+      const cx = localX * scale.x + (picture ? 0 : (localY - space.halfHeight) * space.shear)
+      const cy = localY * scale.y
+      const unit = picture ? pictureAxes(scale, rotation) : axes(space, rotation / 60000)
       if (!unit) continue
       const { x, y, skew, u, v } = unit
       const w = rawW * x,
@@ -167,6 +180,30 @@ async function render(
       const flipX = yes(attr(xf, 'flipH')) ? -1 : 1,
         flipY = yes(attr(xf, 'flipV')) ? -1 : 1
       c.save()
+      if (picture && pictureParent) c.setTransform(pictureParent.map)
+      // Only a rotated group with nonuniform scale needs a second
+      // transform for its picture descendants. Keep text and vector
+      // geometry on the existing affine transform.
+      let childPicture: typeof pictureParent
+      if (shape.localName === 'grpSp' && (pictureParent || skew)) {
+        const base = pictureParent ?? space
+        const p = pictureAxes(base, rotation)
+        c.save()
+        if (pictureParent) c.setTransform(pictureParent.map)
+        c.transform(p.u, p.v, -p.v, p.u, localX * base.x, localY * base.y)
+        project(c, props[0])
+        c.scale(flipX, flipY)
+        c.translate((-rawW * p.x) / 2, (-rawH * p.y) / 2)
+        const size = get(xf, 'chExt'),
+          cw = px(num(size, 'cx')),
+          ch = px(num(size, 'cy'))
+        childPicture = {
+          x: cw ? (rawW * p.x) / cw : p.x,
+          y: ch ? (rawH * p.y) / ch : p.y,
+          map: c.getTransform(),
+        }
+        c.restore()
+      }
       c.transform(u, v, -v, u, cx, cy)
       project(c, props[0])
       c.save()
@@ -195,6 +232,7 @@ async function render(
           depth + 1,
           !own || own.localName === 'grpFill' ? groupFill : own,
           child,
+          childPicture,
         )
       } else if (shape.localName === 'graphicFrame') {
         const data = get(shape, 'graphic', 'graphicData')
@@ -228,7 +266,8 @@ async function render(
           pr,
           props,
           groupFill,
-          units: x === 1 && y === 1 && !shear ? undefined : { x, y, shear },
+          pictureOutline: picture ? 'slide' : false,
+          units: picture || (x === 1 && y === 1 && !shear) ? undefined : { x, y, shear },
           w,
           h,
         })

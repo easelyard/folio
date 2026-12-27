@@ -6,6 +6,7 @@ export type ShapePath = {
   stroke: boolean
   mode?: string
   bounds?: PathBounds
+  vertices?: [number, number][]
   segment?: [number, number, number, number]
 }
 export type TextRect = [number, number, number, number]
@@ -135,6 +136,49 @@ class PathBounds {
   }
 }
 
+// Offset each edge along its outward normal. Intersecting the
+// shifted edges preserves the pen's distance from sloping sides.
+export function outsidePolygon(part: ShapePath, distance: number): ShapePath | undefined {
+  const pts = part.vertices
+  if (!pts || pts.length < 3) return
+  const n = pts.length
+  let area = 0
+  const normals = pts.map(([x, y], i) => {
+    const [u, v] = pts[(i + 1) % n]
+    area += x * v - y * u
+    const len = Math.hypot(u - x, v - y)
+    return [(v - y) / len, (x - u) / len]
+  })
+  if (!area) return
+  const signed = distance * Math.sign(area)
+  const limit = 8
+  const path = new Path2D(),
+    bounds = new PathBounds(true)
+  for (let i = 0; i < n; i++) {
+    const [a, b] = normals[(i + n - 1) % n],
+      [c, d] = normals[i]
+    const len = Math.hypot(a + c, b + d)
+    if (!(len > 0)) return
+    // Clipped miters cap the pen center at eight half-widths.
+    const s = (signed * Math.min(limit, 2 / len)) / len
+    const x = pts[i][0] + s * (a + c),
+      y = pts[i][1] + s * (b + d)
+    // Beyond that limit the two parallel edges end on a bevel.
+    const t = len * limit < 2 ? (signed * (1 - (limit * len) / 2)) / (1 - a * c - b * d) : 0
+    const u = t * (a - c),
+      v = t * (b - d)
+    bounds.include(x + u, y + v)
+    if (i) path.lineTo(x + u, y + v)
+    else path.moveTo(x + u, y + v)
+    if (t) {
+      bounds.include(x - u, y - v)
+      path.lineTo(x - u, y - v)
+    }
+  }
+  path.closePath()
+  return { ...part, path, bounds }
+}
+
 // DrawingML defines arc angles by rays in the path's coordinate system.
 // Canvas ellipse() expects the angle of the corresponding unit-circle point.
 // Scale afterwards: a fixed-space path (e.g. a cloud) can be stretched.
@@ -174,6 +218,7 @@ export function evaluate(
   height: number,
   overrides?: NodeRef,
   compound = false,
+  polygon = false,
 ): Geometry {
   const value = guides(geom, width, height, overrides)
   const paths = children(get(geom, 'pathLst'), 'path').map((n): ShapePath => {
@@ -186,6 +231,15 @@ export function evaluate(
       startY = 0
     const commands = children(n)
     const bounds = compound ? new PathBounds(commands.at(-1)?.localName === 'close') : undefined
+    const vertices: ShapePath['vertices'] =
+      polygon &&
+      commands.length >= 4 &&
+      commands.every(
+        (cmd, i) =>
+          cmd.localName === (i === 0 ? 'moveTo' : i === commands.length - 1 ? 'close' : 'lnTo'),
+      )
+        ? []
+        : undefined
     for (const cmd of commands) {
       const points = children(cmd, 'pt').map((pt) => [
         value(attr(pt, 'x')) * sx,
@@ -193,6 +247,8 @@ export function evaluate(
       ])
       if (bounds) for (const [x, y] of points) bounds.include(x, y)
       const [[a, b] = [], [d, e] = [], [f, g] = []] = points
+      if (vertices && points.length && (!vertices.length || a !== x || b !== y))
+        vertices.push([a, b])
       switch (cmd.localName) {
         case 'moveTo':
           startX = a
@@ -219,10 +275,13 @@ export function evaluate(
       }
       if (points.length) [x, y] = points.at(-1)!
     }
+    const last = vertices?.at(-1)
+    if (vertices && last && last[0] === startX && last[1] === startY) vertices.pop()
     const mode = attr(n, 'fill')
     return {
       path,
       mode,
+      vertices,
       bounds,
       segment:
         compound &&

@@ -84,6 +84,22 @@ export function patternPng(data: Uint8Array) {
   )
 }
 
+// Fully opaque pictures cast the complete frame when a stretch leaves
+// margins. Keep the bitmap mask for transparent and unknown formats.
+function opaque(data: Uint8Array) {
+  if (data[0] === 255 && data[1] === 216) return true
+  if (!patternPng(data) || (data[25] & 4) !== 0) return false
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  // PNG transparency keys precede the first image data chunk.
+  for (let i = 33, n = 0; i + 12 <= data.length && n < 256; n++) {
+    const type = view.getUint32(i + 4)
+    if (type === 0x74524e53) return false // tRNS
+    if (type === 0x49444154) return true // IDAT
+    i += view.getUint32(i) + 12
+  }
+  return false
+}
+
 async function decode(data: Uint8Array, vector: boolean, pattern = false) {
   if (!vector && (data[0] === 73 || data[0] === 77)) return tiff(data, maxPixels)
   const type =
@@ -136,6 +152,7 @@ export class Images {
     w: number,
     h: number,
     theme: Theme = { root: undefined, map: undefined },
+    shadowMask = false,
   ) {
     const blip = fill.localName === 'imagedata' ? fill : get(fill, 'blip')
     if (!blip) return
@@ -219,7 +236,15 @@ export class Images {
           c.fillStyle = pattern
           c.fillRect(0, 0, w, h)
         }
-      } else c.drawImage(source, ...rect(src, source.width, source.height), ...rect(dst, w, h))
+      } else {
+        const frame =
+          shadowMask && dst?.attributes.length && !processed && c.globalAlpha === 1 && opaque(data)
+        c.drawImage(
+          source,
+          ...rect(src, source.width, source.height),
+          ...rect(frame ? undefined : dst, w, h),
+        )
+      }
       c.restore()
       break
     }

@@ -1,10 +1,10 @@
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
-import { fillOverlay, relief, reflect } from './effects.js'
+import { fillOverlay, relief, reflect, pictureShadow } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
-import type { ShapePath } from './geometry.js'
+import { outsidePolygon, type ShapePath } from './geometry.js'
 import { Images } from './images.js'
 
 // DrawingML angles use 60,000 units per degree. Frames closer to a
@@ -37,7 +37,8 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
-  pictureOutline?: boolean
+  // Slide pictures also use parallel polygon offsets and alpha-masked shadows.
+  pictureOutline?: boolean | 'slide'
   units?: { x: number; y: number; shear: number }
   w: number
   h: number
@@ -47,7 +48,7 @@ interface ShapeFrame {
 // then transform the path itself so pen widths and dashes stay in points.
 function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean) {
   const { pr, w, h, units } = frame
-  if (!units) return geometry(pr, w, h, connector, compound)
+  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureOutline === 'slide')
   const { x, y, shear } = units
   const sourceHeight = h / y
   const result = geometry(pr, w / x, sourceHeight, connector, compound)
@@ -120,7 +121,7 @@ export async function paintShape(
     inherited: lines.slice(1),
     connector,
     scale: groupScale,
-    picture: frame.pictureOutline,
+    picture: !!frame.pictureOutline,
   })
   const effects = throughReference('effectRef')
     .map((n) => get(n, 'effectLst'))
@@ -152,7 +153,8 @@ export async function paintShape(
       )) ?? original
   }
   const shadow = get(effectList, 'outerShdw')
-  if (shadow) {
+  const maskShadow = frame.pictureOutline === 'slide' && bitmap && shadow
+  if (shadow && !maskShadow) {
     const m = c.getTransform()
     const scale = Math.hypot(m.a, m.b)
     const angle = (num(shadow, 'dir') * Math.PI) / 10800000
@@ -167,7 +169,7 @@ export async function paintShape(
   const shift = (slope * h) / 2
   // With a rotated child under nonuniform scales, the image or brush
   // follows the skewed path while the outline keeps a circular pen.
-  function fillPart(ctx: Context, part: ShapePath) {
+  function fillPart(ctx: Context, part: ShapePath, shadowMask = false) {
     if (!part.fill) return
     if (brush) {
       if (!slope || typeof brush === 'string') return fillPath(ctx, part, brush)
@@ -181,8 +183,57 @@ export async function paintShape(
       ctx.save()
       ctx.clip(part.path)
       if (slope) ctx.transform(1, 0, slope, 1, -shift, 0)
-      return images.draw(ctx, bitmap, w, h, theme).finally(() => ctx.restore())
+      return images.draw(ctx, bitmap, w, h, theme, shadowMask).finally(() => ctx.restore())
     }
+  }
+  const d = c.lineWidth
+  const polygon =
+    frame.pictureOutline === 'slide' &&
+    outline &&
+    paths.length === 1 &&
+    paths[0].stroke &&
+    outsidePolygon(paths[0], d / 2)
+  function border(ctx: Context) {
+    if (!frame.pictureOutline || !outline) return
+    if (polygon) return outlinePath(ctx, polygon, outline)
+    // Picture borders sit outside the bitmap. Keep the original mask
+    // and expand only the path followed by the center of the pen.
+    const extended = geometry(pr, w + d, h + d, connector, typeof outline === 'string')
+    ctx.save()
+    ctx.translate(-d / 2, -d / 2)
+    // A horizontal rectangle starts its dashes along the bottom edge.
+    // Rotated slide pictures keep the preset path's original starting point.
+    if (
+      ctx.getLineDash().length &&
+      (!kind || kind === 'rect') &&
+      !get(pr, 'custGeom') &&
+      (frame.pictureOutline !== 'slide' || !c.getTransform().b)
+    ) {
+      ctx.translate(0, h + d)
+      ctx.scale(1, -1)
+    }
+    for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
+    ctx.restore()
+  }
+  if (maskShadow) {
+    const reach = c.lineJoin === 'miter' ? c.miterLimit : 1
+    const bounds = polygon && polygon.bounds
+    const extra = bounds
+      ? Math.max(0, -bounds.left, -bounds.top, bounds.right - w, bounds.bottom - h)
+      : d / 2
+    const pad = outline ? extra + (d * reach) / 2 : 0
+    await pictureShadow(
+      c,
+      maskShadow,
+      color(maskShadow, theme, color(effectRef, theme)),
+      w,
+      h,
+      pad,
+      async (ctx) => {
+        for (const part of paths) await fillPart(ctx, part, true)
+        border(ctx)
+      },
+    )
   }
   const reflection = get(effectList, 'reflection')
   if (reflection)
@@ -197,21 +248,7 @@ export async function paintShape(
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
     if (part.stroke && outline && !frame.pictureOutline) outlinePath(c, part, outline)
   }
-  if (frame.pictureOutline && outline) {
-    // Picture borders sit outside the bitmap. Keep the original mask
-    // and expand only the path followed by the center of the pen.
-    const d = c.lineWidth
-    const extended = geometry(pr, w + d, h + d, connector, typeof outline === 'string')
-    c.save()
-    c.translate(-d / 2, -d / 2)
-    // The preset rectangle starts its dashes along the bottom edge.
-    if ((!kind || kind === 'rect') && !get(pr, 'custGeom') && c.getLineDash().length) {
-      c.translate(0, h + d)
-      c.scale(1, -1)
-    }
-    for (const part of extended.paths) if (part.stroke) outlinePath(c, part, outline)
-    c.restore()
-  }
+  border(c)
   if (outline && paths.some((p) => p.stroke)) {
     const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
     const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle

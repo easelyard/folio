@@ -1,4 +1,4 @@
-import { attr, get, num, px, type NodeRef } from '../container/package.js'
+import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { clamp, fillNode, paint, type Theme, type Context } from './style.js'
 
 // Project the shape's local plane. Keep the camera model affine and cap depth
@@ -111,13 +111,23 @@ export async function fillOverlay(
 ) {
   const mode = blends.get(attr(effect, 'blend') ?? '')
   const fill = fillNode(effect)
-  if (
-    !mode ||
-    !fill ||
-    !['solidFill', 'gradFill', 'pattFill'].includes(fill.localName) ||
-    !(w > 0 && h > 0)
-  )
-    return
+  if (!mode || !fill || !['solidFill', 'gradFill', 'pattFill'].includes(fill.localName)) return
+  const layer = effectLayer(c, w, h)
+  if (!layer) return
+  const { ctx, tile } = layer
+  const overlay = paint(ctx, theme, fill, w, h, base)
+  if (!overlay) return
+  await drawBase(ctx)
+  ctx.globalCompositeOperation = mode
+  ctx.fillStyle = overlay
+  ctx.fillRect(0, 0, w, h)
+  const pattern = c.createPattern(tile, 'no-repeat')
+  pattern?.setTransform(new DOMMatrix().scale(w / tile.width, h / tile.height))
+  return pattern ?? undefined
+}
+
+function effectLayer(c: Context, w: number, h: number) {
+  if (!(w > 0 && h > 0)) return
   const m = c.getTransform()
   const sx = Math.hypot(m.a, m.b),
     sy = Math.hypot(m.c, m.d)
@@ -133,15 +143,67 @@ export async function fillOverlay(
   const ctx = tile.getContext('2d')
   if (!ctx) return
   ctx.scale(tile.width / w, tile.height / h)
-  const overlay = paint(ctx, theme, fill, w, h, base)
-  if (!overlay) return
-  await drawBase(ctx)
-  ctx.globalCompositeOperation = mode
-  ctx.fillStyle = overlay
-  ctx.fillRect(0, 0, w, h)
-  const pattern = c.createPattern(tile, 'no-repeat')
-  pattern?.setTransform(new DOMMatrix().scale(w / tile.width, h / tile.height))
-  return pattern ?? undefined
+  return { tile, ctx }
+}
+
+// A bitmap clip would cut off its own shadow. Render the image and pen
+// into a bounded alpha mask, then tint and blur it in slide coordinates.
+export async function pictureShadow(
+  c: Context,
+  shadow: Element,
+  ink: string,
+  w: number,
+  h: number,
+  pad: number,
+  paintMask: (ctx: Context) => Promise<void>,
+) {
+  if (!(w > 0 && h > 0)) return
+  const width = w + 2 * pad,
+    height = h + 2 * pad
+  const layer = effectLayer(c, width, height)
+  if (!layer) return
+  const { ctx, tile } = layer
+  ctx.translate(pad, pad)
+  if (pad) {
+    ctx.lineWidth = c.lineWidth
+    ctx.lineJoin = c.lineJoin
+    ctx.lineCap = c.lineCap
+    ctx.miterLimit = c.miterLimit
+    ctx.strokeStyle = c.strokeStyle
+    ctx.setLineDash(c.getLineDash())
+  }
+  await paintMask(ctx)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = ink
+  ctx.fillRect(-pad, -pad, width, height)
+  const m = c.getTransform()
+  const scale = Math.hypot(m.a, m.b)
+  const angle = (num(shadow, 'dir') * Math.PI) / 10800000
+  const dist = px(num(shadow, 'dist'))
+  const dx = dist * Math.cos(angle),
+    dy = dist * Math.sin(angle)
+  // A Canvas shadow blur is twice the Gaussian standard deviation.
+  const blur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
+  const rotate = yes(attr(shadow, 'rotWithShape') ?? '1')
+  c.save()
+  c.setTransform(
+    m.a,
+    m.b,
+    m.c,
+    m.d,
+    m.e + (rotate ? dx * m.a + dy * m.c : dx * scale),
+    m.f + (rotate ? dx * m.b + dy * m.d : dy * scale),
+  )
+  const sx = num(shadow, 'sx', 100000) / 100000,
+    sy = num(shadow, 'sy', 100000) / 100000
+  const anchor = attr(shadow, 'algn') ?? 'b'
+  const x = anchor.endsWith('l') ? 0 : anchor !== 'ctr' && anchor.endsWith('r') ? w : w / 2
+  const y = anchor.startsWith('t') ? 0 : anchor.startsWith('b') ? h : h / 2
+  c.translate((1 - sx) * x, (1 - sy) * y)
+  c.scale(sx, sy)
+  if (blur) c.filter = 'blur(' + blur / 2 + 'px)'
+  c.drawImage(tile, -pad, -pad, width, height)
+  c.restore()
 }
 
 export async function reflect(
