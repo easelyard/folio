@@ -664,31 +664,40 @@ class DocumentCells {
     return same
   }
 
+  private readonly symbolFallbacks = new Map<string, boolean>()
+
   // A verified local cut may still rely on fallback for a symbol.
   missingSymbol(identity: FontIdentity, symbol: string) {
     const font = primaryFont(identity.alias ?? identity.name.trim(), identity.bold, identity.italic)
     const key = font.toLowerCase() + symbol
-    const prior = this.missing.get(key)
+    const prior = this.symbolFallbacks.get(key)
     if (prior !== undefined) return prior
     const c = this.layout.context
-    if (!c || this.missing.size >= limit) return
+    if (!c) return
     c.save()
     try {
       c.letterSpacing = '0px'
-      // Generic families often share a fallback for stars and check
-      // marks. A symbol-only face may not cover the Latin probe.
+      // Two generic stacks can still select the same fallback.
+      // Compare a symbol face with an independent local alternative.
+      // A symbol-only family may not cover the Latin probe.
       const alternate =
-        '◆✓★'.includes(symbol) &&
+        '‧◆✓★'.includes(symbol) &&
         !this.cssFamily('Segoe UI Symbol') &&
         !this.cssFamily('Noto Sans Symbols 2')
           ? '"Segoe UI Symbol", "Noto Sans Symbols 2", serif'
           : undefined
       const present = availability(c, font + ', ', symbol, alternate)
       let fallback = present === false
-      // Both generic stacks can reach the same Windows symbol face.
-      // Test these triangles again with two distinct local fonts.
-      if (present && (symbol === '▶' || symbol === '‣')) {
-        const family = symbol === '▶' ? 'Cambria Math' : 'Times New Roman'
+      if (present && '▶‣✓★◎◇'.includes(symbol)) {
+        let family = 'Cambria Math'
+        if (symbol === '‣') family = 'Times New Roman'
+        if (symbol === '✓' || symbol === '★') {
+          family = this.localFamily('MS Gothic')
+            ? 'MS Gothic'
+            : symbol === '✓'
+              ? 'Cascadia Code'
+              : 'Microsoft YaHei'
+        }
         if (this.localFamily(family) && this.localFamily('Segoe UI Symbol')) {
           c.font = readyFont(font + ', "' + family + '"')
           const a = c.measureText(symbol).width
@@ -697,7 +706,10 @@ class DocumentCells {
           fallback = a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
         }
       }
-      this.missing.set(key, fallback)
+      // A long document can exceed one cache of individual glyphs.
+      // Evict old probes without disabling later measurements.
+      if (this.symbolFallbacks.size >= limit) this.symbolFallbacks.clear()
+      this.symbolFallbacks.set(key, fallback)
       return fallback
     } catch {
       // An inconclusive probe retains browser shaping.

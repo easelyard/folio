@@ -302,7 +302,7 @@ function cambriaKerning(column: 1 | 2 | 3) {
 
 const italic = cambriaKerning(2)
 const adjustments = [cambriaKerning(1), italic, cambriaKerning(3), italic]
-const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
+export const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   ascii,
   em: 2048,
   // The GDI average used to scale glyphs differs for each cut.
@@ -531,19 +531,63 @@ export function wordNotoWidths(
   if (cells.matchesAscii(name, cut, sample) && cells.matchesClassic(identity, sample)) return table
 }
 
+// Common precomposed letters use the same advances as the base
+// glyphs in both Calibri and Cambria. Exclude horn forms and cuts
+// where the accent can widen or narrow the base.
+let extended: string | undefined
+export function extendedLatin() {
+  if (extended !== undefined) return extended
+  let letters = 'Łł'
+  for (const [first, last] of [
+    [0x100, 0x24f],
+    [0x1e00, 0x1eff],
+  ]) {
+    for (let n = first; n <= last; n++) {
+      const ch = String.fromCharCode(n)
+      const form = ch.normalize('NFD')
+      if (/^[A-Za-z]/.test(form) && !form.includes('\u031b') && !'ĎďĽľťǍȀỉ'.includes(ch))
+        letters += ch
+    }
+  }
+  return (extended = letters)
+}
+
 // Additional coverage checked at 2048 and 8192 ppem. The single-weight
 // cuts add the simulated bold advance after selecting a glyph.
-const bullets = new Map([
-  ['bell mt', 725],
-  ['freestyle script', 1365],
-  ['french script mt', 575],
-  ['juice itc', 1522],
-])
-function officeSymbols(name: string, cut: number): LatinWidths['symbols'] {
+function officeSymbols(
+  name: string,
+  cut: number,
+  ascii: readonly number[],
+): LatinWidths['symbols'] {
   if (name === 'century gothic')
     return { '•': cut >= 2 ? 1229 : 1241, '▪': 726, '○': 1229, '◦': 726, '■': 1237, '●': 1237 }
-  const bullet = bullets.get(name)
-  if (bullet) return { '•': bullet }
+  if (name === 'juice itc' || name === 'freestyle script') {
+    const juice = name === 'juice itc'
+    // Both script faces cover Latin-1. Accents retain the base
+    // advance, including the additional letters of the second cut.
+    const extra: Record<string, number> = {}
+    const letters =
+      'ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿŠšŸ' + (juice ? 'ĆćČčĞğİŞşŽž' : '')
+    for (const ch of letters) extra[ch] = ascii[ch.normalize('NFD').charCodeAt(0) - 32]
+    const units = juice
+      ? [
+          401, 600, 717, 1073, 1141, 674, 1024, 555, 485, 629, 1141, 555, 1024, 1096, 1706, 438,
+          436, 1024, 725, 834, 326, 1024, 438, 412, 629, 1079, 1079, 1079, 739, 1171, 682, 1706,
+          723, 633, 793, 1014, 598, 1706, 598, 723, 1522, 723, 1683,
+        ]
+      : [
+          536, 700, 700, 700, 1024, 847, 1024, 1543, 512, 565, 1024, 1543, 1024, 700, 700, 461, 461,
+          1024, 532, 700, 423, 1024, 461, 512, 565, 1249, 1249, 1249, 750, 1302, 944, 700, 914, 901,
+          564, 777, 489, 700, 475, 540, 1365, 700, 1365,
+        ]
+    let i = 0
+    for (const ch of '¡¢£¤¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÆÐ×ØÞßæð÷øþ•€∞') extra[ch] = units[i++]
+    if (juice) Object.assign(extra, { '−': 1706, Ł: 614, ł: 371 })
+    extra['∙'] = extra['·']
+    return extra
+  }
+  if (name === 'bell mt') return { '•': 725 }
+  if (name === 'french script mt') return { '•': 575 }
 }
 
 // Build each measured cut and its pair function once. Some italic
@@ -586,7 +630,7 @@ function measuredOffice(name: string, cut: number, modern = true) {
   )
   return (officeCache[slot] = {
     ...measured,
-    symbols: { ...measured.symbols, ...officeSymbols(name, cut) },
+    symbols: { ...measured.symbols, ...officeSymbols(name, cut, measured.ascii) },
     office: face.style,
     classicPair: liga && !face.joined ? undefined : kern,
     probePair,
@@ -666,98 +710,6 @@ export function registeredLatin(
     source = identity.italic && cuts.has(1) ? 1 : Number(identity.bold && cuts.has(2)) * 2
   const fallback = profile && profile.cuts[source] !== profile.cuts[requested]
   return { widths, fallback }
-}
-
-// High ANSI marks whose substitute face also changes the paragraph
-// pitch. Preserve actual glyphs, custom variants and unresolved probes.
-export function wordSymbolFace(
-  identity: FontIdentity,
-  fonts: ReadonlyMap<string, string>,
-  ch: string,
-  registered = false,
-) {
-  const { alias, embedded, bold, italic } = identity
-  if (!registered && (alias || embedded)) return
-  const name = identity.name.trim()
-  const source = name.toLowerCase()
-  if (source === 'times new roman') {
-    if (!'‧‣◆✓★'.includes(ch)) return
-    const cells = documentCells(fonts)
-    if (
-      !cells.missingLatin(identity) &&
-      !(cells.localFamily(name) && cells.missingSymbol(identity, ch))
-    )
-      return
-    if (ch === '◆') return 'Cambria Math'
-    if (ch === '✓' || ch === '★') return 'Segoe UI Symbol'
-    return 'Times New Roman'
-  }
-  if ('‧◆✓★'.includes(ch)) return
-  if (
-    ch === '·'
-      ? source !== 'bell mt'
-      : !/^(?:bell mt|freestyle script|french script mt|juice itc|cambria|century gothic)$/.test(
-          source,
-        )
-  )
-    return
-  const cells = documentCells(fonts)
-  const widths = latinWidths(identity, fonts, false)
-  if (!registered && cells.missingLatin(identity)) {
-    if (ch !== '·' && (!widths || widths.symbols?.[ch])) return
-  } else {
-    if (!registered) {
-      if (!cells.localFamily(name)) return
-      if (
-        ch !== '·' &&
-        (!widths || !cells.matchesAscii(name, Number(bold) * 2 + Number(italic), widths))
-      )
-        return
-    }
-    if (!cells.missingSymbol(identity, ch)) return
-  }
-  if (ch === '·') return 'Cambria'
-  if (ch === '▶') return 'Cambria Math'
-  if (source === 'century gothic' && ch === '‣') return 'Segoe UI Symbol'
-  return 'Times New Roman'
-}
-
-// Only symbol slots use these advances. Word retains the ordinary
-// Cambria Math symbol width even when GDI compresses simulated bold.
-const romanSymbols = { '‧': 512, '▪': 726, '○': 1237, '◦': 726, '■': 1237, '●': 1237, '‣': 717 }
-export function wordSymbolWidths(
-  identity: FontIdentity,
-  fonts: ReadonlyMap<string, string>,
-  ch: string,
-): LatinWidths | undefined {
-  const { alias, embedded, bold, italic, name } = identity
-  if (alias || embedded) return
-  const cells = documentCells(fonts)
-  if (
-    !cells.missingLatin(identity) &&
-    // A local substitute can cover the Latin alphabet while relying
-    // on a different font for individual marks.
-    !(name === 'Times New Roman' && cells.localFamily(name) && cells.missingSymbol(identity, ch)) &&
-    !(
-      bold &&
-      name === 'Cambria Math' &&
-      cells.matchesOffice({ ...identity, bold: false, italic: false }, cambriaWidths[0])
-    )
-  )
-    return
-  const base = { em: 2048, ascii: [], yen: 0 }
-  const cut = Number(bold) * 2 + Number(italic)
-  if (name === 'Times New Roman')
-    return { ...base, average: [821, 823, 874, 844][cut], symbols: romanSymbols }
-  if (name === 'Cambria Math')
-    return { ...base, average: 1260, simulatedBold: true, symbols: { '▶': 1711, '◆': 1711 } }
-  if (name === 'Segoe UI Symbol')
-    return {
-      ...base,
-      average: 1444,
-      simulatedBold: true,
-      symbols: { '‣': 832, '✓': 1534, '★': 1706 },
-    }
 }
 
 // A partial installation may resolve an italic request to its upright
@@ -915,15 +867,25 @@ function fixedLatin(advance: number, extra = '', overrides?: Record<string, numb
   }
 }
 const codeMarks = '‐―‗‛․′″‼₩←↑→↓↔↕−■□▲○●◦№'
-const cascadia = fixedLatin(1200, codeMarks + '‑△◆◇✓')
+// Cascadia includes Extended-A and Vietnamese letters but only
+// a subset of the remaining precomposed accented letters.
+let cascadia: LatinWidths | undefined
+function cascadiaWidths() {
+  if (cascadia) return cascadia
+  const extra = 'ǦǧǪǫǰǺǻȘșȚțȞȟȲȳḤḥḰḲḳḴḵḶḷḺḻṈṉṐṑṒṓṚṛṢṣṮẀẁẂẃẄẅ'
+  const letters = Array.from(extendedLatin()).filter(
+    (ch) => ch < '\u0180' || ch >= '\u1ea0' || extra.includes(ch),
+  )
+  return (cascadia = fixedLatin(1200, codeMarks + '‑△◆◇✓◎' + letters.join('')))
+}
 const lucidaConsole = { ...fixedLatin(1234, '―‗‼←↑→↓↔↕−■▲○№'), simulatedBold: true }
 // Only Typewriter Italic includes the macron and middle dot.
 // Word takes both from Calibri for the other three styles.
 // The numero sign comes from Cambria Math, with a simulated bold unit.
 const typewriter = [
-  fixedLatin(1234, '', { '¯': 807, '·': 517, '№': 2127 }),
-  fixedLatin(1234, '', { '№': 2127 }),
-  fixedLatin(1234, '', { '¯': 799, '·': 548, '№': 2128 }),
+  fixedLatin(1234, 'ŠšŸ', { '¯': 807, '·': 517, '№': 2127 }),
+  fixedLatin(1234, 'ŠšŸ', { '№': 2127 }),
+  fixedLatin(1234, 'ŠšŸ', { '¯': 799, '·': 548, '№': 2128 }),
 ]
 let consolas: LatinWidths | undefined
 
@@ -1071,7 +1033,7 @@ export function latinWidths(
       return italic ? lightItalic : lightBody
     case 'cascadia code':
     case 'cascadia mono':
-      return cascadia
+      return cascadiaWidths()
     case 'lucida console':
       return lucidaConsole
     case 'lucida sans typewriter':
@@ -1086,7 +1048,7 @@ export function latinWidths(
     case 'consolas': {
       const mono = romanMetrics(fonts, identity, kern)
       if (!mono) return
-      return (consolas ??= fixedLatin(mono.units('0'), codeMarks + '‒‖‟‽'))
+      return (consolas ??= fixedLatin(mono.units('0'), codeMarks + '‒‖‟‽' + extendedLatin()))
     }
   }
   if (nirmalaCuts.has(name)) return nirmalaWidths(identity, modern)

@@ -1039,11 +1039,24 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       if (separator >= 0)
         tabField.decimal = cursor.x + measurement.advance(text.slice(0, separator), font)
     }
+    // A measured mark in an otherwise local face has a distinct
+    // ink font. Keep its following space searchable with the mark.
+    const markedSpace =
+      text === ' ' &&
+      retained &&
+      font.partialLatin &&
+      prev?.kind === 'text' &&
+      priorFont === font &&
+      prev.font !== font &&
+      measurement.cellProfile(font, prev.text)?.ink === prev.font
+        ? prev.font
+        : undefined
     const item: Item = {
       kind: 'text',
       text,
       font:
         options.spaceFont ??
+        markedSpace ??
         (boldAdvance ? measurement.withBoldSpacing(font, boldAdvance) : (profile?.ink ?? font)),
       field,
       note,

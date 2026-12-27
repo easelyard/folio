@@ -8,6 +8,8 @@ async function loadFonts() {
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
+                 export { wordSymbolFace, wordSymbolSlot } from './wordSymbols.ts'
+                 export { fontParts } from '../word/fontSlots.ts'
                  export { deviceLatinWidths, latinWidths } from './latinWidths.ts'
                  export { embeddedFaces } from './family.ts'
                  export { prepareFonts } from './registry.ts'
@@ -140,4 +142,63 @@ test('device advances require a matching installed style before correcting synth
   variant = true
   assert.equal(resolve(new Map()), undefined)
   assert.equal(resolve(fonts).units('!'), bold.ascii[1])
+})
+
+test('Word preserves real marks and uses measured substitutes only for missing glyphs', async (t) => {
+  const { host, fontIdentity, wordSymbolFace, wordSymbolSlot } = await loadFonts()
+  const css = { family: 'Carlito', status: 'unloaded' }
+  t.after(() => {
+    host.fonts.delete(css)
+    delete host.createElement
+  })
+  host.createElement = () => ({
+    getContext: () => ({
+      save() {},
+      restore() {},
+      measureText(text) {
+        // Both generic stacks agree for the check mark. Two local
+        // alternatives reveal fallback. The star has a real glyph.
+        if (this.font.includes('"Calibri"'))
+          return { width: this.font.endsWith('monospace') ? 4800 : 4100 }
+        if (text === '◆') return { width: 0 }
+        if (text === '✓' && this.font.includes('"MS Gothic"')) return { width: 4096 }
+        return { width: 3600 }
+      },
+    }),
+  })
+  const fonts = new Map()
+  const times = fontIdentity('Times New Roman', fonts)
+  assert.equal(wordSymbolFace(times, fonts, '★'), undefined)
+  assert.equal(wordSymbolFace(times, fonts, '◆'), undefined)
+  assert.equal(wordSymbolFace(times, fonts, '✓'), 'Segoe UI Symbol')
+  assert.equal(wordSymbolFace({ ...times, alias: 'Custom' }, fonts, '✓'), undefined)
+  const calibri = fontIdentity('Calibri', fonts, true)
+  assert.equal(wordSymbolFace(calibri, fonts, '∙'), 'Calibri')
+  const slot = wordSymbolSlot(calibri, fonts, '∙', 'CALIBRI')
+  assert.equal(slot.widths.symbols['∙'], 548)
+  assert.equal(slot.symbols, undefined)
+  assert.equal(wordSymbolFace(calibri, fonts, '▲'), 'Arial')
+  host.fonts.add(css)
+  assert.equal(wordSymbolFace(calibri, new Map(), '∙'), undefined)
+})
+
+test('Word retains a substitute across missing symbols until a real glyph resumes', async () => {
+  const { fontParts, fontIdentity, wordSymbolSlot } = await loadFonts()
+  const fonts = new Map()
+  const source = 'Lucida Sans Typewriter'
+  const slot = (name, ch) => ({
+    wordSymbol: wordSymbolSlot(fontIdentity(name, fonts), fonts, ch, source).symbols,
+  })
+  const primary = {},
+    check = slot('Segoe UI Symbol', '✓'),
+    arrow = slot('Courier New', '→')
+  const parts = Array.from(
+    fontParts('✓→a→✓', (s) => (s[0] === '✓' ? check : s[0] === '→' ? arrow : primary)),
+  )
+  assert.deepEqual(
+    parts.map((p) => p.text),
+    ['✓→', 'a', '→', '✓'],
+  )
+  assert.equal(parts[0].font, check)
+  assert.equal(parts[2].font, arrow)
 })

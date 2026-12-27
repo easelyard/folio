@@ -135,6 +135,9 @@ export function* fontParts(text: string, slot: (segment: string) => Font) {
     if (!index) continue
     const next = slot(segment)
     if (next === font) continue
+    // Word keeps the same substitute until it runs out of glyphs
+    // or the requested face can resume. Real spaces end the token.
+    if (next.wordSymbol && font.wordSymbol?.[segment[0]]) continue
     yield { text: text.slice(start, index), font }
     font = next
     start = index

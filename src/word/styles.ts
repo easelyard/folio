@@ -9,8 +9,6 @@ import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
   wordNotoWidths,
-  wordSymbolFace,
-  wordSymbolWidths,
   registeredLatin,
   missingBatangChe,
   missingKoreanWidths,
@@ -18,6 +16,7 @@ import {
   officeStyle,
   type LatinWidths,
 } from '../fonts/latinWidths.js'
+import { wordSymbolCandidate, wordSymbolFace, wordSymbolSlot } from '../fonts/wordSymbols.js'
 import { japaneseHan, fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -136,6 +135,7 @@ export interface Font extends MeasuredFont, LineFont {
   localLatin?: LatinWidths
   registeredLatin?: boolean
   measuredMarks?: boolean
+  wordSymbol?: LatinWidths['symbols']
   measuredAsian?: MeasuredAsian
   partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
@@ -915,7 +915,7 @@ export class WordStyles {
     let symbols: Map<string, Font> | undefined
     const ansiGlyph = (ch: string) => {
       const font = highAnsi()
-      if (!this.fonts || this.compatibilityMode < 12 || !'·▪○◦■●▶‣‧◆✓★'.includes(ch)) return font
+      if (!this.fonts || this.compatibilityMode < 12 || !wordSymbolCandidate(ch)) return font
       const prior = symbols?.get(ch)
       if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
@@ -933,8 +933,11 @@ export class WordStyles {
         border,
         declaredPreset: highPreset === undefined ? declaredPreset : highPreset,
       })
-      if (ch !== '·' && slot.identity.name === name && !slot.latinWidths)
-        slot.latinWidths = wordSymbolWidths(slot.identity, this.fonts, ch)
+      if (slot.identity.name === name) {
+        const profile = wordSymbolSlot(slot.identity, this.fonts, ch, identity.name)
+        if (profile?.widths) slot.latinWidths = profile.widths
+        slot.wordSymbol = profile?.symbols
+      }
       cache.set(ch, slot)
       return slot
     }
@@ -944,7 +947,8 @@ export class WordStyles {
     // A Latin-only run can still need an individual symbol fallback.
     const slot = latinOnly
       ? (text: string) =>
-          latin.identity.family === 'Times New Roman' && text.charCodeAt(0) >= 128
+          (latin.identity.family === 'Times New Roman' || latin.identity.family === 'Calibri') &&
+          text.charCodeAt(0) >= 128
             ? ansiGlyph(text[0])
             : latin
       : fontSelector(
