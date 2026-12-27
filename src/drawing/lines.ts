@@ -546,6 +546,25 @@ function alignLine(
   }
 }
 
+// PowerPoint aligns the resolved font cells inside the single-spaced
+// line. Move only the ink, after wrapping and superscript reduction.
+function alignFonts(frame: TextFrame, line: Row, align: 't' | 'ctr' | 'b', pitch: number) {
+  const center = line.inkCenter
+  if (center === undefined) return
+  for (const run of line.runs) {
+    const { identity, face, size } = run.cellFont ?? run.font
+    const cell =
+      textCell(metricFace(identity)) ?? fallbackCell(frame.theme.fonts, identity, face, null)
+    if (!cell) continue
+    const ascent = size * cell.ascent
+    const descent = size * (cell.leading - cell.ascent)
+    if (align === 't') run.shift += center + pitch / 2 - ascent
+    else if (align === 'ctr') run.shift += center - (ascent - descent) / 2
+    // For bottom alignment, center each descender in the line descent.
+    else run.shift += (descent - (pitch / 2 - center)) / 2
+  }
+}
+
 export function isSlideShape(frame: TextFrame) {
   const body = frame.bodies[0]
   if (!body || frame.cell) return false
@@ -656,6 +675,10 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
     const kind = para.namespaceURI && frame.slide?.textStyle
     const master = kind === 'titleStyle' || kind === 'bodyStyle'
     const levels = kind ? ps.filter((p) => slideLevel(p, master ? styles[1] : styles[0])) : ps
+    const fontAlign =
+      slideMetrics && horizontal
+        ? prop(kind ? levels : levels.filter((p) => p?.localName !== 'defPPr'), 'fontAlgn')
+        : undefined
     const missingMaster = master && !styles[0]
     if (rows.length) {
       // The implicit body style adds 10 pt before level one and 5 pt
@@ -709,12 +732,23 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
             // pitch below the baseline. In compressed lines it reserves at
             // most that much. The terminal box retains the font descent,
             // capped at one quarter of the single-spaced cell.
+            // The alignment reference is the top, center or midpoint of
+            // the descent. Use the space below that reference to decide
+            // how much of a custom line pitch belongs to the final line.
+            const tail =
+              fontAlign === 't'
+                ? natural
+                : fontAlign === 'ctr'
+                  ? natural / 2
+                  : fontAlign === 'b'
+                    ? descent / 2
+                    : descent
             const quarter = advance / 4
             if (
-              (advance > natural + 1e-9 && quarter > descent) ||
-              (advance < natural - 1e-9 && quarter < descent)
+              (advance > natural + 1e-9 && quarter > tail) ||
+              (advance < natural - 1e-9 && quarter < tail)
             )
-              endAdjustment = Math.min(descent, natural / 4) - quarter
+              endAdjustment = Math.min(tail, natural / 4) - quarter
             below = Math.min(advance / 2, descent - endAdjustment)
           } else {
             const extra = get(lineSpacing, 'spcPts') ? 0 : Math.max(0, advance - natural) / 2
@@ -735,6 +769,8 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
         presentation && !frame.wrap && align === 'ctr',
         space,
       )
+      if (fontAlign === 't' || fontAlign === 'ctr' || fontAlign === 'b')
+        alignFonts(frame, line, fontAlign, natural)
       // Only the finished runs reveal which script slots were selected.
       // Include shifted and vertical text even without a baseline face.
       if (report) {

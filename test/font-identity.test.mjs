@@ -531,6 +531,59 @@ test('PowerPoint zero disables inherited kana kerning but keeps stop handling', 
   assert.equal(style(node('rPr', { kern: '1200' }), true).kernFace, undefined)
 })
 
+function slideNode(localName, props = {}, ...children) {
+  for (let i = 1; i < children.length; i++) children[i - 1].nextElementSibling = children[i]
+  return {
+    localName,
+    children,
+    firstElementChild: children[0],
+    attributes: [],
+    getAttribute: (k) => props[k] ?? null,
+  }
+}
+
+test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
+  const { layoutText } = await loadFonts()
+  const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }
+  const run = (sz) =>
+    slideNode('r', {}, slideNode('rPr', { sz }, slideNode('latin', { typeface: 'Meiryo' })), {
+      ...slideNode('t'),
+      textContent: 'H',
+    })
+  const layout = (fontAlgn, spacing) => {
+    const line = slideNode('lnSpc', {}, slideNode('spcPct', { val: String(spacing) }))
+    const pp = slideNode('pPr', { fontAlgn }, ...(spacing ? [line] : []))
+    const body = slideNode(
+      'txBody',
+      {},
+      slideNode('lstStyle', {}, slideNode('lvl1pPr', { fontAlgn: 'ctr' })),
+      slideNode('p', {}, pp, run('2000'), run('1000')),
+    )
+    body.namespaceURI = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+    const { rows, y } = layoutText(
+      { c, theme: {}, bodies: [body], styles: [], width: 240, wrap: true },
+      1,
+    )
+    assert.equal(rows.length, 1)
+    if (spacing) return Math.round(y * 75)
+    assert.equal(y, 32)
+    // Report baseline offsets in hundredths of a point.
+    return rows[0].runs.map((r) => Math.round(r.shift * 75))
+  }
+  assert.deepEqual(layout('auto'), [0, 0])
+  assert.deepEqual(layout('base'), [0, 0])
+  assert.deepEqual(layout('t'), [-424, 636])
+  assert.deepEqual(layout(), [-124, 186])
+  assert.deepEqual(layout('b'), [88, -132])
+  // A 24 pt line at 125% is 30 pt. The selected alignment changes
+  // how much of the last line is retained for anchoring.
+  assert.equal(layout('base', 125000), 2850)
+  assert.equal(layout('t', 125000), 3000)
+  assert.equal(layout(undefined, 125000), 3000)
+  assert.equal(layout('b', 125000), 2602)
+  assert.equal(layout('b', 85000), 2040)
+})
+
 test('PowerPoint measures verified symbol slots and keeps the searchable run text', async (t) => {
   const { host, layoutText } = await loadFonts()
   let installed = true
@@ -547,16 +600,7 @@ test('PowerPoint measures verified symbol slots and keeps the searchable run tex
   t.after(() => {
     delete host.createElement
   })
-  const node = (localName, props = {}, ...children) => {
-    for (let i = 1; i < children.length; i++) children[i - 1].nextElementSibling = children[i]
-    return {
-      localName,
-      children,
-      firstElementChild: children[0],
-      attributes: [],
-      getAttribute: (k) => props[k] ?? null,
-    }
-  }
+  const node = slideNode
   const name = 'Lucida Sans Unicode'
   const props = node(
     'rPr',
