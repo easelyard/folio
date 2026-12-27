@@ -20,6 +20,12 @@ const simSun = (family?: string) => family === 'SimSun' || family === 'NSimSun'
 const simSunLatin = /^[ -~°\u00a0–—‘’“”•…]+$/u
 const simSunWide = /^[\u3000-\u301f㎝\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
 
+// Dividing by the design em and scaling can land just below an
+// exact half step, for example (575 / 1000) * 100.
+function masterUnits(eighths: number) {
+  return Math.round(eighths * (1 + 2 * Number.EPSILON))
+}
+
 type DeviceWidths = NonNullable<
   ReturnType<typeof deviceLatinWidths> | ReturnType<typeof deviceAsianWidths>
 >
@@ -47,7 +53,7 @@ function prepareDeviceWidths(
     // rounding. Express the difference in em for layout and paint.
     const size = run.font.size * 6
     const raw = (units / em) * size
-    return (Math.round(raw + shift * size) - Math.round(raw)) / size
+    return (masterUnits(raw + shift * size) - masterUnits(raw)) / size
   }
   run.substituteWidths = {
     latin,
@@ -205,7 +211,7 @@ function substituteGlyph(
 ) {
   const em = profile.nominal(ch)
   if (!em) return
-  const nominal = Math.round(em * (font.size * 6)) / 6
+  const nominal = masterUnits(em * (font.size * 6)) / 6
   const advance = (nominal + font.spacing) * font.widthScale
   if (advance <= 0) return
   const measured = measureAdvance(c, ch, font, { maxWidth: advance })
@@ -479,7 +485,7 @@ function roundedAdvance(
     if (!glyph) {
       const raw = measure(ch)
       const nominal = mode === 'light' ? Math.round(raw * (2008 / 2048)) + 1 : mode ? raw + 8 : raw
-      const advance = Math.round(nominal * toEighths) / 6
+      const advance = masterUnits(nominal * toEighths) / 6
       glyph = { raw, advance }
       if (widths.size < 256) widths.set(ch, glyph)
     }
