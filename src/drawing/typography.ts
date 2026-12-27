@@ -1,9 +1,11 @@
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
-import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
+import { documentCells } from '../fonts/fallback.js'
+import { fontIdentity, type MeasuredFont, type FontIdentity } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import {
   aptosPrefix,
+  bundledFamilies,
   drawingFace,
   eastLanguage,
   latinFallback,
@@ -48,7 +50,7 @@ export type Run = {
     nominal: (ch: string) => number
     latin?: boolean
     steps: Map<string, TextAdvance>
-    pairs?: ReadonlyMap<string, number>
+    pairs?: Pick<ReadonlyMap<string, number>, 'get'>
   }
   reduced?: {
     regular: MeasuredFont
@@ -104,7 +106,14 @@ function japaneseFamily(name?: string) {
   return (alias && name !== alias ? quote(alias) + ', ' : '') + substitutes
 }
 
-function family(styles: NodeRef[], theme: Theme, ea: boolean, major: boolean, runStyles = styles) {
+function family(
+  styles: NodeRef[],
+  theme: Theme,
+  ea: boolean,
+  major: boolean,
+  runStyles: NodeRef[],
+  presentation: boolean,
+) {
   const key = ea ? 'ea' : 'latin'
   // Some producers store a CJK family in latin alone. Resolve both slots
   // at each inheritance level before falling back to the theme.
@@ -161,7 +170,7 @@ function family(styles: NodeRef[], theme: Theme, ea: boolean, major: boolean, ru
     face:
       prefix +
       (ea ? '' : aptosPrefix(theme.fonts, identity)) +
-      fallbackFamily(name, ea, script, theme.fonts),
+      fallbackFamily(name, ea, script, theme.fonts, presentation ? identity : undefined),
     // Only the requested face, its local equivalents, or a document alias
     // may supply pair metrics. The rest of the CSS stack is for display.
     kernFace:
@@ -181,6 +190,7 @@ function fallbackFamily(
   ea: boolean,
   script: string,
   fonts?: ReadonlyMap<string, string>,
+  identity?: FontIdentity,
 ) {
   // Keep the authored face and any caller or embedded alias ahead of
   // local substitutes. A named heavy face preserves the run's own weight.
@@ -209,7 +219,24 @@ function fallbackFamily(
   const fallback = serif
     ? '"Noto Serif CJK SC", SimSun, serif'
     : '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif'
-  return preferred + (ea ? '' : latinFallback(fonts, name, serif ? 'serif' : 'sans')) + fallback
+  // A missing presentation family falls through to Calibri. Its
+  // document-local substitute follows the actual Calibri and Carlito
+  // faces. Keep the authored identity for diagnostics and metrics.
+  const unknown =
+    !ea &&
+    !serif &&
+    identity &&
+    !identity.family &&
+    !identity.alias &&
+    !identity.embedded &&
+    fonts &&
+    bundledFamilies.has(fonts) &&
+    documentCells(fonts).missingLatin(identity)
+  return (
+    preferred +
+    (ea ? '' : latinFallback(fonts, unknown ? 'Calibri' : name, serif ? 'serif' : 'sans')) +
+    fallback
+  )
 }
 
 export function percentage(node: NodeRef, key: string, fallback: number) {
@@ -348,6 +375,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       ea,
       role === 'major' || (role !== 'minor' && title),
       rs,
+      presentation && (!vertical || vertical === 'horz'),
     )
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')

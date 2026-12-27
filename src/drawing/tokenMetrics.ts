@@ -1,8 +1,9 @@
 import { japaneseFamily } from '../fonts/family.js'
-import { century } from '../fonts/latinWidths.js'
+import { century, deviceLatinWidths, latinWidths } from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { documentCells } from '../fonts/fallback.js'
+import { deviceAsianWidths } from '../fonts/wordAsianWidths.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
 import {
@@ -18,6 +19,48 @@ import { east, type GlyphWidths, type Row, type Run, type TextFrame } from './ty
 const simSun = (family?: string) => family === 'SimSun' || family === 'NSimSun'
 const simSunLatin = /^[ -~°\u00a0–—‘’“”•…]+$/u
 const simSunWide = /^[\u3000-\u301f㎝\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
+
+type DeviceWidths = NonNullable<
+  ReturnType<typeof deviceLatinWidths> | ReturnType<typeof deviceAsianWidths>
+>
+// A compressed synthetic bold reduces the design em by two percent.
+// GDI quantizes advances to 1/64 of a design unit before rounding
+// to whole units and adding one unit for the stroke.
+function prepareDeviceWidths(
+  run: Run,
+  metrics: DeviceWidths,
+  latin: boolean,
+  positioned?: (left: number, right: number) => number,
+) {
+  const { em, compressed, simulatedBold } = metrics
+  const scale = compressed ? (em - Math.floor(em / 50)) / em : 1
+  const pair = 'pair' in metrics && metrics.pair
+  function adjustment(s: string) {
+    const a = s.charCodeAt(0),
+      b = s.charCodeAt(1)
+    if (pair) return pair(a, b)
+    const shift = positioned?.(a, b)
+    if (!shift) return 0
+    const units = metrics.units(s[0])
+    if (!units) return 0
+    // With OpenType positioning only, the leading glyph moves before
+    // rounding. Express the difference in em for layout and paint.
+    const size = run.font.size * 6
+    const raw = (units / em) * size
+    return (Math.round(raw + shift * size) - Math.round(raw)) / size
+  }
+  run.substituteWidths = {
+    latin,
+    nominal(ch) {
+      const units = metrics.units(ch)
+      if (!units) return 0
+      const advance = compressed ? Math.round(Math.round(units * scale * 64) / 64) : units
+      return (advance + Number(simulatedBold)) / em
+    },
+    steps: new Map(),
+    pairs: pair || positioned ? { get: adjustment } : undefined,
+  }
+}
 
 // PowerPoint rounds the nominal advances before adding tracking and
 // pair adjustments. Prefer measured advances if the face is available.
@@ -83,7 +126,14 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     }
     return
   }
-  if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') return
+  if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') {
+    const device = !frame.cell && deviceAsianWidths(identity, fonts)
+    if (device) {
+      prepareDeviceWidths(run, device, latin)
+      run.kernFace = undefined
+    }
+    return
+  }
   const cells = documentCells(fonts)
   if (cells.available(identity.name)) {
     run.slideWidths = new Map()
@@ -125,7 +175,18 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
     cells && (cells.missingLatin(identity) || cells.matchesClassic(identity, century))
       ? century
       : romanMetrics(fonts, identity, pairs)
-  if (!metrics) return
+  if (!metrics) {
+    const device = deviceLatinWidths(identity, fonts, pairs)
+    if (device) {
+      // Some cuts expose positioning through OpenType alone.
+      const positioned =
+        pairs && !device.pair && !run.reduced
+          ? latinWidths(identity, fonts, true, false)?.probePair
+          : undefined
+      prepareDeviceWidths(run, device, true, positioned)
+    }
+    return
+  }
   const extra = Number(metrics.simulatedBold && run.font.identity.bold)
   run.substituteWidths = {
     latin: true,
