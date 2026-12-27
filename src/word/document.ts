@@ -17,7 +17,7 @@ import { Images } from '../drawing/images.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
 import { displayText } from './typography.js'
-import type { Theme } from '../drawing/style.js'
+import { fillNode, type Theme } from '../drawing/style.js'
 function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
   const kind = font.underline
   if (!kind || w <= 0) return
@@ -119,7 +119,7 @@ async function draw(
   const floating = (item: ImageItem) => !!item.textBox || floatingLayers.has(item.fill)
   const order = (item: ImageItem) =>
     floatingLayers.get(item.fill)?.order ?? num(item.fill.closest('*|anchor'), 'relativeHeight')
-  async function image(item: ImageItem) {
+  async function image(item: ImageItem, mirror = 1, groupFill?: Element) {
     c.save()
     c.translate(item.x, item.y)
     const frame = item.picture
@@ -130,6 +130,7 @@ async function draw(
     const top = frame ? (item.height - h) / 2 + frame.y * scale : 0
     const clip = frame?.clip
     const pic = item.fill.localName === 'pic'
+    const group = item.fill.localName === 'wgp' || item.fill.localName === 'grpSp'
     if (clip && (pic || top < clip.y || top + h > clip.y + clip.height)) {
       // Clip inline ink to its line, with room to overhang on either side.
       c.beginPath()
@@ -143,37 +144,51 @@ async function draw(
     if (frame) c.translate(left, top)
     const legacy = floatingLayers.get(item.fill)
     if (legacy?.layers.length) await paintLayers(c, theme, images, legacy.layers)
-    else if (item.fill.localName === 'wsp' || pic) {
+    else if (item.fill.localName === 'wsp' || pic || group) {
       const shape = item.fill,
-        pr = get(shape, 'spPr'),
+        pr = get(shape, group ? 'grpSpPr' : 'spPr'),
         xf = get(pr, 'xfrm')
       const flipX = yes(attr(xf, 'flipH')) ? -1 : 1
       const flipY = yes(attr(xf, 'flipV')) ? -1 : 1
       c.translate(w / 2, h / 2)
       c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
-      c.save()
       c.scale(flipX, flipY)
       c.translate(-w / 2, -h / 2)
-      const [x, y, width, height] = await paintShape(c, theme, images, undefined, {
-        shape,
-        pr,
-        props: [pr],
-        chain: [shape],
-        groupFill: undefined,
-        groupScale: 1 / scale,
-        pictureMode: pic ? 'document' : undefined,
-        w,
-        h,
-      })
-      c.restore()
-      if (item.textBox) {
-        // Mirror the frame's position while keeping its glyphs readable.
-        c.translate(flipX * (x + (width - w) / 2), flipY * (y + (height - h) / 2))
-        c.translate(-width / 2, -height / 2)
-        c.beginPath()
-        c.rect(0, 0, width, height)
-        c.clip()
-        await paintItems(item.textBox)
+      const direction = mirror * flipX * flipY
+      if (group) {
+        const own = fillNode(pr)
+        const fill = !own || own.localName === 'grpFill' ? groupFill : own
+        // XML order defines the layers inside a single floating object.
+        for (const child of item.textBox ?? []) {
+          if (child.kind === 'image') await image(child, direction, fill)
+        }
+      } else {
+        c.save()
+        const inset = Math.min(item.penInset ?? 0, w / 2, h / 2)
+        if (inset) c.translate(inset, inset)
+        const [x, y, width, height] = await paintShape(c, theme, images, undefined, {
+          shape,
+          pr,
+          props: [pr],
+          chain: [shape],
+          groupFill,
+          groupScale: 1 / scale,
+          pictureMode: pic ? 'document' : undefined,
+          w: w - 2 * inset,
+          h: h - 2 * inset,
+        })
+        c.restore()
+        if (item.textBox) {
+          const textWidth = width + 2 * inset
+          // Undo reflection on the local horizontal axis. A vertical
+          // flip then reads as a half turn.
+          c.translate(x + (direction < 0 ? textWidth : 0), y)
+          c.scale(direction, 1)
+          c.beginPath()
+          c.rect(0, 0, textWidth, item.textBottom ?? height + 2 * inset)
+          c.clip()
+          await paintItems(item.textBox)
+        }
       }
     } else if (item.fill.localName === 'chart') {
       const chart = chartPart(pkg, item.fill)

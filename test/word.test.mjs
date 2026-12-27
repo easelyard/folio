@@ -187,3 +187,127 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
   assert.equal(result.selected, text)
   assert.equal(result.first, '桜と梅（「樹木」）、')
 })
+
+test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const offset = (x, y, w, h) =>
+    `<a:off x="${9525 * x}" y="${9525 * y}"/><a:ext cx="${9525 * w}" cy="${9525 * h}"/>`
+  const run = (s) =>
+    `<w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:lang w:val="en-US"/><w:sz w:val="22"/></w:rPr><w:t>${s}</w:t></w:r>`
+  const box = (position, text, pen = '') => `<wps:wsp><wps:spPr>
+    <a:xfrm>${position}</a:xfrm><a:prstGeom prst="rect"/>${pen}
+    </wps:spPr><wps:txbx><w:txbxContent><w:p>${run(text)}</w:p></w:txbxContent></wps:txbx>
+    <wps:bodyPr><a:noAutofit/></wps:bodyPr></wps:wsp>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document
+      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">
+      <w:body><w:p>${run('Begin')}<w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>
+        <wp:anchor><wp:positionH relativeFrom="page"><wp:posOffset>952500</wp:posOffset></wp:positionH>
+        <wp:positionV relativeFrom="page"><wp:posOffset>1524000</wp:posOffset></wp:positionV>
+        <wp:extent cx="4000500" cy="2476500"/><wp:wrapNone/>
+        <a:graphic><a:graphicData><wpg:wgp><wpg:grpSpPr><a:xfrm>
+          ${offset(0, 0, 420, 260)}<a:chOff x="47625" y="95250"/><a:chExt cx="2000250" cy="1238250"/>
+        </a:xfrm></wpg:grpSpPr>
+        ${box(offset(10, 15, 95, 36), 'North', '<a:ln w="57150"><a:noFill/></a:ln>')}
+        <wpg:grpSp><wpg:grpSpPr><a:xfrm rot="5400000" flipH="1">
+          ${offset(117, 15, 90, 80)}<a:chOff x="0" y="0"/><a:chExt cx="1714500" cy="1524000"/>
+        </a:xfrm></wpg:grpSpPr>
+        ${box(offset(20, 22, 120, 60), 'East')}</wpg:grpSp>
+        ${box(offset(10, 63, 95, 36), 'South')}
+        </wpg:wgp></a:graphicData></a:graphic></wp:anchor>
+      </w:drawing></mc:Choice><mc:Fallback><w:pict><w:txbxContent><w:p>${run('Skip')}</w:p></w:txbxContent></w:pict></mc:Fallback>
+      </mc:AlternateContent></w:r>${run('End')}</w:p></w:body></w:document>`),
+  })
+  const items = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      try {
+        return await file.renderPage(0, document.createElement('canvas'))
+      } finally {
+        file.dispose?.()
+      }
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.equal(items.map((i) => i.text).join(''), 'BeginEndNorthEastSouth')
+  const [begin, end, north, east, south] = items
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.05, `${a} differs from ${b}`)
+  near(end.x, begin.x + begin.width)
+  near(end.y, begin.y)
+  // Default horizontal inset is 9.6 CSS px. A nominal 6 px pen
+  // reserves 3 px on every side even with no visible paint.
+  near(south.x, 119.6)
+  near(north.x, south.x + 3)
+  near(south.y - north.y, 96 - 3)
+  // The nested frame moves with the horizontal mirror. Its text
+  // still reads from the top down, at the original 11 pt size.
+  near(east.y, 209.6)
+  near(east.width, 44 / 3)
+  near(north.height, east.width)
+  assert.ok(east.height > east.width)
+})
+
+test('Word wraps a text box inside its outline and sizes unwrapped paragraphs together', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const text = (
+    s,
+    align = 'left',
+  ) => `<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="${align}"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:lang w:val="en-US"/><w:sz w:val="22"/></w:rPr><w:t>${s}</w:t></w:r></w:p>`
+  const shape = (x, story, pen = '', wrap = 'square') => `<w:r><w:drawing><wp:anchor>
+    <wp:positionH relativeFrom="page"><wp:posOffset>${x * 12700}</wp:posOffset></wp:positionH>
+    <wp:positionV relativeFrom="page"><wp:posOffset>1905000</wp:posOffset></wp:positionV>
+    <wp:extent cx="1524000" cy="1270000"/><wp:wrapNone/><a:graphic><a:graphicData>
+      <wps:wsp><wps:spPr><a:prstGeom prst="rect"/>${pen}</wps:spPr>
+      <wps:txbx><w:txbxContent>${story}</w:txbxContent></wps:txbx>
+      <wps:bodyPr wrap="${wrap}"><a:noAutofit/></wps:bodyPr></wps:wsp>
+    </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`
+  const phrase = text('bright hold next swift')
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document
+      xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <w:body><w:p>
+        ${shape(35, phrase)}
+        ${shape(170, phrase, '<a:ln w="254000"><a:solidFill><a:srgbClr val="408080"/></a:solidFill></a:ln>')}
+        ${shape(310, text('oak', 'right') + text('green willows and tall pines'), '', 'none')}
+      </w:p></w:body></w:document>`),
+  })
+  const items = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      try {
+        return await file.renderPage(0, document.createElement('canvas'))
+      } finally {
+        file.dispose?.()
+      }
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.deepEqual(
+    items.map((i) => i.text.trim()),
+    ['bright hold next swift', 'bright hold next', 'swift', 'oak', 'green willows and tall pines'],
+  )
+  const [plain, outlined, wrap, oak, pines] = items
+  assert.ok(Math.abs(outlined.y - plain.y - 40 / 3) < 0.05)
+  assert.ok(wrap.y > outlined.y)
+  assert.ok(Math.abs(oak.x + oak.width - pines.x - pines.width) < 0.05)
+  assert.ok(pines.width > (120 * 4) / 3)
+})

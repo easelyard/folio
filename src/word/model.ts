@@ -63,7 +63,11 @@ export type Item = Box &
         kind: 'image'
         fill: Element
         behind: boolean
+        /** A separate Word story or the ordered child frames of a group. */
         textBox?: Item[]
+        /** Clip at the text inset inside the shape. */
+        textBottom?: number
+        penInset?: number
         clipTop?: number
         /** Original picture and center offset inside its inline advance. */
         picture?: Box & { advance: number; cell?: number; clip?: { y: number; height: number } }

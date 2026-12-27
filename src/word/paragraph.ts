@@ -79,13 +79,24 @@ export class Layout {
     this.measurement = new WordMeasure(c, host)
   }
 
-  paragraph(p: Element, width: number, grid = 0, table: NodeRef[] = []): Paragraph {
+  paragraph(
+    p: Element,
+    width: number,
+    grid = 0,
+    table: NodeRef[] = [],
+    fit?: (items: Item[], end: number, align: number) => void,
+  ): Paragraph {
     const cache = this.decoration?.styles
     const style = cache?.get(p) ?? paragraphStyle(this.styles, p, width, grid, table)
     cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, end, align } = metrics
-    const builder = lineBuilder(style, this.measurement)
+    // Unwrapped text boxes align their paragraphs after the longest
+    // line has established a common width.
+    const builder = lineBuilder(
+      fit ? { ...style, metrics: { ...metrics, align: 'left' } } : style,
+      this.measurement,
+    )
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const floats: Item[] = []
     const { measure, scriptGap } = this.measurement
@@ -313,6 +324,14 @@ export class Layout {
       (this.splitMark && trailingBreak === 'page' && !get(p, 'pPr', 'sectPr'))
     )
       finish(true)
+    if (fit) {
+      const ratio = align === 'center' ? 0.5 : align === 'right' || align === 'end' ? 1 : 0
+      for (const { items } of lines) {
+        let used = 0
+        for (const item of items) used = Math.max(used, item.x + item.width)
+        fit(items, used + right, ratio)
+      }
+    }
     paragraphBox(this.styles, p, props, lines, {
       left,
       right: width - right,

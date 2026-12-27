@@ -137,7 +137,10 @@ function tocTargets(p: Element) {
 
 export function wordShape(drawing: Element) {
   const anchor = get(drawing, 'anchor')
-  const shape = get(anchor ?? get(drawing, 'inline'), 'graphic', 'graphicData', 'wsp')
+  const data = get(anchor ?? get(drawing, 'inline'), 'graphic', 'graphicData')
+  const group = anchor && get(data, 'wgp')
+  if (group && !drawing.closest('*|txbxContent')) return group
+  const shape = get(data, 'wsp')
   const props = get(shape, 'spPr')
   if (!get(props, 'prstGeom') && !get(props, 'custGeom')) return
   // A Word text box is a separate story. Keep the text fallback for inline

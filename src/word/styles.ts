@@ -310,7 +310,7 @@ export class WordStyles {
   private lists = new Map<string, Element>()
   private abstracts = new Map<string, Element>()
   private counts = new Map<string, number[]>()
-  private theme: NodeRef
+  readonly theme: NodeRef
   private eastLanguage?: string
   private readonly noLeading: boolean
   private readonly yenSign: boolean

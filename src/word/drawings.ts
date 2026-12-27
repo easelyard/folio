@@ -37,9 +37,19 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
   // contribute to the line advance. Keep sub-twip dimensions positive.
   const size = (emu: number) =>
     fill === pic && !anchor && emu >= 635 ? Math.floor(emu / 635) / 15 : px(emu)
-  const w = size(num(extent, 'cx')) || dimension('width') || twips(value(n, 'dxaOrig')),
-    h = size(num(extent, 'cy')) || dimension('height') || twips(value(n, 'dyaOrig'))
-  if (!(w > 0 && h > 0) && !(anchor && floatingLayers.has(anchor))) return
+  const grouped = fill.localName === 'wgp'
+  const frame = grouped ? get(fill, 'grpSpPr', 'xfrm', 'ext') : undefined
+  const w =
+      size(num(extent, 'cx') || num(frame, 'cx')) ||
+      dimension('width') ||
+      twips(value(n, 'dxaOrig')),
+    h =
+      size(num(extent, 'cy') || num(frame, 'cy')) ||
+      dimension('height') ||
+      twips(value(n, 'dyaOrig'))
+  // Even a degenerate group owns its child stories. Never flatten
+  // the first text box into the anchor paragraph.
+  if (!(w > 0 && h > 0) && !grouped && !(anchor && floatingLayers.has(anchor))) return
   // Word gives an inline picture a quarter-turned line box when its
   // rotation is closer to vertical. Its effects participate in alignment.
   // An anchored picture rotates about the original floating frame.
@@ -80,11 +90,18 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
       : position === 'right'
         ? width - w
         : px(number(get(horizontal, 'posOffset')?.textContent ?? ''))
-  if (horizontal?.getAttribute('relativeFrom') === 'character' && floatingLayers.has(image.fill))
+  if (
+    horizontal?.getAttribute('relativeFrom') === 'character' &&
+    (grouped || floatingLayers.has(image.fill))
+  )
     image.x += x
   image.y = px(number(get(vertical, 'posOffset')?.textContent ?? ''))
   image.behind = yes(attr(anchor, 'behindDoc'))
-  const textBox = fill.localName === 'wsp' ? get(fill, 'txbx', 'txbxContent') : undefined
+  const textBox = grouped
+    ? fill
+    : fill.localName === 'wsp'
+      ? get(fill, 'txbx', 'txbxContent')
+      : undefined
   // Anchored text is laid out inside its own frame. Leave the anchor
   // paragraph's mark and any visible runs in normal pagination.
   if (textBox || get(anchor, 'wrapNone') || image.behind) {

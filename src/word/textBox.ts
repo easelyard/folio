@@ -1,4 +1,6 @@
-import { attr, get, num, px, yes } from '../container/package.js'
+import { attr, children, get, num, px, yes } from '../container/package.js'
+import { fillNode, matrix } from '../drawing/style.js'
+import { pictureTurn } from '../drawing/shape.js'
 import { geometry } from '../drawing/presets.js'
 import type { Item, Line } from './model.js'
 import type { PaperPage } from './pagination.js'
@@ -36,31 +38,149 @@ export function pageTextBoxes(page: PaperPage) {
   }
 }
 
+type Frame = Extract<Item, { kind: 'image' }>
+
+function* members(parent: Element, depth = 0): Generator<Element> {
+  if (depth > 40) throw Error('Excessive drawing nesting')
+  for (const child of children(parent)) {
+    if (child.localName === 'AlternateContent') {
+      const branch = get(child, 'Choice') ?? get(child, 'Fallback')
+      if (branch) yield* members(branch, depth + 1)
+    } else if (['wsp', 'pic', 'grpSp', 'wgp', 'graphicFrame'].includes(child.localName)) yield child
+  }
+}
+
+// Map child frames into the parent's final size before rotating them.
+// Text sizes, insets and outlines stay in physical units at every level.
+function layoutGroup(
+  layout: Layout,
+  image: Frame,
+  grid: number,
+  parent = new DOMMatrix(),
+  depth = 0,
+) {
+  if (depth > 40) throw Error('Excessive drawing nesting')
+  const items: Frame[] = []
+  image.textBox = items
+  const xf = get(image.fill, 'grpSpPr', 'xfrm')
+  const origin = get(xf, 'chOff')
+  const space = get(xf, 'chExt') ?? get(xf, 'ext')
+  const sx = image.width / num(space, 'cx'),
+    sy = image.height / num(space, 'cy')
+  if (!(sx > 0 && sy > 0 && Number.isFinite(sx + sy))) return
+  const axes = parent
+    .rotate(num(xf, 'rot') / 60000)
+    .scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+  let fitted = false
+  for (const fill of members(image.fill)) {
+    const group = fill.localName === 'grpSp' || fill.localName === 'wgp'
+    if (yes(attr(get(fill, 'cNvPr') ?? get(fill, 'nvPicPr', 'cNvPr'), 'hidden'))) continue
+    const graphic = fill.localName === 'graphicFrame'
+    const transform = get(graphic ? fill : get(fill, group ? 'grpSpPr' : 'spPr'), 'xfrm')
+    const pos = get(transform, 'off'),
+      size = get(transform, 'ext')
+    // A quarter turn exchanges the scale axes, preserving the centre.
+    const turn = pictureTurn(num(transform, 'rot'))
+    const w = num(size, 'cx'),
+      h = num(size, 'cy')
+    const width = w * (turn ? sy : sx),
+      height = h * (turn ? sx : sy)
+    const x = (num(pos, 'x') - num(origin, 'x') + w / 2) * sx - width / 2
+    const y = (num(pos, 'y') - num(origin, 'y') + h / 2) * sy - height / 2
+    if (width < 0 || height < 0 || !(width + height) || !Number.isFinite(x + y + width + height))
+      continue
+    const data = graphic ? get(fill, 'graphic', 'graphicData') : undefined
+    const drawing = graphic ? (get(data, 'chart') ?? get(data, 'relIds')) : fill
+    if (!drawing) continue
+    const child: Frame = { kind: 'image', fill: drawing, x, y, width, height, behind: false }
+    if (group) layoutGroup(layout, child, grid, axes, depth + 1)
+    else {
+      const story = get(fill, 'txbx', 'txbxContent')
+      if (story) layoutTextBox(layout, child, story, grid)
+    }
+    if (Math.abs(child.width - width) > 0.01 || Math.abs(child.height - height) > 0.01) {
+      fitted = true
+      const dx = (child.width - width) / 2,
+        dy = (child.height - height) / 2
+      // A fitted text box grows from its page-space top left. Move the
+      // new centre back into its parent's rotated local coordinates.
+      const delta = axes.inverse().transformPoint({ x: dx, y: dy })
+      child.x += delta.x - dx
+      child.y += delta.y - dy
+      // A box fitting its height retains the line starts it measured
+      // before its centre moved along the parent's horizontal axis.
+      if (!group && child.width === width && delta.x && child.textBox) {
+        for (const item of child.textBox) item.x -= delta.x
+      }
+    }
+    items.push(child)
+  }
+  if (fitted) {
+    // The page anchor follows the new bounds of the group.
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity
+    for (const child of items) {
+      left = Math.min(left, child.x)
+      top = Math.min(top, child.y)
+      right = Math.max(right, child.x + child.width)
+      bottom = Math.max(bottom, child.y + child.height)
+    }
+    image.width = right - left
+    image.height = bottom - top
+    for (const child of items) {
+      child.x -= left
+      child.y -= top
+    }
+  }
+}
+
 // Measure the separate Word story before placing the float. The paragraph
 // mark stays in the body, and pagination sees the fitted shape extent.
-export function layoutTextBox(
-  layout: Layout,
-  image: Extract<Item, { kind: 'image' }>,
-  content: Element,
-  grid: number,
-) {
+export function layoutTextBox(layout: Layout, image: Frame, content: Element, grid: number) {
+  if (content.localName === 'wgp') return layoutGroup(layout, image, grid)
   const body = get(image.fill, 'bodyPr')
   const pr = get(image.fill, 'spPr')
   const rect = attr(get(pr, 'prstGeom'), 'prst') === 'rect'
   const [, , w, h] = rect
     ? [0, 0, image.width, image.height]
     : geometry(pr, image.width, image.height).rect
-  const left = px(num(body, 'lIns', 91440))
-  const top = px(num(body, 'tIns', 45720))
-  const bottom = px(num(body, 'bIns', 45720))
-  const width = w - left - px(num(body, 'rIns', 91440))
-  // A rectangle keeps its wrapping width when resized. Bound growth
-  // by the maximum supported page dimension.
+  // Reserve the nominal pen even for a transparent outline. An explicit
+  // width overrides the theme reference, including when it is zero.
+  const line = get(pr, 'ln')
+  const ref = get(image.fill, 'style', 'lnRef')
+  const themeLine = ref && matrix({ root: layout.styles.theme, map: undefined }, ref, true)
+  // The default Office line styles are 1, 1.5 and 2 pt.
+  const fallback = [0, 12700, 19050, 25400][num(ref, 'idx')] ?? 0
+  const pen = Math.max(0, px(num(line, 'w', num(themeLine, 'w', fallback))))
+  const inside = (attr(line, 'algn') ?? attr(themeLine, 'algn')) === 'in'
+  const edge = inside ? pen : pen / 2
+  // A rectangular inset outline moves the path centre under the pen.
+  // Keep the text origin fixed in the original frame.
+  if (inside && rect) {
+    const fill = fillNode(line) ?? fillNode(themeLine)
+    if (fill && fill.localName !== 'noFill') image.penInset = pen / 2
+  }
+  const left = edge + px(num(body, 'lIns', 91440))
+  const top = edge + px(num(body, 'tIns', 45720))
+  const bottom = edge + px(num(body, 'bIns', 45720))
+  const right = edge + px(num(body, 'rIns', 91440))
+  const width = w - left - right
+  const nowrap = rect && attr(body, 'wrap') === 'none' && !get(content, 'tbl')
+  let natural = 0
+  const alignments: { items: Item[]; end: number; ratio: number }[] = []
+  function measure(items: Item[], end: number, ratio: number) {
+    natural = Math.max(natural, end)
+    if (ratio) alignments.push({ items: [...items], end, ratio })
+  }
+  // Bound horizontal and vertical growth by the maximum supported
+  // page dimension.
   const fit = rect && get(body, 'spAutoFit') && !get(body, 'noAutofit') && !get(body, 'normAutofit')
   const height = (fit ? Math.max(h, 6000) : h) - top - bottom
   const items: Item[] = []
   image.textBox = items
-  if (!(width > 0 && height > 0)) return
+  if (!((width > 0 || nowrap) && height > 0)) return
   let y = 0,
     after = 0
   function append(line: Line) {
@@ -74,7 +194,9 @@ export function layoutTextBox(
   for (const block of blocks(content)) {
     if (y >= height) break
     if (block.localName === 'p') {
-      const p = layout.paragraph(block, width, grid)
+      const p = nowrap
+        ? layout.paragraph(block, 6000, grid, [], measure)
+        : layout.paragraph(block, width, grid)
       y += Math.max(after, p.before)
       p.lines[0].items.push(...p.floats)
       for (const line of p.lines) {
@@ -91,10 +213,17 @@ export function layoutTextBox(
       }
     }
   }
+  if (nowrap && natural > 0) {
+    image.width = Math.min(natural, 6000) + left + right
+    for (const { items, end, ratio } of alignments) {
+      for (const item of items) item.x += (natural - end) * ratio
+    }
+  }
   if (fit && y > 0) {
     image.height = Math.max(1, Math.min(y, height) + top + bottom)
     return
   }
+  image.textBottom = h - bottom
   const anchor = attr(body, 'anchor')
   const extra = Math.max(0, h - top - bottom - y)
   const offset = anchor === 'b' ? extra : anchor === 'ctr' ? extra / 2 : 0
