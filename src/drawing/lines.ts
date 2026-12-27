@@ -78,6 +78,7 @@ function wrapParagraph(
   scale: number,
   list: ReturnType<typeof listLayout>,
   presentation: boolean,
+  slideMetrics: boolean,
   advances?: Map<string, GlyphWidths>,
 ) {
   const { c } = frame
@@ -91,13 +92,13 @@ function wrapParagraph(
   )
   const runStyle = runFormat(frame, defs, scale, presentation)
 
-  // In a slide text body an unshifted break or end mark has its own
+  // In a slide shape or cell an unshifted break or end mark has its own
   // face, but uses the closing run's em before superscript reduction.
-  // Aliased and embedded runs already retain their full em.
+  // Table runs keep their authored em even when the glyphs are reduced.
   function closeLine(row: Row, mark: Run) {
     const last = row.runs.at(-1)
     if (
-      !presentation ||
+      !slideMetrics ||
       !last ||
       mark.shift ||
       (frame.vertical && frame.vertical !== 'horz') ||
@@ -106,7 +107,7 @@ function wrapParagraph(
       row.runs.some((run) => run.box)
     )
       return
-    const size = last.shift ? (last.size * 3) / 2 : last.size
+    const size = presentation && last.shift ? (last.size * 3) / 2 : last.size
     if (size < row.height) return
     row.height = size
     row.endCell = textCell(metricFace(mark.font.identity))
@@ -396,14 +397,18 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const body = bodies[0]
   const rows: Row[] = []
   const presentation = isSlideShape(frame)
-  const diagram = (!frame.vertical || frame.vertical === 'horz') && isDiagramText(frame)
+  const horizontal = !frame.vertical || frame.vertical === 'horz'
+  const diagram = horizontal && isDiagramText(frame)
+  // PowerPoint tables share the slide's baseline and paragraph pitch.
+  // Keep their own wrap rules and advances for the available cell width.
+  const slideMetrics =
+    presentation ||
+    (horizontal &&
+      !!frame.cell?.ownerDocument.documentElement.namespaceURI?.includes('/presentationml/'))
   const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
-  const report = fontWarnings(frame.theme.fonts, presentation || diagram ? textCell : sourceCell)
+  const report = fontWarnings(frame.theme.fonts, slideMetrics || diagram ? textCell : sourceCell)
   // Keep measurements local to this layout and its resolved font aliases.
-  const advances =
-    presentation && (!frame.vertical || frame.vertical === 'horz')
-      ? new Map<string, GlyphWidths>()
-      : undefined
+  const advances = presentation && horizontal ? new Map<string, GlyphWidths>() : undefined
   const pptFit = fit && presentation
   const reduction = percentage(fit, 'lnSpcReduction', 0)
   let y = 0,
@@ -426,6 +431,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       scale,
       list,
       presentation,
+      slideMetrics,
       advances,
     )
     // Standalone slide math owns its justification, even if the text
@@ -453,7 +459,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
     const cells = diagram ? lines.map((line) => diagramLine(frame, line, base)) : undefined
     const gapBase = (index: number) =>
       cells?.at(index)?.leading ??
-      (lines.at(index)!.height || base.size) * (presentation ? singleSpacing : 1)
+      (lines.at(index)!.height || base.size) * (slideMetrics ? singleSpacing : 1)
     // Title and body placeholders use master spacing. Ordinary shapes
     // and footers use presentation defaults. Only matching levels apply.
     const kind = para.namespaceURI && frame.slide?.textStyle
@@ -500,14 +506,14 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
         // Upright runs share the column axis. Expanded pitch precedes
         // the column. Compression removes one quarter at its far side.
         line.columnCenter = natural / 2 - below + Math.min(0, advance - natural) / 4
-      } else if (!frame.vertical || frame.vertical === 'horz') {
+      } else if (horizontal) {
         const ratio = cell
           ? 1 - cell.descent / natural
-          : baselineRatio(frame, line, metrics, presentation)
+          : baselineRatio(frame, line, metrics, slideMetrics)
         if (ratio !== undefined) {
           const descent = natural * (1 - ratio)
           line.inkCenter = natural * (ratio - 0.5)
-          if (presentation || cell) {
+          if (slideMetrics || cell) {
             // In expanded lines Office reserves at least a quarter of the
             // pitch below the baseline. In compressed lines it reserves at
             // most that much. The terminal box retains the font descent,
