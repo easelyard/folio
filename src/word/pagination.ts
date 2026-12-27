@@ -1,9 +1,4 @@
-import {
-  besideTables,
-  floatingStory,
-  type Exclusion,
-  type FloatingTable,
-} from './floatingTables.js'
+import { besideTables, floatingStory, type Exclusion } from './floatingTables.js'
 import { paragraphFrames, placeFrame, type TextFrame } from './frames.js'
 import { drawingArea, drawingBands, drawingDepth, precedingText } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
@@ -11,7 +6,8 @@ import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
-import { readNotes, noteFragments, noteRule } from './notes.js'
+import { pageDecorations, storyLines, type Decoration } from './stories.js'
+import { readNotes, noteRule } from './notes.js'
 import { children, get, num, px, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
@@ -136,116 +132,6 @@ function place(page: PaperPage, items: Item[], x: number, y: number, physical = 
   }
 }
 
-function decorate(
-  root: NodeRef,
-  width: number,
-  layout: Layout,
-  capacity = Infinity,
-  tables?: FloatingTable[],
-  vertical = false,
-) {
-  const lines: (Line & { before?: number; after?: number })[] = []
-  let keepNext = false
-  for (const block of blocks(root)) {
-    if (block.localName === 'tbl') {
-      keepNext = false
-      let target = lines
-      // Bound the exclusion checks per line. Additional tables retain
-      // the in-flow layout used for unsupported positioning modes.
-      if (tables && tables.length < 32 && !layout.styles.legacy) {
-        const props = get(block, 'tblPr', 'tblpPr')
-        if (props && !value(props, 'tblpYSpec')) {
-          target = []
-          tables.push({ props, at: lines.length, rows: target })
-        }
-      }
-      for (const row of tableRows(block, width, layout)) {
-        for (const fragment of splitRow(row, capacity, layout.styles.legacy)) target.push(fragment)
-      }
-    } else if (block.localName === 'p') {
-      const p = layout.paragraph(
-        block,
-        width,
-        0,
-        [],
-        undefined,
-        vertical ? { vertical } : undefined,
-      )
-      p.lines[0].items.push(...p.floats)
-      if (root?.localName === 'footnote') {
-        const fragments = noteFragments(p, capacity)
-        const prior = lines.at(-1)
-        if (keepNext && prior && prior.height + fragments[0].height <= capacity) {
-          const first = fragments.shift()!
-          for (const item of first.items) prior.items.push({ ...item, y: item.y + prior.height })
-          prior.height += first.height
-        }
-        for (const line of fragments) lines.push(line)
-        keepNext = p.keepNext
-      } else if (root?.localName === 'endnote') {
-        // Keep endnote margins with their paragraph for page fitting.
-        const index = lines.length
-        lines.push(...p.lines)
-        lines[index].before = p.before
-        lines[lines.length - 1].after = p.after
-      } else {
-        if (p.before) lines.push({ items: [], height: p.before })
-        lines.push(...p.lines)
-        if (p.after) lines.push({ items: [], height: p.after })
-      }
-    }
-  }
-  return lines
-}
-
-// Reserve the cached story's height during pagination. Once page counts
-// are known, reuse the latest layout until a field changes its advance.
-function decoration(
-  root: NodeRef,
-  sheet: ReturnType<typeof paper>,
-  layout: Layout,
-  header: boolean,
-) {
-  const cache: NonNullable<Layout['decoration']> = { styles: new WeakMap() }
-  function measure(values?: Readonly<Record<string, string>>) {
-    layout.decoration = { ...cache, values, sheet }
-    const tables: FloatingTable[] = []
-    const lines = decorate(root, sheet.content, layout, Infinity, tables)
-    layout.decoration = undefined
-    if (tables.length)
-      return floatingStory(
-        lines,
-        tables,
-        sheet,
-        header ? sheet.header : undefined,
-        layout.styles.compatibilityMode,
-      )
-    const items: Item[] = []
-    let height = 0
-    for (const line of lines) {
-      for (const item of line.items) items.push({ ...item, y: item.y + height })
-      height += line.height
-    }
-    return { items, height, areas: undefined }
-  }
-  let current = measure()
-  function changed(items: Item[], values: Readonly<Record<string, string>>): boolean {
-    return items.some((item) => {
-      if (item.kind === 'image' && item.textBox) return changed(item.textBox, values)
-      if (item.kind !== 'text' || !item.field) return false
-      const text = values[item.field]
-      return text !== item.text && layout.measurement.advance(text, item.font) !== item.width
-    })
-  }
-  return {
-    initial: current,
-    resolve(values: Readonly<Record<string, string>>) {
-      if (changed(current.items, values)) current = measure(values)
-      return current
-    },
-  }
-}
-
 function pageFields(number: number, total: number, section: number) {
   return { PAGE: String(number), NUMPAGES: String(total), SECTIONPAGES: String(section) }
 }
@@ -314,12 +200,8 @@ function paginateBody(
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
   const sectionNotes = value(get(settings, 'endnotePr', 'pos')) === 'sectEnd'
-  type Story = ReturnType<typeof decoration>
-  const decorations = new Map<string, Story>()
-  const placements = new Map<
-    Item[],
-    { story: Story; left: number; edge: number; reserved: number; margin: number }
-  >()
+  const measureDecoration = pageDecorations(pkg, layout)
+  const placements = new Map<Item[], Decoration>()
   let resized = false
   const notices = new Map<string, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
@@ -385,30 +267,15 @@ function paginateBody(
       }
       section.count++
       const known = counts && pageFields(page.number, counts.total, counts.sections[sectionIndex])
-      for (const header of [true, false]) {
-        const part = (header ? section.headers : section.footers).get(variant)
+      for (const side of ['header', 'footer'] as const) {
+        const part = (side === 'header' ? section.headers : section.footers).get(variant)
         if (!part) continue
-        const edge = header ? sheet.header : sheet.footer
-        const key = part + ':' + content
-        // Anchored stories can depend on the paper, margins and edge
-        // distance even when the text column width has not changed.
-        const anchored = [key, width, height, left, sheet.top, sheet.bottom, edge, header].join(':')
-        let story = decorations.get(key) ?? decorations.get(anchored)
-        if (!story) {
-          const root = pkg.xml(part)
-          story = decoration(root, sheet, layout, header)
-          const placed =
-            story.initial.areas ||
-            story.initial.items.some((item) => item.kind === 'image' && item.textBox)
-          decorations.set(placed ? anchored : key, story)
-        }
-        const margin = header ? sheet.top : sheet.bottom
-        const { height: depth, areas } = known ? story.resolve(known) : story.initial
+        const slot = measureDecoration(part, sheet, side, known)
+        const { areas, reserved } = slot
         if (areas && !vertical) page.exclusions = (page.exclusions ?? []).concat(areas)
-        const reserved = Math.min(height * 0.45, Math.max(margin, edge + depth))
-        if (header) page.start = reserved
+        if (side === 'header') page.start = reserved
         else page.end = height - reserved
-        placements.set(header ? page.header : page.footer, { story, left, edge, reserved, margin })
+        placements.set(page[side], slot)
       }
       const borderProps = get(section.props, 'pgBorders')
       const border = pageBorder(layout.styles, borderProps, sheet, section.count === 1)
@@ -575,12 +442,12 @@ function paginateBody(
           continue
         }
         const capacity = Math.max(1, full() - Math.max(separator.height, continuation.height))
-        const note = decorate(item.note.body, noteWidth, noteLayout, capacity, undefined, vertical)
+        const note = storyLines(item.note.body, noteWidth, noteLayout, capacity, vertical)
         if (continuationNotice && !notice && note.length > 1) {
           const key = noteWidth + ':' + vertical
           notice =
             notices.get(key) ??
-            decorate(continuationNotice, noteWidth, noteLayout, Infinity, undefined, vertical)
+            storyLines(continuationNotice, noteWidth, noteLayout, Infinity, vertical)
           notices.set(key, notice)
           const height = notice.reduce((sum, line) => sum + line.height, 0)
           if (height > 0 && height < capacity) outgoing = height
@@ -1463,7 +1330,7 @@ function paginateBody(
       let first = true
       let offset = 0
       for (const note of endnotes) {
-        const lines = decorate(note, noteWidth, noteLayout, full(), undefined, vertical)
+        const lines = storyLines(note, noteWidth, noteLayout, full(), vertical)
         for (const line of lines) {
           const before = line.before ?? 0
           const gap = first ? after + start.height + before : paragraphGap(after, before)
@@ -1505,20 +1372,17 @@ function paginateBody(
   function finishDecoration(
     page: PaperPage,
     values: Readonly<Record<string, string>>,
-    header: boolean,
+    side: 'header' | 'footer',
   ) {
-    const target = header ? page.header : page.footer
+    const target = page[side]
     const slot = placements.get(target)
     if (!slot) return
-    const { story, left, edge, reserved, margin } = slot
-    const { items, height } = story.resolve(values)
-    const sheetHeight = page.size.height
-    if (reserved !== Math.min(sheetHeight * 0.45, Math.max(margin, edge + height))) resized = true
+    const { items, left, top, resized: changed } = slot.resolve(values)
+    resized ||= changed
     remaining -= items.length
     if (remaining < 0) throw Error('Document layout too large')
-    const top = header ? edge : sheetHeight - edge - height
     // Keep the foreground page border above the footer.
-    const border = header ? undefined : target.pop()
+    const border = side === 'footer' ? target.pop() : undefined
     for (const original of items) {
       const item = vmlFrame(original, page.even)
       target.push({ ...item, x: item.x + left, y: item.y + top })
@@ -1548,11 +1412,11 @@ function paginateBody(
       offset += line.height
     }
     const values = pageFields(page.number, output.length, page.section.count)
-    finishDecoration(page, values, true)
+    finishDecoration(page, values, 'header')
     finishStory(page.items, values)
     if (page.vertical) finishStory(page.vertical.physical, values)
     for (const frame of page.frames ?? []) finishStory(frame.items, values)
-    finishDecoration(page, values, false)
+    finishDecoration(page, values, 'footer')
     // Keep a small visible strip even on intentionally blank pages.
     const size = page.size
     const missing = size.top + size.bottom + 24 - size.height

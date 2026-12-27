@@ -125,6 +125,43 @@ test('Word anchors VML picture watermarks independently of repeated header text'
   for (const { pixels } of observed) assert.deepEqual(pixels, [white, mark, mark, white])
 })
 
+test('Word resolves shared header and footer fields at each section margin', async (t) => {
+  const page = await openPage(t)
+  const paragraph = (items, section = '') => `<w:p><w:pPr>
+     <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>${section}</w:pPr>${items}</w:p>`
+  const field = (name) => `<w:fldSimple w:instr="${name}"><w:r><w:t>1</w:t></w:r></w:fldSimple>`
+  const text = (value) => `<w:r><w:t>${value}</w:t></w:r>`
+  const section = (first, left, edge) => `<w:sectPr>
+   ${first ? '<w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/><w:pgNumType w:start="9"/>' : ''}
+    <w:pgSz w:w="7200" w:h="7200"/>
+    <w:pgMar w:left="${left}" w:right="${2520 - left}" w:top="180" w:bottom="180" w:header="${edge}" w:footer="${edge}"/>
+   </w:sectPr>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('header', 'footer'),
+    'word/header.xml': strToU8(
+      `<w:hdr xmlns:w="${ns}">${paragraph(text('H') + field('PAGE'))}</w:hdr>`,
+    ),
+    'word/footer.xml': strToU8(
+      `<w:ftr xmlns:w="${ns}">${paragraph(field('SECTIONPAGES') + text('/') + field('NUMPAGES'))}</w:ftr>`,
+    ),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>
+       ${paragraph(text('Body'), section(true, 1080, 240))}
+       ${paragraph(text('Body') + '<w:r><w:br w:type="page"/></w:r>' + text('Body'))}
+       ${section(false, 1440, 420)}
+       </w:body></w:document>`),
+  })
+  const observed = await render(page, doc)
+  assert.deepEqual(observed.map(selected), ['H9Body1/3', 'H10Body2/3', 'H11Body2/3'])
+  const [first, second] = observed
+  // Same text width, different physical margins. The inherited header
+  // moves down, the footer moves up and the body clears the header.
+  assert.ok(second[1].width > first[1].width)
+  for (const index of [0, 2, 3]) assert.equal(second[index].x - first[index].x, 24)
+  assert.equal(Math.round(second[0].y - first[0].y), 12)
+  assert.equal(Math.round(second[3].y - first[3].y), -12)
+  for (const items of observed) assert.equal(Math.round(items[2].y - items[0].y), 24)
+})
+
 test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
   const page = await openPage(t)
   const part = (kind, ids) =>
