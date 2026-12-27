@@ -652,6 +652,76 @@ export function registeredLatin(
   return { widths, fallback }
 }
 
+// High ANSI marks whose substitute face also changes the paragraph
+// pitch. Preserve actual glyphs, custom variants and unresolved probes.
+export function wordSymbolFace(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  ch: string,
+  registered = false,
+) {
+  const { alias, embedded, bold, italic } = identity
+  if (!registered && (alias || embedded)) return
+  const name = identity.name.trim()
+  const source = name.toLowerCase()
+  if (
+    ch === '·'
+      ? source !== 'bell mt'
+      : !/^(?:bell mt|freestyle script|french script mt|juice itc|cambria|century gothic)$/.test(
+          source,
+        )
+  )
+    return
+  const cells = documentCells(fonts)
+  const widths = latinWidths(identity, fonts, false)
+  if (!registered && cells.missingLatin(identity)) {
+    if (ch !== '·' && (!widths || widths.symbols?.[ch])) return
+  } else {
+    if (!registered) {
+      if (!cells.localFamily(name)) return
+      if (
+        ch !== '·' &&
+        (!widths || !cells.matchesAscii(name, Number(bold) * 2 + Number(italic), widths))
+      )
+        return
+    }
+    if (!cells.missingSymbol(identity, ch)) return
+  }
+  if (ch === '·') return 'Cambria'
+  if (ch === '▶') return 'Cambria Math'
+  if (source === 'century gothic' && ch === '‣') return 'Segoe UI Symbol'
+  return 'Times New Roman'
+}
+
+// Only symbol slots use these advances. Word retains the ordinary
+// Cambria Math symbol width even when GDI compresses simulated bold.
+const romanSymbols = { '▪': 726, '○': 1237, '◦': 726, '■': 1237, '●': 1237, '‣': 717 }
+export function wordSymbolWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+): LatinWidths | undefined {
+  const { alias, embedded, bold, italic, name } = identity
+  if (alias || embedded) return
+  const cells = documentCells(fonts)
+  if (
+    !cells.missingLatin(identity) &&
+    !(
+      bold &&
+      name === 'Cambria Math' &&
+      cells.matchesOffice({ ...identity, bold: false, italic: false }, cambriaWidths[0])
+    )
+  )
+    return
+  const base = { em: 2048, ascii: [], yen: 0 }
+  const cut = Number(bold) * 2 + Number(italic)
+  if (name === 'Times New Roman')
+    return { ...base, average: [821, 823, 874, 844][cut], symbols: romanSymbols }
+  if (name === 'Cambria Math')
+    return { ...base, average: 1260, simulatedBold: true, symbols: { '▶': 1711 } }
+  if (name === 'Segoe UI Symbol')
+    return { ...base, average: 1444, simulatedBold: true, symbols: { '‣': 832 } }
+}
+
 // A partial installation may resolve an italic request to its upright
 // cut. When Windows slants bold, browsers can instead embolden italic.
 export function officeStyle(

@@ -167,10 +167,14 @@ export function wordPitch(
   authored: string,
   cell: DesignCell,
   noLeading = false,
+  measured = false,
 ) {
   if (name !== authored || (alias && !embedded) || cell.windows || cell.eastAsianUnits) return
   const key = name.trim().toLowerCase()
-  const styles = variants.get(key)
+  // Some verified single-weight faces expose their Windows bounds
+  // directly. Word still uses the historical pitch for upright text.
+  const styles =
+    variants.get(key) ?? (measured && !embedded ? measuredHeaders.get(key)?.[3] : undefined)
   const index = Number(bold) * 2 + Number(italic)
   const header = !embedded && (headers.get(key) ?? measuredHeaders.get(key))
   if (header) {

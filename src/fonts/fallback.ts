@@ -567,7 +567,20 @@ class DocumentCells {
     c.save()
     try {
       c.letterSpacing = '0px'
-      const fallback = absent(c, font + ', ', symbol)
+      const present = availability(c, font + ', ', symbol)
+      let fallback = present === false
+      // Both generic stacks can reach the same Windows symbol face.
+      // Test these triangles again with two distinct local fonts.
+      if (present && (symbol === '▶' || symbol === '‣')) {
+        const family = symbol === '▶' ? 'Cambria Math' : 'Times New Roman'
+        if (this.localFamily(family) && this.localFamily('Segoe UI Symbol')) {
+          c.font = font + ', "' + family + '"'
+          const a = c.measureText(symbol).width
+          c.font = font + ', "Segoe UI Symbol"'
+          const b = c.measureText(symbol).width
+          fallback = a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
+        }
+      }
       this.missing.set(key, fallback)
       return fallback
     } catch {

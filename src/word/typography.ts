@@ -64,6 +64,10 @@ function plainLatin(font: Font, allowSpacing = false) {
   )
 }
 
+function simpleLatin(text: string, font: Font) {
+  return latin.test(text) || (!!font.measuredMarks && /^[\x20-\x7e·•]+$/u.test(text))
+}
+
 function supportedLatin(text: string, widths?: Font['latinWidths']) {
   if (/^[\x20-\x7e]+$/.test(text)) return true
   if (!widths?.symbols || !text) return false
@@ -282,7 +286,7 @@ export class WordMeasure {
       this.pairFonts.set(font, selected)
       return selected
     }
-    if ((!unkerned && !canSimulate) || !latin.test(text)) return font
+    if ((!unkerned && !canSimulate) || !simpleLatin(text, font)) return font
     const prior = this.latinFonts.get(font)
     if (prior) return prior
     const cssBold = canSimulate && !embedded && this.browserBold(font)
@@ -618,7 +622,7 @@ export class WordMeasure {
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
     // for simple Latin even when the face has an East Asian line cell.
-    const simple = latin.test(text)
+    const simple = simpleLatin(text, font)
     if (profile?.substitute) {
       let width = 0
       for (const ch of glyphs(text, profile.ligatures))
@@ -894,7 +898,7 @@ export class WordMeasure {
         return
       }
     }
-    if (!latin.test(text)) return
+    if (!simpleLatin(text, font)) return
     const ink = this.boldInk.get(font)?.font ?? font
     const exact = font.classicPair
     const classic = this.classicScale.get(font) === 1

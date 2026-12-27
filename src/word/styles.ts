@@ -4,6 +4,8 @@ import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
   wordNotoWidths,
+  wordSymbolFace,
+  wordSymbolWidths,
   registeredLatin,
   missingBatangChe,
   missingKoreanWidths,
@@ -124,6 +126,7 @@ export interface Font extends MeasuredFont, LineFont {
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
   registeredLatin?: boolean
+  measuredMarks?: boolean
   measuredAsian?: MeasuredAsian
   partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
@@ -581,7 +584,7 @@ export class WordStyles {
           return (resolved = eastAsianCell(cell))
       }
       const bare = noLeading || (!legacy && font.widthScale !== 1)
-      const historical = wordPitch(font.identity, authored, cell, bare)
+      const historical = wordPitch(font.identity, authored, cell, bare, font.measuredMarks)
       if (historical && fonts && documentCells(fonts).available(authored.trim()))
         resolved = historical
       else
@@ -847,33 +850,32 @@ export class WordStyles {
       }
       return ansi
     }
-    // Word falls back to Cambria for Bell MT's missing middle dot.
-    // Resolve a real slot so its ascent, advance and paint stay together.
-    let dot: Font | undefined
+    // A real fallback slot keeps ascent, advance and paint together.
+    let symbols: Map<string, Font> | undefined
     const ansiGlyph = (ch: string) => {
       const font = highAnsi()
-      if (ch !== '·' || !this.fonts || this.compatibilityMode < 12) return font
-      if (dot) return dot
+      if (!this.fonts || this.compatibilityMode < 12 || !'·▪○◦■●▶‣'.includes(ch)) return font
+      const prior = symbols?.get(ch)
+      if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
-      if (
-        (font.registeredLatin || (!identity.alias && !identity.embedded)) &&
-        /^Bell MT$/i.test(identity.name.trim())
-      ) {
-        const cells = documentCells(this.fonts)
-        if (
-          (!font.registeredLatin && cells.missingLatin(identity)) ||
-          ((font.registeredLatin || cells.localFamily(identity.name)) &&
-            cells.missingSymbol(identity, ch))
-        )
-          return (dot = Object.assign(make({ name: 'Cambria', declared: false }), {
-            ink,
-            underline,
-            underlineColor,
-            border,
-            declaredPreset: highPreset === undefined ? declaredPreset : highPreset,
-          }))
+      if (identity.name !== high.name) return font
+      const name = wordSymbolFace(identity, this.fonts, ch, font.registeredLatin)
+      const cache = (symbols ??= new Map())
+      if (!name) {
+        cache.set(ch, font)
+        return font
       }
-      return (dot = font)
+      const slot = Object.assign(make({ name, declared: false }), {
+        ink,
+        underline,
+        underlineColor,
+        border,
+        declaredPreset: highPreset === undefined ? declaredPreset : highPreset,
+      })
+      if (ch !== '·' && slot.identity.name === name && !slot.latinWidths)
+        slot.latinWidths = wordSymbolWidths(slot.identity, this.fonts)
+      cache.set(ch, slot)
+      return slot
     }
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
@@ -1222,6 +1224,15 @@ export class WordStyles {
       widthScale,
     }
     if (widths && cells && this.fonts) {
+      // The verified marks share design precision and synthetic weight
+      // with Latin letters, including an adjacent trailing space.
+      if (
+        !missingLatin &&
+        widths.symbols?.['•'] &&
+        (key === 'Cambria' || widths.simulatedBold) &&
+        (registered || cells.matchesOffice(identity, widths))
+      )
+        font.measuredMarks = true
       const local =
         !noto &&
         !missingLatin &&
