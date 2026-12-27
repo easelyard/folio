@@ -1,3 +1,4 @@
+import { outerShadow } from '../drawing/effects.js'
 import { outlineSegment } from '../drawing/compound.js'
 import { type PaintContext } from '../render/pages.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
@@ -7,6 +8,7 @@ import {
   fillNode,
   matrix,
   paint,
+  resolveStroke,
   stroke,
   tint,
   type Context,
@@ -29,9 +31,9 @@ function fillMissing(dimensions: number[], extent: number, allowZero = false) {
   for (let i = 0; i < dimensions.length; i++) if (!valid(dimensions[i])) dimensions[i] = fallback
 }
 
-export function table(
+export async function table(
   page: PaintContext,
-  c: Context,
+  target: Context,
   theme: Theme,
   tbl: Element,
   w: number,
@@ -62,7 +64,9 @@ export function table(
   fillMissing(heights, h, true)
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
   const spans = rows.map(() => Array<() => void>())
-  const drawRows = rows.map(() => Array<() => void>())
+  const shadow = get(options, 'effectLst', 'outerShdw')
+  let pen = 0
+  const drawRows = rows.map(() => Array<(ctx: Context) => void>())
   for (const [i, tr] of rows.entries()) {
     let x = 0
     for (const [j, tc] of children(tr, 'tc').entries()) {
@@ -97,13 +101,36 @@ export function table(
         const left = x
         const body = get(tc, 'txBody')
         const natural =
-          text(page, c, theme, [body], [], tx, a, cellHeight(), false, props, true) ?? 0
+          text(page, target, theme, [body], [], tx, a, cellHeight(), false, props, true) ?? 0
         if (last === i + 1) heights[i] = Math.max(heights[i], natural)
         else
           spans[last - 1].push(() => {
             heights[last - 1] += Math.max(0, natural - cellHeight())
           })
-        drawRows[i].push(() => {
+        function edgePen(side: string, border: string) {
+          const edge =
+            (side === 'T' && i === rows.length - 1 && enabled('lastRow') ? lastTop : undefined) ??
+            cells.map((n) => get(n, 'tcBdr', border)).find(Boolean)
+          const direct = get(props, 'ln' + side)
+          const fallback =
+            builtIn >= 0 && !direct && !edge
+              ? side === 'B' && i === 0 && enabled('firstRow')
+                ? 3
+                : 1
+              : 0
+          const line = direct ?? get(edge, 'ln')
+          const ref = get(edge, 'lnRef')
+          const theme = cellTheme(direct ?? edge)
+          if (shadow) pen = Math.max(pen, fallback || resolveStroke(theme, line, ref)?.width || 0)
+          return { fallback, line, ref, theme }
+        }
+        const pens = {
+          L: edgePen('L', j ? 'insideV' : 'left'),
+          T: edgePen('T', i ? 'insideH' : 'top'),
+          R: edgePen('R', j + 1 < cols.length ? 'insideV' : 'right'),
+          B: edgePen('B', i + 1 < rows.length ? 'insideH' : 'bottom'),
+        }
+        drawRows[i].push((c) => {
           const b = cellHeight()
           c.save()
           c.translate(left, 0)
@@ -127,46 +154,17 @@ export function table(
             ['R', a, 0, a, b],
             ['B', 0, b, a, b],
           ] as const) {
-            const border =
-              side === 'L'
-                ? j
-                  ? 'insideV'
-                  : 'left'
-                : side === 'T'
-                  ? i
-                    ? 'insideH'
-                    : 'top'
-                  : side === 'R'
-                    ? j + 1 < cols.length
-                      ? 'insideV'
-                      : 'right'
-                    : i + 1 < rows.length
-                      ? 'insideH'
-                      : 'bottom'
-            const edge =
-              (side === 'T' && i === rows.length - 1 && enabled('lastRow') ? lastTop : undefined) ??
-              cells.map((n) => get(n, 'tcBdr', border)).find(Boolean)
-            const direct = get(props, 'ln' + side)
-            const fallback = builtIn >= 0 && !direct && !edge
+            const { fallback, line, ref, theme } = pens[side]
             if (fallback) {
               c.strokeStyle = 'white'
-              c.lineWidth = side === 'B' && i === 0 && enabled('firstRow') ? 3 : 1
+              c.lineWidth = fallback
               c.setLineDash([])
             }
-            const outline =
-              fallback ||
-              stroke(
-                c,
-                cellTheme(direct ?? edge),
-                a,
-                b,
-                direct ?? get(edge, 'ln'),
-                get(edge, 'lnRef'),
-              )
+            const outline = !!fallback || stroke(c, theme, a, b, line, ref)
             if (outline)
               outlineSegment(c, outline, x1, y1, x2, y2, side === 'T' || side === 'R' ? 1 : -1)
           }
-          text(page, c, theme, [body], [], tx, a, b, false, props)
+          if (c === target) text(page, c, theme, [body], [], tx, a, b, false, props)
           c.restore()
         })
       }
@@ -176,8 +174,26 @@ export function table(
     // their own content minima, regardless of the order of columns.
     for (const grow of spans[i]) grow()
   }
-  for (const [i, draw] of drawRows.entries()) {
-    for (const render of draw) render()
-    c.translate(0, heights[i])
+  function render(c: Context) {
+    c.save()
+    for (const [i, draw] of drawRows.entries()) {
+      for (const cell of draw) cell(c)
+      c.translate(0, heights[i])
+    }
+    c.restore()
   }
+  // The cells cast a single shadow from their fills and borders.
+  // Only the foreground includes the text and its selection rectangles.
+  if (shadow)
+    await outerShadow(
+      target,
+      shadow,
+      color(shadow, theme),
+      sum(cols),
+      sum(heights),
+      pen / 2,
+      async (ctx) => render(ctx),
+      { pen, rx: 0, ry: 0 },
+    )
+  render(target)
 }

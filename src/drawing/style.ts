@@ -251,11 +251,12 @@ interface StrokeOptions {
   geometry?: NodeRef
   placeholder?: string
   picture?: boolean
+  slideShape?: boolean
   text?: boolean
 }
 
 // Share the same pen fallback rules between layout and painting.
-function resolveStroke(theme: Theme, line: NodeRef, ref?: NodeRef, options?: StrokeOptions) {
+export function resolveStroke(theme: Theme, line: NodeRef, ref?: NodeRef, options?: StrokeOptions) {
   const def = matrix(theme, ref, true)
   const chain = [line, ...(options?.inherited ?? []), def]
   const fill = chain.map(fillNode).find(Boolean)
@@ -301,9 +302,19 @@ export function stroke(
   if (!pen) return false
   const { chain, fill } = pen
   let { width } = pen
-  // Text pens round to whole device pixels. A zero-width picture
-  // or glyph outline still uses a one-pixel hairline.
-  if (options?.text || (options?.picture && width === 0)) {
+  const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
+  if (options?.slideShape && width > 0 && Object.hasOwn(dashes, dash)) {
+    // Size a dashed pen and its pattern at the nearest horizontal
+    // DPI before resampling. The first row excludes shape rotation.
+    const m = c.getTransform()
+    const dpi = Math.max(1, Math.round(96 * Math.hypot(m.a, m.c)))
+    // The EMU-to-pixel factor is single precision. At half pixels
+    // it can round either side of the tie, depending on the DPI.
+    const pixels = width * 9525 * Math.fround(dpi / 914400)
+    width = (Math.max(1, Math.round(pixels)) * 96) / dpi
+  } else if (options?.text || (options?.picture && width === 0)) {
+    // Text pens round to whole device pixels. A zero-width picture
+    // or glyph outline still uses a one-pixel hairline.
     const { a, b } = c.getTransform()
     const scale = Math.hypot(a, b) || 1
     width = Math.max(1, Math.round(width * scale)) / scale
@@ -318,7 +329,6 @@ export function stroke(
   )
   c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
   lineJoin(c, chain, options?.geometry ?? line?.parentElement)
-  const dash = attr(chain.map((n) => get(n, 'prstDash')).find(Boolean), 'val') ?? ''
   const pattern = dashPattern(dash, width)
   if (options?.picture && c.lineCap !== 'butt') {
     // A projecting cap contributes half a pen width at each end.

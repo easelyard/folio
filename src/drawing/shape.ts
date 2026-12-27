@@ -149,6 +149,7 @@ export async function paintShape(
     connector,
     scale: groupScale,
     picture: !!frame.pictureMode,
+    slideShape: frame.presentation && !frame.pictureMode,
   })
   const effects = throughReference('effectRef')
     .map((n) => get(n, 'effectLst'))

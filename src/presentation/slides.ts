@@ -255,7 +255,7 @@ async function render(
         if (preview) await images.draw(c, preview, w, h, theme)
         const tbl = get(data, 'tbl')
         if (tbl) {
-          table(
+          await table(
             page,
             c,
             theme,
