@@ -1,3 +1,9 @@
+import {
+  besideTables,
+  floatingStory,
+  type Exclusion,
+  type FloatingTable,
+} from './floatingTables.js'
 import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
@@ -87,6 +93,7 @@ export interface PaperPage {
   section: Section
   start: number
   end: number
+  exclusions?: Exclusion[]
 }
 
 function place(page: PaperPage, items: Item[], x: number, y: number) {
@@ -111,14 +118,30 @@ function place(page: PaperPage, items: Item[], x: number, y: number) {
   }
 }
 
-function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infinity) {
+function decorate(
+  root: NodeRef,
+  width: number,
+  layout: Layout,
+  capacity = Infinity,
+  tables?: FloatingTable[],
+) {
   const lines: (Line & { before?: number; after?: number })[] = []
   let keepNext = false
   for (const block of blocks(root)) {
     if (block.localName === 'tbl') {
       keepNext = false
+      let target = lines
+      // Bound the exclusion checks per line. Additional tables retain
+      // the in-flow layout used for unsupported positioning modes.
+      if (tables && tables.length < 32 && !layout.styles.legacy) {
+        const props = get(block, 'tblPr', 'tblpPr')
+        if (props && !value(props, 'tblpYSpec')) {
+          target = []
+          tables.push({ props, at: lines.length, rows: target })
+        }
+      }
       for (const row of tableRows(block, width, layout)) {
-        for (const fragment of splitRow(row, capacity, layout.styles.legacy)) lines.push(fragment)
+        for (const fragment of splitRow(row, capacity, layout.styles.legacy)) target.push(fragment)
       }
     } else if (block.localName === 'p') {
       const p = layout.paragraph(block, width)
@@ -151,19 +174,27 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
 
 // Reserve the cached story's height during pagination. Once page counts
 // are known, reuse the latest layout until a field changes its advance.
-function decoration(root: NodeRef, width: number, layout: Layout) {
+function decoration(
+  root: NodeRef,
+  sheet: ReturnType<typeof paper>,
+  layout: Layout,
+  header: boolean,
+) {
   const cache: NonNullable<Layout['decoration']> = { styles: new WeakMap() }
   function measure(values?: Readonly<Record<string, string>>) {
     layout.decoration = { ...cache, values }
-    const lines = decorate(root, width, layout)
+    const tables: FloatingTable[] = []
+    const lines = decorate(root, sheet.content, layout, Infinity, tables)
     layout.decoration = undefined
+    if (tables.length)
+      return floatingStory(lines, tables, sheet, header, layout.styles.compatibilityMode >= 15)
     const items: Item[] = []
     let height = 0
     for (const line of lines) {
       for (const item of line.items) items.push({ ...item, y: item.y + height })
       height += line.height
     }
-    return { items, height }
+    return { items, height, areas: undefined }
   }
   let current = measure()
   function changed(items: Item[], values: Readonly<Record<string, string>>): boolean {
@@ -175,7 +206,7 @@ function decoration(root: NodeRef, width: number, layout: Layout) {
     })
   }
   return {
-    height: current.height,
+    initial: current,
     resolve(values: Readonly<Record<string, string>>) {
       if (changed(current.items, values)) current = measure(values)
       return current
@@ -293,15 +324,19 @@ function paginateBody(
       for (const header of [true, false]) {
         const part = (header ? section.headers : section.footers).get(variant)
         if (!part) continue
-        const key = part + ':' + content
-        let story = decorations.get(key)
-        if (!story) {
-          story = decoration(pkg.xml(part), content, layout)
-          decorations.set(key, story)
-        }
         const edge = header ? sheet.header : sheet.footer
+        const key = part + ':' + content
+        // A floating table can depend on the paper, margins and edge
+        // distance even when the text column width has not changed.
+        const anchored = [key, width, height, left, sheet.top, edge, header].join(':')
+        let story = decorations.get(key) ?? decorations.get(anchored)
+        if (!story) {
+          story = decoration(pkg.xml(part), sheet, layout, header)
+          decorations.set(story.initial.areas ? anchored : key, story)
+        }
         const margin = header ? sheet.top : sheet.bottom
-        const depth = known ? story.resolve(known).height : story.height
+        const { height: depth, areas } = known ? story.resolve(known) : story.initial
+        if (areas) page.exclusions = (page.exclusions ?? []).concat(areas)
         const reserved = Math.min(height * 0.45, Math.max(margin, edge + depth))
         if (header) page.start = reserved
         else page.end = height - reserved
@@ -556,7 +591,11 @@ function paginateBody(
       if (lines.length) closeNote()
     }
 
-    function print(line: Line, offset = 0) {
+    function avoidTables(line: Line) {
+      if (page.exclusions) return besideTables(line, y, content, page.exclusions)
+    }
+
+    function print(line: Line, offset = 0, paragraph = false) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
         if (y > page.start || !page.notes.length) page = newPage()
@@ -573,7 +612,15 @@ function paginateBody(
             : notes.lines[0].height
         need += (page.notes.length ? 0 : separator.height) + minimum
       }
-      if (need > available() + 0.01 && (y > page.start || page.notes.length)) page = newPage()
+      let move = paragraph ? avoidTables(line) : undefined
+      if (
+        need + (move ? move.y - y : 0) > available() + 0.01 &&
+        (y > page.start || page.notes.length)
+      ) {
+        page = newPage()
+        if (paragraph) move = avoidTables(line)
+      }
+      if (move) y = move.y
       if (line.height > full()) {
         for (const item of line.items) {
           if (item.kind === 'image' && item.height > full()) {
@@ -583,7 +630,7 @@ function paginateBody(
           }
         }
       }
-      place(page, line.items, left, y + offset)
+      place(page, line.items, left + (move?.x ?? 0), y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
       const rest = continuations.get(line)
@@ -682,7 +729,7 @@ function paginateBody(
           const pair = lines[i].height + lines[i + 1].height - tailSpace(lines[i + 1])
           if (pair > available() && pair <= full()) page = newPage()
         }
-        print(lines[i])
+        print(lines[i], 0, true)
       }
       // A new page starts its own measurement. The provisional
       // descender only affects flow after an uninterrupted paragraph.
