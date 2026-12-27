@@ -9,6 +9,7 @@ import { gridTail, latinToken } from './lines.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { fontParts } from './fontSlots.js'
 import { cellHeight } from './characters.js'
+import { projectSymbols } from './slotProjection.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
 import { averageWidthEm } from '../fonts/metrics.js'
@@ -84,9 +85,11 @@ export class Layout {
     cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, end, align } = metrics
-    const { cursor, lines, add, addToken, finish, hint, tab } = lineBuilder(style, this.measurement)
+    const builder = lineBuilder(style, this.measurement)
+    const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const floats: Item[] = []
     const { measure, scriptGap } = this.measurement
+    let fallbackReserve = 0
     function prepareWord(parts: { text: string; font: Font; width?: number }[]) {
       let width = 0
       for (const [i, part] of parts.entries()) {
@@ -177,6 +180,10 @@ export class Layout {
             !next.done && next.value.kind === 'content' && !next.value.latin.vertical
               ? next.value.text[0]
               : undefined
+          const project =
+            next.done && !grid && !table.length && this.styles.compatibilityMode >= 15
+              ? projectSymbols(run, style, builder, measure)
+              : undefined
           let spaceFont: Font | undefined
           for (const token of run.text.matchAll(run.slot ? slotTokens : tokens)) {
             const text = token[0]
@@ -204,7 +211,7 @@ export class Layout {
                 continue
               }
             }
-            if (!run.slot || text.length === 1 || !/[^\p{ASCII}]/u.test(text)) {
+            if (!run.slot || (!project && text.length === 1) || !/[^\p{ASCII}]/u.test(text)) {
               const font = run.slot?.(text) ?? (east.test(text) ? asian : run.latin)
               addToken(text, font, after, asian.japanese)
               continue
@@ -229,7 +236,12 @@ export class Layout {
             let offset = 0
             for (const part of parts) {
               offset += part.text.length
-              addToken(part.text, part.font, text[offset] ?? after, asian.japanese)
+              const estimate = part.text === text && project?.(token.index, text, part.font)
+              if (estimate) {
+                fallbackReserve += estimate.descent
+                add(text, part.font, { next: after, provisional: estimate.delta })
+                cursor.provisional += estimate.delta
+              } else addToken(part.text, part.font, text[offset] ?? after, asian.japanese)
             }
           }
           break
@@ -312,6 +324,6 @@ export class Layout {
             ? Math.max(0, line.height - cellHeight(base))
             : gridTail(line)
     }
-    return { lines, floats, ...style.pagination }
+    return { lines, floats, ...style.pagination, fallbackReserve }
   }
 }

@@ -81,6 +81,7 @@ export interface Line {
 
 export interface Paragraph {
   lines: Line[]
+  fallbackReserve?: number
   before: number
   after: number
   together: boolean

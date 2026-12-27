@@ -25,6 +25,7 @@ import type { Item, Line, Note } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
 import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
+import { fitSubstitutes } from './slotProjection.js'
 
 // Classic Korean can hang a Western closing mark. Japanese letter
 // wrapping keeps the same set off the beginning of the next line.
@@ -80,7 +81,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   const compressJapanese = adjustJapanese && punctuationSpacing
   const tabs = tabStops(style.props)
   const lines: Line[] = []
-  const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0 }
+  const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
   let savedAt = -1
   let numberStart = -1
   let breakHint = false
@@ -297,6 +298,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const mark = tail.text === ' ' ? cursor.items.at(-2) : tail
       if (mark?.kind === 'text' && mark.overhang) layout = { ...metrics, align: 'distribute' }
     }
+    if (cursor.provisional < 0 && cursor.x > end)
+      cursor.x -= fitSubstitutes(cursor.items, cursor.x - end)
+    cursor.provisional = 0
     const line = finishLine(
       cursor.items,
       cursor.x,
@@ -427,6 +431,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   }
 
   type TextOptions = {
+    provisional?: number
     field?: string
     split?: boolean
     note?: Note
@@ -693,7 +698,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const exceedsWidth = () => {
       const adjustment = kern && cursor.items.at(-1) === prev ? kern : 0
       const position = cursor.x + gap + adjustment + length + trailingPair + (joined ? 0 : 2 * pad)
-      const need = position - end
+      const projected = position + cursor.provisional + (options.provisional ?? 0)
+      const need = projected - end
       if (need <= 0) return false
       // Use Word's layout units when no bearings or gaps can compress.
       // A fixed pixel tolerance can admit the next cell past the margin.
@@ -706,7 +712,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         ((!font.japanese && !gap && latinToken.test(text)) ||
           (wrapWords && !adjustJapanese && !punctuationSpacing && east.test(text)))
       )
-        return wordUnits(position) > wordUnits(end)
+        return wordUnits(projected) > wordUnits(end)
       if (need <= 0.01) return false
       if (plainJapanese) {
         // Binary Word only hangs commas and periods.

@@ -654,6 +654,7 @@ function paginateBody(
         const oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : y
         place(page, [image], ox, oy)
       }
+      const firstPage = page
       for (let i = 0; i < lines.length; i++) {
         if (i && lines[i].breakHint) hint(index, i, 0)
         if (
@@ -668,6 +669,9 @@ function paginateBody(
         }
         print(lines[i])
       }
+      // A new page starts its own measurement. The provisional
+      // descender only affects flow after an uninterrupted paragraph.
+      if (p.fallbackReserve && page === firstPage) y += p.fallbackReserve
       after = p.after
     }
 
