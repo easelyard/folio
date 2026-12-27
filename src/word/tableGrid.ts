@@ -49,6 +49,7 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
     root.getElementsByTagNameNS('*', 'endnoteReference')[0]
   )
     return
+  const positioned = !!root.getElementsByTagNameNS('*', 'tblpPr')[0]
   const plans = new WeakMap<Element, Plan>()
   const cache = layout.decoration?.styles ?? (layout.columnStyles ??= new WeakMap())
   const notes = new WeakMap<Element, Note>()
@@ -138,7 +139,6 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
       count > 63 ||
       !rows.length ||
       rows.length * count > cells ||
-      get(props, 'tblpPr') ||
       get(props, 'tblCellSpacing')
     )
       return
@@ -147,6 +147,9 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
     const rtl = enabled(property(base, 'bidiVisual'))
     const width = get(props, 'tblW')
     const absolute = value(width, 'type') === 'dxa' ? twips(value(width, 'w')) : 0
+    // A positioned child of explicit width participates in its parent's
+    // minimum, even in a vertical merge with matching grid columns.
+    if (get(props, 'tblpPr') && !(depth && absolute > 0)) return
     const min: number[] = [],
       natural: number[] = [],
       pref: number[] = [],
@@ -163,7 +166,7 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
           j >= count ||
           --cells < 0 ||
           number(value(get(cp, 'gridSpan')), 1) !== 1 ||
-          get(cp, 'vMerge') ||
+          (!positioned && get(cp, 'vMerge')) ||
           get(cp, 'hMerge') ||
           get(cp, 'textDirection') ||
           enabled(get(cp, 'noWrap'))

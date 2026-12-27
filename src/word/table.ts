@@ -1,4 +1,5 @@
 import { extent, sharedEdge } from './borderStyles.js'
+import { besideTables, type FloatingTable } from './floatingTables.js'
 import type { Borders, Edge, Item, Line } from './model.js'
 import { fitGrid, fixedColumns, tableGrids } from './tableGrid.js'
 import { tableStyles } from './tableStyles.js'
@@ -220,6 +221,84 @@ function joinRows(upper: CellLayout[], lower: CellLayout[]) {
   }
 }
 
+interface ChildTable extends FloatingTable {
+  cells: CellLayout[]
+}
+
+// In a cell the anchors refer to its own edges and text, even when
+// the surrounding table spans several rows. Include both outside rules
+// in the exclusion rectangle and keep its vertical extent in the cell.
+function placeChild(
+  lines: Line[],
+  { props, rows, at, cells }: ChildTable,
+  width: number,
+  left: number,
+  right: number,
+  borders: Borders,
+  mode: number,
+) {
+  const half = (edge?: Edge) => (edge ? extent(edge) / 2 : 0)
+  const first = cells[0],
+    last = cells.at(-1)!
+  const start = first.x - half(first.borders.left)
+  const size = last.x + last.width + half(last.borders.right) - start
+  const low = half(borders.left) - left
+  const high = width + right - half(borders.right) - size
+  const jc = value(get(props.parentElement, 'jc'))
+  const align = value(props, 'tblpXSpec') ?? (jc === 'center' || jc === 'right' ? jc : undefined)
+  const origin = value(props, 'horzAnchor') === 'page' ? low : 0
+  const requested =
+    align === 'center'
+      ? (width - size) / 2
+      : align === 'right'
+        ? width - size
+        : align
+          ? 0
+          : origin + twips(value(props, 'tblpX')) + (mode < 15 ? start : 0)
+  const x = Math.max(low, Math.min(high, requested))
+  const distance = (key: string) => Math.min(31680 / 15, Math.max(0, twips(value(props, key))))
+  const y = value(props, 'tblpYSpec') ? 0 : distance('tblpY')
+  const box = {
+    left: x - distance('leftFromText') - 10 / 15 - (!align && mode < 15 ? start : 0),
+    right: x + size + distance('rightFromText'),
+    top: y - distance('topFromText'),
+    bottom: y + lineHeight(rows) + distance('bottomFromText'),
+  }
+  const text = lines.splice(at)
+  let cursor = 0,
+    bottom = 0
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    for (const item of row.items) {
+      item.x += x - start
+      if (!i) item.y += y
+    }
+    if (!i) row.height += y
+    if (i === rows.length - 1) row.height += distance('bottomFromText')
+  }
+  let index = 0
+  for (const line of text) {
+    const position = besideTables(line, cursor, width, [box])
+    cursor = position.y + line.height
+    while (index < rows.length && bottom + rows[index].height < cursor - 0.001) {
+      lines.push(rows[index])
+      bottom += rows[index++].height
+    }
+    const target = rows[index] ?? line
+    for (const item of line.items) {
+      item.x += position.x
+      item.y += position.y - bottom
+      if (target !== line) target.items.push(item)
+    }
+    if (target === line) {
+      line.height = cursor - bottom
+      lines.push(line)
+      bottom = cursor
+    }
+  }
+  while (index < rows.length) lines.push(rows[index++])
+}
+
 export function tableRows(
   table: Element,
   width: number,
@@ -434,6 +513,7 @@ function layoutRows(
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
       const cellBlocks = blocks(node)
       let currentBlock = cellBlocks.next()
+      let child: ChildTable | undefined
       let previousWasTable = false
       let priorAfter = 0
       while (!currentBlock.done) {
@@ -483,7 +563,8 @@ function layoutRows(
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
           priorAfter = 0
-          for (const nested of layoutRows(
+          const props = docx ? get(block, 'tblPr', 'tblpPr') : undefined
+          const rows = layoutRows(
             block,
             content,
             layout,
@@ -492,10 +573,17 @@ function layoutRows(
             content,
             grids,
             inheritedFixed,
-          ))
-            lines.push(...splitRow(nested, Infinity))
+          )
+          let target = lines
+          if (props && rows[0]?.cells.length && !child) {
+            const at = value(props, 'vertAnchor') === 'text' ? lines.length : 1
+            child = { props, at, rows: [], cells: rows[0].cells }
+            target = child.rows
+          }
+          for (const row of rows) target.push(...splitRow(row, Infinity))
         }
       }
+      if (child) placeChild(lines, child, content, left, right, style.borders, mode)
       for (const line of lines) for (const item of line.items) item.x += left
       lines.push({ items: [], height: bottom })
       const cell: CellLayout = {
@@ -522,7 +610,7 @@ function layoutRows(
     }
     // The grid passes through the border centers. Use the first row's
     // two outside edges to align the whole table, including later rows.
-    if (!i && !firstColumn && docx && (!depth || inline) && cells.length) {
+    if (!i && !firstColumn && docx && cells.length) {
       const start = cells[0].borders[rtl ? 'right' : 'left']
       const end = cells.at(-1)!.borders[rtl ? 'left' : 'right']
       const before = start ? extent(start) / 2 : 0
