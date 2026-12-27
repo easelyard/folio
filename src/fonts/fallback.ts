@@ -886,6 +886,45 @@ class DocumentCells {
     }
   }
 
+  // A missing glyph follows the first face's .notdef advance. Require
+  // the same ink as a Unicode noncharacter on two independent stacks.
+  missingBox(face: string, ch: string, expected: number) {
+    const c = this.layout.context
+    if (!c || readyFont(face) !== face) return false
+    const font = face.replace(/[\d.]+px /, em + 'px ')
+    const key = expected + font + ch
+    const prior = this.symbolFallbacks.get(key)
+    if (prior !== undefined) return prior
+    for (const name of font.matchAll(/"([^"]+)"/g)) if (this.declaredCss(name[1])) return false
+    const fields = ['advance', 'inkLeft', 'inkRight', 'inkAscent', 'inkDescent'] as const
+    const sample = (stack: string) => {
+      c.font = stack
+      const a = measureBounds(c, ch)
+      const b = measureBounds(c, '\uffff')
+      if (
+        a.advance > 0 &&
+        a.inkRight &&
+        a.inkAscent &&
+        fields.every((key) => Number.isFinite(a[key]) && a[key] === b[key])
+      )
+        return a.advance
+    }
+    c.save()
+    try {
+      c.letterSpacing = '0px'
+      const a = sample(font)
+      const b = a && a !== em * expected && sample(font.replace('px ', 'px monospace, '))
+      const missing = !!b && a !== b
+      if (this.symbolFallbacks.size >= limit) this.symbolFallbacks.clear()
+      this.symbolFallbacks.set(key, missing)
+      return missing
+    } catch {
+      return false
+    } finally {
+      c.restore()
+    }
+  }
+
   // Verify actual coverage independently of the Latin face probe.
   coversCjk({ alias, name, bold, italic }: FontIdentity) {
     const requested = primaryFont(alias ?? name.trim(), bold, italic)

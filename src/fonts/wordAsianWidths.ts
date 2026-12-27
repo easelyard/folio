@@ -7,7 +7,7 @@ import {
   japaneseAdvance,
   type JapaneseWidths,
 } from './japaneseWidths.js'
-import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
+import { sourceMetrics, type DesignCell, type FontIdentity, type MeasuredFont } from './metrics.js'
 import { romanMetrics } from './romanAdvances.js'
 
 export interface MeasuredAsian extends JapaneseWidths {
@@ -218,6 +218,36 @@ const cuts = new Map<string, Cuts>([
   ['PMingLiU', ['新細明體', ming]],
 ])
 const yahei: MeasuredAsian[] = []
+
+// JhengHei and its UI cut share a 1428/2048 em .notdef advance.
+// Keep private characters with actual fallback ink on the browser path.
+export function privateWidths(
+  { identity, face }: MeasuredFont,
+  fonts: ReadonlyMap<string, string>,
+) {
+  const { family, alias, embedded, italic, bold } = identity
+  if (!family || alias || embedded || italic) return
+  const cut = cuts.get(family)
+  if (!cut || cut[1] !== jheng) return
+  const advance = 1428 / 2048
+  const symbols: Record<string, number> = {}
+  let widths: MeasuredAsian | undefined
+  return (segment: string) => {
+    // The first segment can contain the whole token. Keep a mark
+    // or joiner together with its base and leave it to normal shaping.
+    const ch = segment[0]
+    if (!/\p{Private_Use}/u.test(ch) || /^.[\p{M}\p{Grapheme_Extend}\u200d]/u.test(segment)) return
+    if (!symbols[ch]) {
+      if (
+        !missingAsian(identity, fonts, family, cut[0]) ||
+        !documentCells(fonts).missingBox(face, ch, advance)
+      )
+        return
+      symbols[ch] = 256 * advance
+    }
+    return (widths ??= { ...(bold ? jhengBold : jheng), symbols })
+  }
+}
 
 // MingLiU and PMingLiU share the same vertical cell in all
 // WordprocessingML compatibility modes. Their Latin widths differ.

@@ -2,6 +2,7 @@ import type { Edge } from './model.js'
 import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,
+  privateWidths,
   missingAsian,
   missingMingCell,
   localizedAsian,
@@ -1058,8 +1059,11 @@ export class WordStyles {
       // without moving the punctuation ink relative to the text cell.
       asian.keepMarkOrigin = this.compatibilityMode >= 15 && !this.authoredRunDefaults
     }
+    if (registered) return { latin, asian, slot }
     const fallback = regionalFace(family, latinOnly)
-    if (!fallback || registered) return { latin, asian, slot }
+    const privateUse =
+      hint && this.fonts && !rotate && !latinOnly && privateWidths(asian, this.fonts)
+    if (!fallback && !privateUse) return { latin, asian, slot }
     const westernSlot =
       /^(?:Aptos|Georgia|Calibri|Century|Cambria|Arial|Times New Roman|Verdana)$/.test(family)
     const missingKanji =
@@ -1069,10 +1073,13 @@ export class WordStyles {
     // Preserve the original request and any decorations applied later.
     let first: Font | undefined
     let second: Font | undefined
+    let missing: Font | undefined
     let keepAsian: boolean | undefined
     const select = (segment: string) => {
       const chosen = slot(segment)
       if (chosen !== asian || (latinOnly && segment.charCodeAt(0) < 128)) return chosen
+      const measuredAsian = privateUse && privateUse(segment)
+      if (measuredAsian) return (missing ??= { ...asian, measuredAsian })
       const name =
         missingKanji &&
         cells &&
@@ -1080,7 +1087,7 @@ export class WordStyles {
         (cells.missingIdeograph(asian.identity, segment) ??
           (cells.missingCjk(asian.identity) && !japaneseHan(segment)))
           ? missingKanji
-          : fallback(segment[0])
+          : fallback?.(segment[0])
       if (!name) return asian
       if (first?.identity.name === name) return first
       if (second?.identity.name === name) return second

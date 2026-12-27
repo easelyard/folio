@@ -50,6 +50,69 @@ test('Song extensions share a Windows cell without inheriting SimSun widths', as
   assert.equal(windowsCell(fontIdentity(key, aliases)), cell)
 })
 
+test('Word uses the JhengHei missing cell only for unresolved private characters', async (t) => {
+  const { host, WordStyles, WordMeasure, fontParts } = await loadFonts()
+  const family = 'Microsoft JhengHei'
+  const css = { family, status: 'loaded' }
+  t.after(() => {
+    delete host.createElement
+    host.fonts.delete(css)
+  })
+  const context = {
+    save() {},
+    restore() {},
+    measureText(ch) {
+      const alternate = /px monospace,/.test(this.font)
+      const em = Number(/([\d.]+)px/.exec(this.font)[1])
+      if (!/^[\p{Private_Use}\uffff]$/u.test(ch))
+        return {
+          width: this.font.endsWith('serif') && !this.font.endsWith('sans-serif') ? em : em / 2,
+        }
+      // One actual symbol has the same advance, another even has the
+      // same ink bounds but keeps its width on the alternate stack.
+      const width = alternate && ch !== '\ue003' ? em / 2 : em
+      if (ch === '\ue004') return { width }
+      return {
+        width,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: ch === '\ue002' ? 7 : 8,
+        actualBoundingBoxAscent: 9,
+        actualBoundingBoxDescent: 1,
+      }
+    },
+  }
+  host.createElement = () => ({ getContext: () => context })
+  const firstElementChild = {
+    localName: 'rPrDefault',
+    nextElementSibling: { localName: 'pPrDefault' },
+  }
+  const xml = () => ({ firstElementChild: { localName: 'docDefaults', firstElementChild } })
+  const resolve = (name, fonts = new Map()) => {
+    const word = new WordStyles({ fonts, link() {}, xml }, '')
+    const props = { 'w:eastAsia': name, 'w:hint': 'eastAsia' }
+    const node = { localName: 'rFonts', attributes: [], getAttribute: (key) => props[key] }
+    return word.runFonts([{ firstElementChild: node }], false, false)
+  }
+  for (const name of [family, 'Microsoft JhengHei UI']) {
+    const { slot, asian } = resolve(name)
+    const text = '\ue000\ue001'
+    const parts = [...fontParts(text, slot)]
+    assert.equal(parts.length, 1)
+    const { font } = parts[0]
+    assert.equal(font.face, asian.face)
+    assert.equal(new WordMeasure(context).measure(text, font), (2 * font.size * 1428) / 2048)
+    for (const ch of ['\ue002', '\ue003', '\ue004', '\ue000\u0301', '漢'])
+      assert.equal(slot(ch), asian)
+  }
+  host.fonts.add(css)
+  for (const { slot, asian } of [
+    resolve(family),
+    resolve(family, new Map([[family.toLowerCase(), 'Private']])),
+    resolve('SimSun'),
+  ])
+    assert.equal(slot('\ue000'), asian)
+})
+
 test('Japanese aliases and embedded metrics resolve through the same registration', async () => {
   const { embeddedFaces, fontIdentity, calibratedWidth, digitEm } = await loadFonts()
   const registered = 'ＭＳ　ゴシック'.toLowerCase()
