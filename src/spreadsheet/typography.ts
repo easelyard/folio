@@ -538,9 +538,11 @@ export function cellMetrics(cell: Cell) {
             face.identity.family === 'Noto Sans JP')
         ) {
           const wide = measureAdvance(c, '一', face, undefined, scale).advance
-          if (!/[ 0-9]/.test(s)) return wide * s.length
+          if (runStyle.fontFeatureSettings === '"hwid"')
+            return ((wide + face.spacing) * s.length) / 2
+          if (!/[ -~]/.test(s)) return wide * s.length
           return (
-            measureAdvance(c, '一' + s.replace(/[^ 0-9]/g, '一') + '一', face, undefined, scale)
+            measureAdvance(c, '一' + s.replace(/[^ -~]/g, '一') + '一', face, undefined, scale)
               .advance -
             2 * wide
           )
