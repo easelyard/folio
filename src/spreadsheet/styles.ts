@@ -208,8 +208,19 @@ export function styles(
     }
     if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases)
     const id = index('numFmtId')
-    const measurable = !num(align, 'textRotation') && !yes(attr(align, 'shrinkToFit'))
-    return { measurable, style, pitch, below, estimated, id, customInk, format: codes.get(id) }
+    const rotated = num(align, 'textRotation')
+    const shrink = !rotated && yes(attr(align, 'shrinkToFit'))
+    return {
+      measurable: !rotated && !shrink,
+      shrink,
+      style,
+      pitch,
+      below,
+      estimated,
+      id,
+      customInk,
+      format: codes.get(id),
+    }
   })
   return {
     format,

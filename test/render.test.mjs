@@ -83,7 +83,7 @@ test('offline reader preserves document order, page breaks and stored cell value
       <numFmt numFmtId="177" formatCode="0*‐"/><numFmt numFmtId="178" formatCode="*-0"/>
       <numFmt numFmtId="179" formatCode="0&quot;*-&quot;"/>
       <numFmt numFmtId="180" formatCode="&quot;nil&quot;???"/><numFmt numFmtId="181" formatCode="0*💎"/></numFmts>
-      <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/>
+      <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"><alignment shrinkToFit="1"/></xf>
       <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/>
       <xf numFmtId="12"/><xf numFmtId="175"/><xf numFmtId="176"/>
       <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/></cellXfs>
@@ -96,7 +96,7 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="E1" s="1"><v>12500</v></c><c r="F1" s="1"><v>42</v></c>
       <c r="G1" s="2"><v>-1</v></c></row>
       <row r="2"><c r="A2" t="str"><v>Station observations and notes</v></c>
-      <c r="B2" s="1"/><c r="C2" t="str"><v>Next</v></c></row>
+      <c r="B2" s="1"/><c r="C2" t="str"><v>Next</v></c><c r="D2" s="2"><v>45678</v></c></row>
       <row r="3"><c r="A3" t="str"><v>Station observations and notes</v></c>
       <c r="B3" t="str"><f>""</f><v/></c></row>
       <row r="4"><c r="A4" s="3"><v>1</v></c><c r="B4" s="3"><v>59.999999</v></c>
@@ -271,9 +271,33 @@ test('offline reader preserves document order, page breaks and stored cell value
     assert.equal(await at(2, 0).locator('span').count(), 0)
     await at(1, 1).click()
     assert.equal(await page.locator('#address').innerText(), 'B2')
+    // The date fits the narrow column without changing the value copied.
+    const date = at(1, 3)
+    await date.click()
+    assert.equal(await date.innerText(), '1/21/2025')
+    assert.match(await at(0, 6).innerText(), /^#+$/)
+    const copied = await date.evaluate((cell) => {
+      const clipboardData = new DataTransfer()
+      cell.dispatchEvent(
+        new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData }),
+      )
+      return clipboardData.getData('text/plain')
+    })
+    assert.equal(copied, '1/21/2025')
+    const dateWidth = () =>
+      date.evaluate((cell) => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        const text = range.getBoundingClientRect(),
+          box = cell.getBoundingClientRect()
+        return text.left >= box.left && text.right <= box.right ? text.width : 0
+      })
+    const narrow = await dateWidth()
+    assert.ok(narrow > 0)
     await value.click()
     await page.locator('.column[data-index="3"]').dblclick()
     assert.equal(await value.innerText(), '12345678')
+    assert.ok((await dateWidth()) > narrow)
     await page.click('#restore')
     assert.match(await value.innerText(), /^#+$/)
     assert.equal(await page.locator('#cell-value').innerText(), '12345678')

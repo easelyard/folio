@@ -6,6 +6,7 @@ import {
   fitColumnText,
   measureBox,
   sheetMetrics,
+  shrinkToFit,
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
@@ -185,6 +186,44 @@ export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLEl
   const hashWidth = metrics.width('#')
   const room = available + (spacing ? spacing.left + spacing.right : 0)
   return '#'.repeat(Math.min(256, Math.max(1, Math.floor(room / Math.max(1, hashWidth)))))
+}
+
+// Use the same final face, run widths and insets as column AutoFit. Keep
+// the unscaled value for search, the value bar, and subsequent resizes.
+export function fittedLabel(cell: Cell | undefined, width: number) {
+  if (
+    !cell?.text ||
+    !shrinkToFit.has(cell) ||
+    cell.numberKind === 'invalid-date' ||
+    cell.style?.color === 'transparent' ||
+    cell.style?.whiteSpace === 'pre-wrap' ||
+    /[\r\n]/.test(cell.text)
+  )
+    return
+  const metrics = cellMetrics(cell)
+  const available = width - metrics.inset
+  if (available <= 0) return { text: '' }
+  const text = cell.general ? visibleValue(cell, Infinity) : cell.text
+  const natural = metrics.width(text)
+  const scale = natural > available ? available / natural : undefined
+  // The ordinary number painter also sets edge padding and expands fills.
+  return { scale, text: metrics.spacing ? undefined : text }
+}
+
+export function scaledLabel(box: HTMLElement, ratio: number) {
+  const label = document.createElement('span')
+  const align = box.style.textAlign
+  const x = align === 'center' || align === 'right' ? align : 'left'
+  const y = box.style.verticalAlign
+  // Align the unscaled grid track first, preserving that edge as the
+  // transform origin even when the track overflows the cell.
+  box.style.gridTemplateColumns = 'max-content'
+  box.style.justifyContent = 'unsafe ' + x
+  label.style.display = 'grid'
+  label.style.transform = 'scale(' + ratio + ')'
+  label.style.transformOrigin = x + ' ' + (y === 'top' || y === 'bottom' ? y : 'center')
+  box.replaceChildren(label)
+  return label
 }
 
 export function autoFit(

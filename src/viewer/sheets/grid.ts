@@ -4,7 +4,15 @@ import type { Workbook, CellHit, Reader, Position } from '../app/reader.js'
 import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
 import { t } from '../app/labels.js'
-import { autoFit, paintCellText, sheetLayout, visibleValue, type Axis } from './layout.js'
+import {
+  autoFit,
+  fittedLabel,
+  paintCellText,
+  scaledLabel,
+  sheetLayout,
+  visibleValue,
+  type Axis,
+} from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
 import { clipMerge } from './panes.js'
 import { pictureLayer } from './pictures.js'
@@ -103,13 +111,13 @@ export function sheetReader(
       w: number,
       h: number,
       txt: string | number,
-      wrapped = false,
+      modelSize = false,
     ) => {
       const el = document.createElement('div')
       el.className = kind
       el.textContent = String(txt)
-      if (wrapped && scale !== 1) {
-        // CSS zoom can round borders and change bitmap strikes. Wrap at
+      if (modelSize && scale !== 1) {
+        // CSS zoom can round borders and change bitmap strikes. Lay out at
         // the model's size, then scale around the far edge so shrinking
         // a cell cannot extend the scrollable area past the last cell.
         el.style.zoom = String(1 / scale)
@@ -138,7 +146,8 @@ export function sheetReader(
           bottom = rows[row + (data?.rowSpan ?? 1)]
         const w = right - cols[col],
           h = bottom - rows[row]
-        const spill = textOverflow(sheet, row, col, cols, fx, occupied, data)
+        const fit = fittedLabel(data, w)
+        const spill = fit ? undefined : textOverflow(sheet, row, col, cols, fx, occupied, data)
         if (spill) occupied = cols[col + 1] + spill.right
         if (
           col >= fx &&
@@ -146,7 +155,7 @@ export function sheetReader(
             right + (spill?.right ?? 0) <= dx + cols[fx])
         )
           continue
-        const wrapped = data?.style?.whiteSpace === 'pre-wrap'
+        const modelSize = !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
         const el = cell(
           'cell',
           gutter + cols[col] + (col < fx ? dx : 0),
@@ -154,7 +163,7 @@ export function sheetReader(
           w,
           h,
           '',
-          wrapped,
+          modelSize,
         )
         Object.assign(el.style, data?.style)
         const alignment = data?.style?.verticalAlign
@@ -162,14 +171,15 @@ export function sheetReader(
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
         let label: HTMLElement = el
-        if (spill) {
+        if (fit?.scale) label = scaledLabel(el, fit.scale)
+        else if (spill) {
           label = document.createElement('span')
           label.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
           label.style.justifyContent = spill.align
           el.classList.add('spill')
           el.replaceChildren(label)
         }
-        paintCellText(label, data, visibleValue(data, w, label))
+        paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.title = data?.text ?? ''
@@ -186,7 +196,7 @@ export function sheetReader(
             el,
             { row, col, left: cols[col], upper: rows[row], w, h },
             viewport,
-            wrapped ? scale : 1,
+            modelSize ? scale : 1,
           )
         el.dataset.row = String(row)
         el.dataset.col = String(col)

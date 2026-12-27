@@ -279,6 +279,7 @@ export type CellRun = {
   hyphen?: { advance: number; spacing: number }
 }
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
+export const shrinkToFit = new WeakSet<Cell>()
 
 // Keep only explicit font declarations on styles. A format can supply
 // grid dimensions without ever supplying a glyph to a populated cell.

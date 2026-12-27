@@ -3,6 +3,7 @@ import {
   displayText,
   indexedLookup,
   richCells,
+  shrinkToFit,
   sheetMetrics,
   rowPixels,
   type CellRun,
@@ -285,6 +286,7 @@ export function workbook(pkg: Package, path: string) {
               ? 'center'
               : undefined
         cell.style = aligned(xf?.style, align)
+        if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
         if (active.length) {
           if ((budget -= active.length) < 0) throw Error('Workbook too large')
           const style = active.find(({ a, b }) => col >= a.col && col <= b.col)?.style(row, col)

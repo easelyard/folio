@@ -3,6 +3,7 @@ import {
   indexedLookup,
   sheetWarnings,
   richCells,
+  shrinkToFit,
   type CellRun,
   sheetMetrics,
   rowPixels,
@@ -29,7 +30,7 @@ import {
 } from '../grid.js'
 
 type Style = Partial<CSSStyleDeclaration>
-type XF = { style: Style; format: number; pitch?: number }
+type XF = { style: Style; format: number; pitch?: number; shrink: boolean }
 type Label = {
   text: string
   formats?: Uint16Array
@@ -313,7 +314,8 @@ function xfStyle(
     style[`border${side}`] = width + 'px ' + line + ' ' + (color(colors[i] & 127) ?? 'black')
   }
   if (alignment & 8) wrapCell(style, name, mdw, aliases)
-  return { style, format: xf.u16(2), pitch }
+  const shrink = !xf.u8(7) && !!(xf.u8(8) & 16)
+  return { style, format: xf.u16(2), pitch, shrink }
 }
 
 const float = new DataView(new ArrayBuffer(8))
@@ -485,6 +487,7 @@ export function binaryWorkbook(
       if (report && rowHeight(row) && columnWidth(col)) report.cell(cell.text, style, label?.runs)
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
       cell.style = aligned(style, align)
+      if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
       cells.set(row * 256 + col, cell)
       if (
