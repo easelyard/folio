@@ -51,6 +51,60 @@ function plainText(item: Item): item is TextItem {
   )
 }
 
+// Use final positions inside a single line fragment. Automatic script
+// spacing and justification advance the next cell without widening
+// the text or its selection. Paint one rule after its last run.
+function underlineRuns(items: Item[]) {
+  const bidi =
+    /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
+  const suppressed = [] as const
+  const eligible = (item: Item): item is TextItem =>
+    plainText(item) &&
+    !!item.font.underlineScope &&
+    !bidi.test(item.text) &&
+    item.text !== '\t' &&
+    !item.field &&
+    item.width > 0
+  for (let i = 0; i < items.length; ) {
+    const start = i
+    const first = items[i++]
+    if (!eligible(first)) continue
+    const font = first.font
+    let last = first,
+      spaced = false
+    while (i < items.length) {
+      const next = items[i]
+      if (!eligible(next) || next.y !== first.y || next.height !== first.height) break
+      const gap = wordUnits(next.x - last.x - last.width)
+      if (gap < 0) break
+      const run = next.font
+      if (
+        run.underlineScope !== font.underlineScope ||
+        run.underline !== font.underline ||
+        run.underlineColor !== font.underlineColor ||
+        run.ink !== font.ink ||
+        run.background !== font.background ||
+        run.strike !== font.strike ||
+        run.caps !== font.caps ||
+        run.size !== font.size ||
+        run.identity.bold !== font.identity.bold ||
+        run.identity.italic !== font.identity.italic
+      )
+        break
+      spaced ||= gap > 0
+      last = next
+      i++
+    }
+    // A new stroke resets the dash or wave phase even between touching runs.
+    if (last === first || (!spaced && !/dash|dotted|wav/i.test(font.underline ?? ''))) continue
+    for (let j = start; j < i - 1; j++) {
+      const part = items[j]
+      if (part.kind === 'text') part.underlineSpans = suppressed
+    }
+    last.underlineSpans = [[first.x - last.x, last.x - first.x + last.width]]
+  }
+}
+
 const joinedAscii = (left: string, right: string) =>
   /[a-z0-9]$/i.test(left) && /^[a-z0-9]/i.test(right)
 
@@ -279,6 +333,7 @@ export function finishLine(
     mathSize = 0
   let hasPicture: boolean | undefined
   let decorated = false,
+    underlined = false,
     runAbove = 0,
     runBelow = 0
   // An ASCII number may share the East Asian body family under a
@@ -335,6 +390,7 @@ export function finishLine(
       if (i === 0 && labelTop !== undefined) continue
       if (item.text === '\t') start = i + 1
       const font = item.font
+      if (font.underlineScope) underlined = true
       // A border beginning with an ordinary space contributes no extra
       // line height. A nonbreaking space retains the border clearance.
       if (font.border && !metrics.legacy) {
@@ -874,6 +930,7 @@ export function finishLine(
     previousAdjusted = adjusted
   }
 
+  if (underlined && !metrics.vertical && compact.length > 1) underlineRuns(compact)
   if (decorated) characterBorders(compact)
   return { items: compact, height, breakHint, baseline }
 }

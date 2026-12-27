@@ -1949,6 +1949,57 @@ test('Word justifies Japanese body and table text across split Western words', a
   }
 })
 
+test('Word underlines automatic and distributed spacing within one run group', async (t) => {
+  const page = await openPage(t)
+  const run = (text, u = 'single', color = 'FF0000') => `<w:r><w:rPr>
+    <w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic"/>
+    <w:sz w:val="21"/><w:lang w:eastAsia="ja-JP"/><w:u w:val="${u}" w:color="${color}"/>
+    </w:rPr><w:t>${text}</w:t></w:r>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p>${run('山A')}${run('川')}</w:p>
+      <w:p><w:pPr><w:jc w:val="distribute"/></w:pPr>${run('ABC')}</w:p>
+      <w:p>${run('山A川', 'words')}</w:p>
+      <w:p>${run('山')}${run('A', 'single', '0000FF')}${run('川')}</w:p>
+      <w:sectPr><w:pgSz w:w="4320" w:h="5760"/><w:pgMar w:top="720" w:bottom="720"
+        w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const rows = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const size = file.pageSize(0)
+    canvas.width = size.width * 4
+    canvas.height = size.height * 4
+    const c = canvas.getContext('2d', { willReadFrequently: true })
+    const items = await file.renderPage(0, canvas)
+    return [...Map.groupBy(items, (item) => item.y).values()].map((row) =>
+      row.slice(1).map((next, i) => {
+        const prev = row[i]
+        const gap = next.x - prev.x - prev.width
+        const x = next.x - gap / 2
+        const y = next.y + next.height
+        const pixel = c.getImageData(x * 4, y * 4 - 1, 1, 1).data
+        return { gap, red: pixel[0] > 200 && pixel[1] < 50 }
+      }),
+    )
+  })
+  // The quarter-em script gaps remain outside the selection boxes.
+  assert.deepEqual(
+    rows[0].map(({ gap }) => gap),
+    [3.5, 3.5],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.map(({ red }) => red)),
+    [
+      [true, true],
+      [true, true],
+      [false, false],
+      [false, false],
+    ],
+  )
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

@@ -140,6 +140,7 @@ export interface Font extends MeasuredFont, LineFont {
   ink: string
   underline?: string
   underlineColor?: string
+  underlineScope?: number
   eastAsianCell?: boolean
   japanese?: boolean
   japaneseLanguage?: boolean
@@ -683,11 +684,15 @@ export class WordStyles {
     return setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang')
   }
 
-  runFonts(props: NodeRef[], link: boolean, rotate: boolean) {
+  runFonts(props: NodeRef[], link: boolean, rotate: boolean, scope?: number) {
     const language = this.language(props)
     const script = scriptFor(language)
-    const make = (name: FontRequest, east = false) =>
-      this.createFont(props, name, east, script, link, rotate)
+    const make = (name: FontRequest, east = false) => {
+      const font = this.createFont(props, name, east, script, link, rotate)
+      if (scope && font.underline && font.underline !== 'words' && !complex)
+        font.underlineScope = scope
+      return font
+    }
     const complex =
       !this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))
     if (complex) {

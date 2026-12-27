@@ -275,6 +275,8 @@ export function* paragraphRuns(
       ? tocTargets(p)
       : undefined
   const fields = complexFields(p)
+  let parent: Element | null = null,
+    scope = 0
   for (const r of inline(p, 0, fields?.nested)) {
     if (fields?.results.has(r)) continue
     if (r.localName === 'oMath' || r.localName === 'oMathPara') {
@@ -310,7 +312,21 @@ export function* paragraphRuns(
       ['true', '1', 'on'].includes(setting(rp, 'eastAsianLayout', key) ?? '')
     const fit = property(rp, 'fitText')
     const rotate = on('vert') && !on('combine') && !fit && rtl === enabled(property(rp, 'rtl'))
-    const { latin, asian, latinOnly, slot } = styles.runFonts(rp, link, rotate)
+    // A rule can cross script slots or runs inside one hyperlink, but
+    // never enter or leave that hyperlink, even with identical colors.
+    // A complex field's result can be ordinary runs between markers.
+    const boundary = fields && get(r, 'fldChar')
+    if (boundary || parent !== r.parentElement) {
+      parent = boundary ? null : r.parentElement
+      scope++
+    }
+    const horizontal = !rtl && (parent === p || (link && parent?.parentElement === p))
+    const { latin, asian, latinOnly, slot } = styles.runFonts(
+      rp,
+      link,
+      rotate,
+      horizontal ? scope : undefined,
+    )
     if (tocLink) {
       // Print the paragraph's ink and direct overrides, retaining the
       // character style's other attributes and the cached result text.
