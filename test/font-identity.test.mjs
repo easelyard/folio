@@ -7,7 +7,9 @@ async function loadFonts() {
   const { outputFiles } = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
-      contents: `export { embeddedFaces } from './family.ts'
+      contents: `export const host = document
+                 export { deviceLatinWidths, latinWidths } from './latinWidths.ts'
+                 export { embeddedFaces } from './family.ts'
                  export { prepareFonts } from './registry.ts'
                  export { fontIdentity, calibratedWidth, digitEm } from './metrics.ts'`,
     },
@@ -93,4 +95,49 @@ test('fontFaces keep only signed space adjustments, including for synthetic bold
   assert.equal(bold.spacePairs, regular.spacePairs)
   for (const name of ['Plain', 'Invalid'])
     assert.equal(fontIdentity(name, fonts).embedded.spacePairs, undefined)
+})
+
+test('device advances require a matching installed style before correcting synthetic bold italic', async (t) => {
+  const { host, fontIdentity, deviceLatinWidths, latinWidths } = await loadFonts()
+  const probe = (fonts) => fontIdentity('Garamond', fonts, true, true)
+  const fonts = new Map()
+  const cut = (bold, italic) =>
+    latinWidths(fontIdentity('Garamond', fonts, bold, italic), fonts, false, false)
+  const italic = cut(false, true),
+    bold = cut(true, false),
+    plain = cut(false, false)
+  let variant = false
+  // The browser emboldens the italic. Device text instead slants
+  // the bold weight. A changed final ASCII width invalidates the match.
+  t.after(() => {
+    delete host.createElement
+  })
+  host.createElement = () => ({
+    getContext: () => ({
+      save() {},
+      restore() {},
+      measureText(text) {
+        const table = this.font.includes('italic')
+          ? italic
+          : this.font.includes('bold')
+            ? bold
+            : plain
+        const em = Number(/(\d+)px/.exec(this.font)[1])
+        let units = 0
+        for (const ch of text)
+          units += table.ascii[ch.charCodeAt(0) - 32] + Number(variant && ch === '~')
+        return { width: (units * em) / table.em }
+      },
+    }),
+  })
+  const resolve = (map) => deviceLatinWidths(probe(map), map, false, true)
+  assert.equal(deviceLatinWidths(probe(fonts), fonts), undefined)
+  const cutWidths = resolve(fonts)
+  assert.notEqual(bold.ascii[1], italic.ascii[1])
+  assert.equal(cutWidths.units('!'), bold.ascii[1])
+  assert.equal(cutWidths.simulatedBold, false)
+  assert.equal(resolve(new Map([['garamond', 'Private']])), undefined)
+  variant = true
+  assert.equal(resolve(new Map()), undefined)
+  assert.equal(resolve(fonts).units('!'), bold.ascii[1])
 })
