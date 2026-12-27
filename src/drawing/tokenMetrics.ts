@@ -372,6 +372,7 @@ export function latinKerning(frame: TextFrame, left: Run, right: Run, widths: Gl
     return 0
   const a = (left.displayText ?? left.text).at(-1)!
   const b = (right.displayText ?? right.text)[0]
+  if (left.meiryoPairs && a === '-') return 0
   if (right.substituteWidths)
     return (right.substituteWidths.pairs?.get(a + b) ?? 0) * right.font.size
   const first = widths.get(a),
@@ -602,11 +603,11 @@ function reducedAdvance(c: TextFrame['c'], text: string, run: Run) {
 function designAdvance(c: TextFrame['c'], text: string, style: Run) {
   if (style.reduced) return reducedAdvance(c, text, style)
   if (style.substituteWidths) return substituteAdvance(c, text, style)
-  // Mixed runs have no Latin kerning override. Keep their ASCII glyphs
-  // isolated so the browser's automatic pairs cannot move a line break.
+  // Isolate mixed runs and explicitly positioned pairs so automatic
+  // browser kerning cannot move a line break.
   if (
     style.slideWidths &&
-    !style.font.kerning &&
+    (!style.font.kerning || style.meiryoPairs) &&
     (simSun(style.font.identity.family) ? simSunLatin : /^[\x20-\x7e]+$/).test(text)
   )
     return roundedAdvance(c, text, style, style.slideWidths, true)

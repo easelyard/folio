@@ -79,7 +79,12 @@ function* separateSymbols(parts: string[], { raw, symbols }: SymbolSlots) {
 // Punctuation and formatting can split an ASCII pair into two tokens.
 function mixedPair(left: Run, right: Run) {
   const pairs = right.meiryoPairs
-  if (!pairs || !left.meiryoPairs || left.font.face !== right.font.face) return 0
+  if (
+    !pairs ||
+    (!left.meiryoPairs && left.font.kerning !== 'normal') ||
+    left.font.face !== right.font.face
+  )
+    return 0
   const a = (left.displayText ?? left.text).at(-1)!
   const b = (right.displayText ?? right.text)[0]
   return (pairs.get(a + b) ?? 0) * right.font.size
@@ -319,6 +324,10 @@ export function lineBuilder(
     if (widths) content = notoGlyphs(frame, latin, content, widths)
     if (slideHorizontal) {
       if (/[ -~°\u00a0–—‘’“”•…]/u.test(content)) prepareEastAsianWidths(frame, latin, true)
+      // Share plain Latin measurements while the cache can still hold
+      // every printable ASCII glyph for the per-glyph paint pass.
+      if (widths && latin.meiryoPairs && latin.slideWidths && widths.size + 95 < 256)
+        latin.slideWidths = widths
       if (east.test(content)) prepareEastAsianWidths(frame, asian, false)
     }
     if (latin.meiryoLatin) {

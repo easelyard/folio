@@ -128,6 +128,8 @@ function wrapParagraph(
   // The sign may be in its own run. Preserve shaping across the whole
   // paragraph when a custom face supplies any part of the measurement.
   let degree = false
+  let ascii = true
+  let hyphenated = false
   const diagram =
     isDiagramText(frame) &&
     (!frame.vertical || ['horz', 'vert', 'vert270'].includes(frame.vertical))
@@ -137,6 +139,11 @@ function wrapParagraph(
       if (r.localName !== 'r' && r.localName !== 'fld')
         return ['pPr', 'br', 'endParaRPr'].includes(r.localName)
       const text = runText(r)
+      if (/^[ -~]*$/.test(text)) {
+        hyphenated ||= text.includes('-')
+        return true
+      }
+      ascii = false
       degree ||= text.includes('°')
       return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
     })
@@ -275,6 +282,19 @@ function wrapParagraph(
         advances.set(latin.font.face, widths)
       }
     }
+    // A hard hyphen stops Meiryo pair positioning on either side.
+    // Apply the same lookup to adjacent runs even if the hyphen is alone.
+    if (
+      widths &&
+      ascii &&
+      hyphenated &&
+      kern &&
+      latin.meiryoLatin &&
+      !embedded &&
+      !latin.font.spacing &&
+      !yes(prop(ps, 'rtl'))
+    )
+      latin.kernAscii = true
     // Persisted diagrams retain shaped advances. Apply their threshold
     // to measurement and paint without rounding individual glyphs.
     const setKerning = widths || (diagram && plainLatin && threshold >= 0)
