@@ -1,4 +1,4 @@
-import { clusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
+import { clusters, joinedClusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
 import { aptosWidths, aptosStyle, pairTable, romanMetrics, slant } from './romanAdvances.js'
@@ -498,18 +498,18 @@ function measuredOffice(name: string, cut: number, modern = true) {
       : extra
         ? pair(pairTable([...officePairs[group], ...extra]), 2048 / em)
         : (officeKerning[group] ??= pair(pairTable(officePairs[group]), 2048 / em))
-  const ligatures = liga && new Map(liga.map((v, i) => [clusters[i], v]))
+  const keys = face.joined ? joinedClusters : clusters
+  const ligatures = liga && new Map(liga.map((v, i) => [keys[i], v]))
   // In Candara and Constantia a joined glyph retains its outside
   // pair adjustments. Only suppress pairs inside the ligature.
-  const joined = ligatures?.has('fb') ? ligatures : undefined
   const shaped: Pair | undefined =
-    joined && kern
-      ? (a, b) => (a === 0x66 && joined.has(String.fromCharCode(a, b)) ? 0 : kern(a, b))
+    face.joined && ligatures && kern
+      ? (a, b) => (a === 0x66 && ligatures.has(String.fromCharCode(a, b)) ? 0 : kern(a, b))
       : kern
   return (officeCache[slot] = {
     ...officeWidths({ widths, average }, liga ? shaped : undefined, simulated, em),
     office: face.style,
-    classicPair: liga && !joined ? undefined : kern,
+    classicPair: liga && !face.joined ? undefined : kern,
     // Regular Candara drops the trailing f adjustment on its ff glyph.
     separateLigatures: name === 'candara' && cut === 0,
     ligatures,

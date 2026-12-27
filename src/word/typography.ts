@@ -71,9 +71,9 @@ function supportedLatin(text: string, widths?: Font['latinWidths']) {
   return true
 }
 
-// In the Aptos cuts, ff loses both neighbours. A following i or l
-// keeps its right-hand pair. Only standalone fl loses that pair,
-// while fi retains both. Keep indices aligned with the source text.
+// Mask ff and the last letter of standalone fl for cuts that suppress
+// those pairs. A following letter in a longer ligature keeps its own
+// pairs. Keep all indices aligned with the source text.
 function kerningText(text: string, font: Font) {
   if (
     font.noLigatures ||
@@ -83,6 +83,23 @@ function kerningText(text: string, font: Font) {
   )
     return text
   return text.replace(/ff/g, '\ufffc\ufffc').replace(/fl/g, 'f\ufffc')
+}
+
+// Match the longest measured ligature first. The keys are literal
+// lowercase letters from the built-in width tables. Contiguous Han
+// share an origin in the Japanese substitute's paint pass.
+const hanPieces = /[\u3400-\u9fff\uf900-\ufaff]+|./gu
+const ligaturePatterns = new WeakMap<ReadonlyMap<string, number>, RegExp>()
+function glyphs(text: string, ligatures?: CellProfile['ligatures'], table?: JapaneseWidths) {
+  if (!ligatures || text.length < 2 || !/[ft]/.test(text))
+    return table ? (text.match(hanPieces) ?? []) : text
+  let pattern = ligaturePatterns.get(ligatures)
+  if (!pattern) {
+    const keys = [...ligatures.keys()].sort((a, b) => b.length - a.length)
+    pattern = new RegExp(keys.join('|') + '|' + hanPieces.source, 'gu')
+    ligaturePatterns.set(ligatures, pattern)
+  }
+  return text.match(pattern) ?? []
 }
 
 function classicText(text: string, font: Font) {
@@ -487,23 +504,6 @@ export class WordMeasure {
     return Math.max(0, width) * (glyph === undefined ? text.length : 1)
   }
 
-  // Use the same glyph groups for measurement and paint. Contiguous Han
-  // stay together and each standard ligature receives a single advance.
-  private substitutePieces(
-    text: string,
-    { table, ligatures }: Pick<CellProfile, 'table' | 'ligatures'>,
-  ) {
-    if (ligatures?.has('fb') && !table) return text.matchAll(/ff[bhijkl]|f[bfhijkl]|./gu)
-    if (ligatures?.has('ft') && !table) return text.matchAll(/ff[il]|f[fijlt]|t[it]|./gu)
-    const pieces =
-      ligatures && text.includes('f')
-        ? /[\u3400-\u9fff\uf900-\ufaff]+|ff[il]|f[fil]|./gu
-        : table
-          ? /[\u3400-\u9fff\uf900-\ufaff]+|./gu
-          : /./gu
-    return text.matchAll(pieces)
-  }
-
   // Round each installed glyph in its native design units before
   // applying the run's tracking. Keep the browser's shaped advance.
   private scaledAdvance(
@@ -517,11 +517,8 @@ export class WordMeasure {
       units = 0
     // A standard ligature rounds as a single installed glyph. Preserve
     // the shaped advance below when a different substitution occurred.
-    const ligatures = !spacing && !font.noLigatures && font.localLatin?.ligatures
-    const pieces =
-      ligatures && /[ft]/.test(text) ? this.substitutePieces(text, { ligatures }) : text
-    for (const part of pieces) {
-      const ch = typeof part === 'string' ? part : part[0]
+    const ligatures = spacing || font.noLigatures ? undefined : font.localLatin?.ligatures
+    for (const ch of glyphs(text, ligatures)) {
       let glyph = this.glyphUnits.get(ch)
       if (glyph === undefined) {
         if (--this.budget < 0) throw Error('Document layout too large')
@@ -608,10 +605,8 @@ export class WordMeasure {
     const simple = latin.test(text)
     if (profile?.substitute) {
       let width = 0
-      if (profile.ligatures && text.length > 1 && /[ft]/.test(text)) {
-        for (const part of this.substitutePieces(text, profile))
-          width += this.substituteWidth(part[0], font, profile)
-      } else for (const ch of text) width += this.substituteWidth(ch, font, profile)
+      for (const ch of glyphs(text, profile.ligatures))
+        width += this.substituteWidth(ch, font, profile)
       return this.classicAdvance(text, font, width)
     }
     // At small sizes a fractional CSS em can accumulate rounding
@@ -835,27 +830,25 @@ export class WordMeasure {
         this.budget -= text.length
         if (this.budget < 0) throw Error('Document layout too large')
         const spans: CaseSpan[] = []
-        let x = 0
+        let x = 0,
+          start = 0
         const keys = font.classicPair ? kerningText(text, font) : text
-        for (const part of this.substitutePieces(text, profile)) {
-          if (part.index && font.classicPair)
+        for (const ch of glyphs(text, profile.ligatures, profile.table)) {
+          if (start && font.classicPair)
             x +=
-              font.classicPair(keys.charCodeAt(part.index - 1), keys.charCodeAt(part.index)) *
+              font.classicPair(keys.charCodeAt(start - 1), keys.charCodeAt(start)) *
               (font.pairSize ?? font.size)
-          const length = this.substituteWidth(part[0], font, profile)
+          const length = this.substituteWidth(ch, font, profile)
           // Only the supported Latin glyphs share the bounded ink cache.
           // Its pair spacing moves the pen independently of the glyph fit.
-          let ink = profile.letters?.get(part[0])
+          let ink = profile.letters?.get(ch)
           if (!ink) {
-            ink = this.fittedInk(part[0], font, length)
-            profile.letters?.set(part[0], ink)
+            ink = this.fittedInk(ch, font, length)
+            profile.letters?.set(ch, ink)
           }
-          spans.push({
-            start: part.index,
-            end: part.index + part[0].length,
-            x,
-            font: ink,
-          })
+          const end = start + ch.length
+          spans.push({ start, end, x, font: ink })
+          start = end
           x += length
         }
         if (profile.letters) item.latinSpans = spans
