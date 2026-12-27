@@ -4,7 +4,10 @@ import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
 import { sheetStyles } from '../fonts/deviceData.js'
 import { documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
-import { uiSemilight } from '../fonts/family.js'
+import { japaneseFamily, substitute, uiSemilight } from '../fonts/family.js'
+import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
+import { missingLatinWidths } from '../fonts/latinWidths.js'
+import { missingAsian } from '../fonts/wordAsianWidths.js'
 import {
   fontIdentity,
   metricFace,
@@ -216,6 +219,7 @@ export const sheetMetrics = new WeakMap<
   {
     anchors: AnchorMap
     standard?: number
+    grid?: RotationGrid
     exceptions?: Map<number, number>
     extra?: Map<number, number>
   }
@@ -620,18 +624,135 @@ export function cellMetrics(cell: Cell) {
   }
 }
 
-// Measure untransformed text in layout pixels. Bounding rectangles
-// include transforms and zoom on the embedding page.
-export function orientedSize(style: CSSStyleDeclaration, rotation: number) {
+type RotationGrid = { mdw: number; aliases?: ReadonlyMap<string, string> }
+
+// Each upright letter advances by one worksheet pitch. Wrapping
+// treats a hard break as a new column and uses the longest column.
+function stackedHeight(cell: Cell) {
+  const wrap = cell.style?.whiteSpace === 'pre-wrap'
+  let height = 0,
+    column = 0
+  const runs = richCells.get(cell)
+  for (const run of runs ?? [cell]) {
+    const line = run.style?.lineHeight ?? cell.style?.lineHeight
+    if (!line?.endsWith('px')) return
+    const pitch = parseFloat(line)
+    for (const ch of displayText(run.text)) {
+      // A hard break terminates an unwrapped rich column, unlike a
+      // plain string where the break consumes another grid position.
+      if (runs && !wrap && ch === '\n') return column + 1
+      if (wrap && ch === '\n') {
+        height = Math.max(height, column)
+        column = 0
+      } else if (!/[\u0300-\u036f]/u.test(ch)) column += pitch * (wrap ? ch.length : 1)
+    }
+  }
+  return Math.max(height, column) + 1
+}
+
+// Measure on the half-pixel grid. Use a missing face's profile only
+// when neither an alias nor a local or CSS face supplies the glyphs.
+function rotationFont(
+  c: CanvasRenderingContext2D,
+  style?: Style,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const { face, size, identity } = cellFont(style)
+  const em = Math.round(2 * size)
+  c.font = face.replace(/[\d.]+px/, em + 'px')
+  const names = japaneseFamily(identity.name)
+  const fonts =
+    aliases &&
+    !substitute(aliases, identity.name) &&
+    !sheetAliasTarget(identity.name.toLowerCase(), aliases)
+      ? aliases
+      : undefined
+  const latin = fonts && !names && missingLatinWidths(identity, fonts, false)
+  const table =
+    fonts &&
+    names?.[0] === 'MS PGothic' &&
+    !identity.bold &&
+    !identity.italic &&
+    missingAsian(identity, fonts, ...names)
+      ? japaneseWidths.get(names[0])
+      : undefined
+  const widths = new Map<string, number>()
+  return (ch: string) => {
+    const known = widths.get(ch)
+    if (known !== undefined) return known
+    const ratio = table
+      ? japaneseAdvance(ch, table) / 256
+      : latin && ch >= ' ' && ch <= '~'
+        ? latin.units(ch) / latin.em
+        : 0
+    const value = Math.round(ch === '\n' ? em / 2 : ratio ? ratio * em : c.measureText(ch).width)
+    if (widths.size < 128) widths.set(ch, value)
+    return value
+  }
+}
+
+// Round each unkerned advance before projecting the line. Keep complex
+// shaping on the browser path, including when canvas is unavailable.
+function projectedHeight(cell: Cell, cos: number, sin: number, { mdw, aliases }: RotationGrid) {
+  if (!/^[ -~\n\r\u3400-\u9fff]+$/.test(cell.text)) return
+  const c = (context ??= document.createElement('canvas').getContext('2d'))
+  if (!c) return
+  const wrap = cell.style?.whiteSpace === 'pre-wrap'
+  const runs = richCells.get(cell)
+  let width = 0,
+    pitch = 0,
+    advance = 0
+  c.save()
+  try {
+    c.fontKerning = 'none'
+    c.letterSpacing = '0px'
+    const base = rotationFont(c, cell.style, aliases)
+    const margin = Math.ceil(base('0') / 4)
+    spans: for (const run of runs ?? [cell]) {
+      const style = runs ? { ...cell.style, ...run.style } : cell.style
+      if (!style?.lineHeight?.endsWith('px')) return
+      pitch = Math.max(pitch, parseFloat(style.lineHeight))
+      const measure = runs ? rotationFont(c, style, aliases) : base
+      for (const ch of displayText(run.text)) {
+        if (ch === '\n' && wrap) {
+          width = Math.max(width, advance)
+          advance = 0
+        } else if (ch === '\n' && runs && !cos) break spans
+        else advance += measure(ch)
+      }
+    }
+    width = Math.max(width, advance)
+    // A quarter turn uses the horizontal track's grid allowance.
+    const gap = cos ? 0.5 : Math.max(1.5, Math.ceil(width / (8 * mdw)) / 2)
+    return (width / 2 + margin) * sin + pitch * cos + gap
+  } finally {
+    c.restore()
+  }
+}
+
+// Read layout pixels before embedding transforms or zoom. Imported
+// rows use the worksheet grid. Explicit row AutoFit also leaves
+// room for the browser's full label, even above the file format cap.
+export function orientedSize(
+  style: CSSStyleDeclaration,
+  rotation: number,
+  cell?: Cell,
+  grid?: RotationGrid,
+  imported = false,
+) {
   const w = parseFloat(style.width),
     h = parseFloat(style.height)
   let width = w,
-    height = h
-  if (rotation !== 255) {
+    height = h,
+    target
+  if (rotation === 255) target = cell && stackedHeight(cell)
+  else {
     const { cos, sin } = rotationAxes(rotation)
     width = w * cos + h * sin
     height = w * sin + h * cos
+    target = cell && grid && projectedHeight(cell, cos, sin, grid)
   }
+  if (target) height = imported ? target : Math.max(target, height)
   height += parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
   return { width, height }
 }

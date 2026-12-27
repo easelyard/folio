@@ -688,7 +688,7 @@ export function binaryWorkbook(
       },
     }
     if (automatic || media.anchors.size)
-      sheetMetrics.set(sheet, { anchors: media.anchors, standard: automatic })
+      sheetMetrics.set(sheet, { anchors: media.anchors, standard: automatic, grid: wrapped.grid })
     return sheet
   })
   const activeSheet = Math.max(

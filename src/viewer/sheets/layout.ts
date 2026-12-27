@@ -297,7 +297,9 @@ export function autoFit(
         )
         const style = getComputedStyle(probe)
         if (rotation) {
-          const extent = orientedSize(style, rotation)
+          const extent = floors
+            ? orientedSize(style, rotation, cell, floors.grid)
+            : orientedSize(style, rotation)
           size = axis === 'row' ? extent.height : extent.width + cellMetrics(cell).inset
         } else size = parseFloat(style.height)
       }

@@ -118,7 +118,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c>
       <c r="E8" s="21" t="str"><v>Test Case Up</v></c></row>
       <row r="9"><c r="A9" s="18" t="str"><v>春夏秋冬</v></c></row>
-      <row r="10"><c r="A10" s="19" t="str"><v>ABCDEFGH</v></c></row></sheetData>
+      <row r="10"><c r="A10" s="19" t="str"><v>ABCDEFGH</v></c></row>
+      <row r="11" ht="84"><c r="A11" s="18" t="str"><v>AB&#10;CDE</v></c></row>
+      <row r="12"><c r="A12" s="21" t="str"><v>Spring Golden Autumn</v></c></row></sheetData>
       <conditionalFormatting sqref="E7"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F7"><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <mergeCells><mergeCell ref="A1:B1"/><mergeCell ref="A8:B8"/></mergeCells>
@@ -193,6 +195,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         warnings,
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
+        heights: [8, 9, 10, 11].map((row) => sheet.rowHeight(row)),
         dates: [dates(sheet), dates(other)],
         signs: Array.from({ length: 6 }, (_, i) => sheet.cell(4, i).text),
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
@@ -219,6 +222,9 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.ok(result.black && result.green)
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])
+  // Calibri 11. Stack each letter at the 19 px pitch, reflow the stale
+  // two-column stack, and keep the wrapped diagonal at the row floor.
+  assert.deepEqual(result.heights, [77, 70, 58, 19])
   assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
   assert.deepEqual(result.signs, ['-1.5', '-2', '0', '-0.0', '-0    ', '-1 1/2'])
   assert.deepEqual(result.dates, [

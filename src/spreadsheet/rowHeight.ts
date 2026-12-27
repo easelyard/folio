@@ -59,12 +59,14 @@ export class WrappedRows {
   private pending: number[] = []
 
   private readonly spacing
+  readonly grid
 
   constructor(
     private stride: number,
     mdw: number,
     aliases?: ReadonlyMap<string, string>,
   ) {
+    this.grid = { mdw, aliases }
     // Give generated spacing runs their own budget, independent of authored runs.
     this.spacing = wrapSpacing(mdw, aliases, limits.runs)
   }
@@ -80,6 +82,7 @@ export class WrappedRows {
     if (!this.oriented.cells || !cellRotations.has(cell)) return
     this.rotations.push(index)
     this.oriented.cells--
+    return true
   }
 
   // BIFF can supply a ROW record after its labels.
@@ -132,6 +135,7 @@ export class WrappedRows {
     const wrapCount = pending.length
     if (reflow?.size) {
       const wraps = new Set(pending)
+      for (const index of rotations) wraps.add(index)
       for (const [index, cell] of cells) {
         const row = Math.floor(index / this.stride)
         if (!reflow.has(row) || !cell.text || wraps.has(index) || !columnWidth(index % this.stride))
@@ -151,6 +155,7 @@ export class WrappedRows {
       box: HTMLElement
       wrap: boolean
       rotation?: number
+      cell: Cell
       substitute?: Cell
     }[] = []
     for (const [i, index] of pending.entries()) {
@@ -191,21 +196,32 @@ export class WrappedRows {
           span.style.cssText = 'all:unset;' + span.style.cssText
       }
       root.appendChild(box)
-      boxes.push({ row, box, wrap, rotation, substitute })
-      if (wrap) measured.add(row)
+      boxes.push({ row, box, wrap, rotation, substitute, cell })
+      if (wrap || rotation) measured.add(row)
       budget.characters -= cell.text.length
       budget.runs -= runs
     }
     if (!boxes.length) return
     try {
       document.body.appendChild(host)
-      for (const { row, box, wrap, rotation, substitute } of boxes) {
+      for (const { row, box, wrap, rotation, substitute, cell } of boxes) {
         // The resolved border-box height stays in layout pixels even
         // when the embedding page scales the document.
         const style = document.defaultView.getComputedStyle(box)
         if (rotation) {
-          const height = orientedSize(style, rotation).height
+          const oblique = rotation !== 255 && rotation !== 90 && rotation !== 180
+          // A wrapped diagonal uses the available row height. It can
+          // shorten a stale automatic height but never grows the row.
+          const wrapped = oblique && cell.style?.whiteSpace === 'pre-wrap'
+          const raw = orientedSize(style, rotation, cell, this.grid, true).height
+          const height = wrapped ? Math.min(rowHeight(row), raw) : raw
+          if (!(height > 0 && Number.isFinite(height))) {
+            reflow?.delete(row)
+            continue
+          }
           const required = Math.min(546, Math.ceil(height * 2) / 2)
+          const floor = reflow?.get(row)
+          if (floor !== undefined && required > floor) reflow?.set(row, required)
           if (required > rowHeight(row)) heights.set(row, required)
           continue
         }

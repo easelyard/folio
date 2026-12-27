@@ -233,6 +233,7 @@ export function workbook(pkg: Package, path: string) {
       let down = rowStyle ? (rowXF?.below ?? below.height) : 0
       let up = rowStyle ? (rowXF?.pitch ?? automatic) - down : 0
       let hasWrap = false
+      let hasRotation = false
       let hasRich = false
       let col = -1
       for (const node of children(line, 'c')) {
@@ -310,10 +311,13 @@ export function workbook(pkg: Package, path: string) {
         }
         if ((text || numeric) && columnWidth(col)) {
           if (report && rowHeight(row)) report.cell(text, xf?.style, label?.runs)
-          if (resize && !uncached && xf?.rotation && !line.hasAttribute('ht'))
-            wrapped.considerRotation(index, cell)
-          if (uncached || !xf?.measurable || !xf.pitch || label?.measurable === false)
-            canShrink = false
+          // A stored height can be a stale automatic measurement in
+          // either direction. Measure the final label after merges.
+          if (uncached || !xf?.pitch || label?.measurable === false) canShrink = false
+          if (resize && !uncached && xf?.rotation) {
+            if (wrapped.considerRotation(index, cell)) hasRotation = true
+            else canShrink = false
+          } else if (!xf?.measurable) canShrink = false
           if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {
             if (resize) {
               hasWrap = true
@@ -352,18 +356,18 @@ export function workbook(pkg: Package, path: string) {
       wrappedCells.clear()
       if (floor !== automatic) exceptions.set(row, floor)
       if (resize && floor !== rowHeight(row)) {
-        if (hasDrawings && !hasWrap && !extra.has(row)) canShrink = false
+        if (hasDrawings && !hasWrap && !hasRotation && !extra.has(row)) canShrink = false
         // A cached, taller single-line font can be more precise than its
         // estimated pitch. Discard stale caches for ordinary uniform rows.
         if (
           !line.hasAttribute('ht') ||
-          (hasRich && floor > rowHeight(row)) ||
-          (!hasWrap && canShrink && floor <= automatic)
+          ((hasRich || hasRotation) && floor > rowHeight(row)) ||
+          (!hasWrap && !hasRotation && canShrink && floor <= automatic)
         )
           singleLines.set(row, floor)
-        else if (hasWrap && canShrink && rowHeight(row) > floor) {
+        else if ((hasRotation || hasWrap) && canShrink && rowHeight(row) > floor) {
           reflow.set(row, floor)
-          if (hasDrawings && !extra.has(row)) guarded.add(row)
+          if (hasDrawings && !hasRotation && !extra.has(row)) guarded.add(row)
         }
       }
     }
@@ -463,6 +467,7 @@ export function workbook(pkg: Package, path: string) {
     sheetMetrics.set(sheets[sheets.length - 1], {
       anchors: media.anchors,
       standard: automatic,
+      grid: wrapped.grid,
       exceptions,
       extra,
     })

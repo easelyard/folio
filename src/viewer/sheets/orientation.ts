@@ -68,7 +68,8 @@ export function orientLabel(
   if (rotation === 255) {
     // Stack upright graphemes in a single selectable text flow. A fixed
     // height wraps into columns. Hard line breaks also start new columns.
-    label.style.writingMode = 'vertical-rl'
+    // Explicit lines of a wrapped stack read from left to right.
+    label.style.writingMode = wrap && /[\r\n]/.test(cell.text) ? 'vertical-lr' : 'vertical-rl'
     label.style.textOrientation = 'upright'
     label.style.lineBreak = 'anywhere'
     label.style.textAlign = label.style.alignSelf
