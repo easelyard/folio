@@ -1067,6 +1067,24 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
   assert.equal(result.first, '桜と梅（「樹木」）、')
 })
 
+test('Word spaces East Asian text on both sides of a superscript digit', async (t) => {
+  const page = await openPage(t)
+  const run = (text, align = '') => `<w:r><w:rPr>
+    <w:rFonts w:ascii="MS Mincho" w:eastAsia="MS Mincho"/><w:sz w:val="24"/>
+    ${align}<w:lang w:eastAsia="ja-JP"/></w:rPr><w:t>${text}</w:t></w:r>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body><w:p>
+      ${run('春')}${run('2', '<w:vertAlign w:val="superscript"/>')}${run('秋')}
+    </w:p><w:sectPr/></w:body></w:document>`),
+  })
+  const [[left, digit, right]] = await render(page, doc)
+  // Each side gets a quarter of the preceding run's em.
+  const gap = (a, b) => b.x - a.x - a.width
+  assert.ok(Math.abs(gap(left, digit) - left.height / 4) < 0.05)
+  assert.ok(Math.abs(gap(digit, right) - digit.height / 4) < 0.05)
+})
+
 test('Word wraps superscript digits and terminal punctuation in classic Chinese text', async (t) => {
   const page = await openPage(t)
   const prefix = '春風和煦，山綠水秋日斜，黃河長江花開滿園風雨如晦'
