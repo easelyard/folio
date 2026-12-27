@@ -76,7 +76,7 @@ function mergePerimeter(parts: MergePart[]) {
     cell.fill ??= owner.fill
     // Continuations inherit the owning cell's declared perimeter unless
     // they carry a more specific border, including explicit nil.
-    for (const side of ['left', 'right', 'bottom'] as const) {
+    for (const side of ['left', 'right', 'top', 'bottom'] as const) {
       const inherited = owner.borders[side]
       if (
         inherited &&
@@ -213,11 +213,11 @@ function joinRows(upper: CellLayout[], lower: CellLayout[]) {
       finish(b, 'top', start, end, edge)
     }
     if (ax === end) {
-      delete a.borders.bottom
+      if (!a.omitBottom) delete a.borders.bottom
       top = upper[++i]?.x
     } else if (a) top = Math.max(top, end)
     if (bx === end) {
-      delete b.borders.top
+      if (!b.omitTop) delete b.borders.top
       bottom = lower[++j]?.x
     } else if (b) bottom = Math.max(bottom, end)
   }
@@ -627,7 +627,91 @@ export function rowStart(row: TableRow, fresh: number) {
   return Math.max(row.minimum ?? 0, first)
 }
 
-function renderRow(cells: CellLayout[], height: number): Line {
+// Only the first frameCount items belong to this row's perimeter.
+// Paragraph and nested table borders can also occupy the full row height.
+export interface RowFragment extends Line {
+  frameCount: number
+}
+
+interface PlacedRow {
+  items: Item[]
+  start: number
+  count: number
+}
+
+// Each placed copy owns its boxes. Leave the measured borders and the
+// original header untouched for reuse on later pages.
+function expose(row: PlacedRow, side: 'top' | 'bottom') {
+  for (let i = row.start; i < row.start + row.count; i++) {
+    const box = row.items[i]
+    if (box.kind !== 'rect') continue
+    const rule = box.borders?.[side]
+    if (rule?.shared) box.borders = { ...box.borders, [side]: { ...rule, shared: undefined } }
+    if (side === 'top') box.omitTop = false
+    else box.omitBottom = false
+  }
+}
+
+// A repeated heading already contributes half a rule. Supply the matching
+// half under it only where a continuation suppressed its own top seam.
+function joinHeader(header: PlacedRow, body: PlacedRow) {
+  const seams: Item[] = []
+  let j = header.start
+  for (let i = body.start; i < body.start + body.count; i++) {
+    const cell = body.items[i]
+    if (cell.kind !== 'rect' || !cell.omitTop || !cell.borders?.top?.width) continue
+    const end = cell.x + cell.width
+    while (j < header.start + header.count) {
+      const box = header.items[j]
+      const rule = box.kind === 'rect' && box.borders?.bottom
+      if (rule && rule.shared) {
+        if (box.x >= end - 0.001) break
+        // A merged cell can meet several independently resolved strokes.
+        const x = Math.max(box.x, cell.x)
+        const width = Math.min(box.x + box.width, end) - x
+        if (width > 0.001)
+          seams.push({
+            kind: 'rect',
+            x,
+            width,
+            y: cell.y,
+            height: cell.height,
+            borders: { top: rule },
+          })
+        if (box.x + box.width > end) break
+      }
+      j++
+    }
+  }
+  if (seams.length) {
+    // Keep the same paint order as renderRow, ahead of cell content.
+    const content = body.items.splice(body.start + body.count)
+    for (const seam of seams) body.items.push(seam)
+    for (const item of content) body.items.push(item)
+  }
+}
+
+// A change of physical page separates the halves of a collapsed seam.
+// Resolve it at placement, including split rows and breaks caused by notes.
+export function rowBoundaries() {
+  let last: PlacedRow | undefined
+  let header: PlacedRow | undefined
+  return (items: Item[], start: number, count: number, repeated = false) => {
+    const row = { items, start, count }
+    if (repeated) {
+      header = row
+      return
+    }
+    if (last && last.items !== items) {
+      expose(last, 'bottom')
+      if (header?.items === items) joinHeader(header, row)
+      else expose(row, 'top')
+    }
+    last = row
+  }
+}
+
+function renderRow(cells: CellLayout[], height: number): RowFragment {
   const items: Item[] = []
   const backgrounds: Item[] = []
   const seams: Item[] = []
@@ -651,7 +735,11 @@ function renderRow(cells: CellLayout[], height: number): Line {
       omitBottom: cell.omitBottom,
     })
   }
-  return { items: [...backgrounds, ...seams, ...items], height }
+  return {
+    items: [...backgrounds, ...seams, ...items],
+    height,
+    frameCount: backgrounds.length + seams.length,
+  }
 }
 
 // Find the common bottom edge before positioning centered and bottom-aligned
@@ -660,7 +748,7 @@ export function* splitRow(
   row: TableRow,
   capacity: number,
   legacy = false,
-): Generator<Line, void, number | undefined> {
+): Generator<RowFragment, void, number | undefined> {
   const tolerance = legacy ? 0 : 0.01
   if (row.height <= capacity + tolerance) {
     yield renderRow(row.cells, row.height)

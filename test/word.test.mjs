@@ -1549,6 +1549,63 @@ test('Word wraps hyphens across formatted runs in paragraphs and table cells', a
   }
 })
 
+test('Word paints complete table rules at page breaks and below repeated headers', async (t) => {
+  const page = await openPage(t)
+  const rules = ['top', 'bottom', 'insideH']
+    .map((side) => '<w:' + side + ' w:val="single" w:sz="4"/>')
+    .join('')
+  const cell = (text, merge = '') => `<w:tc><w:tcPr>${merge}</w:tcPr>
+  <w:p><w:pPr><w:spacing w:line="300" w:lineRule="exact" w:before="0" w:after="0"/></w:pPr>
+   <w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+  for (const repeat of [false, true]) {
+    const rows = Array.from({ length: 6 }, (_, i) => {
+      const header = repeat && !i ? '<w:tblHeader/>' : ''
+      const merge = !repeat || !i ? '' : i === 1 ? '<w:vMerge w:val="restart"/>' : '<w:vMerge/>'
+      const text = repeat && i === 2 ? Array(5).fill('X').join('</w:t><w:br/><w:t>') : 'X'
+      return `<w:tr><w:trPr>${header}</w:trPr>${cell(repeat && i > 1 ? '' : 'A', merge)}${cell(text)}</w:tr>`
+    })
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+     <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/><w:tblBorders>${rules}</w:tblBorders></w:tblPr>
+     <w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid>${rows.join('')}</w:tbl>
+     <w:sectPr><w:pgSz w:w="4800" w:h="2400"/>
+     <w:pgMar w:top="480" w:bottom="480" w:left="480" w:right="480"/></w:sectPr>
+     </w:body></w:document>`),
+    })
+    const pages = await render(page, doc, async (file) => {
+      const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+      const pages = []
+      // Four pixels per point. Count dark pixels in two clear columns.
+      c.canvas.width = 960
+      c.canvas.height = 480
+      for (let i = 0; i < file.pageCount; i++) {
+        await file.renderPage(i, c.canvas)
+        pages.push(
+          [360, 720].map((x) => {
+            const bytes = c.getImageData(x, 0, 1, c.canvas.height).data
+            return bytes.filter((v, k) => k % 4 === 0 && v < 128).length
+          }),
+        )
+      }
+      return pages
+    })
+    // Each rule occupies two pixels. A merge has no interior seams.
+    assert.deepEqual(
+      pages,
+      repeat
+        ? [
+            [6, 8],
+            [6, 6],
+            [6, 10],
+          ]
+        : [
+            [10, 10],
+            [6, 6],
+          ],
+    )
+  }
+})
+
 test('Word splits a table row on the section line grid when enabled', async (t) => {
   const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')

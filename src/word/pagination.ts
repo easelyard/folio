@@ -14,7 +14,14 @@ import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
 import { vmlFrame } from './vml.js'
 import { blocks } from './runs.js'
-import { rowStart, tableRows, splitRow, type TableRow } from './table.js'
+import {
+  rowBoundaries,
+  rowStart,
+  tableRows,
+  splitRow,
+  type TableRow,
+  type RowFragment,
+} from './table.js'
 
 interface Section {
   props: NodeRef
@@ -710,6 +717,7 @@ function paginateBody(
         }
       }
       if (vertical && paragraph) lastColumn = { page, line, top: y, index: page.items.length }
+      const placed = paragraph ? undefined : { items: page.items, start: page.items.length }
       place(page, line.items, columnLeft() + (move?.x ?? 0), y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
@@ -718,6 +726,7 @@ function paginateBody(
         continuations.delete(line)
         reserve(rest)
       }
+      return placed
     }
 
     function required(p: Paragraph, terminal = true) {
@@ -1001,6 +1010,7 @@ function paginateBody(
         if (box.top <= y && box.bottom > y) top = Math.max(top, columnLeft() + box.right)
       }
       let depth = 0
+      const boundary = rowBoundaries()
       function excludeTable() {
         // Include the outer pixel and a 1/8-inch gutter before the
         // first complete column to the left of the table.
@@ -1020,7 +1030,10 @@ function paginateBody(
           }
           const notes = notesFor(line)
           prepared.delete(line)
+          const items = page.vertical!.physical
+          const start = items.length
           place(page, line.items, right - max, top + depth, true)
+          boundary(items, start, line.frameCount)
           depth += line.height
           if (notes.lines.length) {
             excludeTable()
@@ -1104,7 +1117,8 @@ function paginateBody(
       if (y > page.start) y += after
       if (page.floatBottom) y = Math.max(y, page.floatBottom)
       after = 0
-      const headers: Line[] = []
+      const headers: RowFragment[] = []
+      const boundary = rowBoundaries()
       let headerHeight = 0
       const legacy = layout.styles.legacy && tablePitch === 0
       const repeatHeight = () => (headerHeight < full() * 0.5 ? headerHeight : 0)
@@ -1114,7 +1128,8 @@ function paginateBody(
           for (const header of headers) {
             remaining -= header.items.length
             if (remaining < 0) throw Error('Document layout too large')
-            print(header)
+            const { items, start } = print(header)!
+            boundary(items, start, header.frameCount, true)
           }
       }
       // Keep the leading header block with the first legal body fragment.
@@ -1155,7 +1170,8 @@ function paginateBody(
               line.height += overhang
             }
           }
-          print(line)
+          const { items, start } = print(line)!
+          boundary(items, start, line.frameCount)
           if (leading) {
             headers.push(line)
             headerHeight += line.height
