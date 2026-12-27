@@ -65,14 +65,21 @@ export function syntheticBold(c: CanvasRenderingContext2D, primary: string) {
     const regular = sample.map((ch) => c.measureText(ch))
     if (regular.every((m) => m.width === regular[0].width)) return false
     c.font = 'bold ' + primary + 'serif'
+    // An upright stroke can already reach the rounded side bearing.
+    // Require expansion on every vertical edge and on both sides of
+    // all but one glyph. No horizontal edge may move inward.
+    let fixed = 0
     return sample.every((ch, i) => {
       const a = regular[i]
       const b = c.measureText(ch)
       return (
         a.width > 0 &&
         a.width === b.width &&
-        b.actualBoundingBoxLeft > a.actualBoundingBoxLeft &&
-        b.actualBoundingBoxRight > a.actualBoundingBoxRight &&
+        b.actualBoundingBoxLeft >= a.actualBoundingBoxLeft &&
+        b.actualBoundingBoxRight >= a.actualBoundingBoxRight &&
+        ((b.actualBoundingBoxLeft > a.actualBoundingBoxLeft &&
+          b.actualBoundingBoxRight > a.actualBoundingBoxRight) ||
+          ++fixed <= 1) &&
         b.actualBoundingBoxAscent > a.actualBoundingBoxAscent &&
         b.actualBoundingBoxDescent > a.actualBoundingBoxDescent
       )

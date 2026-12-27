@@ -3,6 +3,7 @@ import { measuredAsianWidths, type MeasuredAsian } from '../fonts/wordAsianWidth
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
+  wordNotoWidths,
   registeredLatin,
   missingBatangChe,
   missingKoreanWidths,
@@ -1082,6 +1083,15 @@ export class WordStyles {
       if (!noLigatures && !spacing && legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
+    const noto =
+      shapeLatin &&
+      !rotate &&
+      name === authored &&
+      (this.legacy || this.compatibilityMode >= 12) &&
+      this.fonts
+        ? wordNotoWidths(identity, this.fonts, modern, typeof inferred === 'object')
+        : undefined
+    if (noto) missingPitch = officeCell(identity, true)
     const selected = metricFace(identity)
     const cell =
       fixedWidths && !alias
@@ -1111,8 +1121,8 @@ export class WordStyles {
       east && japanese && !this.legacy && !alias && key === 'HGPSoeiKakugothicUB'
         ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
         : ''
-    let widths: LatinWidths | undefined
-    if (shapeLatin && this.fonts) {
+    let widths: LatinWidths | undefined = noto
+    if (!widths && shapeLatin && this.fonts) {
       // Binary FFNs share unkerned Nirmala and Korean advances.
       // Retained and inferred pitch substitutions remain DOCX-only.
       if (this.legacy) widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
@@ -1213,6 +1223,7 @@ export class WordStyles {
     }
     if (widths && cells && this.fonts) {
       const local =
+        !noto &&
         !missingLatin &&
         (name === authored || (key === 'Cambria' && !retained)) &&
         officeStyle(
@@ -1227,6 +1238,7 @@ export class WordStyles {
       if (typeof local === 'object') font.partialLatin = local
       else if (
         missingLatin ||
+        noto ||
         local === 'fallback' ||
         (local === 'verified' && (kerning === 'normal' || widthScale !== 1))
       ) {

@@ -142,6 +142,7 @@ const office = new Map<string, DesignCell>([
 ])
 const bellBold = cell(1649, 542)
 const nirmalaUI = cell(2210, 514)
+const noto = cell(2189, 600)
 
 export function officeCell(
   { name, alias, embedded, bold, italic }: FontIdentity,
@@ -155,6 +156,7 @@ export function officeCell(
     return cell(ascent, descent)
   }
   // Retain this cell only with the matching Latin advances.
+  if (measuredLatin && (key === 'noto sans' || key === 'noto serif')) return noto
   if (measuredLatin && key === 'nirmala ui') return nirmalaUI
   if (key === 'bell mt' && bold) return bellBold
   return office.get(key)

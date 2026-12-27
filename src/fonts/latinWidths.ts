@@ -1,3 +1,4 @@
+import { notoRows, notoPairs, notoSymbols } from './notoAdvances.js'
 import {
   clusters,
   joinedClusters,
@@ -308,7 +309,14 @@ const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   average: [sourceMetrics.Cambria.averageWidth * 2048, 1111, 1228, 1198][cut],
   substitutePair: adjustments[cut],
   classicPair: adjustments[cut],
-  symbols: { '·': [578, 494, 565, 551][cut], '–': 1024, '—': 2048 },
+  symbols: {
+    '·': [578, 494, 565, 551][cut],
+    '–': 1024,
+    '—': 2048,
+    '•': 908,
+    '○': 1230,
+    ...(cut === 0 ? { '▪': 1711, '◦': 1711, '■': 1730, '●': 1711, '▶': 1711 } : {}),
+  },
   yen: [1248, 1227, 1313, 1251][cut],
 }))
 
@@ -481,6 +489,63 @@ function officeWidths(
   }
 }
 
+// Word uses a 2048-unit edition of the Noto text faces. Keep CSS,
+// aliases, embedded fonts and other local revisions on browser shaping.
+const notoKerning: Pair[] = []
+const notoCuts: LatinWidths[] = []
+const notoLocal: LatinWidths[] = []
+export function wordNotoWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  modern: boolean,
+  missing: boolean,
+) {
+  const name = identity.name.trim()
+  if (identity.alias || identity.embedded || !/^Noto (Sans|Serif)$/i.test(name)) return
+  const cells = documentCells(fonts)
+  if (!(missing ? cells.missingLatin(identity) : cells.localFamily(name))) return
+  const cut = 2 * Number(identity.bold) + Number(identity.italic)
+  const serif = /Serif$/i.test(name)
+  const index = (serif ? 4 : 0) + cut
+  const [average, widths, group, ascii, av, at] = notoRows[index]
+  const key = index + notoRows.length * Number(modern)
+  const table = (notoCuts[key] ??= {
+    office: serif ? 'serif' : 'sans',
+    em: 2048,
+    average,
+    ascii: widths.slice(0, 95),
+    yen: widths[95],
+    symbols: Object.fromEntries(Array.from(notoSymbols, (ch, i) => [ch, widths[95 + i]])),
+    substitutePair: modern ? (notoKerning[group] ??= pair(pairTable(notoPairs[group]))) : undefined,
+  })
+  if (missing) return table
+  // Confirm every printable ASCII advance and both positioning probes
+  // of the 1000-unit local edition before substituting Office metrics.
+  const sample = (notoLocal[index] ??= {
+    ...table,
+    em: 1000,
+    ascii,
+    // matchesClassic probes AV and AT, in that order.
+    probePair: (_left: number, right: number) => (right === 86 ? av : at) / 1000,
+  })
+  if (cells.matchesAscii(name, cut, sample) && cells.matchesClassic(identity, sample)) return table
+}
+
+// Additional coverage checked at 2048 and 8192 ppem. The single-weight
+// cuts add the simulated bold advance after selecting a glyph.
+const bullets = new Map([
+  ['bell mt', 725],
+  ['freestyle script', 1365],
+  ['french script mt', 575],
+  ['juice itc', 1522],
+])
+function officeSymbols(name: string, cut: number): LatinWidths['symbols'] {
+  if (name === 'century gothic')
+    return { '•': cut >= 2 ? 1229 : 1241, '▪': 726, '○': 1229, '◦': 726, '■': 1237, '●': 1237 }
+  const bullet = bullets.get(name)
+  if (bullet) return { '•': bullet }
+}
+
 // Build each measured cut and its pair function once. Some italic
 // requests use the same advances as an existing upright or bold cut.
 const officeCache: LatinWidths[] = []
@@ -513,8 +578,15 @@ function measuredOffice(name: string, cut: number, modern = true) {
     face.joined && ligatures && kern
       ? (a, b) => (a === 0x66 && ligatures.has(String.fromCharCode(a, b)) ? 0 : kern(a, b))
       : kern
+  const measured = officeWidths(
+    { widths, average },
+    liga || probePair ? shaped : undefined,
+    simulated,
+    em,
+  )
   return (officeCache[slot] = {
-    ...officeWidths({ widths, average }, liga || probePair ? shaped : undefined, simulated, em),
+    ...measured,
+    symbols: { ...measured.symbols, ...officeSymbols(name, cut) },
     office: face.style,
     classicPair: liga && !face.joined ? undefined : kern,
     probePair,
@@ -565,7 +637,7 @@ export function registeredLatin(
     const face = profile
       ? measuredOffice(name, cut, modern)
       : aptosWidths({ ...own, ...style }, modern)
-    if (!face || !cells.matchesRegistered(family, cut, face)) return
+    if (!face || !cells.matchesAscii(family, cut, face)) return
     if (partialAptos && !cells.matchesClassic({ ...identity, ...style }, face, true)) return
   }
   if (partialAptos) {

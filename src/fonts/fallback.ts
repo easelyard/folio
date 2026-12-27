@@ -353,7 +353,7 @@ class DocumentCells {
 
   // Check every printable Latin advance of a loaded cut, including
   // space. Even sub-unit differences can accumulate across a line.
-  matchesRegistered(name: string, cut: number, widths: LatinWidths) {
+  matchesAscii(name: string, cut: number, widths: LatinWidths) {
     const font = primaryFont(name, cut >= 2, !!(cut % 2))
     const prior = this.ascii.get(font)
     if (prior !== undefined) return prior
