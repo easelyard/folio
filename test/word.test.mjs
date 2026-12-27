@@ -1087,6 +1087,36 @@ test('Word resolves East Asian theme slots independently of the run language', a
   }
 })
 
+test('Word keeps kerning across an East Asian hint inside a Latin word', async (t) => {
+  const page = await openPage(t)
+  const off = '<w:kern w:val="0"/>'
+  const split = (left = '', right = '') => `<w:p>
+    <w:r><w:rPr>${left}</w:rPr><w:t>T</w:t></w:r>
+    <w:r><w:rPr><w:rFonts w:hint="eastAsia"/>${right}</w:rPr><w:t>eal</w:t></w:r>
+  </w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault><w:rPr>
+      <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="SimSun"/>
+      <w:kern w:val="2"/><w:sz w:val="21"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+    </w:rPr></w:rPrDefault></w:docDefaults></w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:r><w:t>Teal</w:t></w:r></w:p>
+      ${split()}${split(off)}${split('', off)}
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), Array(4).fill('Teal'))
+  const [whole, joined, leftOff, rightOff] = lines.map(
+    (line) => line.at(-1).x + line.at(-1).width - line[0].x,
+  )
+  assert.ok(Math.abs(whole - joined) < 0.01)
+  assert.ok(leftOff > joined + 0.5)
+  assert.ok(Math.abs(leftOff - rightOff) < 0.01)
+})
+
 test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {
   const page = await openPage(t)
   const text = '桜と梅（「樹木」）、第３号。'

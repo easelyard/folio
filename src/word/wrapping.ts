@@ -781,6 +781,22 @@ export function lineBuilder(
       !style.bidi &&
       (prior === ' ' || text === ' ') &&
       (!!font.identity.embedded?.spacePairs || priorFont === font)
+    // Classic East Asian layout preserves kerning inside a Latin word
+    // across run boundaries. Simulated bold can share the regular face.
+    const latinPair =
+      classicXml &&
+      punctuationSpacing &&
+      font.kerning === 'normal' &&
+      unspaced &&
+      split &&
+      !tabField &&
+      !metrics.vertical &&
+      !font.caps &&
+      priorFont?.identity.bold === font.identity.bold &&
+      priorFont !== markerFont &&
+      !priorFont?.noteMark &&
+      /^[a-z]$/i.test(prior) &&
+      /^[a-z]/i.test(text)
     // A forced break measures each substitute glyph separately. Keep
     // the same pair adjustments that its finished line will paint.
     const kernPair = japanese
@@ -813,7 +829,7 @@ export function lineBuilder(
       priorFont?.japanese &&
       priorFont.openTypePairs
     const kern =
-      (kernPair || kana) &&
+      (kernPair || latinPair || kana) &&
       prev?.kind === 'text' &&
       !prev.field &&
       (!priorFont?.spacing || spacePair || samePairs || kana) &&
