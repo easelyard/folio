@@ -486,6 +486,22 @@ export class WordStyles {
     }
     if (this.available(name) !== false) return
     if (asian) return 'Yu Gothic'
+    // A document's alternate may exist in Word alone. Keep a known
+    // Latin cell and advances together when both names are absent.
+    const alt =
+      !this.legacy && this.compatibilityMode >= 12 && substitute(this.alternates?.names, name)
+    if (alt && this.fonts) {
+      const other = fontIdentity(alt, this.fonts, identity.bold, identity.italic)
+      const cells = documentCells(this.fonts)
+      if (
+        textCell(other) &&
+        !asianMetrics(other) &&
+        cells.missingLatin(identity) &&
+        cells.missingLatin(other) &&
+        latinWidths(other, this.fonts, false, this.compatibilityMode >= 15)
+      )
+        return alt
+    }
     return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
 
@@ -954,7 +970,16 @@ export class WordStyles {
       const ea = cell && setting(props, 'rFonts', 'eastAsia')
       if (ea) {
         const other = fontIdentity(ea, this.pkg.fonts, bold, italic)
-        if (!other.alias && other.family === key) legacyTextCell = cell
+        // A missing FFN shared by both slots also shares the cell
+        // of its resolved substitute. Don't infer a cell for CSS.
+        const cells =
+          ea === authored &&
+          name !== authored &&
+          !resolved.stack &&
+          this.fonts &&
+          documentCells(this.fonts)
+        const shared = cells && !cells.loadedCss(name) && cells.missingLatin(other)
+        if (!other.alias && (other.family === key || shared)) legacyTextCell = cell
       }
     }
     const { halfPoints, em: base } = runSize(sizeProps)
@@ -1048,7 +1073,10 @@ export class WordStyles {
     }
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = cells?.missingWordLatin(identity)
-    const office = missingLatin && name === authored ? widths?.office : undefined
+    const office =
+      missingLatin && (name === authored || name === substitute(this.alternates?.names, authored))
+        ? widths?.office
+        : undefined
     const { stack } = resolved
     const target = stack?.at(-1) ?? name
     const paintAlias = stack ? substitute(this.fonts, target) : alias
