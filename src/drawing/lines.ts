@@ -36,6 +36,7 @@ const romanText = new RegExp(
   '^(?:[ -~°\\p{Script=Latin}\\u2010-\\u201f…\\n]|' + romanMark.source + ')*$',
   'u',
 )
+const yaheiText = /^[ -~·▪•–—‘’“”…\u3000-\u301f\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]*$/u
 const japaneseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
 
 function paragraphContent(
@@ -134,6 +135,7 @@ function wrapParagraph(
   // Marks can occupy their own run. Require a local face or an exact
   // width profile before rounding nominal advances in these paragraphs.
   let japanese: boolean | undefined
+  let simpleHan: boolean | undefined
   let degree = false
   let marks = false
   let ascii = true
@@ -239,7 +241,8 @@ function wrapParagraph(
     // paragraphs on the cell layout path as well.
     const { alias, embedded, family, name } = latin.font.identity
     const regular = !latin.shift && latin.caps !== 'small'
-    const simple = plain && (!marks || (regular && !alias && !embedded && !latin.font.spacing))
+    const plainFace = regular && !alias && !embedded && !latin.font.spacing
+    const simple = plain && (!marks || plainFace)
     const device =
       presentation ||
       (simple &&
@@ -247,7 +250,19 @@ function wrapParagraph(
         !embedded &&
         frame.theme.fonts &&
         !documentCells(frame.theme.fonts).declaredCss(name))
-    const marked = simple && marks && romanMark.test(content)
+    // Han text uses separate East Asian tokens. Its Latin face can
+    // still supply proportional marks without rounding the paragraph.
+    const marked =
+      (simple && marks && romanMark.test(content)) ||
+      (family === 'Microsoft YaHei' &&
+        slideLtr &&
+        plainFace &&
+        /[·▪]/u.test(content) &&
+        (simpleHan ??= runs.every((run) =>
+          run.localName === 'r' || run.localName === 'fld'
+            ? yaheiText.test(runText(run))
+            : ['pPr', 'br', 'endParaRPr'].includes(run.localName),
+        )))
     if (
       advances &&
       device &&

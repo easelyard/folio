@@ -538,6 +538,11 @@ export function romanMetrics(
     adjustments,
     units(ch: string) {
       if (ch.length !== 1) return 0
+      if (marks && family === 'Microsoft YaHei') {
+        if (ch === '▪') return bold ? 782 : 783
+        // The middle dot matches a period in regular and a bullet in bold.
+        if (ch === '·') ch = bold ? '•' : '.'
+      }
       let index = ch.charCodeAt(0) - 32
       if (index < 0 || index >= 95) {
         const offset = extra.indexOf(ch)
