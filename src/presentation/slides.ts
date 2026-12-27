@@ -274,6 +274,7 @@ async function render(
           pr,
           props,
           groupFill,
+          presentation: true,
           pictureMode: picture ? 'slide' : undefined,
           plane,
           units: picture || (x === 1 && y === 1 && !shear) ? undefined : { x, y, shear },

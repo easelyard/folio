@@ -48,6 +48,7 @@ interface ShapeFrame {
   plane?: DOMMatrix
   // Diagrams supply a projected depth vector or hide the side faces.
   extrude?: false | DOMPoint
+  presentation?: boolean
   // Word and Excel place picture borders outside the bitmap.
   // Slides also offset polygon edges and mask shadows with image alpha.
   pictureMode?: 'document' | 'slide'
@@ -171,16 +172,14 @@ export async function paintShape(
   // also replaces the interior shadow with lighting on its curved rim.
   const external = get(scene, 'backdrop') ? undefined : effectList
   const shadow = get(external, 'outerShdw')
-  // Canvas shadows only translate the silhouette. Reuse the bounded
-  // picture mask when a shape casts a scaled or skewed shadow.
-  const transformed =
-    shadow &&
-    !frame.pictureMode &&
-    !connector &&
-    w > 0 &&
-    h > 0 &&
-    ['sx', 'sy', 'kx', 'ky'].some((key) => attr(shadow, key) !== undefined)
-  const maskShadow = ((slidePicture && bitmap) || transformed) && shadow
+  // A slide shape casts one shadow from both the brush and the pen.
+  // Reuse the bounded mask that also handles scaled and skewed shadows.
+  const shapeShadow = shadow && !frame.pictureMode && !connector && w > 0 && h > 0
+  const combined = !!(shapeShadow && frame.presentation && (brush || bitmap) && outline)
+  const shapeMask =
+    shapeShadow &&
+    (combined || ['sx', 'sy', 'kx', 'ky'].some((key) => attr(shadow, key) !== undefined))
+  const maskShadow = ((slidePicture && bitmap) || shapeMask) && shadow
   if (shadow && !maskShadow) {
     const m = c.getTransform()
     const scale = Math.hypot(m.a, m.b)
@@ -196,7 +195,11 @@ export async function paintShape(
   const radius = px(num(glow, 'rad'))
   const inner = scene && get(props[0], 'sp3d', 'bevelT') ? undefined : get(effectList, 'innerShdw')
   const capture = !!reflection || !!inner || radius > 0
-  const { paths, rect } = shapeGeometry(frame, connector, capture || typeof outline === 'string')
+  const { paths, rect } = shapeGeometry(
+    frame,
+    connector,
+    capture || combined || typeof outline === 'string',
+  )
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
@@ -311,6 +314,20 @@ export async function paintShape(
         ? d / 2
         : 0
     const pad = outline ? extra + (d * reach) / 2 : 0
+    // A large arrowhead spans five pen widths plus its own stroke.
+    const heads = ['headEnd', 'tailEnd'].some(
+      (key) => (attr(get(line, key), 'type') ?? 'none') !== 'none',
+    )
+    const arrows = outline && heads ? 3 * Math.max(2, d) : 0
+    // Guides can move handles, tails and curved paths beyond the
+    // declared frame. The control hull only sizes the capture.
+    for (const { bounds, fill, stroke } of paths) {
+      if (!bounds || !((fill && (brush || bitmap)) || (stroke && outline))) continue
+      const dx = Math.max(0, -bounds.left, bounds.right - w)
+      const dy = Math.max(0, -bounds.top, bounds.bottom - h)
+      if (Number.isFinite(dx + dy))
+        bleed = Math.max(bleed, capture ? Math.hypot(dx, dy) : Math.max(dx, dy))
+    }
     if (maskShadow)
       await outerShadow(
         c,
@@ -318,13 +335,13 @@ export async function paintShape(
         color(maskShadow, theme, color(effectRef, theme)),
         w,
         h,
-        pad,
+        combined ? Math.max(pad, arrows) + bleed : pad,
         async (ctx) => {
-          if (transformed) return ink(ctx, true)
+          if (shapeMask) return ink(ctx, true)
           for (const part of paths) await fillPart(ctx, part, true)
           border(ctx)
         },
-        transformed
+        shapeMask
           ? {
               plane: frame.plane,
               pen: outline ? d : 0,
@@ -334,20 +351,7 @@ export async function paintShape(
           : undefined,
       )
     if (capture) {
-      // A large arrowhead spans five pen widths plus its own stroke.
-      const heads = ['headEnd', 'tailEnd'].some(
-        (key) => (attr(get(line, key), 'type') ?? 'none') !== 'none',
-      )
-      const arrows = outline && heads ? 3 * Math.max(2, d) : 0
       const text = reflection ? frame.reflectText?.(rect) : undefined
-      // Guides can move handles, tails and curved paths beyond the
-      // declared frame. The control hull only sizes the capture.
-      for (const { bounds, fill, stroke } of paths) {
-        if (!bounds || !((fill && (brush || bitmap)) || (stroke && outline))) continue
-        const dx = Math.max(0, -bounds.left, bounds.right - w)
-        const dy = Math.max(0, -bounds.top, bounds.bottom - h)
-        if (Number.isFinite(dx + dy)) bleed = Math.max(bleed, Math.hypot(dx, dy))
-      }
       const margin = Math.max(pad, arrows, text?.pad ?? 0) + bleed
       if (radius > 0) {
         const p = margin + radius
