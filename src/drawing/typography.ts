@@ -512,7 +512,10 @@ export function runFormat(
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
       rowGradient,
-      brush: output && brush && !rowGradient ? paint(output, theme, brush, w, h) : undefined,
+      brush:
+        output && brush && !rowGradient
+          ? paint(output, theme, brush, w, h, undefined, true)
+          : undefined,
       eastScript: ea ? script : undefined,
       stopFace: keepStop ? kernFace : undefined,
       kernFace: kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined,

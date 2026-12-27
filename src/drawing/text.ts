@@ -1,4 +1,9 @@
-import { measureBounds, paintAdvance, verticalMarkOffset } from '../render/advances.js'
+import {
+  measureBounds,
+  paintAdvance,
+  textGradient,
+  verticalMarkOffset,
+} from '../render/advances.js'
 import { metricFace, textCell, type DesignCell } from '../fonts/metrics.js'
 import { fallbackCell } from '../fonts/fallback.js'
 import { drawFormula } from './math.js'
@@ -59,11 +64,10 @@ function rowGradients(c: Context, row: Row, theme: Theme, center: number) {
     const fill = run.rowGradient
     if (fill) {
       if (previous?.rowGradient === fill) run.brush = previous.brush
-      else {
-        const brush = c.createLinearGradient(0, center - half, 0, center + half)
-        gradientStops(brush, fill, theme)
-        run.brush = brush
-      }
+      else
+        run.brush = textGradient(c, [0, center - half, 0, center + half], (g) =>
+          gradientStops(g, fill, theme),
+        )
     }
     previous = run
   }

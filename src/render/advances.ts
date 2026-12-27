@@ -259,6 +259,68 @@ export function layoutAdvance(
   return { start, end: start + advance, advance, inkAdvance: width * inkScale, inkScale }
 }
 
+const textGradients = new WeakMap<
+  CanvasGradient | CanvasPattern,
+  (c: CanvasRenderingContext2D, x: number, y: number, sx: number, sy: number) => CanvasGradient
+>()
+
+// The text frame owns the gradient. Keep its resolved stops so fitted
+// glyphs never have to resolve document colors a second time.
+export function textGradient(
+  c: CanvasRenderingContext2D,
+  line: readonly [number, number, number, number],
+  populate: (brush: CanvasGradient) => void,
+) {
+  const brush = c.createLinearGradient(...line)
+  const stops: [number, string][] = []
+  populate({
+    addColorStop(pos, color) {
+      brush.addColorStop(pos, color)
+      stops.push([pos, color])
+    },
+  })
+  const [x, y, x1, y1] = line
+  const dx = x1 - x,
+    dy = y1 - y
+  let last: { u: number; v: number; offset: number; gradient: CanvasGradient } | undefined
+  textGradients.set(brush, (c, left, top, sx, sy) => {
+    // Canvas samples the brush in glyph coordinates. Project the point
+    // (left + sx * X, top + sy * Y) onto the original axis. Scaling the
+    // endpoints alone would turn diagonal gradients under horizontal fit.
+    const u = dx * sx,
+      v = dy * sy,
+      offset = (x - left) * dx + (y - top) * dy
+    if (last && u === last.u && v === last.v && offset === last.offset) return last.gradient
+    const n = u * u + v * v
+    const start = offset / n,
+      end = (offset + dx * dx + dy * dy) / n
+    if (!Number.isFinite(start + end)) return brush
+    const gradient = c.createLinearGradient(start * u, start * v, end * u, end * v)
+    for (const [pos, color] of stops) gradient.addColorStop(pos, color)
+    last = { u, v, offset, gradient }
+    return gradient
+  })
+  return brush
+}
+
+function scaleGlyph(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  sx: number,
+  sy: number,
+  outline = false,
+) {
+  c.scale(sx, sy)
+  function fit(key: 'fillStyle' | 'strokeStyle') {
+    const source = c[key]
+    const adjust = typeof source !== 'string' && textGradients.get(source)
+    if (adjust) c[key] = adjust(c, x, y, sx, sy)
+  }
+  fit('fillStyle')
+  if (outline) fit('strokeStyle')
+}
+
 export function paintAdvance(
   c: CanvasRenderingContext2D,
   text: string,
@@ -288,7 +350,7 @@ export function paintAdvance(
   }
   c.save()
   c.translate(left, baseline)
-  c.scale(stretch / scale, 1 / scale)
+  scaleGlyph(c, left, baseline, stretch / scale, 1 / scale, outline)
   c.fillText(text, 0, 0)
   if (outline) {
     // Undo the precision scale for the pen as well as the glyph.
@@ -317,7 +379,7 @@ export function paintText(
     return
   }
   c.save()
-  c.scale(1 / scale, 1 / scale)
+  scaleGlyph(c, 0, 0, 1 / scale, 1 / scale)
   c.fillText(text, x * scale, y * scale, limit === undefined ? undefined : limit * scale)
   c.restore()
 }

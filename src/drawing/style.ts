@@ -1,5 +1,6 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
 import { clamp, color, gradientStops, legacyGradients, type Theme } from './colors.js'
+import { textGradient } from '../render/advances.js'
 import { pattern } from './patterns.js'
 import { mirrored } from './tiles.js'
 export { accent, clamp, color, colorValue, tint, type Theme } from './colors.js'
@@ -146,6 +147,7 @@ export function paint(
   w: number,
   h: number,
   base?: string,
+  text = false,
 ) {
   if (!fill || fill.localName === 'noFill' || fill.localName === 'blipFill') return
   if (fill.localName === 'pattFill')
@@ -168,6 +170,8 @@ export function paint(
     const cx = (w * (1 + (num(rect, 'l') - num(rect, 'r')) / 100000)) / 2
     const cy = (h * (1 + (num(rect, 't') - num(rect, 'b')) / 100000)) / 2
     const box = attr(path, 'path') === 'rect' && w > 0 && h > 0
+    const line = [w / 2 - x * r, h / 2 - y * r, w / 2 + x * r, h / 2 + y * r] as const
+    if (text && !path) return textGradient(c, line, (g) => gradientStops(g, fill, theme, base))
     const g = box
       ? c.createLinearGradient(0.5, 0, rampSize - 0.5, 0)
       : path
@@ -179,7 +183,7 @@ export function paint(
             cy,
             Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)),
           )
-        : c.createLinearGradient(w / 2 - x * r, h / 2 - y * r, w / 2 + x * r, h / 2 + y * r)
+        : c.createLinearGradient(...line)
     gradientStops(g, fill, theme, base)
     return box ? boxGradient(c, g, w, h, cx, cy) : g
   }
@@ -340,7 +344,7 @@ export function stroke(
   if (width <= 0) return false
   c.lineWidth = width
   const base = options?.placeholder ?? color(ref, theme)
-  c.strokeStyle = paint(c, theme, fill, w, h, base) ?? base
+  c.strokeStyle = paint(c, theme, fill, w, h, base, options?.text) ?? base
   const cap = attr(
     chain.find((n) => attr(n, 'cap') != null),
     'cap',
