@@ -5,7 +5,7 @@ import {
   type FloatingTable,
 } from './floatingTables.js'
 import { paragraphFrames, placeFrame, type TextFrame } from './frames.js'
-import { drawingArea, drawingBands } from './drawingWrap.js'
+import { drawingArea, drawingBands, drawingDepth, precedingText } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
 import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
@@ -862,12 +862,17 @@ function paginateBody(
       return paragraphGap(after, before)
     }
 
+    const earlier =
+      wrapped && wrapBody && !vertical
+        ? precedingText(layout, sheet, section.content, place)
+        : undefined
     function paragraph(p: Paragraph, following: number, index: number) {
       let lines = p.lines
       const gap = spaceBefore(index, p.before)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
-      let need = required(p, !next) + next
+      const minimum = required(p, !next) + next
+      let need = minimum
       // A foreground box wrapping beside the paragraph needs room on its
       // anchor page. The body still advances only by its own lines.
       for (const item of p.floats) {
@@ -876,9 +881,7 @@ function paginateBody(
         // A paragraph-relative frame can slide upward by its
         // positive offset before the paragraph must move.
         const bottom = item.wrap
-          ? item.height > full()
-            ? full()
-            : item.height + Math.min(0, item.y)
+          ? drawingDepth(item, full(), lines[0]?.height ?? 0)
           : item.y + item.height
         if (bottom <= need || bottom > full()) continue
         const anchor = item.fill.closest('*|anchor')
@@ -901,6 +904,9 @@ function paginateBody(
         advance(p.breakBefore || (y === columnTop && need > available() + 0.01))
         if (p.breakBefore) explicitPage = page
       }
+      // Paragraph anchors include the preceding space below but
+      // precede any extra space above the opening line.
+      const anchorTop = y + after
       if (y > columnTop || (!column && y > page.start)) y += gap
       else if (
         initialSpace &&
@@ -925,7 +931,7 @@ function paginateBody(
         lines = p.lines
         if (breakAtBoundary && lines.at(-1)?.pageBreak === true) lines.pop()
       }
-      let oversized = false
+      let overflow: number | undefined
       for (const floating of p.floats) {
         const image = vmlFrame(floating, page.even)
         if (image.kind !== 'image') continue
@@ -1001,18 +1007,47 @@ function paginateBody(
             if (image.height + offset > full() + 0.01) {
               // An oversized drawing keeps one full-width line with its
               // anchor. A positive offset places the picture below that line.
-              oversized = true
+              overflow = 0
               image.y = offset
               place(page, [image], ox, oy)
               continue
             }
-            image.y = Math.max(page.start - y, Math.min(image.y, available() - image.height))
+            image.y = Math.max(
+              page.start - y,
+              Math.min(image.y + anchorTop - y, available() - image.height),
+            )
           }
           // Bound the exclusion work on pages with many overlapping shapes.
-          const areas = (page.drawings ??= [])
-          if (areas.length < 96) {
-            const box = drawingArea(image, image.wrap, ox - left, oy, content)
-            areas.push(box)
+          if ((page.drawings?.length ?? 0) < 96) {
+            const wrap = image.wrap
+            let box = drawingArea(image, wrap, ox - left, oy, content)
+            if (earlier && !simple && p.floats.length === 1 && box.top < y) {
+              const adjusted = earlier.reflow(page, index, y, box, minimum, lines)
+              if (adjusted !== undefined) y = adjusted
+              else if (basis === 'paragraph') {
+                // Earlier text would overflow. Start the anchor on a new
+                // page before committing either the image or its exclusion.
+                advance()
+                oy = y
+                image.y = 0
+                box = drawingArea(image, wrap, ox - left, oy, content)
+              }
+            }
+            // A page-sized top-and-bottom drawing can leave its
+            // anchor line just past the bottom margin on an empty page.
+            const opening = lines[0]?.height ?? 0
+            if (
+              y === page.start &&
+              basis === 'paragraph' &&
+              wrap.localName === 'wrapTopAndBottom' &&
+              box.top < y + opening &&
+              box.bottom + opening > columnEnd() + 0.01
+            ) {
+              overflow = box.bottom - y
+              place(page, [image], ox, oy)
+              continue
+            }
+            ;(page.drawings ??= []).push(box)
             if (box.right > 0 && box.left < content && box.top < columnEnd())
               page.floatBottom = Math.max(page.floatBottom ?? 0, Math.min(box.bottom, columnEnd()))
           }
@@ -1036,7 +1071,9 @@ function paginateBody(
       // The preceding paragraph gap is already consumed. A manual
       // break opening the paragraph leaves its own line above the notes.
       if (page.notes.length) after = lines[0]?.pageBreak === true ? (lines[1]?.height ?? 0) : 0
-      const firstPage = page
+      const firstPage = page,
+        top = y,
+        first = page.items.length
       for (let i = 0; i < lines.length; i++) {
         if (i && lines[i].breakHint) hint(index, i, 0)
         if (
@@ -1049,13 +1086,14 @@ function paginateBody(
           const pair = lines[i].height + lines[i + 1].height - tailSpace(lines[i + 1])
           if (pair > available() && pair <= full()) advance()
         }
-        print(lines[i], 0, true)
-        if (oversized && !i && page === firstPage) y = columnEnd()
+        print(lines[i], i ? 0 : (overflow ?? 0), true)
+        if (overflow !== undefined && !i && page === firstPage) y = columnEnd()
       }
       // A new page starts its own measurement. The provisional
       // descender only affects flow after an uninterrupted paragraph.
       if (p.fallbackReserve && page === firstPage) y += p.fallbackReserve
       after = p.after
+      return page === firstPage && earlier?.record({ page, index, first, top, end: y, lines }, p)
     }
 
     // In a vertical section a table is a horizontal story. Its right
@@ -1343,9 +1381,9 @@ function paginateBody(
     let pending: Paragraph | undefined
     function flush(index: number, following: number) {
       if (!pending) return
-      paragraph(pending, following, index)
+      const retained = paragraph(pending, following, index)
       measured.delete(index)
-      if (wrapBody) layout.columnStyles?.delete(section.content[index])
+      if (wrapBody && !retained) layout.columnStyles?.delete(section.content[index])
       pending = undefined
     }
     for (let index = 0; index < section.content.length; index++) {

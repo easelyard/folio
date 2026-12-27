@@ -300,6 +300,55 @@ test('Word wraps both sides of an anchored shape across paragraphs', async (t) =
   )
 })
 
+test('Word keeps a negative anchor fixed when preceding list text wraps', async (t) => {
+  const page = await openPage(t)
+  const p = (s, shape = '') => `<w:p><w:pPr>
+    <w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>
+    <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:sz w:val="24"/></w:rPr>${shape}<w:t>${s}</w:t></w:r></w:p>`
+  const shape = `<w:drawing><wp:anchor distL="0" distR="0">
+    <wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH>
+    <wp:positionV relativeFrom="paragraph"><wp:posOffset>-228600</wp:posOffset></wp:positionV>
+    <wp:extent cx="914400" cy="457200"/><wp:wrapSquare wrapText="bothSides"/>
+    <a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr>
+    </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing>`
+  const doc = (height) =>
+    zipSync({
+      'word/_rels/document.xml.rels': relationships('numbering'),
+      'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
+      <w:numFmt w:val="decimal"/><w:suff w:val="space"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+      xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <w:body>${p('春夏秋冬青山白雲')}${p('林間', shape)}${p('溪水')}
+      <w:sectPr><w:pgSz w:w="4320" w:h="${height}"/>
+      <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+  const [items] = await render(page, doc(4320))
+  assert.equal(selected(items), '1.春夏秋冬青山白雲2.林間3.溪水')
+  assert.deepEqual(
+    textLines(items).map(([item]) => [Math.round(item.x), Math.round(item.y - items[0].y)]),
+    [
+      [144, 0],
+      [144, 24],
+      [48, 48],
+      [48, 72],
+    ],
+  )
+  // With just two lines available, rewrapping would push the anchor
+  // off this page. The picture and its paragraph move together instead.
+  const pages = await render(page, doc(2160))
+  assert.deepEqual(pages.map(selected), ['1.春夏秋冬青山白雲', '2.林間3.溪水'])
+  assert.deepEqual(
+    pages.map((row) => Math.round(row[0].x)),
+    [48, 144],
+  )
+})
+
 test('Word fills vertical columns right to left and keeps the header horizontal', async (t) => {
   const page = await openPage(t)
   const p = (
