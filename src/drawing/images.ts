@@ -22,10 +22,61 @@ const attributes = new Set(
   ).split(' '),
 )
 
+// Expand simple class rules into presentation attributes. Bound both
+// the sheet and its expansion across many elements with the same class.
+function svgClasses(root: Element) {
+  const paint =
+    /^(?:fill(?:-opacity|-rule)?|stroke(?:-opacity|-width|-linecap|-linejoin|-dasharray|-dashoffset)?|opacity|stop-color|stop-opacity)$/
+  const valueSyntax = /^[\w #.,%+-]+$|^(?:rgba?|hsla?)\([\d.e %,+-]+\)$|^url\(/i
+  const classes = new Map<string, { key: string; value: string; order: number }[]>()
+  let budget = 65536,
+    order = 0
+  for (const style of root.getElementsByTagNameNS(root.namespaceURI, 'style')) {
+    const type = style.getAttribute('type')?.trim().toLowerCase()
+    if (style.childElementCount || style.hasAttribute('media') || (type && type !== 'text/css'))
+      continue
+    const css = style.textContent ?? ''
+    if ((budget -= css.length) < 0) break
+    const text = css.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ')
+    if (/[@\\]|\{[^{}]*\{/.test(text)) continue
+    for (const block of text.split('}').slice(0, -1)) {
+      const [selector, body] = block.split('{')
+      if (!body) continue
+      const names = selector.split(',').map((n) => n.trim())
+      if (names.length > 16 || !names.every((n) => /^\.-?[a-z_][\w-]*$/i.test(n))) continue
+      for (const pair of body.split(';')) {
+        const i = pair.indexOf(':')
+        const key = pair.slice(0, i).trim().toLowerCase(),
+          value = pair.slice(i + 1).trim()
+        if (i < 1 || !paint.test(key) || value.length > 128 || !valueSyntax.test(value)) continue
+        const item = { key, value, order: order++ }
+        for (const name of names) {
+          const id = name.slice(1)
+          if (!classes.has(id)) classes.set(id, [])
+          classes.get(id)!.push(item)
+        }
+      }
+    }
+  }
+  let remaining = 4_000_000
+  return (node: Element, set: (key: string, value: string) => void) => {
+    const list = node.getAttribute('class')
+    if (!list || list.length > 512 || !classes.size || remaining <= 0) return
+    const rules = []
+    for (const name of new Set(list.split(/\s+/)))
+      for (const rule of classes.get(name) ?? []) {
+        if ((remaining -= rule.key.length + rule.value.length + 4) < 0) return
+        rules.push(rule)
+      }
+    for (const { key, value } of rules.sort((a, b) => a.order - b.order)) set(key, value)
+  }
+}
+
 // Construct an inert subset. Only local fragments may supply paint servers.
 function svg(data: Uint8Array) {
   const root = parse(data)
   if (root.localName !== 'svg') return
+  const styles = svgClasses(root)
   const doc = document.implementation.createDocument(null, '')
   function copy(n: Element, depth: number): Element {
     const out = doc.createElementNS('http://www.w3.org/2000/svg', n.localName)
@@ -39,13 +90,12 @@ function svg(data: Uint8Array) {
       }
       out.setAttribute(key, v)
     }
-    for (const a of n.attributes) {
-      if (a.localName === 'style') {
-        for (const pair of a.value.split(';')) {
-          const [key, v] = pair.split(':')
-          if (v) set(key.trim(), v.trim())
-        }
-      } else set(a.localName, a.value)
+    for (const a of n.attributes) set(a.localName, a.value)
+    styles(n, set)
+    for (const pair of n.getAttribute('style')?.split(';') ?? []) {
+      const i = pair.indexOf(':')
+      const value = pair.slice(i + 1).trim()
+      if (i > 0 && value) set(pair.slice(0, i).trim(), value)
     }
     if (depth < 64)
       for (const child of n.childNodes) {
