@@ -31,6 +31,7 @@ function gridAdvances(
   const { name, family, bold, alias, embedded, italic } = identity
   const key = name.toLowerCase()
   if (alias || embedded || italic || family?.toLowerCase() !== key || aliases?.has(key)) return
+  if (c && family === 'Verdana' && (!aliases || !documentCells(aliases).localFamily(name))) return
   const data = gridWidths.get((bold ? 'bold ' : '') + key)
   if (!data) return
   if (aliases) for (const face of aliases.values()) if (face.toLowerCase() === key) return
@@ -331,10 +332,7 @@ function gridFont(
     if (!fonts || !documentCells(fonts).missingLatin(font.identity)) return
     // Round nominal advances before wrapping and reuse measured grid
     // data for the Windows faces that have device profiles.
-    const roman =
-      family === 'Verdana' || family === 'Aptos'
-        ? romanMetrics(fonts, font.identity, false)
-        : undefined
+    const roman = family === 'Aptos' ? romanMetrics(fonts, font.identity, false) : undefined
     const advance = roman
       ? (ch: string) => Math.round((roman.units(ch) * em) / roman.em)
       : gridAdvances(undefined, font, em, fonts)

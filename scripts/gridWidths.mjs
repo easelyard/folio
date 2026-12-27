@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 
 const ascii = Array.from({ length: 95 }, (_, i) => String.fromCharCode(i + 32)).join('')
 const sizes = Array.from({ length: 43 }, (_, i) => i + 18)
-const families = ['Arial', 'Times New Roman']
+const families = ['Arial', 'Times New Roman', 'Verdana']
 const key = (name, bold) => (bold ? 'bold ' : '') + name.toLowerCase()
 const grid = new Map(
   families.flatMap((name) => [false, true].map((bold) => [key(name, bold), new Map()])),
