@@ -1,5 +1,6 @@
 import { extent, sharedEdge } from './borderStyles.js'
 import type { Borders, Edge, Item, Line } from './model.js'
+import { fitGrid, fixedColumns, tableGrids } from './tableGrid.js'
 import { tableStyles } from './tableStyles.js'
 import { children, get, type NodeRef } from '../container/package.js'
 import type { Layout } from './paragraph.js'
@@ -218,20 +219,55 @@ export function tableRows(
   depth = 0,
   centeredWidth = width,
 ): TableRow[] {
+  // An AutoFit prepass resolves paragraph styles in document order.
+  // Reuse list numbers during layout and release a table-local cache.
+  const before = layout.columnStyles
+  try {
+    const mode = layout.styles.compatibilityMode || 12
+    const auto =
+      !depth &&
+      !layout.styles.legacy &&
+      mode >= 11 &&
+      !get(table, 'tblPr', 'tblpPr') &&
+      value(get(table, 'tblPr', 'tblLayout'), 'type') !== 'fixed'
+    const grids = auto ? tableGrids(table, layout, linePitch) : undefined
+    return layoutRows(table, width, layout, linePitch, depth, centeredWidth, grids)
+  } finally {
+    layout.columnStyles = before
+  }
+}
+
+function layoutRows(
+  table: Element,
+  width: number,
+  layout: Layout,
+  linePitch: number,
+  depth: number,
+  centeredWidth: number,
+  grids: ReturnType<typeof tableGrids>,
+  parentFixed = false,
+): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = Array.from(blocks(table, 'tr'))
   // With no compatibility setting Word uses its 2007 table alignment.
   const mode = layout.styles.compatibilityMode || 12
   const tblW = get(props, 'tblW')
-  const paddedPercentage =
-    !depth && !layout.styles.legacy && mode >= 11 && mode < 15 && value(tblW, 'type') === 'pct'
+  const kind = value(tblW, 'type') ?? 'auto'
+  const docx = !layout.styles.legacy && mode >= 11
+  const inline = docx && !get(props, 'tblpPr')
+  const classic = docx && !depth && mode < 15
+  const paddedPercentage = classic && kind === 'pct'
+  const styled = classic && !!layout.styles.table().length
   const { base, cellStyle, defaultStyle } = tableStyles(
     props,
     rows,
     layout.styles,
     paddedPercentage,
   )
+  // The outermost table selects fixed layout for its nested grids.
+  const inheritedFixed =
+    inline && (parentFixed || (!depth && value(property(base, 'tblLayout'), 'type') === 'fixed'))
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
     base,
@@ -248,10 +284,17 @@ export function tableRows(
     const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
     const ind = indented ? twips(value(indent, 'w')) : 0
     let total = grid.reduce((a, b) => a + b, 0)
+    const fixedGrid = parentFixed || value(property(base, 'tblLayout'), 'type') === 'fixed'
     let available = width
-    // Before Word 2013 the first row's outside cell margins extend
-    // the grid beyond the percentage's reference text column.
-    if (paddedPercentage && rows.length) {
+    // Before Word 2013 the outside margins extend beyond the text column.
+    // Nested tables fit their outside rules between the parent cell margins.
+    if (
+      rows.length &&
+      (paddedPercentage ||
+        grids ||
+        (inline &&
+          (kind === 'pct' || (!fixedGrid && (kind !== 'dxa' || !number(value(tblW, 'w')))))))
+    ) {
       const first = Array.from(blocks(rows[0], 'tc'))
       const count = grid.length || first.reduce((n, c) => n + span(c), 0)
       for (const end of [false, true]) {
@@ -259,22 +302,35 @@ export function tableRows(
         if (!node) break
         const n = span(node),
           start = end ? count - n : 0
-        const { margins } = cellStyle(get(node, 'tcPr'), 0, start, start + n, count, rtl)
-        available += end === rtl ? margins.left : margins.right
+        const side = end === rtl ? 'left' : 'right'
+        const { margins, borders } = cellStyle(get(node, 'tcPr'), 0, start, start + n, count, rtl)
+        const edge = borders[side]
+        if (classic) {
+          if (end || styled || indented || !leading || paddedPercentage) available += margins[side]
+        } else if (edge) available -= extent(edge) / 2
       }
     }
     const requested = measure(tblW, available)
+    // A percentage is relative to the column even when indented.
+    // Classic AutoFit reserves the indent for non-leading alignment too.
+    const inset =
+      inline && classic && !leading && value(indent, 'type') === 'dxa'
+        ? twips(value(indent, 'w'))
+        : ind
+    const limit = (inline || paddedPercentage) && kind === 'pct' ? available : available - inset
     // TDefTable's cell centers already specify physical widths.
-    let size =
-      fixed && total > 0
-        ? total
-        : Math.max(
-            1,
-            Math.min(paddedPercentage ? available : width - ind, requested || total || width),
-          )
-    // AutoFit starts with the preferred widths (ECMA-376 §17.18.87).
-    // Word keeps a matching absolute grid when it fits on the paper.
-    if (
+    // An inline fixed grid or an explicit absolute preference can
+    // extend beyond the column. Keep the Word table size bound.
+    let size = Math.max(1, Math.min(limit, requested || total || width))
+    if (fixed && total > 0) size = total
+    else if (
+      inline &&
+      total > 0 &&
+      kind !== 'pct' &&
+      (fixedGrid || (kind === 'dxa' && requested > 0))
+    )
+      size = Math.max(1, Math.min(31680 / 15, requested || total))
+    else if (
       requested > width &&
       Math.round(requested * 15) <= Math.round(centeredWidth * 15) &&
       !layout.styles.legacy &&
@@ -282,55 +338,30 @@ export function tableRows(
       align === 'center' &&
       !get(props, 'tblpPr') &&
       (value(property(base, 'tblLayout'), 'type') ?? 'autofit') === 'autofit' &&
-      value(tblW, 'type') === 'dxa' &&
+      kind === 'dxa' &&
       Math.round(total * 15) === Math.round(requested * 15)
     )
       size = requested
-    // With no preferred table width, a fixed row of percentage
-    // cells establishes the grid. A later complete row can replace
-    // the shares. Each column needs its padding plus a point of text.
-    if (
-      !depth &&
-      !layout.styles.legacy &&
-      mode >= 11 &&
-      rows.length &&
-      grid.length &&
-      !requested &&
-      value(tblW, 'type') === 'auto' &&
-      value(property(base, 'tblLayout'), 'type') === 'fixed'
-    ) {
-      const shares: number[] = []
-      const minimum: number[] = []
-      if (
-        rows.every((row, i) => {
-          let sum = 0,
-            j = 0
-          for (const node of blocks(row, 'tc')) {
-            const cp = get(node, 'tcPr')
-            const tcW = get(cp, 'tcW')
-            const fraction = number(value(tcW, 'w'))
-            if (
-              j >= grid.length ||
-              span(node) !== 1 ||
-              value(tcW, 'type') !== 'pct' ||
-              fraction <= 0
-            )
-              return false
-            const { margins } = cellStyle(cp, i, j, j + 1, grid.length, rtl)
-            minimum[j] = Math.max(minimum[j] ?? 0, margins.left + margins.right + 20 / 15)
-            shares[j++] = fraction
-            sum += fraction
-          }
-          return j === grid.length && sum === 5000
-        })
-      ) {
-        grid = shares
-        total = 5000
-        size = Math.min(
-          width,
-          minimum.reduce((w, m, i) => Math.max(w, (m * total) / shares[i]), 1),
-        )
-      }
+    const plan = grids?.get(table)
+    // Preserve the auto-width percentage row algorithm for floating tables.
+    const floating =
+      !inline && docx && !depth && fixedGrid && !requested && value(tblW, 'type') === 'auto'
+    const fitted = plan
+      ? fitGrid(plan, requested, limit, depth)
+      : inheritedFixed || floating
+        ? fixedColumns(
+            rows,
+            grid,
+            cellStyle,
+            rtl,
+            requested,
+            parentFixed ? 31680 / 15 : width,
+            floating,
+          )
+        : undefined
+    if (fitted) {
+      grid = fitted
+      total = size = grid.reduce((a, b) => a + b, 0)
     }
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
@@ -443,7 +474,16 @@ export function tableRows(
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
           priorAfter = 0
-          for (const nested of tableRows(block, content, layout, linePitch, depth + 1))
+          for (const nested of layoutRows(
+            block,
+            content,
+            layout,
+            linePitch,
+            depth + 1,
+            content,
+            grids,
+            inheritedFixed,
+          ))
             lines.push(...splitRow(nested, Infinity))
         }
       }
@@ -473,20 +513,20 @@ export function tableRows(
     }
     // The grid passes through the border centers. Use the first row's
     // two outside edges to align the whole table, including later rows.
-    if (!i && !firstColumn && !depth && !layout.styles.legacy && mode >= 11 && cells.length) {
+    if (!i && !firstColumn && docx && (!depth || inline) && cells.length) {
       const start = cells[0].borders[rtl ? 'right' : 'left']
       const end = cells.at(-1)!.borders[rtl ? 'left' : 'right']
       const before = start ? extent(start) / 2 : 0
       const after = end ? extent(end) / 2 : 0
       let shift = 0
-      if (mode >= 15) {
+      if (mode >= 15 || depth) {
         shift = dims.centered ? (before - after) / 2 : leading ? before : -after
       } else if (
         dims.indented ||
-        (leading && (defaultStyle || (paddedPercentage && !!get(props, 'tblpPr'))))
+        (leading && (defaultStyle || (inline ? styled : paddedPercentage)))
       ) {
-        // Indented, default-style and floating percentage tables
-        // position the leading text cell at the alignment edge.
+        // Word 2007 and 2010 align the first text cell when the
+        // document supplies a default table style or an indent.
         shift = -Math.max(leadingInset, before)
       } else if (!leading && !dims.centered) {
         // In older modes the trailing alignment uses the leading margin.

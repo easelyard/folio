@@ -43,11 +43,20 @@ export function tableStyles(
       if (variants.length < 24) variants.push(region)
     }
   const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
-  const fallback = id === 'TableGrid'
-  // An unstyled percentage grid uses the same half-point default
-  // horizontal inset as Word 2013.
+  const inline = !word.legacy && (word.compatibilityMode || 12) >= 11 && !get(props, 'tblpPr')
+  // An unresolved style reference falls back to the document's default
+  // table style, without creating borders for the requested style name.
+  const fallback = id === 'TableGrid' && !inline
+  // The normal table inset is 108 twips. Without a default table
+  // style, Word starts an inline grid with half a point instead.
   const modern = !word.legacy && word.compatibilityMode >= 15
-  const horizontal = (modern || paddedPercentage) && !id && !styles.length ? 10 / 15 : 7
+  const horizontal = inline
+    ? word.table().length
+      ? 108 / 15
+      : 10 / 15
+    : (modern || paddedPercentage) && !id && !styles.length
+      ? 10 / 15
+      : 7
   const defaultStyle = ['1', 'true'].includes(value(styles[0], 'default') ?? '')
 
   function cellStyle(
@@ -111,7 +120,7 @@ export function tableStyles(
     const margins = [...cellMargins, ...tableMargins]
     const inset =
       i === 0 && column === 0
-        ? padding(margins, rtl ? 'right' : 'left', rtl, paddedPercentage ? horizontal : 0)
+        ? padding(margins, rtl ? 'right' : 'left', rtl, inline || paddedPercentage ? horizontal : 0)
         : 0
     const margin = (key: Side, fallback: number) => {
       const amount = padding(margins, key, rtl, fallback)

@@ -339,6 +339,43 @@ test('Word keeps anchored brackets, fitted runs and equation groups together', a
   assert.doesNotMatch(result.text, /&/)
 })
 
+test('Word AutoFit reserves nested table margins and omits the closing paragraph', async (t) => {
+  const page = await openPage(t)
+  const paragraph = (
+    text,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="280" w:lineRule="exact"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="Arial"/><w:sz w:val="16"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const cell = (body) => `<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="4680"/></w:tcPr>${body}</w:tc>`
+  const borders = ['top', 'bottom', 'left', 'right', 'insideH', 'insideV']
+    .map((side) => `<w:${side} w:val="single" w:sz="4"/>`)
+    .join('')
+  const table = (depth) => `<w:tbl>
+    <w:tblPr><w:tblW w:type="dxa" w:w="1800"/><w:tblBorders>${borders}</w:tblBorders>
+      <w:tblCellMar><w:left w:type="dxa" w:w="108"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid>
+    <w:tr>${cell(depth === 1 ? paragraph('A') : table(depth - 1) + '<w:p/>')}${cell(paragraph('B'))}</w:tr>
+    <w:tr>${cell(paragraph('C'))}${cell(paragraph('D'))}</w:tr>
+  </w:tbl>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph('Start')}${table(4)}${paragraph('End')}
+      <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:left="1440" w:right="1440"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc, renderPages, { bundledFonts: false })
+  // Word places each B after its sibling's grid, margins and half-rules.
+  const positions = items.filter(({ text }) => text === 'B').map(({ x }) => x * 0.75)
+  assert.equal(positions.length, 4)
+  for (const [index, expected] of [139.6, 190.2, 212.5, 234.7].entries())
+    assert.ok(Math.abs(positions[index] - expected) < 0.25)
+  // Between the two equal paragraphs Word fits five text rows and their borders.
+  assert.equal(Math.round((items.at(-1).y - items[0].y) * 0.75), 90)
+})
+
 test('Word splits a table row on the section line grid when enabled', async (t) => {
   const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')
