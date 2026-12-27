@@ -1,0 +1,245 @@
+import { attr, children, get, yes } from '../container/package.js'
+import { LegacyParts } from '../container/legacy.js'
+import type { Item } from './model.js'
+import { cellHeight } from './characters.js'
+import type { Layout } from './paragraph.js'
+import type { Sheet } from './pagination.js'
+import { layoutTextBox } from './textBox.js'
+
+type Frame = Extract<Item, { kind: 'image' }>
+
+function style(n: Element) {
+  const values = new Map<string, string>()
+  for (const part of attr(n, 'style')?.toLowerCase().split(';') ?? []) {
+    const [key, value] = part.split(':')
+    if (value) values.set(key.trim(), value.trim())
+  }
+  return (key: string) => values.get(key) ?? ''
+}
+
+function length(value: string) {
+  const match = /^([-+]?(?:\d+\.?\d*|\.\d+))(pt|in|px|pc|cm|mm)?$/i.exec(value)
+  return match
+    ? Number(match[1]) *
+        ({ pt: 4 / 3, in: 96, px: 1, pc: 16, cm: 96 / 2.54, mm: 96 / 25.4 }[
+          match[2]?.toLowerCase()
+        ] ?? 1)
+    : 0
+}
+
+function pair(n: Element, key: string, fallback: string) {
+  return (attr(n, key) ?? fallback)
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number)
+}
+
+// VML groups position their children in a scaled, rotated coordinate
+// system. Word lays out each text story upright in its resulting frame.
+export function vmlTextBoxes(
+  layout: Layout,
+  pict: Element,
+  sheet: Sheet,
+  grid: number,
+  cursor: { x: number; top: number; items: Item[] },
+  floats: Item[],
+) {
+  if (!pict.getElementsByTagNameNS('*', 'txbxContent').length || pict.closest('*|txbxContent'))
+    return false
+  // Keep the existing picture path when the object also carries a bitmap.
+  const picture = pict.getElementsByTagNameNS('*', 'imagedata')[0]
+  if (picture && !picture.closest('*|txbxContent')) return false
+  const parts = new LegacyParts()
+  const add = parts.add.bind(parts)
+  const before = floats.length
+  for (const root of children(pict)) {
+    const css = style(root)
+    if (css('position') !== 'absolute') continue
+    const anchor = pict.ownerDocument.createElement('anchor')
+    const z = parseInt(css('z-index'), 10) || 0
+    anchor.setAttribute('relativeHeight', String(z))
+    // Store page offsets on the same anchor that pagination reads for
+    // DrawingML. Story-relative offsets travel with the paragraph.
+    function axis(horizontal: boolean) {
+      const start = horizontal ? 'left' : 'top',
+        end = horizontal ? 'right' : 'bottom'
+      const dimension = horizontal ? 'width' : 'height'
+      const position = horizontal ? 'mso-position-horizontal' : 'mso-position-vertical'
+      const range = (basis: string) => {
+        const size = sheet[dimension]
+        if (basis === start + '-margin-area') return [0, sheet[start]]
+        if (basis === end + '-margin-area') return [size - sheet[end], sheet[end]]
+        return basis === 'page' ? [0, size] : [sheet[start], size - sheet[start] - sheet[end]]
+      }
+      const percent = Number(css('mso-' + dimension + '-percent'))
+      const size =
+        percent > 0
+          ? (range(css('mso-' + dimension + '-relative'))[1] * percent) / 1000
+          : length(css(dimension))
+      function place(extent: number, original: number) {
+        const align = css(position),
+          basis = css(position + '-relative')
+        const [origin, room] = range(basis)
+        const offset = length(css('margin-' + start) || css(start)) + (size - original) / 2
+        const aligned = (space: number) =>
+          align === 'center'
+            ? (space - extent) / 2
+            : align === end
+              ? space - extent
+              : align === start
+                ? 0
+                : offset
+        if (basis === 'char') return cursor.x + aligned(0)
+        if (basis === 'line') {
+          const previous = cursor.items.at(-1)
+          return (
+            cursor.top +
+            aligned(previous?.kind === 'text' ? cellHeight(previous.font) : (previous?.height ?? 0))
+          )
+        }
+        if (!basis || basis === 'text') {
+          return horizontal ? aligned(room) : align === 'top' ? 0 : offset
+        }
+        const value = origin + aligned(room)
+        const bottom = !horizontal && basis === 'margin' && align === 'bottom'
+        const pos = add(anchor, horizontal ? 'positionH' : 'positionV', {
+          relativeFrom: bottom ? 'margin' : 'page',
+        })
+        if (bottom) {
+          add(pos, 'align').textContent = 'bottom'
+          return value - origin
+        }
+        add(pos, 'posOffset').textContent = String(value * 9525)
+        return value
+      }
+      return { size, place }
+    }
+    const horizontal = axis(true),
+      vertical = axis(false)
+    const frames: Frame[] = []
+    const group = add(anchor, 'wgp')
+    const w = horizontal.size,
+      h = vertical.size
+    if (!(w > 0 && h > 0 && Math.max(w, h) < 100000)) continue
+    function visit(
+      node: Element,
+      props: typeof css,
+      width: number,
+      height: number,
+      parent: DOMMatrix,
+      depth: number,
+    ) {
+      if (depth > 40) throw Error('Excessive drawing nesting')
+      const flip = props('flip')
+      const axes = parent
+        .scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
+        .rotate(parseFloat(props('rotation')) || 0)
+      if (node.localName === 'group') {
+        const [cx, cy] = pair(node, 'coordsize', '1000,1000')
+        const [ox, oy] = pair(node, 'coordorigin', '0,0')
+        const sx = width / cx,
+          sy = height / cy
+        if (!(sx > 0 && sy > 0 && Number.isFinite(sx + sy))) return
+        for (const child of children(node)) {
+          const loc = style(child)
+          const cw = length(loc('width')) * sx,
+            ch = length(loc('height')) * sy
+          const x = (length(loc('left')) - ox) * sx + (cw - width) / 2
+          const y = (length(loc('top')) - oy) * sy + (ch - height) / 2
+          if (cw > 0 && ch > 0 && Math.max(cw, ch, Math.abs(x), Math.abs(y)) < 100000)
+            visit(child, loc, cw, ch, axes.translate(x, y), depth + 1)
+        }
+        return
+      }
+      const box = get(node, 'textbox'),
+        content = get(box, 'txbxContent')
+      if (!box || !content || !['shape', 'rect'].includes(node.localName)) return
+      const flow = style(box)
+      const turn =
+        flow('layout-flow') === 'vertical'
+          ? flow('mso-layout-flow-alt') === 'bottom-to-top'
+            ? -1
+            : 1
+          : 0
+      // Round the orientation before reflecting the inset edges. This
+      // keeps a shape at a half-quadrant tie in the same layout frame.
+      const direction = axes.a * axes.d < axes.b * axes.c ? -1 : 1
+      const angle = Math.round((direction * Math.atan2(axes.b, axes.a) * 2) / Math.PI + 1e-10)
+      const swap = angle % 2 !== 0
+      if (swap) [width, height] = [height, width]
+      // Rotate the frame only for vertical flow. Keep the original
+      // XML story for run styles, relationships, numbering and fields.
+      const fill = add(group, 'wsp')
+      const pr = add(fill, 'spPr')
+      if (turn) add(pr, 'xfrm', { rot: turn * 5400000 })
+      add(pr, 'prstGeom', { prst: 'rect' })
+      function paint(color: string, off: string, line = false) {
+        const enabled = !['0', 'f', 'false', 'off'].includes(attr(node, off) ?? '')
+        const parent = line
+          ? add(pr, 'ln', { w: enabled ? length(attr(node, 'strokeweight') ?? '1pt') * 9525 : 0 })
+          : pr
+        if (!enabled) add(parent, 'noFill')
+        else
+          add(add(parent, 'solidFill'), 'srgbClr', {
+            val:
+              /^#([a-f0-9]{6})/i.exec(attr(node, color) ?? '')?.[1] ?? (line ? '000000' : 'FFFFFF'),
+          })
+      }
+      paint('fillcolor', 'filled')
+      paint('strokecolor', 'stroked', true)
+      const inset = attr(box, 'inset')?.split(',')
+      const ins = [9.6, 4.8, 9.6, 4.8].map((d, k) =>
+        inset?.[k]?.trim() ? length(inset[k].trim()) : d,
+      )
+      // VML insets are physical edges in the unrotated shape.
+      const [l, t, r, b] = ins.map((_, k) => ins[(direction * (k + turn) - angle + 8) % 4] * 9525)
+      const align = props('v-text-anchor')
+      const body = add(fill, 'bodyPr', {
+        lIns: l,
+        tIns: t,
+        rIns: r,
+        bIns: b,
+        anchor: align === 'middle' ? 'ctr' : align === 'bottom' ? 'b' : 't',
+      })
+      const fit = flow('mso-fit-shape-to-text')
+      if (fit === 't' || yes(fit)) add(body, 'spAutoFit')
+      const item: Frame = {
+        kind: 'image',
+        fill,
+        width: turn ? height : width,
+        height: turn ? width : height,
+        x: 0,
+        y: 0,
+        behind: false,
+      }
+      layoutTextBox(layout, item, content, grid)
+      const shift = turn ? (item.height - item.width) / 2 : 0
+      item.x = axes.e - width / 2 + shift
+      item.y = axes.f - height / 2 - shift
+      frames.push(item)
+      return [width, height, turn ? item.height : item.width, turn ? item.width : item.height]
+    }
+    const [ow, oh, width, height] =
+      visit(root, css, w, h, new DOMMatrix(), 0) ??
+      (Math.round((parseFloat(css('rotation')) || 0) / 90) % 2 ? [h, w, h, w] : [w, h, w, h])
+    if (!frames.length) continue
+    for (const item of frames) {
+      item.x += ow / 2
+      item.y += oh / 2
+    }
+    const x = horizontal.place(width, ow),
+      y = vertical.place(height, oh)
+    if (Number.isFinite(x + y))
+      floats.push({
+        kind: 'image',
+        fill: group,
+        behind: z < 0,
+        x,
+        y,
+        width,
+        height,
+        textBox: frames,
+      })
+  }
+  return floats.length > before
+}

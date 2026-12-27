@@ -82,6 +82,8 @@ function paper(section: Section) {
   }
 }
 
+export type Sheet = ReturnType<typeof paper>
+
 export interface PaperPage {
   size: PageSize
   items: Item[]
@@ -185,7 +187,7 @@ function decoration(
 ) {
   const cache: NonNullable<Layout['decoration']> = { styles: new WeakMap() }
   function measure(values?: Readonly<Record<string, string>>) {
-    layout.decoration = { ...cache, values }
+    layout.decoration = { ...cache, values, sheet }
     const tables: FloatingTable[] = []
     const lines = decorate(root, sheet.content, layout, Infinity, tables)
     layout.decoration = undefined
@@ -305,6 +307,7 @@ function paginateBody(
   let previousColumn: { index: number; top: number; bottom: number } | undefined
   for (const [sectionIndex, section] of parts.entries()) {
     const sheet = paper(section)
+    layout.sheet = sheet
     const { width, height, content, left, pitch } = sheet
     // A grid centered on the text column can use the nearer margin on both sides.
     const centeredWidth = content + 2 * Math.min(left, sheet.right)
@@ -351,11 +354,13 @@ function paginateBody(
         const key = part + ':' + content
         // A floating table can depend on the paper, margins and edge
         // distance even when the text column width has not changed.
-        const anchored = [key, width, height, left, sheet.top, edge, header].join(':')
+        const anchored = [key, width, height, left, sheet.top, sheet.bottom, edge, header].join(':')
         let story = decorations.get(key) ?? decorations.get(anchored)
         if (!story) {
-          story = decoration(pkg.xml(part), sheet, layout, header)
-          decorations.set(story.initial.areas ? anchored : key, story)
+          const root = pkg.xml(part)
+          story = decoration(root, sheet, layout, header)
+          const placed = story.initial.areas || root?.getElementsByTagNameNS('*', 'textbox').length
+          decorations.set(placed ? anchored : key, story)
         }
         const margin = header ? sheet.top : sheet.bottom
         const { height: depth, areas } = known ? story.resolve(known) : story.initial

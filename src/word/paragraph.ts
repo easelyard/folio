@@ -3,6 +3,8 @@ import { legacyTokens } from './legacy/breaks.js'
 import { east, fitRuns, placeFit, tokens, WordMeasure, wordUnits } from './typography.js'
 import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
+import { vmlTextBoxes } from './vml.js'
+import type { Sheet } from './pagination.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import { gridTail, latinToken } from './lines.js'
@@ -58,11 +60,13 @@ function balancedSpace(
 }
 
 export class Layout {
+  sheet?: Sheet
   private readonly c: CanvasRenderingContext2D
   readonly measurement: WordMeasure
   // Keep resolved styles when laying out a repeated story again. Resolving
   // a list paragraph a second time would advance its numbering.
   decoration?: {
+    sheet?: Sheet
     styles: WeakMap<Element, ReturnType<typeof paragraphStyle>>
     values?: Readonly<Record<string, string>>
   }
@@ -297,6 +301,9 @@ export class Layout {
           break
         case 'drawing': {
           const { node: n, font: asian } = run
+          const sheet = this.decoration?.sheet ?? this.sheet
+          if (n.localName === 'pict' && sheet && vmlTextBoxes(this, n, sheet, grid, cursor, floats))
+            break
           const drawing = inlineDrawing(n, width, cursor.x, cursor.top)
           if (!drawing) {
             const box = descendant(n, 'txbxContent')

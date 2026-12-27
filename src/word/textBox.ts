@@ -21,8 +21,11 @@ export function pageTextBoxes(page: PaperPage) {
       const axis = (horizontal: boolean, offset: number, room: number) => {
         if (simple) return px(num(simple, horizontal ? 'x' : 'y'))
         const pos = get(anchor, horizontal ? 'positionH' : 'positionV')
-        if (attr(pos, 'relativeFrom') !== 'page') return offset
         const align = get(pos, 'align')?.textContent
+        // The footer can reserve more space than the declared margin.
+        const basis = attr(pos, 'relativeFrom')
+        if (!horizontal && basis === 'margin' && align === 'bottom') return page.end - item.height
+        if (basis !== 'page') return offset
         if (align === 'center') return room / 2
         if (align === (horizontal ? 'right' : 'bottom')) return room
         return px(number(get(pos, 'posOffset')?.textContent ?? ''))
