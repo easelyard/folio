@@ -1,5 +1,6 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { colorValue, type Theme } from './style.js'
+import { percentage } from './typography.js'
 
 type Operation = (pixels: Uint8ClampedArray, i: number) => void
 
@@ -9,8 +10,10 @@ function rgba(n: NodeRef, theme: Theme) {
   return [1, 3, 5, 7].map((i) => (i < hex.length ? parseInt(hex.slice(i, i + 2), 16) : 255))
 }
 
+// Quantize the weighted gray value before applying a palette or
+// threshold. Integer coefficients keep neutral grays exact.
 function intensity(p: Uint8ClampedArray, i: number) {
-  return 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]
+  return Math.floor((2125 * p[i] + 7154 * p[i + 1] + 721 * p[i + 2]) / 10000)
 }
 
 // DrawingML blip effects apply in document order. Operate on straight RGBA
@@ -63,7 +66,7 @@ function operation(node: Element, theme: Theme): Operation | undefined {
     case 'grayscl':
     case 'biLevel': {
       const threshold =
-        node.localName === 'biLevel' ? (num(node, 'thresh', 50000) * 255) / 100000 : undefined
+        node.localName === 'biLevel' ? Math.round(percentage(node, 'thresh', 0.5) * 255) : undefined
       return (p, i) => {
         const v = intensity(p, i)
         p[i] = p[i + 1] = p[i + 2] = threshold === undefined ? v : v >= threshold ? 255 : 0
@@ -82,7 +85,7 @@ export class BitmapEffects {
   private pixels = 0
 
   apply(source: HTMLImageElement | ImageBitmap, blip: Element, theme: Theme) {
-    if (!get(blip, 'clrChange') && !get(blip, 'duotone')) return
+    if (!get(blip, 'clrChange') && !get(blip, 'duotone') && !get(blip, 'biLevel')) return
     const cached = this.cache.get(blip)
     if (cached?.source === source) return cached.result
     const ops = children(blip)

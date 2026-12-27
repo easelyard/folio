@@ -222,7 +222,6 @@ export class Images {
         c.globalAlpha *= num(get(blip, 'alphaModFix'), 'amt', 100000) / 100000
         const lum = get(blip, 'lum')
         if (get(blip, 'grayscl')) filters.push('grayscale(1)')
-        if (get(blip, 'biLevel')) filters.push('grayscale(1)', 'contrast(30)')
         if (lum) {
           const bright = num(lum, 'bright')
           const contrast = num(lum, 'contrast')

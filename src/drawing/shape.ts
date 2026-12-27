@@ -1,6 +1,14 @@
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
-import { fillOverlay, raisedPanel, relief, reflect, pictureShadow, sides } from './effects.js'
+import {
+  effectMask,
+  fillOverlay,
+  raisedPanel,
+  relief,
+  reflect,
+  pictureShadow,
+  sides,
+} from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow, arrowRadius } from './presets.js'
@@ -157,7 +165,11 @@ export async function paintShape(
         },
       )) ?? original
   }
-  const shadow = get(effectList, 'outerShdw')
+  const scene = get(props[0], 'scene3d')
+  // The backdrop clips projected effects behind the surface. A bevel
+  // also replaces the interior shadow with lighting on its curved rim.
+  const external = get(scene, 'backdrop') ? undefined : effectList
+  const shadow = get(external, 'outerShdw')
   const maskShadow = slidePicture && bitmap && shadow
   if (shadow && !maskShadow) {
     const m = c.getTransform()
@@ -170,15 +182,15 @@ export async function paintShape(
     c.shadowOffsetY = dist * Math.sin(angle)
   }
   const reflection = get(effectList, 'reflection')
-  const { paths, rect } = shapeGeometry(
-    frame,
-    connector,
-    !!reflection || typeof outline === 'string',
-  )
+  const glow = get(external, 'glow')
+  const radius = px(num(glow, 'rad'))
+  const inner = scene && get(props[0], 'sp3d', 'bevelT') ? undefined : get(effectList, 'innerShdw')
+  const capture = !!reflection || !!inner || radius > 0
+  const { paths, rect } = shapeGeometry(frame, connector, capture || typeof outline === 'string')
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
-  // The lighting pass covers a complete rectangle. Restrict it to
+  // The lighting pass covers the complete panel. Restrict it to
   // opaque paint so it cannot tint the slide through a gap or alpha.
   function opaqueBrush() {
     if (typeof brush === 'string') return brush.length === 7 || brush.endsWith('ff')
@@ -186,9 +198,12 @@ export async function paintShape(
     const stops = children(get(fill, 'gsLst'), 'gs')
     return stops.length > 0 && stops.every((stop) => color(stop, theme, '').endsWith('ff'))
   }
+  // ECMA-376 Annex D roundRect. Recover the adjusted radius from
+  // the text inset. A nonuniformly stretched arc is elliptical.
+  const rounded = kind === 'roundRect' && rect[0] === rect[1]
   const panel =
-    get(props[0], 'sp3d') &&
-    kind === 'rect' &&
+    scene &&
+    (kind === 'rect' || rounded) &&
     !slope &&
     !get(pr, 'custGeom') &&
     w > 0 &&
@@ -199,6 +214,7 @@ export async function paintShape(
     !overlay
   const cold =
     panel &&
+    kind === 'rect' &&
     !shadow &&
     !frame.extrude &&
     fill?.localName === 'solidFill' &&
@@ -215,7 +231,7 @@ export async function paintShape(
         typeof c.strokeStyle === 'string' &&
         c.strokeStyle.startsWith('#'))) &&
     (bitmap || opaqueBrush()) &&
-    raisedPanel(props[0], w, h, outline ? d / 2 : 0)
+    raisedPanel(props[0], w, h, outline ? d / 2 : 0, undefined, rounded ? rect[0] / 0.29289 : 0)
   let light = brush && raised
   const covered = raised
     ? () => {
@@ -271,7 +287,8 @@ export async function paintShape(
     for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
     ctx.restore()
   }
-  if (maskShadow || reflection) {
+  let bleed = Math.abs(shift)
+  if (maskShadow || capture) {
     const reach = c.lineJoin === 'miter' ? c.miterLimit : 1
     const bounds = polygon && polygon.bounds
     const extra = bounds
@@ -293,16 +310,15 @@ export async function paintShape(
           border(ctx)
         },
       )
-    if (reflection) {
+    if (capture) {
       // A large arrowhead spans five pen widths plus its own stroke.
       const heads = ['headEnd', 'tailEnd'].some(
         (key) => (attr(get(line, key), 'type') ?? 'none') !== 'none',
       )
       const arrows = outline && heads ? 3 * Math.max(2, d) : 0
-      const text = frame.reflectText?.(rect)
+      const text = reflection ? frame.reflectText?.(rect) : undefined
       // Guides can move handles, tails and curved paths beyond the
       // declared frame. The control hull only sizes the capture.
-      let bleed = Math.abs(shift)
       for (const { bounds, fill, stroke } of paths) {
         if (!bounds || !((fill && (brush || bitmap)) || (stroke && outline))) continue
         const dx = Math.max(0, -bounds.left, bounds.right - w)
@@ -310,26 +326,41 @@ export async function paintShape(
         if (Number.isFinite(dx + dy)) bleed = Math.max(bleed, Math.hypot(dx, dy))
       }
       const margin = Math.max(pad, arrows, text?.pad ?? 0) + bleed
-      await reflect(
-        c,
-        reflection,
-        w,
-        h,
-        margin,
-        arrows
-          ? [arrowRadius(get(line, 'headEnd'), d), arrowRadius(get(line, 'tailEnd'), d)]
-          : undefined,
-        async (ctx) => {
-          await ink(ctx)
-          text?.paint(ctx)
-        },
-      )
+      if (radius > 0) {
+        const p = margin + radius
+        const mask = effectMask(c, -p, -p, w + 2 * p, h + 2 * p)
+        if (mask) {
+          await ink(mask.ctx, true)
+          mask.glow(color(glow, theme, color(effectRef, theme)), radius)
+        }
+      }
+      if (reflection)
+        await reflect(
+          c,
+          reflection,
+          w,
+          h,
+          margin,
+          arrows
+            ? [arrowRadius(get(line, 'headEnd'), d), arrowRadius(get(line, 'tailEnd'), d)]
+            : undefined,
+          async (ctx) => {
+            await ink(ctx)
+            text?.paint(ctx)
+          },
+        )
     }
   }
   await ink(c)
   return rect
 
-  async function ink(c: Context) {
+  async function ink(c: Context, maskOnly = false) {
+    // All filled parts cast a single interior shadow beneath the pen.
+    const inset =
+      inner &&
+      !maskOnly &&
+      (brush || bitmap) &&
+      effectMask(c, -bleed, -bleed, w + 2 * bleed, h + 2 * bleed)
     for (const part of paths) {
       const depth = frame.extrude && (connector ? outline : part.fill) ? frame.extrude : undefined
       if (depth && brush) sides(c, part.path, depth, w, h, brush)
@@ -339,6 +370,7 @@ export async function paintShape(
       if (pending) await pending
       // Zero-area shapes can carry a fill but only their stroke casts a shadow.
       if (part.fill && brush && w && h) c.shadowColor = 'transparent'
+      if (inset) await fillPart(inset.ctx, part)
       if (!cold && !light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
       if (depth && brush) {
         const model = get(pr, 'sp3d')
@@ -351,7 +383,19 @@ export async function paintShape(
           c.restore()
         }
       }
-      if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
+      if (!inset && part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
+    }
+    if (inset) {
+      const angle = (num(inner, 'dir') * Math.PI) / 10800000
+      const dist = px(num(inner, 'dist'))
+      inset.inside(
+        color(inner, theme, color(effectRef, theme)),
+        dist * Math.cos(angle),
+        dist * Math.sin(angle),
+        px(num(inner, 'blurRad')),
+      )
+      if (outline && !frame.pictureMode)
+        for (const part of paths) if (part.stroke) outlinePath(c, part, outline)
     }
     border(c)
     if (light) light(c)

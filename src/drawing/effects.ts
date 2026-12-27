@@ -80,17 +80,24 @@ export function project(c: Context, pr: NodeRef) {
   c.transform(Math.cos(a), Math.sin(a) * Math.sin(b), 0, Math.cos(b), 0, 0)
 }
 
-// Light four mitered strips and the central plane. Opaque panels
+// Light the bevel around the central plane. Opaque panels
 // shade the brush and pen together. A translucent solid supplies its
 // own surface color and must be lit before blending with the slide.
-export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, solid?: string) {
+export function raisedPanel(
+  pr: NodeRef,
+  w: number,
+  h: number,
+  pad: number,
+  solid?: string,
+  radius = 0,
+) {
   const shape = get(pr, 'sp3d')
   const bevel = get(shape, 'bevelT')
-  if (!bevel) return
   const camera = get(pr, 'scene3d', 'camera')
   const rig = get(pr, 'scene3d', 'lightRig')
   const rot = get(rig, 'rot')
   const three = attr(rig, 'rig') === 'threePt'
+  if (!bevel && !three) return
   // DrawingML CT_Bevel and CT_Shape3D defaults.
   const preset = attr(bevel, 'prst') ?? 'circle'
   const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
@@ -113,14 +120,16 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, soli
   const height = px(num(bevel, 'h', 76200))
   w += 2 * pad
   h += 2 * pad
-  const d = Math.min(w / 2, h / 2, px(num(bevel, 'w', 76200)) * (preset === 'coolSlant' ? 0.5 : 1))
-  const slope = height / d
+  const d = bevel
+    ? Math.min(w / 2, h / 2, px(num(bevel, 'w', 76200)) * (preset === 'coolSlant' ? 0.5 : 1))
+    : 0
+  const slope = bevel ? height / d : 0
   if (
     attr(camera, 'prst') !== 'orthographicFront' ||
     get(camera, 'rot') ||
     num(rot, 'lat') ||
     num(rot, 'lon') ||
-    !(height > 0 && d > 0 && Number.isFinite(w + h + slope))
+    !(height > 0 && d >= 0 && Number.isFinite(w + h + slope + radius))
   )
     return
   const dir = ['t', 'tr', 'r', 'br', 'b', 'bl', 'l', 'tl'].indexOf(attr(rig, 'dir') ?? '')
@@ -147,24 +156,56 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, soli
     c.save()
     c.shadowColor = 'transparent'
     c.translate(-pad, -pad)
-    for (let i = 0; i <= 4; i++) {
+    const r = radius ? Math.min(w / 2, h / 2, radius + pad) : 0
+    if (r && r < d) {
+      const clip = new Path2D()
+      clip.roundRect(0, 0, w, h, r)
+      c.clip(clip)
+    }
+    for (let i = 0; i < 4 && d > 0; i++) {
       const length = i % 2 ? h : w
       const a = ((i - 1) * Math.PI) / 2 - turn
       const path = new Path2D()
-      if (i === 4) path.rect(d, d, w - 2 * d, h - 2 * d)
-      else {
+      if (r >= d) {
+        path.rect(r, 0, length - 2 * r, d)
+        // Sample the turning normal every 15 degrees through each corner.
+        const cx = length - r
+        const step = Math.PI / 12
+        for (let j = 0; j < 6; j++) {
+          const start = j * step - Math.PI / 2
+          const sector = new Path2D()
+          sector.arc(cx, r, r, start, start + step)
+          sector.arc(cx, r, r - d, start + step, start, true)
+          sector.closePath()
+          light(sector, a + (j + 0.5) * step, cx)
+        }
+      } else {
         path.moveTo(0, 0)
         path.lineTo(length, 0)
         path.lineTo(length - d, d)
         path.lineTo(d, d)
         path.closePath()
       }
-      const shade = c.createLinearGradient(0, 0, 0, d)
-      const boost = c.createLinearGradient(0, 0, 0, d)
-      const shine = c.createLinearGradient(0, 0, 0, d)
+      light(path, a)
+      c.translate(length, 0)
+      c.rotate(Math.PI / 2)
+    }
+    const face = new Path2D()
+    if (r > d) face.roundRect(d, d, w - 2 * d, h - 2 * d, r - d)
+    else face.rect(d, d, w - 2 * d, h - 2 * d)
+    light(face)
+    function light(path: Path2D, angle?: number, cx?: number) {
+      const a = angle ?? 0
+      const gradient = () =>
+        cx !== undefined
+          ? c.createRadialGradient(cx, r, r, cx, r, r - d)
+          : c.createLinearGradient(0, 0, 0, d || 1)
+      const shade = gradient()
+      const boost = gradient()
+      const shine = gradient()
       // Sample the elliptical section at fixed intervals. Flat strips
       // and the central plane each require just one normal.
-      const steps = i === 4 || preset === 'angle' ? 0 : 24
+      const steps = angle === undefined || preset === 'angle' ? 0 : cx === undefined ? 24 : 12
       // The inset reverses slope halfway in. Two stops at the crease
       // keep its bright and recessed halves from bleeding together.
       const inset = steps && preset === 'relaxedInset'
@@ -173,7 +214,7 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, soli
         const t = steps ? (j - Number(inner)) / steps : 1
         const u = 1 - t
         let tilt = 0
-        if (i !== 4) {
+        if (angle !== undefined) {
           if (preset === 'angle') tilt = Math.atan(slope)
           else if (preset === 'coolSlant') tilt = Math.atan(2 * u * slope)
           // The soft round lip slopes back toward the edge before
@@ -238,8 +279,6 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, soli
         c.fillStyle = shine
         c.fill(path)
       }
-      c.translate(length, 0)
-      c.rotate(Math.PI / 2)
     }
     c.restore()
     if (layer) out.drawImage(layer.tile, 0, 0, w, h)
@@ -356,6 +395,77 @@ function copyPen(ctx: Context, c: Context) {
   ctx.strokeStyle = c.strokeStyle
   ctx.setLineDash(c.getLineDash())
   ctx.lineDashOffset = c.lineDashOffset
+}
+
+// Glow grows the complete silhouette. An inner shadow uses just the
+// fill, with a translated and softened copy of its alpha removed.
+export function effectMask(c: Context, x: number, y: number, w: number, h: number) {
+  // Keep the mask's raster aligned with the foreground, even with
+  // a fractional origin or an overhanging glyph at either end.
+  if (!(w > 0 && h > 0)) return
+  const m = c.getTransform()
+  const scaleX = Math.hypot(m.a, m.b),
+    scaleY = Math.hypot(m.c, m.d)
+  x = (Math.floor(scaleX * x + m.e) - m.e) / scaleX
+  y = (Math.floor(scaleY * y + m.f) - m.f) / scaleY
+  w = (Math.ceil(w * scaleX) + 1) / scaleX
+  h = (Math.ceil(h * scaleY) + 1) / scaleY
+  const layer = effectLayer(c, w, h)
+  if (!layer) return
+  const { ctx, tile } = layer
+  const sx = tile.width / w,
+    sy = tile.height / h
+  const scale = Math.sqrt(sx * sy)
+  if (!(scale > 0 && Number.isFinite(scale))) return
+  ctx.translate(-x, -y)
+  copyPen(ctx, c)
+  function apply(ink: string, radius = 0) {
+    ctx.filter = 'none'
+    ctx.globalCompositeOperation = 'source-in'
+    ctx.fillStyle = ink
+    ctx.fillRect(x, y, w, h)
+    c.save()
+    c.shadowColor = 'transparent'
+    if (radius) {
+      c.filter = 'blur(' + Math.min(128, (radius * scaleX) / 6) + 'px)'
+    }
+    c.drawImage(tile, x, y, w, h)
+    c.restore()
+  }
+  return {
+    ctx,
+    glow(ink: string, radius: number) {
+      // Sweep along four axes to form an octagon. Start with one-pixel
+      // steps to keep thin strokes connected. Add alpha so translucent
+      // shapes can cast a full halo.
+      ctx.globalCompositeOperation = 'lighter'
+      const spread = Math.round(0.45 * Math.round(radius * scale))
+      const v = Math.round(spread * (1 - Math.SQRT1_2))
+      const u = spread - 2 * v
+      const unit = Math.min(1, u)
+      for (const [a, b] of [
+        [unit, 0],
+        [0, unit],
+        [u - unit, 0],
+        [0, u - unit],
+        [v, v],
+        [v, -v],
+      ]) {
+        const dx = a / sx,
+          dy = b / sy
+        ctx.drawImage(tile, x + dx, y + dy, w, h)
+        ctx.drawImage(tile, x - dx, y - dy, w, h)
+      }
+      apply(ink, radius)
+    },
+    inside(ink: string, dx: number, dy: number, blur: number) {
+      if (!Number.isFinite(dx + dy + blur)) return
+      ctx.globalCompositeOperation = 'destination-out'
+      if (blur > 0) ctx.filter = 'blur(' + Math.min(128, scale * blur * 0.375) + 'px)'
+      ctx.drawImage(tile, x - dx, y - dy, w, h)
+      apply(ink)
+    },
+  }
 }
 
 // A bitmap clip would cut off its own shadow. Render the image and pen

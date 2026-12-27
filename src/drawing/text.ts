@@ -5,6 +5,7 @@ import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
 import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
 import { isSlideShape, layoutText } from './lines.js'
+import { effectMask } from './effects.js'
 function underline(c: Context, r: Run, x: number, y: number) {
   const style = r.underline
   if (!style || !(r.width > 0) || (style.kind === 'words' && /^\s+$/u.test(r.text))) return
@@ -109,7 +110,28 @@ function verticalPlacement(
   return { left, angle, center, baseline }
 }
 
+// Inner text shadows scale with the em, even above an inch. Keep the
+// original glyphs and reuse their measured advances for the alpha mask.
+function paintInnerShadow(c: Context, r: Run, x: number, y: number, paint: (ctx: Context) => void) {
+  const s = r.size
+  const mask = effectMask(c, x - s, y - 1.5 * s, r.width + 2 * s, 2.5 * s)
+  if (!mask) return
+  prepareText(mask.ctx, 'alphabetic')
+  paint(mask.ctx)
+  const { ink, dx, dy, blur } = r.innerShadow!
+  const scale = s / 150
+  mask.inside(ink, dx * scale, dy * scale, blur * scale * 0.85)
+}
+
 function draw(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
+  drawRun(c, r, x, y, columnCenter)
+  if (r.innerShadow)
+    paintInnerShadow(c, r, x, y - r.shift, (ctx) =>
+      drawRun(ctx, { ...r, shadow: undefined }, x, y, columnCenter),
+    )
+}
+
+function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
   if (r.shadow || r.font.kerning) c.save()
   if (r.shadow) applyShadow(c, r.shadow, r.size)
   if (r.font.kerning) {
@@ -342,23 +364,27 @@ export function text(
           const cy = baseline - (row.inkCenter ?? row.height * 0.36)
           c.save()
           if (bullet.shadow) applyShadow(c, bullet.shadow, bullet.size)
-          c.fillStyle = c.strokeStyle = bullet.ink
-          c.lineWidth = Math.max(0.6, d * 0.1)
-          c.setLineDash([])
-          c.beginPath()
-          const open = bullet.text === '□' || bullet.text === '○'
-          const inset = open ? c.lineWidth / 2 : 0
-          if (bullet.text === '▶') {
-            c.moveTo(bx, cy - h / 2)
-            c.lineTo(bx + d, cy)
-            c.lineTo(bx, cy + h / 2)
-            c.closePath()
-          } else if (bullet.text === '●' || bullet.text === '○')
-            c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
-          else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
-          if (open) c.stroke()
-          else c.fill()
+          const marker = (c: Context) => {
+            c.fillStyle = c.strokeStyle = bullet.ink
+            c.lineWidth = Math.max(0.6, d * 0.1)
+            c.setLineDash([])
+            c.beginPath()
+            const open = bullet.text === '□' || bullet.text === '○'
+            const inset = open ? c.lineWidth / 2 : 0
+            if (bullet.text === '▶') {
+              c.moveTo(bx, cy - h / 2)
+              c.lineTo(bx + d, cy)
+              c.lineTo(bx, cy + h / 2)
+              c.closePath()
+            } else if (bullet.text === '●' || bullet.text === '○')
+              c.arc(bx + d / 2, cy, Math.max(0, d / 2 - inset), 0, 2 * Math.PI)
+            else c.rect(bx + inset, cy - d / 2 + inset, d - 2 * inset, d - 2 * inset)
+            if (open) c.stroke()
+            else c.fill()
+          }
+          marker(c)
           c.restore()
+          if (bullet.innerShadow) paintInnerShadow(c, bullet, bx, cy, marker)
           record(page, bullet.text, bx, cy - h / 2, d, h)
         } else {
           draw(c, bullet, bx, baseline)

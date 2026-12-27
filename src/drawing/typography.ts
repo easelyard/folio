@@ -38,6 +38,7 @@ export type Run = {
   ink: string
   highlight?: string
   shadow?: { ink: string; dx: number; dy: number; blur: number; rotate: boolean }
+  innerShadow?: Run['shadow']
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
@@ -330,8 +331,7 @@ function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['
 }
 
 // Effect lists inherit as a unit. An empty list clears the parent shadow.
-function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
-  const shadow = get(child(rs, 'effectLst'), 'outerShdw')
+function textShadow(shadow: NodeRef, theme: Theme): Run['shadow'] {
   if (!shadow) return
   const distance = px(num(shadow, 'dist'))
   const direction = (num(shadow, 'dir') * Math.PI) / 10800000
@@ -434,6 +434,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       ? '#00000000'
       : color(get(ink, 'solidFill'), theme, defaultInk)
     const scheme = attr(get(rp, 'solidFill', 'schemeClr'), 'val')
+    const effects = child(rs, 'effectLst')
     const linkSetting = link?.getElementsByTagNameNS('*', 'hlinkClr')[0]
     const useLink =
       link &&
@@ -459,7 +460,8 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
         cell || frame.bodies[0]?.namespaceURI?.includes('/presentationml/')
           ? color(child(rs, 'highlight'), theme, '') || undefined
           : undefined,
-      shadow: textShadow(rs, theme),
+      shadow: textShadow(get(effects, 'outerShdw'), theme),
+      innerShadow: textShadow(get(effects, 'innerShdw'), theme),
       ink: useLink ? hyperlinkColor(theme) : foreground,
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
@@ -625,6 +627,7 @@ function measureBullet(
   // Bullet font and color may follow the first run. Its direct text
   // decorations belong to that run, not to the paragraph marker.
   const defaults = ps.map((n) => get(n, 'defRPr'))
+  const effects = child(defaults, 'effectLst')
   const b: Run & { symbolHeight?: number } = {
     ...base,
     // A marker has its own font, size and whole-label measurement.
@@ -646,7 +649,8 @@ function measureBullet(
     },
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
     highlight: undefined,
-    shadow: textShadow(defaults, theme),
+    shadow: textShadow(get(effects, 'outerShdw'), theme),
+    innerShadow: textShadow(get(effects, 'innerShdw'), theme),
     underline: underlineStyle(frame, defaults, false),
     strike: !['noStrike', undefined].includes(prop(defaults, 'strike')),
   }
