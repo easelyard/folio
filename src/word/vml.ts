@@ -6,7 +6,8 @@ import { fontIdentity, windowsCell } from '../fonts/metrics.js'
 import { documentCells, fontWarnings } from '../fonts/fallback.js'
 import { latinFallback, localCjkFallback, substitute } from '../fonts/family.js'
 import { readyFont } from '../fonts/ready.js'
-import { prepareText, record, type PaintContext } from '../render/pages.js'
+import { measureBounds, paintText } from '../render/advances.js'
+import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
 import type { Layout } from './paragraph.js'
 import type { Sheet } from './pagination.js'
@@ -449,6 +450,25 @@ export function vmlTextBoxes(
 // Sample the label alone at a fixed resolution independent of page scale.
 const masks = new WeakMap<PaintContext, { ctx: CanvasRenderingContext2D; remaining: number }>()
 
+function pathFont(target: CanvasRenderingContext2D, source: CanvasRenderingContext2D) {
+  target.font = source.font
+  target.fontKerning = source.fontKerning
+  target.letterSpacing = source.letterSpacing
+}
+
+// Fit the original 256px face independently of the outer page and
+// group transforms. Other shapes share the page's measurement canvas.
+function pathMetrics(page: PaintContext, text: string) {
+  const layout = layoutCanvas(page)
+  layout.save()
+  try {
+    pathFont(layout, page.canvas)
+    return measureBounds(layout, text)
+  } finally {
+    layout.restore()
+  }
+}
+
 function alignPath(
   page: PaintContext,
   shape: ReturnType<typeof style>,
@@ -493,9 +513,7 @@ function alignPath(
   ctx.clearRect(0, 0, size, size)
   ctx.translate(size / 2, size / 2)
   ctx.scale(size / width, size / height)
-  ctx.font = page.canvas.font
-  ctx.fontKerning = page.canvas.fontKerning
-  ctx.letterSpacing = page.canvas.letterSpacing
+  pathFont(ctx, page.canvas)
   draw(ctx)
   let data: Uint8ClampedArray
   try {
@@ -566,15 +584,17 @@ export function paintTextPath(
     (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + em + 'px ' + family + fallback,
     c.canvas,
   )
-  const measure = c.measureText(text)
-  if (!(measure.width > 0)) return
+  const { advance, fontDescent, inkDescent } = pathMetrics(page, text)
+  if (!(advance > 0)) return
   // A host CSS declaration under an extension name can have its own bounds.
   const profile =
     song && fonts && !identity.alias && documentCells(fonts).declaredCss(font)
       ? () => undefined
       : windowsCell
   const cell = profile(identity)
-  const below = cell ? (cell.leading - cell.ascent) * em : measure.fontBoundingBoxDescent
+  // Older canvases may expose only ink bounds. Fit that ink to the
+  // lower edge, or use the edge as the baseline if neither is available.
+  const below = cell ? (cell.leading - cell.ascent) * em : (fontDescent ?? inkDescent ?? 0)
   const axes = groupAxes.get(path)
   const flip = shape('flip').split(/\s+/)
   const rotation = degrees(shape('rotation'))
@@ -584,8 +604,8 @@ export function paintTextPath(
       ctx.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
       ctx.rotate((rotation * Math.PI) / 180)
     }
-    ctx.scale(w / measure.width, h / em)
-    ctx.fillText(text, -measure.width / 2, em / 2 - below)
+    ctx.scale(w / advance, h / em)
+    paintText(ctx, text, -advance / 2, em / 2 - below, 1)
   }
   c.translate(w / 2, h / 2)
   if (!axes && text.length <= 4096) alignPath(page, shape, w, h, rotation, even, draw)
@@ -596,5 +616,5 @@ export function paintTextPath(
   draw(c)
   if (c.globalAlpha > 0 && !/^transparent$/i.test(ink))
     fontWarnings(fonts, profile)?.({ identity, face: c.font, size: em, spacing: 0, widthScale: 1 })
-  record(page, text, -measure.width / 2, -em / 2, measure.width, em)
+  record(page, text, -advance / 2, -em / 2, advance, em)
 }
