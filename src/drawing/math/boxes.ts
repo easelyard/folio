@@ -129,6 +129,7 @@ export function stackRows(
   n: number,
   axis: number,
   wordDisplay = false,
+  script = false,
 ) {
   const aligned = !isMatrix && matrix.some((cells) => cells.length > 1)
   const gap = isMatrix ? n * (wordDisplay ? 1 : 0.7) : 0
@@ -137,10 +138,11 @@ export function stackRows(
   const authored = Number.isFinite(spacing) && spacing > 0 ? spacing : 0
   // Word uses twips for exact spacing and half-lines for multiples
   // (MS-OI29500 §2.1.1697), not whole points.
+  // Default script arrays use ink clearance alone.
   const step =
     rule === 3 && authored
       ? authored / 15
-      : (wordDisplay ? 1.1724 : 1.2) *
+      : (script && rule === 0 ? 0 : wordDisplay ? 1.1724 : 1.2) *
         n *
         (rule === 1 ? 1.5 : rule === 2 ? 2 : rule === 4 && authored ? authored / 2 : 1)
   const widths: number[] = []

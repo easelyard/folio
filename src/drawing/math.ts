@@ -269,9 +269,15 @@ export function formula(
     if (--budget < 0 || depth > 48) throw Error('Office Math too complex')
     const tag = e.localName
     const props = get(e, tag + 'Pr')
-    // Controlled math uses the outer object's control em throughout its arguments.
-    // The runs within them retain their own authored character sizes.
-    const outer = controlled && e.parentElement?.localName === 'oMath'
+    // In a Word display the first item sets spacing for the entire
+    // equation. Individual runs retain their authored character sizes.
+    if (wordPreset && tag === 'oMath' && e.firstElementChild) {
+      const first = e.firstElementChild
+      const source = first.localName === 'r' ? first : get(first, first.localName + 'Pr', 'ctrlPr')
+      inherited = authoredSize(source) ?? inherited
+      objectSize = Math.max(objectSize, inherited)
+    }
+    const outer = controlled && !wordPreset && e.parentElement?.localName === 'oMath'
     const explicit = props && (!controlled || outer) && authoredSize(get(props, 'ctrlPr'))
     if (outer) {
       if (explicit) inherited = explicit
@@ -307,16 +313,19 @@ export function formula(
       const parts: Piece[] = [[body, center - body.width / 2, 0]]
       // MATH limit rise and drop are measured from the operator's
       // respective edges. Both limits also need a minimum ink gap.
+      // An ordinary upper limit uses the full gap above its base.
+      const displayOperator = operator && wordPreset
       const rise = operator
         ? body.above + Math.max(em * 0.244, upper.below + em * 0.065)
-        : body.above + upper.below + em * 0.08
-      const drop = operator
-        ? body.below +
-          Math.max(
-            em * (wordPreset ? 0.61 : 0.6055),
-            lower.above + em * (wordPreset ? 0.07 : 0.065),
-          )
-        : body.below + lower.above + em * 0.08
+        : body.above + upper.below + em * (wordPreset && tag === 'limUpp' ? 0.244 : 0.08)
+      const drop =
+        operator || (wordPreset && tag === 'limLow')
+          ? body.below +
+            Math.max(
+              em * (displayOperator ? 0.61 : 0.6055),
+              lower.above + em * (displayOperator ? 0.07 : 0.065),
+            )
+          : body.below + lower.above + em * 0.08
       if (upper.width) parts.push([upper, center + half - upper.width / 2, -rise])
       if (lower.width) parts.push([lower, center - half - lower.width / 2, drop])
       return combine(width, parts)
@@ -337,37 +346,36 @@ export function formula(
         return ''
       return get(run, 't')?.textContent ?? ''
     }
+    // Canvas cannot request OpenType ssty. Approximate the optical
+    // script bounds while retaining the original ink for selection.
+    function optical(part: Formula, key: string) {
+      if (!part.width) return part
+      const text = atControlSize(key)
+      if (wordPreset && /^[A-Za-z0-9]+$/.test(text)) {
+        let height = part.above > small * 0.6 ? 0.67 : 0.5
+        if (/^[0-9]+$/.test(text)) height = n === size ? 0.635 : 0.604
+        else if (/[ij]/.test(text)) height = 0.695
+        const depth = n === size ? 0.191 : 0.215
+        return {
+          ...part,
+          above: small * height,
+          below: part.below > 0.1 * small ? depth * small : part.below,
+        }
+      }
+      if (n !== size || !/^[\p{L}\p{N}]$/u.test(text)) return part
+      return {
+        ...part,
+        above: part.above > small * 0.6 ? part.above * 0.938 : part.above,
+        below: part.below * 0.9,
+      }
+    }
     function scripts(base: Formula, above: Formula, below: Formula, before = false) {
       const cramped = controlled && !!e?.closest('*|rad,*|den,*|sub')
       // Simple runs at the control size use the normal script shifts.
       // Other bases also enforce the MATH baseline drops from their ink.
       const baseText = controlled && tag !== 'nary' ? atControlSize('e') : ''
       const simple = /^.$/u.test(baseText) || (wordPreset && /^[A-Za-z0-9]+$/.test(baseText))
-      // Canvas cannot request OpenType ssty. Approximate optical cuts
-      // for scripts at the control size, retaining the real ink for
-      // painting and selection.
       if (simple && (wordPreset || n === size)) {
-        const optical = (part: Formula, key: string) => {
-          if (!part.width) return part
-          const text = atControlSize(key)
-          if (wordPreset && /^[A-Za-z0-9]+$/.test(text)) {
-            let height = part.above > small * 0.6 ? 0.67 : 0.5
-            if (/^[0-9]+$/.test(text)) height = n === size ? 0.635 : 0.604
-            else if (/[ij]/.test(text)) height = 0.695
-            const depth = n === size ? 0.191 : 0.215
-            return {
-              ...part,
-              above: small * height,
-              below: part.below > 0.1 * small ? depth * small : part.below,
-            }
-          }
-          if (n !== size || !/^[\p{L}\p{N}]$/u.test(text)) return part
-          return {
-            ...part,
-            above: part.above > small * 0.6 ? part.above * 0.938 : part.above,
-            below: part.below * 0.9,
-          }
-        }
         above = optical(above, 'sup')
         below = optical(below, 'sub')
       }
@@ -419,15 +427,25 @@ export function formula(
             : em * (simple ? 0.06 : 0.04)
       return combine(base.width + extra + trailing, parts)
     }
-    // A tall inner expression takes a thin space before an ordinary
-    // variable or number. Operators and adjacent rules own their spacing.
+    // Separate a function or tall expression from ordinary letters and
+    // numbers on either side. Operators and adjacent rules own their gaps.
     function spaced(box: Formula, bounds = box) {
-      if (!wordPreset || n < size || !box.width || bounds.above + bounds.below < em * 1.5)
+      if (
+        !wordPreset ||
+        n < size ||
+        !box.width ||
+        (tag !== 'func' && bounds.above + bounds.below < em * 1.5)
+      )
         return box
       const next = e?.nextElementSibling
-      return next?.localName === 'r' && /^[\p{L}\p{N}]/u.test(get(next, 't')?.textContent ?? '')
-        ? { ...box, width: box.width + em / 6 }
-        : box
+      const prev = e?.previousElementSibling
+      const right =
+        next?.localName === 'r' && /^[\p{L}\p{N}]/u.test(get(next, 't')?.textContent ?? '')
+      const left =
+        (prev?.localName === 'r' && /[\p{L}\p{N}]$/u.test(get(prev, 't')?.textContent ?? '')) ||
+        (prev?.localName === tag && (tag === 'func' || tag === 'nary'))
+      if (right) box = { ...box, width: box.width + em / 6 }
+      return left ? { ...box, ...combine(box.width + em / 6, [[box, em / 6, 0]]) } : box
     }
     function stretch(text: string, body: Formula) {
       if (!text) return empty
@@ -439,10 +457,16 @@ export function formula(
           wordPreset,
         })
       const box = glyph(text, em)
-      // Center a narrow substitute in the initial fence's advance.
-      if (wordPreset && fallback && metrics) {
-        const width = metrics.widths[0] * em
-        if (width > box.width) return combine(width, [[box, (width - box.width) / 2, 0]])
+      // The initial fence is centered on the same axis as its larger
+      // variants. Canvas reports bounds for the inline form.
+      if (wordPreset && metrics) {
+        const width = fallback ? Math.max(box.width, metrics.widths[0] * em) : box.width
+        const half = (metrics.sizes[0] * em) / 2
+        return {
+          ...combine(width, [[box, (width - box.width) / 2, 0]]),
+          above: half - axis,
+          below: half + axis,
+        }
       }
       return box
     }
@@ -630,11 +654,14 @@ export function formula(
         return spaced(row([symbol, base], gap))
       }
       case 'limLow':
-        return limits(child('e'), empty, child('lim', small))
-      case 'limUpp':
-        return limits(child('e'), child('lim', small), empty)
+      case 'limUpp': {
+        const base = child('e')
+        const part = child('lim', small)
+        const limit = wordPreset ? optical(part, 'lim') : part
+        return tag === 'limLow' ? limits(base, empty, limit) : limits(base, limit, empty)
+      }
       case 'func':
-        return row([child('fName'), child('e')], n * 0.12)
+        return spaced(row([child('fName'), child('e')], wordPreset ? em / 6 : n * 0.12))
       case 'd': {
         const boxes = items('e')
         const bounds = yes(prop(props, 'grow') ?? '1') ? row(boxes) : empty
@@ -654,7 +681,9 @@ export function formula(
           (!right || fenceMetrics(right))
         const line = row([open, body, close], measured ? 0 : em * 0.06)
         const group = measured ? spaced(line, bounds) : line
-        return open.width && close.width ? { ...group, fence: n } : group
+        return open.width && (wordPreset ? bounds.above + bounds.below > em * 1.5 : close.width)
+          ? { ...group, fence: wordPreset ? em : n }
+          : group
       }
       case 'bar':
       case 'acc':
@@ -690,7 +719,8 @@ export function formula(
             : children(e, 'e').map((arg) =>
                 arrayCells(arg, (v, t) => parse(v, n, depth + 2, inherited, t)),
               )
-        return stackRows(matrix, tag === 'm', props, em, axis, wordDisplay)
+        const script = wordPreset && tag === 'eqArr' && n < size
+        return stackRows(matrix, tag === 'm', props, em, axis, wordDisplay, script)
       }
       default:
         return row(

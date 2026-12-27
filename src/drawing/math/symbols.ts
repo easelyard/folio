@@ -86,6 +86,25 @@ const binary = '+−±×÷∓*∗⋅·⊕⊖⊗⊘⊙⊚⊛⊞⊟⊠⊡∘∙∧
 const operators = relations + binary
 const tokensPattern = new RegExp('([' + operators + ']|[a-zA-Zα-ωΑ-Ωϵϑϰϕϱϖ]+)', 'u')
 const displayTokens = new RegExp(tokensPattern.source + '|(:)', 'u')
+const wordTokens = new RegExp(displayTokens.source + '|([.,;]| +)', 'u')
+
+// Word consumes one space after a comma or period. Exactly two spaces
+// after a comma span two control ems, including across run boundaries.
+function punctuationSpace(token: string, before: string, after: string, em: number) {
+  if (!/^ {1,2}$/.test(token)) return
+  if (token === ' ' && /[.,]$/.test(before) && !after.startsWith(' ')) return em / 6
+  if (/,  (?! )/.test(before + token + after)) return em * token.length
+}
+
+// Independently measured advances of common display symbols. The
+// substitute can overhang the cell slightly on either side.
+const symbolAdvances = new Map([
+  ['→', 0.838],
+  ['∞', 0.851],
+  ['∗', 0.483],
+  [',', 0.205],
+  ['.', 0.205],
+])
 
 // Lining figure ascents in em from independent 256px Canvas measurements
 // of Cambria Math. A denominator can set the pitch of an entire array.
@@ -104,10 +123,16 @@ for (const [chars, top, bottom] of [
   ['f', 1437, 447], ['g', 973, 447], ['j', 1347, 447], ['pqηρφ', 973, 430],
   ['y', 973, 435], ['β', 1430, 430], ['γχ', 973, 398], ['μ', 956, 398],
   ['ζ', 1382, 422], ['ξ', 1430, 422], ['θ', 1402, 16], ['ψ', 1400, 430],
+  ['\u00a0\u2003', 1365, 0], ['.', 240, 0], [',', 232, 280], [':', 912, 0], [';', 912, 280],
+  ['/', 1432, 440], ['()', 1448, 447], ['≠', 1184, 48], ['≤≥', 1288, 112], ['<>', 1216, 40],
   ['4', 1372, 0], ['5', 1431, 16], ['7', 1367, 5], ['+', 1229, 56], ['=', 861, 0],
 ] as const) {
   for (const ch of chars) displayInk.set(variant(ch, 'roman', false, true, true), [top, bottom])
 }
+
+// Upright letters in function names retain their roman metrics.
+displayInk.set('l', [1432, 0]).set('i', [1354, 0]).set('m', [978, 0]).set('n', [978, 0])
+displayInk.set('o', [973, 16]).set('g', [973, 445])
 
 function wordInk(display: string, n: number) {
   let above = 0,
@@ -172,6 +197,23 @@ function neighbor(node: Element | null) {
   return node.localName === 'r' ? (get(node, 't')?.textContent ?? '') : '\ufffc'
 }
 
+// At most two characters on either side distinguish a number from a
+// list separator or a two-space gap. Bound lookahead across empty runs.
+function context(e: Element, tokens: string[], index: number, step: 1 | -1) {
+  let node: Element | null = e
+  let text = ''
+  for (let i = 0; i < 3 && text.length < 2; i++) {
+    let part = tokens[index + step * (i + 1)]
+    if (part === undefined) {
+      node = step > 0 ? node.nextElementSibling : node.previousElementSibling
+      if (!node) break
+      part = neighbor(node)
+    }
+    text = step > 0 ? text + part.slice(0, 2) : part.slice(-2) + text
+  }
+  return step > 0 ? text.slice(0, 2) : text.slice(-2)
+}
+
 // Other renderers may have assigned a plain property even when the
 // browser lacks native canvas letter spacing.
 export function nativeTracking(c: CanvasRenderingContext2D) {
@@ -196,7 +238,7 @@ export function symbols(
     display = text,
     color = ink,
     style = '',
-    math?: { optical: boolean; bold: boolean },
+    math?: { optical: boolean; bold: boolean; blank?: number },
   ): Formula {
     if (!text) return empty
     const face = style + n + 'px ' + family
@@ -213,6 +255,9 @@ export function symbols(
       if (figures) width = Math.max(width, text.length * n * (math.bold ? 0.598 : 0.554))
       else if (/^[+=−<>≤≥±≠≈]$/.test(display)) width = Math.max(width, n * 0.747)
       else if (display === '/') width = Math.max(width, n * 0.49)
+      else if (wordPreset && symbolAdvances.has(display))
+        width = Math.max(advance - n / 8, n * symbolAdvances.get(display)!)
+      else if (wordPreset && /^ +$/.test(display)) width = display.length * n * 0.22
       else if (/^[()\d]+$/.test(display)) {
         // Parentheses can share a token with their adjacent number.
         let em = 0
@@ -230,7 +275,8 @@ export function symbols(
       if (fallback && /^ +$/.test(display)) width = display.length * n * 0.22
       width = Math.round(width * 6) / 6
     }
-    const overhang = Math.max(0, advance - width)
+    if (math?.blank) width = math.blank
+    const overhang = math?.blank ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The optical italic j adds about twice the usual script bearing.
       if (wordPreset && display === '𝑗') width = Math.max(width, n * 0.47)
@@ -338,12 +384,23 @@ export function symbols(
       const literal = (enabled('i', !!style && italic) ? 'italic ' : '') + (bold ? 'bold ' : '')
       return glyph(text, run, text, color, literal)
     }
+    const punctuate = wordPreset && n === size
+    const target = punctuate ? wordTokens : control ? displayTokens : tokensPattern
     // Authored spaces are additive between fraction rules.
-    if (control && /^ +$/.test(text)) return { ...glyph(text, run, text, color), space: true }
+    const blank = !!control && /^ +$/.test(text)
+    if (blank && !punctuate) return { ...glyph(text, run, text, color), space: true }
     const name = e.parentElement?.localName === 'fName'
-    const tokens = text.split(control ? displayTokens : tokensPattern).filter(Boolean)
-    return row(
+    const correctItalic =
+      punctuate && !name && italic && !bold && authored === inherited && script === 'roman'
+    const tokens = text.split(target).filter(Boolean)
+    const result = row(
       tokens.map((token, i) => {
+        const before = punctuate
+          ? context(e, tokens, i, -1)
+          : (tokens[i - 1] ?? neighbor(e.previousElementSibling))
+        const after = punctuate
+          ? context(e, tokens, i, 1)
+          : (tokens[i + 1] ?? neighbor(e.nextElementSibling))
         const variable = !name && (!!control || !functions.test(token))
         const display =
           token === '-'
@@ -360,21 +417,37 @@ export function symbols(
           display,
           color,
           '',
-          math ? { optical: n < size && authored === inherited, bold } : undefined,
+          math
+            ? {
+                optical: n < size && authored === inherited,
+                bold,
+                blank: punctuate ? punctuationSpace(token, before, after, inherited) : undefined,
+              }
+            : undefined,
         )
-        // A ratio colon takes a thin space on its right only.
-        if (
-          control &&
-          n === size &&
-          token === ':' &&
-          (tokens[i + 1] || neighbor(e.nextElementSibling))
-        ) {
+        if (punctuate) {
+          if (after && /^[.,:;]$/.test(token)) {
+            // Keep decimal points and thousands separators inside a number.
+            const decimal =
+              /[.,]/.test(token) &&
+              /^\d/.test(after) &&
+              (/\d$/.test(before) || operators.includes(before.at(-1) ?? ' '))
+            if (!decimal && (token === ';' || !after.startsWith(' ')))
+              return combine(box.width + inherited / 6, [[box, 0, 0]])
+          }
+          // Approximate the terminal italic bearing at the control size.
+          // Script attachment applies its own correction.
+          if (correctItalic && /^[A-Za-zα-ωΑ-Ω]+$/u.test(token)) {
+            const terminal = after
+              ? operators.includes(after[0]) || '.,:;/()[]{}\ufffc'.includes(after[0])
+              : !/^s(?:Sub|Sup|Pre)/.test(e.parentElement?.parentElement?.localName ?? '')
+            if (terminal) return { ...box, width: box.width + inherited / 40 }
+          }
+        } else if (control && n === size && token === ':' && after) {
           const em = e.parentElement?.localName === 'oMath' ? run : inherited
           return combine(box.width + em / 6, [[box, 0, 0]])
         }
         if (token.length !== 1 || !operators.includes(token)) return box
-        const before = tokens[i - 1] ?? neighbor(e.previousElementSibling)
-        const after = tokens[i + 1] ?? neighbor(e.nextElementSibling)
         const relation = relations.includes(token)
         // A prefix sign belongs to its operand.
         const previous = before.trimEnd().at(-1)
@@ -391,20 +464,25 @@ export function symbols(
         // Slide operators use twentieths of the math face's line cell.
         const unit = presentation ? sourceMetrics['Cambria Math'].leading / 20 : 1 / 18
         const gap = (relation ? 5 : 4) * unit
+        const controlGap = wordPreset || (control && e.parentElement?.localName !== 'oMath')
         const space = (neighbor: string) =>
-          gap *
-          (control && (neighbor === '\ufffc' || e.parentElement?.localName !== 'oMath')
-            ? inherited
-            : run)
+          gap * (controlGap || (control && neighbor === '\ufffc') ? inherited : run)
         // In standalone math, ordinary spaces are authored content
         // in addition to operator spacing. Respect explicit math spaces.
-        const left =
+        let left =
           before && (!/\s$/.test(before) || (control && before.endsWith(' '))) ? space(before) : 0
-        const right =
-          after && (!/^\s/.test(after) || (control && after.startsWith(' '))) ? space(after) : 0
+        let right =
+          after && (!/^\s/.test(after) || wordPreset || (control && after.startsWith(' ')))
+            ? space(after)
+            : 0
+        if (punctuate) {
+          if (/[.,:;]$/.test(before)) left = 0
+          if (/^[.,:;]/.test(after) && !/^[.,]\d/.test(after)) right = 0
+        }
         return combine(left + box.width + right, [[box, left, 0]])
       }),
     )
+    return blank ? { ...result, space: true } : result
   }
   return { glyph, mathRun }
 }
