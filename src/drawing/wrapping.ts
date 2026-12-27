@@ -76,6 +76,15 @@ function* separateSymbols(parts: string[], { raw, symbols }: SymbolSlots) {
   }
 }
 
+// Punctuation and formatting can split an ASCII pair into two tokens.
+function mixedPair(left: Run, right: Run) {
+  const pairs = right.meiryoPairs
+  if (!pairs || !left.meiryoPairs || left.font.face !== right.font.face) return 0
+  const a = (left.displayText ?? left.text).at(-1)!
+  const b = (right.displayText ?? right.text)[0]
+  return (pairs.get(a + b) ?? 0) * right.font.size
+}
+
 // Walk back to the first legal boundary. Commit the move only if the
 // complete suffix fits beside the incoming token and leaves a line behind.
 function carryRuns(
@@ -144,7 +153,7 @@ function carryRuns(
   // Interior pairs retain their original widths. Only the pair across
   // the chosen break loses its adjustment.
   const before = runs[start - 1]
-  const delta = kanaKerning(frame, before, tail[0])
+  const delta = mixedPair(before, tail[0]) || kanaKerning(frame, before, tail[0])
   before.width -= delta
   row.width -= delta
   const height = tail.reduce((m, r) => Math.max(m, r.size), 0)
@@ -269,7 +278,10 @@ export function lineBuilder(
     }
     if (!start || start === row.runs.length) return false
     const tail = row.runs.splice(start)
-    row.width -= advance
+    const before = row.runs[start - 1]
+    const delta = mixedPair(before, tail[0])
+    before.width -= delta
+    row.width -= advance + delta
     row.height = row.runs.reduce((max, run) => Math.max(max, run.size), 0)
     newline()
     row.runs = tail
@@ -361,11 +373,13 @@ export function lineBuilder(
               (previous.displayText ?? previous.text).at(-1)!,
               (measured.displayText ?? token)[0],
             )
-          : previous && widths && measured.font.kerning === 'normal'
-            ? latinKerning(frame, previous, measured, widths)
-            : previous && measured.kernFace
-              ? kanaKerning(frame, previous, measured)
-              : 0
+          : previous && measured.meiryoPairs
+            ? mixedPair(previous, measured)
+            : previous && widths && measured.font.kerning === 'normal'
+              ? latinKerning(frame, previous, measured, widths)
+              : previous && measured.kernFace
+                ? kanaKerning(frame, previous, measured)
+                : 0
       // Fit the complete Latin span in whole PowerPoint master units.
       // Keep fractional pair spacing for layout and ink after the break.
       const span = row.width + len + delta
@@ -412,7 +426,8 @@ export function lineBuilder(
         if (row.runs.length && !canHang) {
           const join =
             slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
-          if (!join || !carryWord(token, len)) breakBefore(token, len + delta, !!kinsoku)
+          if (!join || !carryWord(token, measured.meiryoPairs ? len + delta : len))
+            breakBefore(token, len + delta, !!kinsoku)
         }
       }
       // Apply the delta only when the pair ended up on the same line.

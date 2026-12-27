@@ -166,6 +166,11 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     // The substitute face cannot supply the requested kana pair spacing.
     run.kernFace = undefined
   }
+  if (run.kernAscii && !cells.declaredCss(identity.name)) {
+    const { adjustments } = meiryoMetrics(bold, italic, true)
+    // PowerPoint stops pair positioning on both sides of a hard hyphen.
+    run.meiryoPairs = { get: (pair) => (pair.includes('-') ? undefined : adjustments?.get(pair)) }
+  }
   // Both paths supersede the approximate Meiryo class advances.
   run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
 }
@@ -232,7 +237,7 @@ function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
   const { steps } = profile
   let width = 0
   let previous = ''
-  const kern = profile.pairs
+  const kern = style.meiryoPairs ?? profile.pairs
   for (const ch of text) {
     let step = steps.get(ch)
     if (!step) {
@@ -485,7 +490,9 @@ function roundedAdvance(
   // fractional CSS pixels first can move an exact half step below the tie.
   const toEighths = ratio * 6
   let units = 0,
-    natural = 0
+    natural = 0,
+    adjustment = 0,
+    previous = ''
   for (const ch of text) {
     let glyph = widths.get(ch)
     if (!glyph) {
@@ -494,6 +501,10 @@ function roundedAdvance(
       const advance = masterUnits(nominal * toEighths) / 6
       glyph = { raw, advance }
       if (widths.size < 256) widths.set(ch, glyph)
+    }
+    if (style.meiryoPairs) {
+      if (previous) adjustment += style.meiryoPairs.get(previous + ch) ?? 0
+      previous = ch
     }
     units += Math.round(glyph.advance * 6)
     natural += glyph.raw
@@ -506,7 +517,8 @@ function roundedAdvance(
       ? natural
       : measure(text)
   if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
-  const advance = units / 6 + (shaped - natural) * ratio + font.spacing * text.length
+  const advance =
+    units / 6 + (shaped - natural) * ratio + font.spacing * text.length + adjustment * font.size
   return layoutAdvance(text, font, advance, undefined, shaped * ratio + font.spacing * text.length)
 }
 
@@ -668,7 +680,7 @@ export function tokenWidth(
 ) {
   const recover = canRecover && romanText(token)
   if (!recover && !address(token)) return
-  if (style.nominal) return splitWidth(c, token, style, widths)
+  if (style.nominal || style.meiryoPairs) return splitWidth(c, token, style, widths)
   let width = 0
   for (const part of parts) {
     const glyphs = style.caps === 'all' ? part.toUpperCase() : part

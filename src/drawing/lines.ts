@@ -15,7 +15,7 @@ import { substitute } from '../fonts/family.js'
 import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import { symbolSlot, symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
-import { attr, children, get, num, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import {
   type GlyphWidths,
   type Run,
@@ -140,6 +140,7 @@ function wrapParagraph(
       degree ||= text.includes('°')
       return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
     })
+  let mixed: boolean | undefined
   // A missing threshold leaves diagram shaping to the browser.
   // Distinguish it from an explicit zero, which disables kerning.
   let inheritedKern = diagram ? number(defs, 'kern', -1) : 0
@@ -228,6 +229,28 @@ function wrapParagraph(
       (family === 'Cambria Math' || /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
     )
       prepareRomanWidths(frame, latin, kern)
+    // An ASCII span can occupy a separate run or share one with Japanese.
+    // Keep other scripts, tracked text and custom faces on their own paths.
+    if (
+      advances &&
+      !plain &&
+      kern &&
+      latin.meiryoLatin &&
+      !latin.font.spacing &&
+      latin.caps !== 'small' &&
+      !embedded &&
+      !typeface &&
+      /[ -~]/.test(content) &&
+      /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content) &&
+      (mixed ??=
+        !yes(prop(ps, 'rtl')) &&
+        runs.some(
+          (run) =>
+            run.localName === 'r' &&
+            /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(runText(run)),
+        ))
+    )
+      latin.kernAscii = true
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
     const plainLatin = plain && device && !latin.shift && latin.caps !== 'small'

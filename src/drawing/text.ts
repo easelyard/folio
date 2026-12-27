@@ -230,7 +230,7 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
   } else if (steps && glyphs.length > 1) {
     let cursor = x
     let previous = ''
-    const kern = r.substituteWidths?.pairs
+    const kern = r.meiryoPairs ?? r.substituteWidths?.pairs
     for (const ch of glyphs) {
       if (kern && previous) cursor += (kern.get(previous + ch) ?? 0) * r.font.size
       previous = ch
