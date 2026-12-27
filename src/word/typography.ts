@@ -70,9 +70,9 @@ function supportedLatin(text: string, widths?: Font['latinWidths']) {
   return true
 }
 
-// Standard ligatures can lose both adjacent pair adjustments.
-// Keep the source indices for paint and line breaking while excluding
-// the substituted glyphs from the pair lookup.
+// In the Aptos cuts, ff loses both neighbours. A following i or l
+// keeps its right-hand pair. Only standalone fl loses that pair,
+// while fi retains both. Keep indices aligned with the source text.
 function kerningText(text: string, font: Font) {
   if (
     font.noLigatures ||
@@ -81,7 +81,7 @@ function kerningText(text: string, font: Font) {
     !text.includes('f')
   )
     return text
-  return text.replace(/ff[il]|f[fil]/g, (s) => '\ufffc'.repeat(s.length))
+  return text.replace(/ff/g, '\ufffc\ufffc').replace(/fl/g, 'f\ufffc')
 }
 
 function classicText(text: string, font: Font) {

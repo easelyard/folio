@@ -85,7 +85,8 @@ export class FeatureHost {
       }
     }
     for (const span of spans) {
-      const ch = text[span.start]
+      // A fitted span can contain a whole standard ligature.
+      const ch = text.slice(span.start, span.end)
       const left = x + span.x
       if (src && !this.verified.has(ch) && latin.test(ch)) {
         if (!sameInk(c.measureText(ch), src.measureText(ch))) {
