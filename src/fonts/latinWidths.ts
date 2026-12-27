@@ -599,8 +599,22 @@ const uiBoldSlant = {
   classicPair: pair(pairTable(data.segoeUIBoldItalicPairs)),
 }
 
-// The other UI faces use upright advances for both slants. Ebrima
-// and older compatibility modes of Nirmala Text have no Latin pairs.
+// Both Nirmala families reuse Segoe UI's upright Latin advances.
+// They have different GDI averages but identical modern kerning.
+const nirmalaPair = pair(pairTable(data.nirmalaPairs))
+function nirmala(regular: number, bold: number) {
+  const classic = [
+    { ...ui, average: regular, substitutePair: undefined },
+    { ...uiBold, average: bold, substitutePair: undefined },
+  ]
+  return {
+    classic,
+    modern: classic.map((cut) => ({ ...cut, substitutePair: nirmalaPair })),
+  }
+}
+const nirmalaUI = nirmala(1991, 2178)
+const nirmalaText = nirmala(1950, 2130)
+
 const ebrima = [
   { ...ui, substitutePair: undefined },
   { ...uiBold, substitutePair: undefined },
@@ -670,8 +684,11 @@ export function latinWidths(
       return italic ? (bold ? uiBoldSlant : uiSlant) : bold ? uiBold : ui
     case 'leelawadee ui':
       return bold ? uiBold : ui
-    case 'nirmala text':
-      return modern ? (bold ? uiBold : ui) : ebrima[Number(bold)]
+    case 'nirmala ui':
+    case 'nirmala text': {
+      const cuts = name === 'nirmala ui' ? nirmalaUI : nirmalaText
+      return (modern ? cuts.modern : cuts.classic)[Number(bold)]
+    }
     case 'ebrima':
       return ebrima[Number(bold)]
     case 'consolas': {

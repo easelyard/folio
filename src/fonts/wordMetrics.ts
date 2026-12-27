@@ -141,14 +141,12 @@ const office = new Map<string, DesignCell>([
   ['rockwell', cell(1937, 468)],
 ])
 const bellBold = cell(1649, 542)
+const nirmalaUI = cell(2210, 514)
 
-export function officeCell({
-  name,
-  alias,
-  embedded,
-  bold,
-  italic,
-}: FontIdentity): DesignCell | undefined {
+export function officeCell(
+  { name, alias, embedded, bold, italic }: FontIdentity,
+  measuredLatin = false,
+): DesignCell | undefined {
   if (alias || embedded) return
   const key = name.trim().toLowerCase()
   const styles = variants.get(key) ?? headers.get(key)?.[3]
@@ -156,6 +154,8 @@ export function officeCell({
     const [ascent, descent] = styles[Number(bold) * 2 + Number(italic)]
     return cell(ascent, descent)
   }
+  // Retain this cell only with the matching Latin advances.
+  if (measuredLatin && key === 'nirmala ui') return nirmalaUI
   if (key === 'bell mt' && bold) return bellBold
   return office.get(key)
 }

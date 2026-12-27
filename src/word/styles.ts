@@ -436,7 +436,7 @@ export class WordStyles {
     if (alias || family || name.length > 256 || textCell(identity) || localCjkFallback(name)) return
     // An Office face can have a known design cell even when the browser
     // has to paint a substitute. Prefer real local measurements if present.
-    const office = !east && officeCell(identity)
+    const office = !east && officeCell(identity, !this.legacy && this.compatibilityMode >= 12)
     if (office && this.fonts && documentCells(this.fonts).officeAvailable(name.trim()) === false)
       return office
     const key = name.trim().toLowerCase()
