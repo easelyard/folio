@@ -59,6 +59,7 @@ function emptyMark(p: Element) {
 }
 
 interface MergePart {
+  index: number
   cell: CellLayout
   row: TableRow
 }
@@ -121,7 +122,7 @@ function reserveBorders(row: TableRow) {
 
 // Resolve natural row minima using unmerged cells first, then enforce each
 // spanning cell's height once across its rows. Later spans can only add space.
-function measureMerge(parts: MergePart[]) {
+function measureMerge(parts: MergePart[], docx: boolean) {
   // Only the outside of the span contributes padding.
   const lines = parts.flatMap(({ cell }, i) => {
     const content =
@@ -132,12 +133,17 @@ function measureMerge(parts: MergePart[]) {
   })
   const content = lineHeight(lines)
   const deficit = Math.max(0, content - spanHeight(parts))
-  const flexible = parts.filter((part) => !part.row.exact)
-  for (const { row } of flexible) row.height += deficit / flexible.length
-  return { parts, lines, content }
+  if (docx) {
+    const { row } = parts.at(-1)!
+    if (!row.exact) row.height += deficit
+  } else {
+    const flexible = parts.filter((part) => !part.row.exact)
+    for (const { row } of flexible) row.height += deficit / flexible.length
+  }
+  return { parts, lines, content, docx }
 }
 
-function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>) {
+function mergeColumn({ parts, lines, content, docx }: ReturnType<typeof measureMerge>) {
   if (parts.length < 2) return
   const owner = parts[0].cell
   const extra = Math.max(0, spanHeight(parts) - content)
@@ -151,7 +157,10 @@ function mergeColumn({ parts, lines, content }: ReturnType<typeof measureMerge>)
     // Paint a crossing line with the row containing its bottom. Its ink can
     // extend back into the preceding row without a later cell fill hiding it.
     if (cursor > top && cursor < bottom) cell.lines.push({ items: [], height: cursor - top })
-    while (index < lines.length && cursor < bottom) {
+    // A final exact row can end before its content. Preserve the
+    // overflowing lines just as in an unmerged cell of exact height.
+    const overflow = docx && !cell.omitBottom && row.exact
+    while (index < lines.length && (cursor < bottom || overflow)) {
       const line = lines[index]
       const end = cursor + line.height
       if (end > bottom + 0.001 && cell.omitBottom) break
@@ -504,7 +513,7 @@ function layoutRows(
         const previous = value(merge) === 'restart' ? undefined : active.get(key)
         const group = previous ?? []
         if (!previous) merges.push(group)
-        group.push({ cell, row: current })
+        group.push({ cell, row: current, index: i })
         next.set(key, group)
       }
       if (!merge && !current.exact) current.height = Math.max(current.height, lineHeight(lines))
@@ -557,7 +566,10 @@ function layoutRows(
     if (i) joinRows(result[i - 1].cells, cells)
   }
   for (const row of result) reserveBorders(row)
-  const measured = merges.map(measureMerge)
+  // A vertical merge grows the row in which it ends. Resolve shorter
+  // spans first when a longer span includes their last row.
+  if (docx) merges.sort((a, b) => a.at(-1)!.index - b.at(-1)!.index)
+  const measured = merges.map((parts) => measureMerge(parts, docx))
   for (const group of measured) mergeColumn(group)
   return result
 }
