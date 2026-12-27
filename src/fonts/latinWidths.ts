@@ -525,6 +525,58 @@ function measuredOffice(name: string, cut: number, modern = true) {
   })
 }
 
+// Only use a measured style on a matching, fully loaded registration.
+// A missing italic can slant the upright cut, or embolden a lighter
+// italic. Keep explicit aliases, embedded faces and missing weights intact.
+export function registeredLatin(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  modern: boolean,
+) {
+  const name = identity.name.trim().toLowerCase()
+  const profile = officeCuts.get(name)
+  if (!profile && !identity.family?.startsWith('Aptos')) return
+  const cells = documentCells(fonts)
+  const family = identity.alias ?? identity.name.trim()
+  if (identity.alias && (!identity.embedded || !cells.supplied.has(family))) return
+  const cuts = cells.registeredCuts(family)
+  if (!cuts?.has(0)) return
+  // Three supplied Aptos cuts identify both weights and both styles.
+  // Only fill the remaining cut after checking all three pair tables.
+  const partialAptos = !profile && !!identity.alias && cuts.size === 3
+  // Allow synthetic italics only when both upright weights are present.
+  // Some one-weight families share the same advances across several cuts.
+  const partial = cuts.has(2) && !cuts.has(3)
+  for (let cut = 1; cut < 4; cut++) {
+    if (partialAptos || cuts.has(cut)) continue
+    if (!profile) return
+    if (partial && cut % 2) continue
+    if (profile.cuts.indexOf(profile.cuts[cut]) === cut) return
+  }
+  const own = { ...identity, alias: undefined, embedded: undefined }
+  const requested = Number(identity.bold) * 2 + Number(identity.italic)
+  const widths = latinWidths(own, fonts, false, modern)
+  if (!widths || (widths.simulatedBold && (cuts.has(2) || cuts.has(3)))) return
+  for (const cut of cuts) {
+    const style = { bold: cut >= 2, italic: !!(cut % 2) }
+    const face = profile
+      ? measuredOffice(name, cut, modern)
+      : aptosWidths({ ...own, ...style }, modern)
+    if (!face || !cells.matchesRegistered(family, cut, face)) return
+    if (partialAptos && !cells.matchesClassic({ ...identity, ...style }, face, true)) return
+  }
+  if (partialAptos) {
+    const fallback = !cuts.has(requested)
+    if (fallback && identity.bold && !identity.embedded?.syntheticBold) return
+    return { widths, fallback }
+  }
+  let source = requested
+  if (!cuts.has(source))
+    source = identity.italic && cuts.has(1) ? 1 : Number(identity.bold && cuts.has(2)) * 2
+  const fallback = profile && profile.cuts[source] !== profile.cuts[requested]
+  return { widths, fallback }
+}
+
 // A partial installation may resolve an italic request to its upright
 // cut. When Windows slants bold, browsers can instead embolden italic.
 export function officeStyle(
@@ -534,7 +586,17 @@ export function officeStyle(
   kern: boolean,
   modern: boolean,
   scaled: boolean,
+  registered?: ReturnType<typeof registeredLatin>,
 ) {
+  if (registered) {
+    if (registered.fallback) return 'fallback'
+    if (
+      (!widths.office || widths.probePair || (widths.classicPair && widths.substitutePair)) &&
+      (!kern || documentCells(fonts).matchesClassic(identity, widths, true))
+    )
+      return 'verified'
+    return 'exact'
+  }
   // Word uses Segoe UI for the Variable name. The verified local cut
   // has a narrow digit 1 and uses upright advances even in italic.
   if (

@@ -3,6 +3,7 @@ import { measuredAsianWidths, type MeasuredAsian } from '../fonts/wordAsianWidth
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
+  registeredLatin,
   missingBatangChe,
   missingKoreanWidths,
   nirmalaWidths,
@@ -121,6 +122,7 @@ export interface Font extends MeasuredFont, LineFont {
   yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
+  registeredLatin?: boolean
   measuredAsian?: MeasuredAsian
   partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
@@ -505,7 +507,13 @@ export class WordStyles {
     return unlisted || this.alternates?.roman.has(key) ? 'Cambria' : 'Calibri'
   }
 
-  private cellMetrics(identity: FontIdentity, east: boolean, authored: string, bare: boolean) {
+  private cellMetrics(
+    identity: FontIdentity,
+    east: boolean,
+    authored: string,
+    bare: boolean,
+    registered = false,
+  ) {
     // The font's codepages apply even when the run uses the Latin slot.
     if (identity.embedded?.eastAsianUnits) return eastAsianCell(identity.embedded)
     if (!identity.embedded) {
@@ -525,7 +533,8 @@ export class WordStyles {
     const face = textCell(identity)
     if (!face) return
     if (!east && !this.noLeading && identity.embedded) {
-      const historical = wordPitch(identity, authored, face)
+      // A matching supplied face drops historical leading when scaled.
+      const historical = wordPitch(identity, authored, face, registered && bare)
       if (historical) return historical
     }
     // Word adds external leading above the baseline before applying the
@@ -845,11 +854,15 @@ export class WordStyles {
       if (ch !== '·' || !this.fonts || this.compatibilityMode < 12) return font
       if (dot) return dot
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
-      if (!identity.alias && !identity.embedded && /^Bell MT$/i.test(identity.name.trim())) {
+      if (
+        (font.registeredLatin || (!identity.alias && !identity.embedded)) &&
+        /^Bell MT$/i.test(identity.name.trim())
+      ) {
         const cells = documentCells(this.fonts)
         if (
-          cells.missingLatin(identity) ||
-          (cells.localFamily(identity.name) && cells.missingSymbol(identity, ch))
+          (!font.registeredLatin && cells.missingLatin(identity)) ||
+          ((font.registeredLatin || cells.localFamily(identity.name)) &&
+            cells.missingSymbol(identity, ch))
         )
           return (dot = Object.assign(make({ name: 'Cambria', declared: false }), {
             ink,
@@ -1011,7 +1024,16 @@ export class WordStyles {
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const shapeLatin = !east && (!alias || !!identity.embedded)
     const modern = !this.legacy && this.compatibilityMode >= 15
-    const local = !alias && !identity.embedded && !rotate
+    const registered =
+      shapeLatin &&
+      !this.legacy &&
+      this.compatibilityMode >= 12 &&
+      !rotate &&
+      name === authored &&
+      this.fonts
+        ? registeredLatin(identity, this.fonts, modern)
+        : undefined
+    const local = ((!alias && !identity.embedded) || !!registered) && !rotate
     const shape = modern && (shapeLatin || (japaneseText && local))
     const useRunDefaults = shape && local && this.authoredRunDefaults
     const kern = number(setting(props, 'kern'), useRunDefaults ? 0 : -1)
@@ -1053,10 +1075,11 @@ export class WordStyles {
         }
       }
     }
+    const legacyKern = !registered && identity.embedded?.legacyKern
     if (shapeLatin) {
       if (!modern) noLigatures = this.legacy || this.compatibilityMode >= 12
       // Faces with only classic kern pairs need tracking or legacy shaping.
-      if (!noLigatures && !spacing && identity.embedded?.legacyKern) kerning = 'none'
+      if (!noLigatures && !spacing && legacyKern) kerning = 'none'
       else if (this.compatibilityMode >= 12 && kerning === 'auto') kerning = 'normal'
     }
     const selected = metricFace(identity)
@@ -1065,7 +1088,9 @@ export class WordStyles {
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
-          : (missingCell ?? missingPitch ?? this.cellMetrics(selected, east, authored, bare))
+          : (missingCell ??
+            missingPitch ??
+            this.cellMetrics(selected, east, authored, bare, !!registered))
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'
@@ -1093,10 +1118,13 @@ export class WordStyles {
       if (this.legacy) widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
       else if (this.compatibilityMode >= 12)
         widths =
-          retained ?? fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern)
+          registered?.widths ??
+          retained ??
+          fixedWidths ??
+          latinWidths(identity, this.fonts, kerning === 'normal', modern)
     }
     const cells = widths && this.fonts && documentCells(this.fonts)
-    const missingLatin = cells?.missingWordLatin(identity)
+    const missingLatin = !registered && cells?.missingWordLatin(identity)
     const office =
       missingLatin && (name === authored || name === substitute(this.alternates?.names, authored))
         ? widths?.office
@@ -1139,12 +1167,10 @@ export class WordStyles {
         /^(BatangChe|바탕체)$/i.test(name.trim()) &&
         !!this.fonts &&
         documentCells(this.fonts).localFamily(name),
-      modernKerning: modern && shapeLatin && !identity.embedded?.legacyKern,
+      registeredLatin: !!registered,
+      modernKerning: modern && shapeLatin && !legacyKern,
       unscaledKern:
-        shapeLatin &&
-        widthScale !== 1 &&
-        kerning === 'normal' &&
-        (this.legacy || identity.embedded?.legacyKern),
+        shapeLatin && widthScale !== 1 && kerning === 'normal' && (this.legacy || legacyKern),
       caps: capitalization(props, this.legacy),
       referenceSize: ink ? base : undefined,
       shift,
@@ -1189,7 +1215,15 @@ export class WordStyles {
       const local =
         !missingLatin &&
         (name === authored || (key === 'Cambria' && !retained)) &&
-        officeStyle(identity, this.fonts, widths, kerning === 'normal', modern, widthScale !== 1)
+        officeStyle(
+          identity,
+          this.fonts,
+          widths,
+          kerning === 'normal',
+          modern,
+          widthScale !== 1,
+          registered,
+        )
       if (typeof local === 'object') font.partialLatin = local
       else if (
         missingLatin ||
@@ -1220,7 +1254,7 @@ export class WordStyles {
           (kerning === 'normal' &&
             !openTypePairs &&
             ((!modern && widths.ligatures && !widths.substitutePair) ||
-              cells.matchesClassic(identity, widths)))
+              cells.matchesClassic(identity, widths, !!registered)))
         )
           font.localLatin = widths
       } else if (

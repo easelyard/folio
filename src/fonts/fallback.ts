@@ -342,6 +342,79 @@ class DocumentCells {
     }
   }
 
+  // Private names created by the caller-supplied face loader.
+  readonly supplied = new Set<string>()
+  private readonly registered = new Map<string, Set<number> | null>()
+  private readonly ascii = new Map<string, boolean>()
+
+  // Check every printable Latin advance of a loaded cut, including
+  // space. Even sub-unit differences can accumulate across a line.
+  matchesRegistered(name: string, cut: number, widths: LatinWidths) {
+    const font = primaryFont(name, cut >= 2, !!(cut % 2))
+    const prior = this.ascii.get(font)
+    if (prior !== undefined) return prior
+    if (this.ascii.size >= limit || !this.available(name)) return false
+    const c = this.layout.context
+    if (!c) return false
+    let matches = false
+    c.save()
+    try {
+      c.font = font
+      c.letterSpacing = '0px'
+      c.fontKerning = 'none'
+      matches = widths.ascii.every(
+        (v, i) =>
+          Math.abs((c.measureText(String.fromCharCode(i + 32)).width * widths.em) / em - v) < 0.01,
+      )
+    } catch {
+      // An inconclusive measurement preserves the registered metrics.
+    } finally {
+      c.restore()
+    }
+    this.ascii.set(font, matches)
+    return matches
+  }
+
+  // Only a complete, static CSS registration can identify a missing
+  // style. A subset, duplicate, pending load or metric override leaves
+  // the browser in charge. Never probe an unloaded face.
+  registeredCuts(name: string) {
+    const key = name.toLowerCase()
+    if (this.registered.has(key)) return this.registered.get(key)
+    if (!this.loadedCss(name) || this.registered.size >= limit) return
+    let cuts: Set<number> | null = new Set()
+    try {
+      document.fonts.forEach((face) => {
+        if (!cuts || face.family.replace(/^["']|["']$/g, '').toLowerCase() !== key) return
+        const cut =
+          Number(face.style === 'italic') +
+          2 * Number(face.weight === '700' || face.weight === 'bold')
+        if (
+          face.status !== 'loaded' ||
+          !/^(400|700|normal|bold)$/.test(face.weight) ||
+          !/^(normal|italic)$/.test(face.style) ||
+          !/^(normal|100%)$/.test(face.stretch) ||
+          face.unicodeRange.toUpperCase() !== 'U+0-10FFFF' ||
+          ('variant' in face && face.variant !== 'normal') ||
+          face.featureSettings !== 'normal' ||
+          face.variationSettings !== 'normal' ||
+          !('sizeAdjust' in face) ||
+          face.sizeAdjust !== '100%' ||
+          face.ascentOverride !== 'normal' ||
+          face.descentOverride !== 'normal' ||
+          face.lineGapOverride !== 'normal' ||
+          cuts.has(cut)
+        )
+          cuts = null
+        else cuts.add(cut)
+      })
+    } catch {
+      cuts = null
+    }
+    this.registered.set(key, cuts)
+    return cuts
+  }
+
   // Liberation Sans is next in the Arial stack and shares its advances.
   // Rule out a registered CSS subset under either name before using it.
   localLatin(identity: FontIdentity) {
@@ -481,7 +554,7 @@ class DocumentCells {
 
   // A verified local cut may still rely on fallback for a symbol.
   missingSymbol(identity: FontIdentity, symbol: string) {
-    const font = primaryFont(identity.name.trim(), identity.bold, identity.italic)
+    const font = primaryFont(identity.alias ?? identity.name.trim(), identity.bold, identity.italic)
     const key = font.toLowerCase() + symbol
     const prior = this.missing.get(key)
     if (prior !== undefined) return prior
@@ -547,21 +620,21 @@ class DocumentCells {
   // Canvas does not expose the source of pair positioning. Require the
   // requested cut's advances and pair adjustments before using its measured
   // classic pairs. Keep CSS overrides and uncertain probes on browser shaping.
-  matchesClassic(identity: FontIdentity, widths: LatinWidths) {
-    const name = identity.name.trim()
+  matchesClassic(identity: FontIdentity, widths: LatinWidths, registered = false) {
+    const name = registered && identity.alias ? identity.alias : identity.name.trim()
     const probe = widths.probePair
     const pair = probe ?? widths.classicPair
     const words = probe ? ['AV', 'AT'] : ['AV', 'To']
     if (!pair || !this.available(name) || !this.layout.context) return false
     const font = primaryFont(name, identity.bold, identity.italic)
-    const key = font.toLowerCase()
+    const key = (registered ? 'css:' : '') + font.toLowerCase()
     const prior = this.classic.get(key)
     if (prior !== undefined) return prior
     if (this.classic.size >= limit) return false
     const c = this.layout.context
     let result = false
     try {
-      if (this.cssFamily(name)) return false
+      if (!registered && this.cssFamily(name)) return false
       c.save()
       try {
         c.font = font

@@ -249,12 +249,22 @@ export class WordMeasure {
       (family === 'Microsoft YaHei' ||
         family === 'Microsoft JhengHei' ||
         family === 'Malgun Gothic')
-    const canSimulate = bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
+    // A verified substitute already includes the requested weight.
+    // Preserve the bold paint face and its registered family.
+    const substitute =
+      font.registeredLatin &&
+      font.latinWidths &&
+      !font.caps &&
+      supportedLatin(text, font.latinWidths)
+    const canSimulate =
+      !substitute && bold && font.caps !== 'small' && (!embedded || embedded.syntheticBold)
     const widths = font.latinWidths ?? font.localLatin
     // Combining tracking and horizontal scaling selects classic pairs.
     const modernPairs = font.modernKerning && (!font.spacing || font.widthScale === 1)
     const classicPair =
-      embedded?.classicPair ??
+      // The decoded ASCII table cannot position punctuation outside ASCII.
+      // Use the verified pair table for its full set of supported symbols.
+      (font.registeredLatin && widths ? undefined : embedded?.classicPair) ??
       // Tracking and disabled ligatures restore pairs between separate letters.
       (widths?.substitutePair && (font.noLigatures || font.spacing)
         ? widths.classicPair
@@ -637,7 +647,12 @@ export class WordMeasure {
     if (local) {
       const { em, average } = local
       const scale = scaledAverage(average, font.widthScale) / average
-      const extra = Number(this.boldInk.has(font))
+      // Synthetic italic outlines can obscure the bold ink expansion.
+      // A verified single-weight registration still adds a unit per glyph.
+      const extra = Number(
+        this.boldInk.has(font) ||
+          (font.registeredLatin && font.identity.bold && local.simulatedBold),
+      )
       return this.classicAdvance(
         text,
         font,

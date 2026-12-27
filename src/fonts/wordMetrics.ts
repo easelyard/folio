@@ -188,12 +188,14 @@ export function wordPitch(
   const [ascent, descent, pitch] = styles[index]
   if (cell.ascent !== ascent / 2048 || cell.leading !== (ascent + descent) / 2048) return
   // Horizontally scaled runs and noLeading omit the historical gap.
-  // Discard a supplied gap only when the bare style inherits the
-  // regular face's pitch. Keep unrelated CSS metrics authoritative.
+  // Keep unrelated gaps authoritative. A matching supplied face can
+  // include the current style's historical pitch in its decoded header.
   const leading = noLeading ? ascent + descent : pitch
   if (
     cell.externalLeading &&
-    (leading !== ascent + descent || cell.leading + cell.externalLeading !== styles[0][2] / 2048)
+    (leading !== ascent + descent ||
+      (cell.leading + cell.externalLeading !== styles[0][2] / 2048 &&
+        !(embedded && cell.leading + cell.externalLeading === pitch / 2048)))
   )
     return
   return { ascent: (leading - descent) / 2048, leading: leading / 2048 }

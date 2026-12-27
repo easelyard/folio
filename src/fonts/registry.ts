@@ -268,6 +268,7 @@ async function supplied(
       }
     }
     registerFamily(aliases, name, family, variants)
+    if (variants.size) documentCells(aliases).supplied.add(family)
   }
 }
 
