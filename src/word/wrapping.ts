@@ -358,10 +358,66 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     return { stop, next }
   }
 
-  function tab(font: Font, numbering = false, pageRef = false) {
-    alignTab()
-    const { stop, next } = nextTab(cursor.x, numbering, pageRef)
-    const alignment = value(stop) ?? (pageRef ? 'right' : 'left')
+  // A positional tab ignores the paragraph's stop list. Its reference
+  // interval ends at the full text margin. The right indent limits
+  // placement, while the first-line indent only moves the cursor.
+  function positionTab(stop: Element, alignment?: string) {
+    const start = value(stop, 'relativeTo') === 'indent' ? left : 0
+    const margin = end + style.right
+    const next =
+      alignment === 'center' ? (start + margin) / 2 : alignment === 'right' ? margin : start
+    if (cursor.items.length && cursor.x > Math.max(left, next) + 0.01) finish()
+    return { stop, next: Math.max(cursor.x, next) }
+  }
+
+  // A nonterminal right field has to reach its full margin. When
+  // indented, carry the stop and then wrap its overhanging suffix.
+  function wrapRight(index: number, room: number) {
+    tabField = undefined
+    if (index) carryFrom(index)
+    const anchor = cursor.items[0]
+    anchor.width = 0
+    let i = 1
+    for (; i < cursor.items.length && room > 0; i++) {
+      const item = cursor.items[i]
+      if (item.width <= room) {
+        room -= item.width
+        continue
+      }
+      if (
+        item.kind === 'text' &&
+        !item.field &&
+        !item.note &&
+        !item.fitted &&
+        /^[a-z0-9]+$/i.test(item.text)
+      ) {
+        const { text, font } = item
+        const n = measurement.wordPrefix(text, 0, font, room)
+        if (n && n < text.length) {
+          const part = text.slice(0, n)
+          const width = measurement.measure(part, font)
+          cursor.items.splice(i, 0, { ...item, text: part, width })
+          i++
+          item.text = text.slice(n)
+          item.width = measurement.measure(item.text, font)
+          item.x += width
+        }
+      }
+      break
+    }
+    tabField = { index: 0, start: anchor.x, target: end, align: 'right' }
+    carryFrom(i)
+  }
+
+  function tab(font: Font, numbering = false, pageRef = false, position?: Element) {
+    if (position && tabField?.align === 'right' && tabField.target > end)
+      wrapRight(tabField.index, cursor.x - tabField.start - (tabField.target - end))
+    else alignTab()
+    const placed = value(position, 'alignment')
+    const { stop, next } = position
+      ? positionTab(position, placed)
+      : nextTab(cursor.x, numbering, pageRef)
+    const alignment = placed ?? value(stop) ?? (pageRef ? 'right' : 'left')
     const alignField = ['center', 'end', 'right', 'decimal'].includes(alignment)
     if (!numbering) {
       if (next > end + 0.5 && cursor.items.length && !alignField) return finish()
@@ -382,7 +438,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       tabField = {
         index: cursor.items.length - 1,
         start: cursor.x,
-        target: Math.min(end, next),
+        target: position ? next : Math.min(end, next),
         align: alignment,
       }
     else cursor.x = next

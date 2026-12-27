@@ -28,7 +28,7 @@ export type Inline =
       latinOnly?: boolean
       slot?: (segment: string) => Font
     }
-  | { kind: 'tab'; font: Font; pageRef?: boolean }
+  | { kind: 'tab'; font: Font; pageRef?: boolean; position?: Element }
   | { kind: 'break'; page: boolean; column: boolean; font: Font }
   | { kind: 'hint' }
   | { kind: 'drawing'; node: Element; font: Font; latin: Font }
@@ -295,6 +295,9 @@ export function* paragraphRuns(
         }
         case 'tab':
           yield { kind: 'tab', font: latin, pageRef: toc?.has(n) }
+          break
+        case 'ptab':
+          yield { kind: 'tab', font: latin, position: n }
           break
         case 'noBreakHyphen':
           yield { kind: 'text', text: '‑', font: latin }

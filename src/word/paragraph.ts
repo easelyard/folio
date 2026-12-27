@@ -260,7 +260,7 @@ export class Layout {
           hint()
           break
         case 'tab':
-          tab(run.font, false, run.pageRef)
+          tab(run.font, false, run.pageRef, run.position)
           break
         case 'break':
           if (!run.column) trailingBreak = run.page ? 'page' : 'line'
