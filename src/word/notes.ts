@@ -1,5 +1,5 @@
 import { children, get, type NodeRef, type Parts } from '../container/package.js'
-import { number, setting, value, type Font, type WordStyles } from './styles.js'
+import { number, value, type Font, type WordStyles } from './styles.js'
 import { finishLine } from './lines.js'
 import { selectionBaseline, type TextItem } from './characters.js'
 import { paragraphStyle } from './paragraphStyle.js'
@@ -8,7 +8,19 @@ import type { Note, Line, Paragraph } from './model.js'
 
 // IDs link references to parts; displayed numbering follows reference order.
 // Separator and continuation definitions are not ordinary document notes.
-export function readNotes(pkg: Parts, main: string, body: Element, settings: NodeRef) {
+function* references(content: Element[], kind: string) {
+  for (const block of content) yield* block.getElementsByTagNameNS('*', kind + 'Reference')
+}
+
+export function readNotes(
+  pkg: Parts,
+  main: string,
+  body: Element,
+  settings: NodeRef,
+  sections: { props: NodeRef; content: Element[] }[],
+  numbers: WeakMap<Element, number>,
+) {
+  const pageRefs = new Map<Note, Element>()
   const markers = new WeakMap<Element, Note>()
   // ECMA-376 §17.11.9. Special notes are referenced by ID, not position.
   const separators: { separator?: Element; continuationSeparator?: Element } = {}
@@ -33,30 +45,42 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
         }
       }
     }
-    const options = [get(body, 'sectPr', kind + 'Pr'), get(settings, kind + 'Pr')]
-    const format = setting(options, 'numFmt') ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
-    let next = number(setting(options, 'numStart'), 1)
+    if (!body.getElementsByTagNameNS('*', kind + 'Reference').length) continue
     const seen = new Map<string, Note>()
-    for (const ref of body.getElementsByTagNameNS('*', kind + 'Reference')) {
-      const id = value(ref, 'id')
-      if (!id) continue
-      let note = seen.get(id)
-      if (!note) {
-        const def = definitions.get(id)
-        note = { label: sequence(next++, format), body: def, end: kind === 'endnote' }
-        seen.set(id, note)
-        if (def) {
-          const marks = def.getElementsByTagNameNS('*', kind + 'Ref')
-          for (const mark of marks) markers.set(mark, note)
-          // Some producers omit the automatic marker from the definition.
-          const first = get(def, 'p')
-          if (!marks.length && first && !value(ref, 'customMarkFollows')) markers.set(first, note)
+    // Word reads numbering from the section containing each reference.
+    // A continuous sequence counts earlier references even across restarts.
+    for (const { props, content } of sections) {
+      const options = get(props, kind + 'Pr')
+      const format =
+        value(get(options, 'numFmt')) ?? (kind === 'footnote' ? 'decimal' : 'lowerRoman')
+      const restart = value(get(options, 'numRestart'))
+      const perPage = kind === 'footnote' && restart === 'eachPage'
+      let next =
+        number(value(get(options, 'numStart')), 1) + (restart === 'eachSect' ? 0 : seen.size)
+      for (const ref of references(content, kind)) {
+        const id = value(ref, 'id')
+        if (!id) continue
+        let note = seen.get(id)
+        if (!note) {
+          const def = definitions.get(id)
+          // Per-page sequences always begin at one, even with numStart.
+          const n = perPage ? (numbers.get(ref) ?? 1) : next++
+          note = { label: sequence(n, format), body: def, end: kind === 'endnote' }
+          if (perPage) pageRefs.set(note, ref)
+          seen.set(id, note)
+          if (def) {
+            const marks = def.getElementsByTagNameNS('*', kind + 'Ref')
+            for (const mark of marks) markers.set(mark, note)
+            // Some producers omit the automatic marker from the definition.
+            const first = get(def, 'p')
+            if (!marks.length && first && !value(ref, 'customMarkFollows')) markers.set(first, note)
+          }
         }
+        markers.set(ref, note)
       }
-      markers.set(ref, note)
     }
   }
-  return { markers, separators, endSeparators, continuationNotice }
+  return { markers, separators, endSeparators, continuationNotice, pageRefs }
 }
 
 // Top above the baseline and stroke thickness in ems, measured

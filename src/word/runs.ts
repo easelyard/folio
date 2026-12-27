@@ -242,7 +242,9 @@ export function* paragraphRuns(
           const note = notes.get(n)
           if (note) {
             const reference = n.localName.endsWith('Reference')
-            const superscript = reference || setting(rp, 'vertAlign') === 'superscript'
+            // An unstyled OOXML reference remains on the text baseline.
+            const superscript =
+              (reference && styles.legacy) || setting(rp, 'vertAlign') === 'superscript'
             const font = styles.font(rp, false, false, superscript)
             yield {
               kind: 'text',

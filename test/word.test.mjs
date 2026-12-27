@@ -4,6 +4,69 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
+test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const part = (kind, ids) =>
+    strToU8(
+      `<w:${kind}s xmlns:w="${ns}">${ids
+        .map(
+          (i) => `
+    <w:${kind} w:id="${i}"><w:p><w:r><w:${kind}Ref/><w:t>N${i}</w:t></w:r></w:p></w:${kind}>`,
+        )
+        .join('')}</w:${kind}s>`,
+    )
+  const doc = zipSync({
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      ${['settings', 'footnotes', 'endnotes'].map((t) => `<Relationship Id="${t}" Type="${rel}/${t}" Target="${t}.xml"/>`).join('')}
+    </Relationships>`),
+    'word/settings.xml': strToU8(
+      `<w:settings xmlns:w="${ns}"><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:settings>`,
+    ),
+    'word/footnotes.xml': part('footnote', [1, 2, 3]),
+    'word/endnotes.xml': part('endnote', [4]),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:sectPr>
+        <w:footnotePr><w:pos w:val="beneathText"/><w:numFmt w:val="upperLetter"/><w:numRestart w:val="eachPage"/></w:footnotePr>
+        <w:endnotePr><w:numFmt w:val="upperRoman"/><w:numStart w:val="4"/></w:endnotePr>
+      </w:sectPr></w:pPr><w:r><w:t>One</w:t><w:footnoteReference w:id="1"/><w:t>Two</w:t><w:footnoteReference w:id="2"/>
+        <w:br w:type="page"/><w:t>Three</w:t><w:footnoteReference w:id="3"/><w:t>Four</w:t><w:endnoteReference w:id="4"/>
+      </w:r></w:p>
+      <w:p><w:r><w:t>Last</w:t></w:r></w:p><w:sectPr/>
+    </w:body></w:document>`),
+  })
+  const pages = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      const canvas = document.createElement('canvas')
+      try {
+        const pages = []
+        for (let i = 0; i < file.pageCount; i++) pages.push(await file.renderPage(i, canvas))
+        return pages
+      } finally {
+        file.dispose?.()
+      }
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.deepEqual(
+    pages.map((items) => items.map((i) => i.text).join('')),
+    ['OneATwoBAN1BN2', 'ThreeAFourIVIVN4AN3', 'Last'],
+  )
+  assert.equal(pages[0][0].y, pages[0][1].y)
+  for (const items of pages.slice(0, 2)) {
+    const gap = items.at(-1).y - items[0].y
+    assert.ok(gap > 0 && gap < 180)
+  }
+})
+
 test('Word balances newspaper columns before a continuous section and honors explicit breaks', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

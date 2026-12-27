@@ -89,6 +89,7 @@ export interface PaperPage {
   footer: Item[]
   notes: Line[]
   noteHeight: number
+  noteTop?: number
   noteLeft: number
   number: number
   section: Section
@@ -229,6 +230,7 @@ function pageFields(number: number, total: number, section: number) {
 interface Counts {
   total: number
   sections: number[]
+  notes: WeakMap<Element, number>
 }
 
 export function paginate(pkg: Parts, path: string, body: Element) {
@@ -258,11 +260,15 @@ function paginateBody(
   counts?: Counts,
 ) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
-  const { markers, separators, endSeparators, continuationNotice } = readNotes(
+  const parts = sections(pkg, path, body)
+  const noteNumbers = counts?.notes ?? new WeakMap<Element, number>()
+  const { markers, separators, endSeparators, continuationNotice, pageRefs } = readNotes(
     pkg,
     path,
     body,
     settings,
+    parts,
+    noteNumbers,
   )
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
@@ -280,6 +286,7 @@ function paginateBody(
       : undefined
   const scheduled = new Set<Note>()
   const endnotes: Element[] = []
+  const sectionNotes = value(get(settings, 'endnotePr', 'pos')) === 'sectEnd'
   type Story = ReturnType<typeof decoration>
   const decorations = new Map<string, Story>()
   const placements = new Map<
@@ -294,7 +301,6 @@ function paginateBody(
   let y = 0,
     after = 0,
     remaining = 2_000_000
-  const parts = sections(pkg, path, body)
   let breakAtBoundary = false
   let previousColumn: { index: number; top: number; bottom: number } | undefined
   for (const [sectionIndex, section] of parts.entries()) {
@@ -431,6 +437,16 @@ function paginateBody(
         )
       }
     }
+    // Reserve notes as usual. On a beneathText page their separator
+    // follows the deepest body line, including any section endnotes.
+    function finishNotes() {
+      if (
+        page.notes.length &&
+        value(get(page.section.props, 'footnotePr', 'pos')) === 'beneathText'
+      ) {
+        page.noteTop = Math.max(y + after, bottom, page.floatBottom ?? 0)
+      }
+    }
     function advance(physical = false, manual = false) {
       if (!physical && frames && column + 1 < frames.length) {
         bottom = Math.max(bottom, y + after)
@@ -440,6 +456,7 @@ function paginateBody(
         after = 0
         return
       }
+      finishNotes()
       closeColumns(overflowed ? page.end - page.noteHeight : Math.max(bottom, y + after))
       overflowed = false
       page = newPage()
@@ -817,6 +834,9 @@ function paginateBody(
         const oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : y
         place(page, [image], ox, oy)
       }
+      // The preceding paragraph gap is already consumed. A manual
+      // break opening the paragraph leaves its own line above the notes.
+      if (page.notes.length) after = lines[0]?.pageBreak === true ? (lines[1]?.height ?? 0) : 0
       const firstPage = page
       for (let i = 0; i < lines.length; i++) {
         if (i && lines[i].breakHint) hint(index, i, 0)
@@ -1102,7 +1122,7 @@ function paginateBody(
       column = 0
       frames = balanced = undefined
     }
-    if (section === parts.at(-1) && endnotes.length) {
+    if (endnotes.length && (!next || (sectionNotes && !enabled(get(section.props, 'noEndnote'))))) {
       if (page.floatBottom) y = Math.max(y, page.floatBottom)
       const start = rule(endSeparators.separator, defaultRule)
       const more = rule(endSeparators.continuationSeparator, defaultRule)
@@ -1114,7 +1134,7 @@ function paginateBody(
           const before = line.before ?? 0
           const gap = first ? after + start.height + before : paragraphGap(after, before)
           if (line.height + gap > available() + 0.01 && (y > page.start || page.notes.length)) {
-            page = newPage()
+            advance(true)
             if (!first) {
               // On continuation pages Word fits the note lines first,
               // then moves their ink down by the repeated separator.
@@ -1133,7 +1153,9 @@ function paginateBody(
           after = line.after ?? 0
         }
       }
+      endnotes.length = 0
     }
+    finishNotes()
   }
   function finishStory(items: Item[], values: Readonly<Record<string, string>>, aligned = false) {
     for (const item of items) {
@@ -1168,7 +1190,22 @@ function paginateBody(
     finishStory(target, values, true)
   }
   for (const page of output) {
-    let offset = page.end - page.noteHeight
+    // The first pass resolves physical pages. Reuse the bounded field
+    // retry to measure any corrected reference and note labels.
+    if (pageRefs.size) {
+      let ordinal = 0
+      for (const item of page.items) {
+        if (item.kind !== 'text' || !item.note) continue
+        const ref = pageRefs.get(item.note)
+        if (!ref) continue
+        pageRefs.delete(item.note)
+        if (++ordinal !== (noteNumbers.get(ref) ?? 1)) {
+          noteNumbers.set(ref, ordinal)
+          resized = true
+        }
+      }
+    }
+    let offset = Math.min(page.noteTop ?? Infinity, page.end - page.noteHeight)
     for (const line of page.notes) {
       place(page, line.items, page.noteLeft, offset)
       offset += line.height
@@ -1186,7 +1223,7 @@ function paginateBody(
     }
   }
   const retry = resized
-    ? { total: output.length, sections: parts.map((part) => part.count) }
+    ? { total: output.length, sections: parts.map((part) => part.count), notes: noteNumbers }
     : undefined
   return { output, retry }
 }
