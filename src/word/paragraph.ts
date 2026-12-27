@@ -339,12 +339,15 @@ export class Layout {
       gridFit: !!style.gridFit,
       ...style.pagination,
     })
-    if (style.gridFit && !floats.length) {
+    // At a page boundary Word can leave the extra leading of a
+    // multiple-spaced text line below the bottom margin.
+    const multiple = !metrics.legacy && metrics.rule === 'auto' && Number(metrics.spacing) > 240
+    if ((style.gridFit || multiple) && !floats.length) {
       // An empty paragraph still advances a full pitch. At the page edge
       // only its invisible mark's natural cell needs to fit.
       for (const line of lines)
         line.gridTail =
-          lines.length === 1 && !line.items.length && !line.pageBreak
+          style.gridFit && lines.length === 1 && !line.items.length && !line.pageBreak
             ? Math.max(0, line.height - cellHeight(base))
             : gridTail(line)
     }
