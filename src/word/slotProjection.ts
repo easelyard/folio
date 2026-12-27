@@ -10,39 +10,25 @@ import type { lineBuilder } from './wrapping.js'
 
 const lookahead = 12
 
-// Estimate a third scan only when the first scan still reaches line
-// three, allowing a trailing space. Inspect the two completed lines once.
-function thirdBoundary(
-  text: string,
-  lines: Line[],
-  limit: number,
-  edge: number,
-  start: number,
-  earlyRestart: boolean,
-) {
-  if (lines.length < 2) return
+function isolatedLetters(text: string, index: number, step: 2 | -2) {
+  let count = 0
+  while (text[index - 1] === ' ' && text[index + 1] === ' ' && /[a-z]/i.test(text[index])) {
+    count++
+    index += step
+  }
+  return count
+}
+
+function firstTwoLines(lines: Line[]) {
+  if (lines.length < 2) return Infinity
   let count = 0
   for (let i = 0; i < 2; i++) {
     for (const item of lines[i].items) {
-      if (item.kind !== 'text') return
+      if (item.kind !== 'text') return Infinity
       count += item.text.length
     }
   }
-  if (count > limit + 1) return
-
-  // Scan past a space and an isolated letter bordering a buffer.
-  const space = (index: number) => text[index] === ' '
-  const single = (i: number) => Number((space(i - 1) && space(i + 1)) || (space(i) && space(i + 2)))
-  const first = single(limit)
-  const origin = start + Number(space(limit)) + first
-
-  // An overlap extending into the fixed lookahead adds one position.
-  // Carry that adjustment from the earlier scan if both restarted.
-  edge += Number(earlyRestart && start < limit) + first
-  const second = single(edge)
-  const offset = Number(space(edge) || space(edge - 1)) + second
-  const overlap = edge + Number(space(edge)) + second - origin
-  return origin + limit + offset + Number(overlap > limit - lookahead)
+  return count
 }
 
 // Modern Word can break a carried substitution at an intermediate
@@ -87,12 +73,40 @@ export function projectSymbols(
   // Observed lookahead is one sixteenth of the available cells plus
   // twelve characters. Compute this at the run size before rounding.
   const width = end - left
-  const limit = Math.floor((17 * width) / (16 * measure('0', latin))) + lookahead
+  const span = (17 * width) / (16 * measure('0', latin)) + lookahead
+  const limit = Math.floor(span)
   if (!(limit > 0 && limit < content.length)) return
   let restart = 0
   let stop = false
   let resume = limit
   let earlyRestart = false
+  // Estimate a third scan only when the first scan still reaches line
+  // three, allowing a trailing space and isolated letters.
+  function continuation(edge: number, needed: number) {
+    const space = (index: number) => content[index] === ' '
+    const singles = (i: number) => isolatedLetters(content, i + Number(space(i)), 2)
+    const initial = singles(limit)
+    const count = firstTwoLines(lines)
+    edge += initial
+    if (count > limit + 1 + 2 * initial) return edge
+    const origin = resume + Number(space(limit)) + initial
+
+    // A carried position can bring the second scan within reach.
+    edge += Number(earlyRestart && resume < limit)
+    if (edge >= needed) return edge
+    // At a separator after two uninterrupted scans, the observed
+    // carry threshold is the fraction of the scan used for lookahead.
+    const carry = edge === origin + limit && space(edge) && span - limit >= lookahead / limit
+    const second = carry ? 1 : singles(edge)
+    // If line two consumed the isolated letters, resume after their
+    // last space. An overlap into the lookahead adds one position.
+    const next =
+      initial && count > origin
+        ? count + Number(!space(limit))
+        : origin + Number(space(edge) || space(edge - 1)) + second
+    const overlap = edge + Number(space(edge)) + second - origin
+    return next + limit + Number(overlap > limit - lookahead)
+  }
   return (index: number, text: string, font: Font) => {
     if (!font.wordSymbol || text.length > 128 || (stop && index > limit)) return
     const length = measure(text, font)
@@ -116,14 +130,13 @@ export function projectSymbols(
       else if (restart) restart++
       if (lines.length + Number(wraps) >= 2) resume = Math.min(resume, index)
     }
-    // The scan can include a leading space and an isolated letter.
-    const slack = content[index - 2] !== ' ' && content[index - 3] === ' ' ? 3 : 1
+    // The scan can include a leading space and isolated letters.
+    const slack = 1 + 2 * isolatedLetters(content, index - 2, -2)
     let edge =
       index <= limit + slack ? limit : limit + (restart || limit + Number(content[limit] === ' '))
     // Only the first substitute past the initial scan has a known origin.
     if (index >= limit && resume) {
-      if (index > edge + slack)
-        edge = thirdBoundary(content, lines, limit, edge, resume, earlyRestart) ?? edge
+      if (index > edge + slack) edge = continuation(edge, index - slack)
       resume = 0
     }
     const split = Math.max(1, edge - index)
