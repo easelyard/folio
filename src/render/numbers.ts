@@ -59,27 +59,50 @@ const eras = [
   [18680908, '明治', 'M'],
 ] as const
 
-function calendar(serial: number, pattern: string, date1904: boolean, japanese: boolean) {
-  const millis = Math.round(serial * 86400000)
-  const day = Math.floor(millis / 86400000)
+const dateField = /[ymdhs]|g+e+|aaa/i
+
+function calendar(
+  serial: number,
+  pattern: string,
+  mask: string,
+  date1904: boolean,
+  japanese: boolean,
+) {
+  // Excel rounds to the displayed precision in seconds even when
+  // the format omits seconds. Carry into the day before reading dates.
+  const precision = Math.min(3, mask.match(/\.(0+)/)?.[1].length ?? 0)
+  const scale = 10 ** precision
+  const half = 0.5 / (86400 * scale)
+  const rounded = Math.abs(serial) + half
+  // A standalone elapsed unit has no epoch or calendar limit.
+  // A clock field or a fractional second restores the date rules.
+  const scalar = !precision && !dateField.test(mask.replace(/\[[hms]+\]/gi, ''))
+  if (!scalar && (rounded >= (date1904 ? 2957004 : 2958466) || (serial < 0 && !date1904))) return
+  const day = scalar ? 0 : Math.floor(rounded)
+  const hours = (rounded % 1) * 24
+  const minutes = (hours % 1) * 60
+  const seconds = (minutes % 1) * 60
+  // In the 1900 system serial 1 is a Sunday and serial 60 a Wednesday.
+  const weekday = (day + (date1904 ? 5 : 6)) % 7
   // Excel counts the fictitious 1900-02-29 as day 60.
   const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, day < 60 ? 31 : 30)
   // Excel displays serial zero as January 0, 1900.
   const zero = !date1904 && day === 0
-  const date = new Date(epoch + millis + (zero ? 86400000 : 0))
-  if (!Number.isFinite(date.getTime())) return String(serial)
-  const hour = date.getUTCHours()
+  const date = new Date(epoch + (zero ? 1 : day) * 86400000)
+  const hour = Math.floor(hours)
   const dateKey = date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate()
   const era = eras.find(([start]) => start <= dateKey)
-  const twelve = /AM\/PM|A\/P/i.test(pattern)
-  let previous = ''
+  const twelve = /AM\/PM|A\/P/i.test(mask)
+  let previous = '',
+    seenMinute = false,
+    residual = seconds
   return pattern.replace(
     /"[^"]*"|\[[hms]+\]|am\/pm|a\/p|a{3,4}|g+|e+|y+|m+|d+|h+|s+|\.0+/gi,
     (part, offset) => {
       const key = part[0].toLowerCase()
       const length = part.length
-      const minute = previous === 'h' || /^\s*:\s*s/i.test(pattern.slice(offset + length))
-      if (key !== '"') previous = key
+      const prior = previous
+      if (key !== '"' && key !== '.') previous = key
       switch (key) {
         case '"':
           return part.slice(1, -1)
@@ -94,7 +117,17 @@ function calendar(serial: number, pattern: string, date1904: boolean, japanese: 
         case 'y':
           return pad(date.getUTCFullYear(), 4).slice(length <= 2 ? -2 : 0)
         case 'm': {
-          if (minute) return pad(date.getUTCMinutes(), length)
+          // A short m beside seconds is a minute unless the clock
+          // already used one, as in h:mm:ss m/d/yy.
+          if (
+            length <= 2 &&
+            (prior === 'h' ||
+              (prior === 's' && !seenMinute) ||
+              /^[^[ymdhs]*s/i.test(mask.slice(offset + length)))
+          ) {
+            seenMinute = true
+            return pad(Math.floor(minutes), length)
+          }
           const month = date.getUTCMonth()
           if (length >= 3 && japanese) return month + 1 + '月'
           if (length >= 3)
@@ -102,24 +135,30 @@ function calendar(serial: number, pattern: string, date1904: boolean, japanese: 
           return pad(month + 1, length)
         }
         case 'd':
-          if (length > 2 && japanese)
-            return '日月火水木金土'[date.getUTCDay()] + (length >= 4 ? '曜日' : '')
-          if (length > 2) return days[date.getUTCDay()].slice(0, length === 3 ? 3 : undefined)
+          if (length > 2 && japanese) return '日月火水木金土'[weekday] + (length >= 4 ? '曜日' : '')
+          if (length > 2) return days[weekday].slice(0, length === 3 ? 3 : undefined)
           return pad(zero ? 0 : !date1904 && day === 60 ? 29 : date.getUTCDate(), length)
         case 'h':
           return pad(twelve ? hour % 12 || 12 : hour, length)
         case 's':
-          return pad(date.getUTCSeconds(), length)
+          return pad(Math.floor(seconds), length)
         case 'a':
-          if (!part.includes('/'))
-            return '日月火水木金土'[date.getUTCDay()] + (length >= 4 ? '曜日' : '')
-          return (hour < 12 ? 'AM' : 'PM').slice(0, length === 3 ? 1 : 2)
+          if (!part.includes('/')) return '日月火水木金土'[weekday] + (length >= 4 ? '曜日' : '')
+          return length === 3 ? part[hour < 12 ? 0 : 2] : hour < 12 ? 'AM' : 'PM'
         case '.':
-          return '.' + pad(date.getUTCMilliseconds(), 3).slice(0, length - 1)
+          residual = Number(((seconds % 1) * scale).toPrecision(15))
+          return '.' + pad(Math.floor(residual) % scale, precision)
         case '[': {
           previous = part[1].toLowerCase()
-          const unit = previous === 'h' ? 3600000 : previous === 'm' ? 60000 : 1000
-          return pad(Math.floor(millis / unit), length - 2)
+          // After a date or time field, the next elapsed unit receives
+          // the residual seconds. Preserve the multiplication order at ties.
+          let elapsed = prior ? residual + half : rounded
+          if (previous === 's') elapsed *= 60
+          if (previous !== 'h') elapsed *= 60
+          const amount = elapsed * 24
+          return Number.isFinite(amount)
+            ? pad(Math.floor(amount), length - 2)
+            : String(Math.abs(serial))
         }
         default:
           return part
@@ -141,13 +180,18 @@ export function formatNumber(
 
 // Conditions belong to the first two numeric sections. Compare the
 // unscaled input, before percent, rounding or thousands scaling.
-function condition(section: string | undefined, value: number) {
+function condition(section: string | undefined) {
   const match = section
     ?.replace(/"[^"]*"/g, '')
     .match(/\[\s*(<=|>=|<>|=|<|>)\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*\]/i)
   if (!match) return
-  const n = Number(match[2])
-  switch (match[1]) {
+  return { op: match[1], bound: Number(match[2]) }
+}
+
+function matches(test: ReturnType<typeof condition>, value: number) {
+  if (!test) return
+  const { op, bound: n } = test
+  switch (op) {
     case '<':
       return value < n
     case '<=':
@@ -190,8 +234,10 @@ export function formatCellNumber(
       sections[sections.length - 1] +=
         token[0] === '_' ? '" "' : token[0] === '\\' ? '"' + token.slice(1) + '"' : token
   }
-  const first = condition(sections[0], value),
-    second = condition(sections[1], value)
+  const a = condition(sections[0]),
+    b = condition(sections[1])
+  const first = matches(a, value),
+    second = matches(b, value)
   let index = 0
   if (first !== undefined || second !== undefined) {
     if (!(first ?? value >= 0)) index = second === false ? 2 : 1
@@ -220,19 +266,21 @@ export function formatCellNumber(
       numberKind: 'number',
     }
   }
-  if (/[ymdhs]|g+e+|aaa/i.test(mask)) {
-    // Durations have no calendar epoch. Format the magnitude before applying the sign.
-    if (/\[[hms]+\]/i.test(mask)) {
-      return {
-        text: sign + calendar(Math.abs(value), pattern, date1904, japanese),
-        numberKind: 'date',
-      }
+  if (dateField.test(mask)) {
+    const text = calendar(value, pattern, mask, date1904, japanese)
+    if (text === undefined) return { text: raw, numberKind: 'invalid-date' }
+    // A negative-only format supplies its own sign. In a two-section
+    // format the first comparison can also select the sign of the fallback.
+    let prefix = sign
+    if (value < 0 && (a || b)) {
+      const test = index === 0 ? a : index === 1 ? b : undefined
+      if (test) {
+        const { op, bound } = test
+        const magnitude = op === '<' ? bound <= 0 : (op === '<=' || op === '=') && bound < 0
+        prefix = magnitude ? '' : '-'
+      } else if (a && index === 1 && (a.op === '=' || a.bound > 0)) prefix = '-'
     }
-    // The 1904 epoch permits negative offsets back to 1900-01-01.
-    // Both systems end after 9999-12-31, including its fractional hours.
-    if (value < (date1904 ? -1460 : 0) || value >= (date1904 ? 2957004 : 2958466))
-      return { text: raw, numberKind: 'invalid-date' }
-    return { text: calendar(value, pattern, date1904, japanese), numberKind: 'date' }
+    return { text: prefix + text, numberKind: 'date' }
   }
   return { text: numericMask(raw, value, pattern, mask, sign), numberKind: 'number' }
 }

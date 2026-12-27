@@ -64,20 +64,25 @@ test('offline reader preserves document order, page breaks and stored cell value
         <w:t>海湾</w:t><w:br w:type="page"/><w:t>Harbor</w:t></w:r></w:p></w:body>
     </w:document>`),
   })
-  const book = zipSync({
-    'xl/workbook.xml': strToU8(
-      `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
-    ),
-    'xl/_rels/workbook.xml.rels': strToU8(
-      `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/>
+  const workbook = (date1904) =>
+    zipSync({
+      'xl/workbook.xml': strToU8(
+        `<workbook xmlns:r="${rel}"><workbookPr date1904="${date1904}"/>
+       <sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        `<Relationships><Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/>
        <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
-    ),
-    'xl/styles.xml': strToU8(`<styleSheet>
-      <numFmts><numFmt numFmtId="170" formatCode="[&gt;=1000]0.0,&quot;k&quot;;0"/></numFmts>
-      <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/></cellXfs>
+      ),
+      'xl/styles.xml': strToU8(`<styleSheet>
+      <numFmts><numFmt numFmtId="170" formatCode="[&gt;=1000]0.0,&quot;k&quot;;0"/>
+      <numFmt numFmtId="171" formatCode="ddd yyyy-mm-dd"/><numFmt numFmtId="172" formatCode="[m]"/>
+      <numFmt numFmtId="173" formatCode="[&lt;0][m];[m]"/></numFmts>
+      <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/>
+      <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/></cellXfs>
     </styleSheet>`),
-    'xl/worksheets/a.xml':
-      strToU8(`<worksheet><cols><col min="4" max="4" width="5"/></cols><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
+      'xl/worksheets/a.xml':
+        strToU8(`<worksheet><cols><col min="4" max="4" width="5"/></cols><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
       <c r="C1" t="inlineStr"><is><t>分類</t><rPh sb="0" eb="2"><t>ブンルイ</t></rPh></is></c>
       <c r="D1"><v>12345678</v></c>
       <c r="E1" s="1"><v>12500</v></c><c r="F1" s="1"><v>42</v></c>
@@ -85,13 +90,18 @@ test('offline reader preserves document order, page breaks and stored cell value
       <row r="2"><c r="A2" t="str"><v>Station observations and notes</v></c>
       <c r="B2" s="1"/><c r="C2" t="str"><v>Next</v></c></row>
       <row r="3"><c r="A3" t="str"><v>Station observations and notes</v></c>
-      <c r="B3" t="str"><f>""</f><v/></c></row></sheetData>
+      <c r="B3" t="str"><f>""</f><v/></c></row>
+      <row r="4"><c r="A4" s="3"><v>1</v></c><c r="B4" s="3"><v>59.999999</v></c>
+      <c r="C4" s="4"><v>-1.125</v></c><c r="D4" s="4"><v>1.999999</v></c>
+      <c r="E4" s="5"><v>0.00465</v></c><c r="F4" s="6"><v>-1.125</v></c>
+      <c r="G4" s="7"><v>-1.125</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
       <hyperlinks><hyperlink ref="C2" location="'Bay'!$D$1"/>
         <hyperlink ref="D1" location="[other.xlsx]Bay!A1"/></hyperlinks></worksheet>`),
-  })
+    })
+  const book = workbook(0)
   const result = await page.evaluate(
-    async ({ module, bytes, word, book, legacy }) => {
+    async ({ module, bytes, word, book, mac, legacy }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openPresentation, openDocument } = await import(url)
       URL.revokeObjectURL(url)
@@ -136,6 +146,12 @@ test('offline reader preserves document order, page breaks and stored cell value
       const pending = remote.status
       document.fonts.delete(remote)
       const sheet = (await openDocument(new Uint8Array(book))).sheets[0]
+      const dates = (tab) =>
+        Array.from({ length: 7 }, (_, i) => {
+          const cell = tab.cell(3, i)
+          return cell.numberKind === 'invalid-date' ? 'invalid-date' : cell.text
+        })
+      const other = (await openDocument(new Uint8Array(mac))).sheets[0]
       const cell = sheet.cell(0, 0)
       const xls = await openDocument(new Uint8Array(legacy))
       const rejected = await Promise.allSettled([
@@ -151,6 +167,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         warnings,
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
+        dates: [dates(sheet), dates(other)],
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
         legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
         second: pixel(50),
@@ -163,6 +180,7 @@ test('offline reader preserves document order, page breaks and stored cell value
       bytes: Array.from(zipSync(parts)),
       word: [...word],
       book: [...book],
+      mac: [...workbook(1)],
       legacy: [...legacyWorkbook()],
     },
   )
@@ -175,6 +193,10 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])
   assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
+  assert.deepEqual(result.dates, [
+    ['Sun 1900-01-01', 'Wed 1900-02-29', 'invalid-date', '48:00:00', '06:41.8', '-1620', '1620'],
+    ['Sat 1904-01-02', 'Tue 1904-03-01', '-27:00:00', '48:00:00', '06:41.8', '-1620', '1620'],
+  ])
   assert.deepEqual(result.legacy, ['xls', 'Bay', '12.75'])
   assert.deepEqual(result.size, [100, 100, 2])
   assert.deepEqual(result.first, [
