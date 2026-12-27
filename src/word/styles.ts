@@ -3,6 +3,7 @@ import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
   missingBatangChe,
+  nirmalaWidths,
   officeStyle,
   type LatinWidths,
 } from '../fonts/latinWidths.js'
@@ -436,7 +437,7 @@ export class WordStyles {
     if (alias || family || name.length > 256 || textCell(identity) || localCjkFallback(name)) return
     // An Office face can have a known design cell even when the browser
     // has to paint a substitute. Prefer real local measurements if present.
-    const office = !east && officeCell(identity, !this.legacy && this.compatibilityMode >= 12)
+    const office = !east && officeCell(identity, this.legacy || this.compatibilityMode >= 12)
     if (office && this.fonts && documentCells(this.fonts).officeAvailable(name.trim()) === false)
       return office
     const key = name.trim().toLowerCase()
@@ -999,12 +1000,15 @@ export class WordStyles {
       east && japanese && !this.legacy && !alias && key === 'HGPSoeiKakugothicUB'
         ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
         : ''
-    const widths =
-      shapeLatin && this.fonts && !this.legacy && this.compatibilityMode >= 12
-        ? (retained ??
-          fixedWidths ??
-          latinWidths(identity, this.fonts, kerning === 'normal', modern))
-        : undefined
+    let widths: LatinWidths | undefined
+    if (shapeLatin && this.fonts) {
+      // Binary FFNs share the unkerned Nirmala cuts. Retained
+      // advances and inferred pitch substitutions are DOCX-only.
+      if (this.legacy) widths = nirmalaWidths(identity)
+      else if (this.compatibilityMode >= 12)
+        widths =
+          retained ?? fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern)
+    }
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = cells?.missingWordLatin(identity)
     const office = missingLatin && name === authored ? widths?.office : undefined

@@ -556,9 +556,18 @@ export function officeStyle(
     return
   }
   if ((!identity.italic && !kern && !scaled) || widths.office === 'mono') return
-  if (identity.family === 'Cambria' && modern && scaled) {
+  // Binary and older Word runs use unkerned Nirmala advances.
+  // For modern kerning verify both the cut and its pair positions.
+  if (
+    nirmalaCuts.has(identity.name.trim().toLowerCase()) ||
+    (identity.family === 'Cambria' && modern && scaled)
+  ) {
     const cells = documentCells(fonts)
-    if (kern ? cells.matchesClassic(identity, widths) : cells.matchesOffice(identity, widths))
+    if (
+      modern && kern
+        ? cells.matchesClassic(identity, widths)
+        : cells.matchesOffice(identity, widths)
+    )
       return 'verified'
   }
   if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
@@ -609,11 +618,23 @@ function nirmala(regular: number, bold: number) {
   ]
   return {
     classic,
-    modern: classic.map((cut) => ({ ...cut, substitutePair: nirmalaPair })),
+    modern: classic.map((cut) => ({
+      ...cut,
+      substitutePair: nirmalaPair,
+      classicPair: nirmalaPair,
+    })),
   }
 }
-const nirmalaUI = nirmala(1991, 2178)
-const nirmalaText = nirmala(1950, 2130)
+const nirmalaCuts = new Map([
+  ['nirmala ui', nirmala(1991, 2178)],
+  ['nirmala text', nirmala(1950, 2130)],
+])
+
+export function nirmalaWidths({ name, bold, alias, embedded }: FontIdentity, modern = false) {
+  if (alias || embedded) return
+  const cuts = nirmalaCuts.get(name.trim().toLowerCase())
+  if (cuts) return (modern ? cuts.modern : cuts.classic)[Number(bold)]
+}
 
 const ebrima = [
   { ...ui, substitutePair: undefined },
@@ -684,11 +705,6 @@ export function latinWidths(
       return italic ? (bold ? uiBoldSlant : uiSlant) : bold ? uiBold : ui
     case 'leelawadee ui':
       return bold ? uiBold : ui
-    case 'nirmala ui':
-    case 'nirmala text': {
-      const cuts = name === 'nirmala ui' ? nirmalaUI : nirmalaText
-      return (modern ? cuts.modern : cuts.classic)[Number(bold)]
-    }
     case 'ebrima':
       return ebrima[Number(bold)]
     case 'consolas': {
@@ -697,6 +713,7 @@ export function latinWidths(
       return (consolas ??= fixedLatin(mono.units('0'), codeMarks + '‒‖‟‽'))
     }
   }
+  if (nirmalaCuts.has(name)) return nirmalaWidths(identity, modern)
   if (family !== 'Verdana') {
     const widths = measuredOffice(name, cut, modern)
     // Lato positions pairs only in the modern shaping path.
