@@ -42,6 +42,7 @@ export type Run = {
   highlight?: string
   shadow?: { ink: string; dx: number; dy: number; blur: number; rotate: boolean }
   innerShadow?: Run['shadow']
+  reflection?: Element
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
@@ -484,6 +485,7 @@ export function runFormat(
           : undefined,
       shadow: textShadow(get(effects, 'outerShdw'), theme),
       innerShadow: textShadow(get(effects, 'innerShdw'), theme),
+      reflection: get(effects, 'reflection'),
       ink: useLink ? hyperlinkColor(theme) : foreground,
       outline: outlineStyle(frame, rs),
       // The marker precedes the linked run and uses paragraph ink.
@@ -676,6 +678,7 @@ function measureBullet(
     reduced: undefined,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
+    reflection: get(effects, 'reflection'),
     size,
     text: glyph,
     displayText: original ? label : undefined,

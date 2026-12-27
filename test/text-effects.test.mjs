@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import { strToU8, zipSync } from 'fflate'
+import { chromium } from 'playwright-core'
+
+test('PowerPoint reflections and outlined gradients preserve text and ink', async (t) => {
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const ns = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  const blue = '<a:solidFill><a:srgbClr val="2057A8"/></a:solidFill>'
+  const red = '<a:solidFill><a:srgbClr val="CE2B10"/></a:solidFill>'
+  const gradient = `<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="2057A8"/></a:gs>
+  <a:gs pos="100000"><a:srgbClr val="CE2B10"/></a:gs></a:gsLst>
+  <a:lin ang="5400000" scaled="0"/></a:gradFill>`
+  const run = (label, brush, fx = '') =>
+    `<a:r><a:rPr sz="3600" b="1">${brush}${fx}<a:latin typeface="Arial"/></a:rPr><a:t>${label}</a:t></a:r>`
+  const slide = (enabled) => {
+    const fx = enabled
+      ? '<a:effectLst><a:reflection stA="60000" endPos="100000" dir="5400000" dist="50800" sy="-100000"/></a:effectLst>'
+      : ''
+    const shape = (top, content, defaults = '', shape = '') => `<p:sp><p:spPr>
+     <a:xfrm><a:off x="381000" y="${top * 12700}"/><a:ext cx="3048000" cy="762000"/></a:xfrm>
+     <a:prstGeom prst="rect"/><a:noFill/>${shape}
+     </p:spPr><p:txBody><a:bodyPr tIns="0" lIns="0" wrap="none"/><a:p>
+     <a:pPr><a:buNone/>${defaults}</a:pPr>${content}</a:p></p:txBody></p:sp>`
+    return strToU8(`<p:sld xmlns:p="${ns}" xmlns:a="${a}"><p:cSld><p:spTree>
+    ${shape(20, run('H', blue, fx) + run('H', blue, fx) + run('WWW', red))}
+    ${shape(140, run('HH', blue, '<a:effectLst/>') + run('WWW', red), `<a:defRPr>${fx}</a:defRPr>`)}
+    ${shape(260, run('HH', blue), '', fx)}
+    ${shape(375, run('H', gradient) + run('H', '<a:ln w="6350"><a:solidFill><a:srgbClr val="999999"/></a:solidFill></a:ln>' + gradient))}
+   </p:spTree></p:cSld></p:sld>`)
+  }
+  const data = zipSync({
+    'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${ns}" xmlns:r="${rel}">
+  <p:sldIdLst><p:sldId id="256" r:id="a"/><p:sldId id="257" r:id="b"/></p:sldIdLst>
+  <p:sldSz cx="3810000" cy="5715000"/></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
+   <Relationship Id="a" Type="${rel}/slide" Target="a.xml"/>
+   <Relationship Id="b" Type="${rel}/slide" Target="b.xml"/></Relationships>`),
+    'ppt/a.xml': slide(false),
+    'ppt/b.xml': slide(true),
+  })
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const result = await page.evaluate(
+    async ({ code, bytes }) => {
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+      const api = await import(url)
+      URL.revokeObjectURL(url)
+      const doc = await api.openDocument(new Uint8Array(bytes))
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 900
+      const c = canvas.getContext('2d', { willReadFrequently: true })
+      const base = await doc.renderPage(0, canvas)
+      const before = c.getImageData(0, 0, 600, 900).data
+      const items = await doc.renderPage(1, canvas)
+      const after = c.getImageData(0, 0, 600, 900).data
+      const sweep = [-255, -255]
+      const peaks = [0, 0, 0]
+      let spill = 0
+      for (let i = 0; i < after.length; i += 4) {
+        // The pen must not restart the second H's vertical gradient.
+        if (i >= 750 * 2400) {
+          const x = (i / 4) % 600
+          const slot = x < 112 ? 0 : 1
+          sweep[slot] = Math.max(sweep[slot], after[i] - after[i + 2])
+        }
+        const delta = Math.max(
+          Math.abs(after[i] - before[i]),
+          Math.abs(after[i + 2] - before[i + 2]),
+        )
+        if (delta < 8) continue
+        const x = (i / 4) % 600,
+          y = Math.floor(i / 2400)
+        if (y > 105 && y < 270 && x < 173) peaks[0] = Math.max(peaks[0], after[i + 2] - after[i])
+        else if (y > 345 && y < 510 && x >= 150)
+          peaks[1] = Math.max(peaks[1], after[i] - after[i + 2])
+        else if (y > 640 && x < 173) peaks[2] = Math.max(peaks[2], after[i + 2] - after[i])
+        else spill++
+      }
+      doc.dispose?.()
+      return { base, items, peaks, spill, sweep }
+    },
+    { code, bytes: [...data] },
+  )
+  assert.deepEqual(result.items, result.base)
+  assert.equal(result.items.map((r) => r.text).join(''), 'HHWWWHHWWWHHHH')
+  assert.ok(result.sweep.every((v) => v > 15))
+  assert.ok(Math.abs(result.sweep[0] - result.sweep[1]) < 18)
+  // The reflection cannot exceed the starting 60% opacity of the
+  // original ink, even when adjacent runs share the scratch surface.
+  assert.ok(result.peaks.every((value) => value > 20))
+  assert.ok(result.peaks[0] <= Math.ceil(0.6 * (0xa8 - 0x20)) + 1)
+  assert.ok(result.peaks[1] <= Math.ceil(0.6 * (0xce - 0x10)) + 1)
+  assert.equal(result.spill, 0)
+})

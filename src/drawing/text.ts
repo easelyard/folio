@@ -15,7 +15,7 @@ import {
   apply,
 } from './typography.js'
 import { isSlideShape, layoutText, singleSpacing } from './lines.js'
-import { effectMask } from './effects.js'
+import { effectMask, reflect } from './effects.js'
 
 // A horizontal highlight covers the union of the bare font cells.
 // Each cell ends at its single-spaced descent, before baseline shifts.
@@ -233,6 +233,70 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
   if (decorate) c.restore()
 }
 
+// Layout breaks a text run into tokens. Reflect the contiguous
+// tokens together at their existing advances, without recording a
+// second searchable line or casting the run's outer shadow twice.
+function reflectRow(c: Context, row: Row, x: number, y: number, tile: HTMLCanvasElement) {
+  for (let i = 0; i < row.runs.length; ) {
+    const part = row.runs[i]
+    const effect = part.reflection
+    if (!effect || part.box) {
+      x += part.width
+      i++
+      continue
+    }
+    const first = i,
+      start = x
+    let upper = Infinity,
+      lower = -Infinity,
+      pad = 0
+    c.save()
+    while (i < row.runs.length) {
+      const run = row.runs[i]
+      if (run.reflection !== effect || run.box) break
+      const glyphs = run.displayText ?? run.text
+      if (glyphs.trim()) {
+        const bounds = measureBounds(c, glyphs, 1 / apply(c, run))
+        const baseline = y - run.shift
+        upper = Math.min(upper, baseline - (bounds.inkAscent ?? run.size))
+        lower = Math.max(lower, baseline + (bounds.inkDescent ?? 0))
+        pad = Math.max(pad, run.size / 3)
+      }
+      x += run.width
+      i++
+    }
+    if (lower > upper && x > start) {
+      c.translate(start, upper)
+      reflect(
+        c,
+        effect,
+        x - start,
+        lower - upper,
+        pad,
+        undefined,
+        (ctx) => {
+          prepareText(ctx, 'alphabetic')
+          ctx.translate(-start, -upper)
+          let cursor = start
+          for (let j = first; j < i; j++) {
+            const run = row.runs[j]
+            drawRun(
+              ctx,
+              run.shadow ? { ...run, shadow: undefined } : run,
+              cursor,
+              y,
+              row.columnCenter,
+            )
+            cursor += run.width
+          }
+        },
+        tile,
+      )
+    }
+    c.restore()
+  }
+}
+
 // A reflected label needs the same rows, run styles and paragraph
 // visibility in two canvases. The deferred painter lives for one shape.
 export type TextLayout = { paint?: (c: Context) => void; pad?: number }
@@ -386,10 +450,15 @@ export function text(
       c.rotate(angle)
       c.translate(-w / 2, -h / 2)
     }
+    let tile: HTMLCanvasElement | undefined
     for (const row of rows) {
       if (hidden?.(row.paragraph ?? 0)) continue
       let x = left + row.left
       const baseline = top + offset + row.top
+      if (c === frame.output && row.runs.some((r) => r.reflection)) {
+        tile ??= document.createElement('canvas')
+        reflectRow(c, row, x, baseline, tile)
+      }
       const selectionTop = (size: number) =>
         row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
       // Paint the line backgrounds first so italic overhangs stay visible.

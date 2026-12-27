@@ -555,7 +555,7 @@ export async function outerShadow(
   c.restore()
 }
 
-export async function reflect(
+export function reflect(
   c: Context,
   effect: Element,
   w: number,
@@ -563,6 +563,7 @@ export async function reflect(
   pad: number,
   ends: [number, number] | undefined,
   paint: (ctx: Context) => void | Promise<void>,
+  textTile?: HTMLCanvasElement,
 ) {
   const m = c.getTransform()
   const scale = Math.hypot(m.a, m.b)
@@ -583,62 +584,86 @@ export async function reflect(
   const cols = width + 2 * pad
   const rows = height + 2 * pad
   if (!(cols > 0 && rows > 0 && Number.isFinite(cols + rows))) return
+  const blur = Math.min(16, scale * px(num(effect, 'blurRad')) * 0.375)
+  const sy = Math.min(2, Math.abs(percentage(effect, 'sy', -1)))
+  const dist = px(num(effect, 'dist'))
+  const start = clamp(percentage(effect, 'stA', 0.5)),
+    end = clamp(percentage(effect, 'endA', 0))
+  // Skip empty text masks. For axis-aligned text the blur can
+  // extend several standard deviations beyond the reflected tile.
+  if (textTile) {
+    if (!sy || (!start && !end)) return
+    if (!m.b && !m.c && m.a > 0 && m.d > 0) {
+      const halo = 4 * blur
+      const top = m.f + (fixed ? scale : m.d) * (height + dist - sy * pad)
+      if (
+        top > c.canvas.height + halo ||
+        m.e - scale * pad > c.canvas.width + halo ||
+        m.e + scale * (width + pad) < -halo
+      )
+        return
+    }
+  }
   // Match the destination's text raster when possible.
   const ratio = Math.min(scale, 2, 1536 / Math.max(cols, rows))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(cols * ratio))
-  canvas.height = Math.max(1, Math.round(rows * ratio))
-  const ctx = canvas.getContext('2d')
+  // One scratch canvas per text frame. A shape awaiting pictures
+  // retains its own tile until asynchronous painting completes.
+  const canvas = textTile ?? document.createElement('canvas')
+  const colsPx = Math.max(1, Math.round(cols * ratio))
+  const rowsPx = Math.max(1, Math.round(rows * ratio))
+  const resize = canvas.width !== colsPx || canvas.height !== rowsPx
+  if (canvas.width !== colsPx) canvas.width = colsPx
+  if (canvas.height !== rowsPx) canvas.height = rowsPx
+  const ctx = canvas.getContext('2d', textTile ? { willReadFrequently: true } : undefined)
   if (!ctx) return
+  if (textTile && !resize) ctx.reset()
   ctx.scale(canvas.width / cols, canvas.height / rows)
   ctx.translate(pad, pad)
   ctx.save()
   ctx.transform(a, b, u, v, -x, -y)
   if (pad) copyPen(ctx, c)
-  await paint(ctx)
-  ctx.restore()
-  // Pivot about the bottom of the stroke, callout or arrowhead. Only
-  // the strip below the frame can extend it (at most half the tile).
-  let edge = height
-  const band = Math.ceil((pad / rows) * canvas.height)
-  if (band) {
-    const { data } = ctx.getImageData(0, canvas.height - band, canvas.width, band)
-    for (let i = data.length - 1; i >= 0; i -= 4) {
-      if (!data[i]) continue
-      const blank = Math.floor((data.length - 1 - i) / (4 * canvas.width))
-      edge += pad - (blank * rows) / canvas.height
-      break
+  // Text has a synchronous paint pass. Shapes can also await pictures
+  // before applying the same fade, transform and blur.
+  const composite = () => {
+    ctx.restore()
+    // Pivot about the bottom of the stroke, callout or arrowhead. Only
+    // the strip below the frame can extend it (at most half the tile).
+    let edge = height
+    const band = Math.ceil((pad / rows) * canvas.height)
+    if (band) {
+      const { data } = ctx.getImageData(0, canvas.height - band, canvas.width, band)
+      for (let i = data.length - 1; i >= 0; i -= 4) {
+        if (!data[i]) continue
+        const blank = Math.floor((data.length - 1 - i) / (4 * canvas.width))
+        edge += pad - (blank * rows) / canvas.height
+        break
+      }
     }
+    // End markers contribute their full rotation envelopes even when
+    // a pointed tip has no ink beyond the line's actual endpoint.
+    let top = height - edge
+    if (ends) {
+      const [head, tail] = ends
+      const last = b * w + v * h
+      edge = Math.max(edge, head - y, last + tail - y)
+      top = Math.min(0, -head - y, last - tail - y)
+    }
+    // The fade starts midway through the original gap, before scaling.
+    const mask = ctx.createLinearGradient(0, edge + dist / 2, 0, top)
+    mask.addColorStop(clamp(percentage(effect, 'stPos', 0)), 'rgba(0,0,0,' + start + ')')
+    mask.addColorStop(clamp(percentage(effect, 'endPos', 1)), 'rgba(0,0,0,' + end + ')')
+    ctx.globalCompositeOperation = 'destination-in'
+    ctx.fillStyle = mask
+    ctx.fillRect(-pad, -pad, cols, rows)
+    c.save()
+    if (fixed) c.setTransform(scale, 0, 0, scale, m.e, m.f)
+    c.shadowColor = 'transparent'
+    c.translate(x, y + edge + dist)
+    c.scale(1, -sy)
+    c.filter = 'blur(' + blur + 'px)'
+    c.drawImage(canvas, -pad, -edge - pad, cols, rows)
+    c.restore()
   }
-  // End markers contribute their full rotation envelopes even when
-  // a pointed tip has no ink beyond the line's actual endpoint.
-  let top = height - edge
-  if (ends) {
-    const [head, tail] = ends
-    const last = b * w + v * h
-    edge = Math.max(edge, head - y, last + tail - y)
-    top = Math.min(0, -head - y, last - tail - y)
-  }
-  // The fade starts midway through the original gap, before scaling.
-  const dist = px(num(effect, 'dist'))
-  const mask = ctx.createLinearGradient(0, edge + dist / 2, 0, top)
-  mask.addColorStop(
-    clamp(percentage(effect, 'stPos', 0)),
-    'rgba(0,0,0,' + clamp(percentage(effect, 'stA', 0.5)) + ')',
-  )
-  mask.addColorStop(
-    clamp(percentage(effect, 'endPos', 1)),
-    'rgba(0,0,0,' + clamp(percentage(effect, 'endA', 0)) + ')',
-  )
-  ctx.globalCompositeOperation = 'destination-in'
-  ctx.fillStyle = mask
-  ctx.fillRect(-pad, -pad, cols, rows)
-  c.save()
-  if (fixed) c.setTransform(scale, 0, 0, scale, m.e, m.f)
-  c.shadowColor = 'transparent'
-  c.translate(x, y + edge + dist)
-  c.scale(1, -Math.min(2, Math.abs(percentage(effect, 'sy', -1))))
-  c.filter = 'blur(' + Math.min(16, scale * px(num(effect, 'blurRad')) * 0.375) + 'px)'
-  c.drawImage(canvas, -pad, -edge - pad, cols, rows)
-  c.restore()
+  const pending = paint(ctx)
+  return pending ? pending.then(composite) : composite()
 }

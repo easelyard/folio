@@ -226,6 +226,13 @@ export function paintAdvance(
   const simulate =
     bold && family === 'Yu Gothic UI Semilight' && installedFace(c, font) === 'weight'
   if (stretch === 1 && !simulate && !outline) return paintText(c, text, left, baseline, scale)
+  // With no rescaling, keep both brushes in the text frame. Moving
+  // the origin to the pen would restart gradients at every token.
+  if (outline && stretch === 1 && scale === 1) {
+    c.fillText(text, left, baseline)
+    c.strokeText(text, left, baseline)
+    return
+  }
   c.save()
   c.translate(left, baseline)
   c.scale(stretch / scale, 1 / scale)
