@@ -1,5 +1,12 @@
 import { documentCells } from './fallback.js'
-import { biz, bizBold, bizMono, type JapaneseWidths } from './japaneseWidths.js'
+import {
+  biz,
+  bizBold,
+  bizMono,
+  deviceJapaneseWidths,
+  japaneseAdvance,
+  type JapaneseWidths,
+} from './japaneseWidths.js'
 import type { DesignCell, FontIdentity } from './metrics.js'
 import { romanMetrics } from './romanAdvances.js'
 
@@ -25,6 +32,32 @@ export function missingAsian(
     cells.missingCjk(identity) &&
     cells.missingCjk({ ...identity, name })
   )
+}
+
+// These cuts have independent local and document registrations. A
+// Japanese profile can serve multiple hosts by converting the shared
+// 1/256-em widths back to the face's original design units.
+export function deviceAsianWidths(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  const { alias, embedded, bold, family } = identity
+  if (!family || alias || embedded) return
+  const cut = deviceJapaneseWidths.get(family)
+  if (!cut) return
+  const [localized, regular] = cut
+  if (!missingAsian(identity, fonts, family, localized)) return
+  const table = (bold && regular.bold) || regular
+  const simulatedBold = bold && !regular.bold && family !== 'Yu Gothic UI Semibold'
+  return {
+    em: table.em,
+    units(ch: string) {
+      return japaneseAdvance(ch, table) * (table.em / 256)
+    },
+    simulatedBold,
+    compressed:
+      simulatedBold &&
+      (family === 'Yu Gothic UI Light' ||
+        family === 'Yu Gothic UI Semilight' ||
+        family === 'Yu Gothic Light'),
+  }
 }
 
 // Chinese and Japanese text share the full-em glyph path. Convert

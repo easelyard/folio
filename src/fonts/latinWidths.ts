@@ -485,6 +485,9 @@ function officeWidths(
 // requests use the same advances as an existing upright or bold cut.
 const officeCache: LatinWidths[] = []
 const officeKerning: Pair[] = []
+function officePair(id: number, em: number) {
+  return (officeKerning[id] ??= pair(pairTable(officePairs[id]), 2048 / em))
+}
 function measuredOffice(name: string, cut: number, modern = true) {
   const face = officeCuts.get(name)
   if (!face) return
@@ -493,7 +496,7 @@ function measuredOffice(name: string, cut: number, modern = true) {
 
   const slot = modern && changes !== undefined ? index + officeRows.length : index
   if (officeCache[slot]) return officeCache[slot]
-  const pairs = (id: number) => (officeKerning[id] ??= pair(pairTable(officePairs[id]), 2048 / em))
+  const pairs = (id: number) => officePair(id, em)
   const probePair = typeof changes === 'number' ? pairs(changes) : undefined
   const classic = group == null ? undefined : pairs(group)
   // A numeric reference selects a complete OpenType table. Otherwise
@@ -746,6 +749,43 @@ let consolas: LatinWidths | undefined
 
 const romanWidths: LatinWidths[] = []
 
+// Unshaped device text uses a cut's original design advances. Keep
+// the requested simulation separate so hosts can apply it at their
+// own resolution before adding tracking and pair adjustments.
+export function deviceLatinWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  kern = false,
+) {
+  const { family, name, alias, embedded, bold, italic } = identity
+  if (alias || embedded || family === 'Malgun Gothic' || family === 'Batang') return
+  const key = name.trim().toLowerCase()
+  const cut = Number(bold) * 2 + Number(italic)
+  const face = officeCuts.get(key)
+  const table = face ? measuredOffice(key, cut, false) : latinWidths(identity, fonts, kern, false)
+  if (!table || !documentCells(fonts).missingLatin(identity)) return
+  const group = face?.devicePairs?.[cut]
+  let adjustment: Pair | undefined
+  // Lato's measured OpenType pairs do not apply to classic positioning.
+  if (kern && key !== 'lato')
+    adjustment =
+      group === undefined
+        ? (table.classicPair ?? table.substitutePair)
+        : officePair(group, table.em)
+  return {
+    em: table.em,
+    simulatedBold: bold && !!table.simulatedBold,
+    compressed: bold && (!!face?.compressed || key === 'calibri light'),
+    units(ch: string) {
+      if (ch.length !== 1) return 0
+      if (ch === '¥') return table.yen
+      if (ch === '\u00a0') return table.ascii[0]
+      return table.ascii[ch.charCodeAt(0) - 32] ?? table.symbols?.[ch] ?? 0
+    },
+    pair: adjustment,
+  }
+}
+
 export function latinWidths(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
@@ -787,6 +827,7 @@ export function latinWidths(
   if (nirmalaCuts.has(name)) return nirmalaWidths(identity, modern)
   const unicode = name === 'lucida sans unicode'
   if (!unicode && family !== 'Verdana') {
+    if (officeCuts.get(name)?.deviceOnly) return
     const widths = measuredOffice(name, cut, modern)
     // Lato positions pairs only in the modern shaping path.
     if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
