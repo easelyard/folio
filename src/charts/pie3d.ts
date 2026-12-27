@@ -64,10 +64,10 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
       ? sides
       : wedges) {
       const fill = pointColor(g, series, p.index)
-      const { point, arc, forward, lateral, rim } = sector(offset, mid)
-      // Always paint the full silhouette first, including shared edges.
-      // Only opaque walls can take a second pass over the radial cuts.
-      const cuts: (() => void)[] = []
+      const { point, arc, forward, lateral, rim, joinCap } = sector(offset, mid)
+      // Only opaque slide walls can take another pass inside the silhouette.
+      const opaque = ctx.presentation && c.globalAlpha === 1 && /^#[a-f0-9]{6}(ff)?$/i.test(fill)
+      const cuts: { path: () => void; color: string }[] = []
       c.beginPath()
       if (surface === 'side' && extent > 1 && slices.length > 1) {
         for (const sign of [-1, 1]) {
@@ -86,19 +86,14 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
             c.closePath()
           }
           cut()
-          if (ctx.presentation && c.globalAlpha === 1 && /^#[a-f0-9]{6}(ff)?$/i.test(fill))
-            cuts.push(() => {
-              c.beginPath()
-              cut()
-              // Turn a quarter circle into the slice to light the inward face.
-              c.fillStyle = shade(fill, light(a - (sign * tau) / 4))
-              c.fill()
-            })
+          // Turn a quarter circle into the slice to light the inward face.
+          if (opaque) cuts.push({ path: cut, color: shade(fill, light(a - (sign * tau) / 4)) })
         }
       }
       if (surface === 'side') {
         // Intersect this sector with the front-facing arc of the cylinder.
         let gradient: CanvasGradient | undefined
+        const joins: [number, number][] = []
         const length = Math.hypot(forward, lateral)
         if (length > k) {
           const limit = Math.asin(k / length)
@@ -116,11 +111,22 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
             arc(a, b, 0)
             arc(b, a, depth, true)
             c.closePath()
+            if (opaque && visible && gradient) joins.push([a, b])
           }
         }
-        c.fillStyle = gradient ?? shade(fill)
+        // At the back, two cuts can meet without any visible rim.
+        // Use the first cut as the base to avoid a third color at the join.
+        const base = gradient ?? cuts[0]?.color ?? shade(fill)
+        c.fillStyle = base
         c.fill()
-        for (const paint of cuts) paint()
+        for (const [a, b] of joins) joinCap(a, b)
+        for (const { path, color } of cuts) {
+          if (color === base) continue
+          c.beginPath()
+          path()
+          c.fillStyle = color
+          c.fill()
+        }
       } else {
         // Between the cap planes only the walls face the camera.
         if (visible) {
@@ -245,7 +251,44 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
       }
       return gradient
     }
-    return { point, arc, forward, lateral, rim }
+    // The wall and cap meet on an antialiased edge. Back it with the
+    // rim brush, keeping the extra fill one pixel diagonal inside the
+    // silhouette. A sector spanning at most a half turn projects convexly.
+    function joinCap(a: number, b: number) {
+      const mid = (a + b) / 2,
+        half = Math.min((b - a) / 2, Math.PI / 4)
+      const left = point(mid + half, depth - cap),
+        right = point(mid - half, depth - cap)
+      const center = point(mid, cap, 0)
+      // Inscribe a triangle and use its incircle in device pixels.
+      // Scaling toward its center by d / inradius insets every edge by
+      // at least d under rotation, shear and nonuniform scaling.
+      const t = c.getTransform()
+      const length = (x: number, y: number) => Math.hypot(t.a * x + t.c * y, t.b * x + t.d * y)
+      const ax = right[0] - center[0],
+        ay = right[1] - center[1]
+      const bx = left[0] - center[0],
+        by = left[1] - center[1]
+      const oppositeA = length(bx, by),
+        oppositeB = length(ax, ay)
+      const perimeter = oppositeA + oppositeB + length(ax - bx, ay - by)
+      const twiceArea = Math.abs((t.a * t.d - t.b * t.c) * (ax * by - ay * bx))
+      const inset = (Math.SQRT2 * perimeter) / twiceArea
+      if (!(inset < 1)) return
+      const x = center[0] + (oppositeA * ax + oppositeB * bx) / perimeter
+      const y = center[1] + (oppositeA * ay + oppositeB * by) / perimeter
+      c.beginPath()
+      c.save()
+      c.transform(1 - inset, 0, 0, 1 - inset, x * inset, y * inset)
+      c.moveTo(...center)
+      c.lineTo(...point(a, cap))
+      arc(a, b, depth - cap)
+      c.lineTo(...point(b, cap))
+      c.closePath()
+      c.restore()
+      c.fill()
+    }
+    return { point, arc, forward, lateral, rim, joinCap }
   }
   const visible = slide
     ? Math.abs(sin) > k * (depth / 2 + shift)
