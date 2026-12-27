@@ -869,6 +869,52 @@ test('Word fits runs with automatic spacing around numbers', async (t) => {
   )
 })
 
+test('Word centers circled operators in a common cell and keeps the rings round', async (t) => {
+  const page = await openPage(t)
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body><w:p><m:oMathPara><m:oMath>
+        <m:r><w:rPr><w:sz w:val="36"/></w:rPr><m:t>c⊗g⊕d⊙h</m:t></m:r>
+      </m:oMath></m:oMathPara></w:p></w:body></w:document>`),
+  })
+  const { items, rings } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = 3 * width
+    canvas.height = 3 * height
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const items = await file.renderPage(0, canvas)
+    const rings = items
+      .filter((t) => /^[⊕⊗⊙]$/.test(t.text))
+      .map(({ x, y, width, height }) => {
+        const box = ctx.getImageData(x * 3, y * 3, width * 3, height * 3)
+        let left = box.width,
+          right = 0,
+          top = box.height,
+          bottom = 0
+        for (let i = 0; i < box.data.length; i += 4) {
+          if (box.data[i] > 180) continue
+          const col = (i / 4) % box.width
+          const row = Math.floor(i / 4 / box.width)
+          left = Math.min(left, col)
+          right = Math.max(right, col)
+          top = Math.min(top, row)
+          bottom = Math.max(bottom, row)
+        }
+        return { width, height, dx: right - left, dy: bottom - top }
+      })
+    return { items, rings }
+  })
+  assert.equal(selected(items), 'c⊗g⊕d⊙h')
+  assert.equal(rings.length, 3)
+  for (const r of rings) {
+    assert.ok(Math.abs(r.width - 24) < 0.2)
+    assert.ok(Math.abs(r.height - 20) < 0.5)
+    assert.ok(r.dx > 54 && Math.abs(r.dx - r.dy) <= 2)
+  }
+})
+
 test('Word uses the same optical positions for joined and separate script variables', async (t) => {
   const page = await openPage(t)
   const run = (text) => `<m:r><m:t>${text}</m:t></m:r>`
@@ -938,6 +984,40 @@ test('Word restores math tracking after expanded spaces', async (t) => {
   assert.equal(selected(result.items), 'zz,  zz')
   assert.equal(result.advances.length, 2)
   assert.equal(result.advances[0], result.advances[1])
+})
+
+test('Word keeps the dots of matrix ellipses round in their own columns', async (t) => {
+  const page = await openPage(t)
+  const cell = (text) => `<m:e><m:r><m:t>${text}</m:t></m:r></m:e>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body><w:p><m:oMathPara><m:oMath><m:m><m:mr>
+        ${cell('⋮')}${cell('⋯')}${cell('⋰')}${cell('⋱')}${cell('⋮⋮')}
+      </m:mr></m:m></m:oMath></m:oMathPara></w:p></w:body></w:document>`),
+  })
+  const { items, area } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = 4 * width
+    canvas.height = 4 * height
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const items = await file.renderPage(0, canvas)
+    const area = items.map(({ x, y, width, height }) => {
+      const pixels = ctx.getImageData(4 * x - 2, 4 * y - 2, 4 * width + 4, 4 * height + 4).data
+      let sum = 0
+      for (let i = 0; i < pixels.length; i += 4) sum += 255 - pixels[i]
+      return sum
+    })
+    return { items, area }
+  })
+  assert.equal(selected(items), '⋮⋯⋰⋱⋮⋮')
+  const [v, h, up, down, pair] = items
+  assert.ok(v.width < up.width && up.width < h.width)
+  assert.equal(up.width, down.width)
+  assert.ok(Math.abs(pair.width - 2 * v.width) < 0.1)
+  assert.ok(area[0] > 0)
+  for (let i = 1; i < 4; i++) assert.ok(Math.abs(area[i] / area[0] - 1) < 0.2)
 })
 
 test('Word tucks subscripts under italic capitals according to their right corners', async (t) => {

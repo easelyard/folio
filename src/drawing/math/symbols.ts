@@ -106,6 +106,40 @@ const symbolAdvances = new Map([
   ['.', 0.205],
 ])
 
+// Word ellipses measured on a 256px synthetic Cambria Math canvas.
+// Advance, ascent, descent and horizontal center of the ink.
+const ellipses = new Map<string, [number, number, number, number]>([
+  ['⋮', [79.5, 164, 2, 39.5]],
+  ['⋯', [219.25, 90, -57, 109.5]],
+  ['⋰', [158.25, 148, -13, 79.5]],
+  ['⋱', [158.25, 148, -13, 79.5]],
+  ['…', [192.5, 30, 0, 105]],
+])
+
+function dotMetrics(text: string, n: number, advance: number, left: number, right: number) {
+  const metric = ellipses.get(text[0])
+  if (!metric || !/^(.)\1*$/.test(text)) return
+  const [width, top, bottom, center] = metric
+  const unit = n / 256
+  const step = width * unit
+  // Substitutes can have much wider side bearings. Keep round dots
+  // intact whenever the visible ink fits in the intended cell.
+  const glyph = advance / text.length
+  const ink = left + right - (advance - glyph)
+  if (ink <= 0) return
+  const span = Math.min(step, ink)
+  const scale = span / ink
+  const start = Math.max(0, Math.min(step - span, center * unit - span / 2))
+  return {
+    width: step * text.length,
+    above: top * unit,
+    below: bottom * unit,
+    offset: start + left * scale,
+    step,
+    limit: scale < 1 ? glyph * scale : undefined,
+  }
+}
+
 // Lining figure ascents in em from independent 256px Canvas measurements
 // of Cambria Math. A denominator can set the pitch of an entire array.
 const figureAscents = [0.676, 0.676, 0.676, 0.676, 0.672, 0.699, 0.676, 0.668, 0.676, 0.68]
@@ -403,12 +437,15 @@ export function symbols(
     } = measureBounds(c, display, n / 256)
     const substitute = math && fallback
     const figures = /^\d+$/.test(text)
+    const dots =
+      wordPreset && substitute && !math.bold && dotMetrics(display, n, advance, inkLeft, inkRight)
     let width = advance
     let cells: typeof alphabets | undefined
     // Measured advances in Word display equations. Keep wider substitutes
     // and spread consecutive figures without stretching their outlines.
     if (substitute) {
-      if (figures) width = Math.max(width, text.length * n * (math.bold ? 0.598 : 0.554))
+      if (dots) width = dots.width
+      else if (figures) width = Math.max(width, text.length * n * (math.bold ? 0.598 : 0.554))
       else if (/^[+=−<>≤≥±≠≈]$/.test(display)) width = Math.max(width, n * 0.747)
       else if (display === '/') width = Math.max(width, n * 0.49)
       else if (wordPreset && symbolAdvances.has(display))
@@ -426,6 +463,44 @@ export function symbols(
           width = Math.max(advance - n * 0.08, nominal * n)
           if (joined && width === nominal * n) cells = alphabets
         }
+      }
+    }
+    // Circled operators share one ring. Use its advance and bounds
+    // measured at 256 px in Cambria Math. Fit the substitute uniformly
+    // so that a wider font cannot turn the ring into an ellipse.
+    if (
+      wordPreset &&
+      substitute &&
+      !math.bold &&
+      /^[⊕-⊛]$/.test(display) &&
+      inkAscent !== undefined &&
+      inkDescent !== undefined &&
+      inkLeft + inkRight > 0 &&
+      inkAscent + inkDescent > 0
+    ) {
+      const unit = n / 256
+      const above = 181 * unit,
+        below = 35 * unit
+      width = 254.75 * unit
+      const scale = (above + below) / Math.max(inkLeft + inkRight, inkAscent + inkDescent)
+      return {
+        width,
+        above,
+        below,
+        draw(page, x, y) {
+          const ctx = page.canvas
+          ctx.save()
+          try {
+            ctx.font = readyFont(face, ctx.canvas)
+            ctx.fillStyle = color
+            ctx.translate(x + width / 2, y + (below - above) / 2)
+            ctx.scale(scale, scale)
+            paintText(ctx, display, (inkLeft - inkRight) / 2, (inkAscent - inkDescent) / 2, 1)
+          } finally {
+            ctx.restore()
+          }
+          record(page, text, x, y - above, width, above + below)
+        },
       }
     }
     // Slide advances are rounded to eighths of a point, before
@@ -470,7 +545,7 @@ export function symbols(
     const bottom = inkDescent ?? n * 0.23
     let above = top,
       below = bottom
-    const nominal = officePreset && math && !math.bold && wordInk(display, n)
+    const nominal = dots || (officePreset && math && !math.bold && wordInk(display, n))
     if (comparison) {
       above = n * 0.56
       below = 0
@@ -518,6 +593,8 @@ export function symbols(
         ctx.font = readyFont(face, ctx.canvas)
         ctx.fillStyle = color
         x -= overhang / 2
+        if (dots && inkAscent !== undefined && inkDescent !== undefined)
+          y += (dots.below - dots.above - (bottom - top)) / 2
         if (inset && inkLeft + inkRight > 0) {
           // Stretch only the sign's ink. Keep its full advance for selection.
           ctx.save()
@@ -534,6 +611,12 @@ export function symbols(
             const cell = variableWidth(ch, cells) * n
             paintText(ctx, ch, pen, y, 1, fit ? cell : undefined)
             pen += cell
+          }
+        } else if (dots) {
+          let pen = x + dots.offset
+          for (const ch of display) {
+            paintText(ctx, ch, pen, y, 1, dots.limit)
+            pen += dots.step
           }
         } else if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
         else if (nativeTracking(ctx)) {
