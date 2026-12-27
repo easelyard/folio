@@ -524,12 +524,14 @@ export function symbols(
           }
         } else if (!spread) paintText(ctx, display, x, y, 1, fit ? width : undefined)
         else if (nativeTracking(ctx)) {
-          const previous = ctx.letterSpacing
+          // A saved canvas can report zero spacing as an empty string.
+          // Assigning that value back would leave the spread in effect.
+          ctx.save()
           try {
             ctx.letterSpacing = spread + 'px'
             paintText(ctx, display, x, y, 1)
           } finally {
-            ctx.letterSpacing = previous
+            ctx.restore()
           }
         } else {
           let pen = x

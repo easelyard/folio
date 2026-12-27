@@ -860,6 +860,35 @@ test('Word fits runs with automatic spacing around numbers', async (t) => {
   )
 })
 
+test('Word restores math tracking after expanded spaces', async (t) => {
+  const page = await openPage(t)
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body><w:p><m:oMathPara><m:oMath>
+        <m:r><m:t>zz,  </m:t></m:r><m:r><m:t>zz</m:t></m:r>
+      </m:oMath></m:oMathPara></w:p></w:body></w:document>`),
+  })
+  const result = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    const fill = ctx.fillText
+    const advances = []
+    ctx.fillText = function (text, ...args) {
+      if (text.normalize('NFKC') === 'zz') advances.push(this.measureText(text).width)
+      return fill.call(this, text, ...args)
+    }
+    const items = await file.renderPage(0, canvas)
+    return { items, advances }
+  })
+  assert.equal(selected(result.items), 'zz,  zz')
+  assert.equal(result.advances.length, 2)
+  assert.equal(result.advances[0], result.advances[1])
+})
+
 test('Word tucks subscripts under italic capitals according to their right corners', async (t) => {
   const page = await openPage(t)
   const pair = (base, sub, style = '') => `<m:sSub>
