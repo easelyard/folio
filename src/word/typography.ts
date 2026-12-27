@@ -56,6 +56,7 @@ type CellProfile = {
   ink: Font
   substitute: boolean
   letters?: Map<string, Font>
+  bases?: string
   table?: JapaneseWidths
   extra: number
   ligatures?: ReadonlyMap<string, number>
@@ -80,6 +81,10 @@ function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
   return text.charCodeAt(0) < 128 || (font.fixedJapanese && (text === '·' || text === '‑'))
     ? em / 2
     : em
+}
+
+export function* fixedClusters(text: string) {
+  for (const { segment } of graphemes.segment(text)) yield segment
 }
 
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
@@ -574,9 +579,12 @@ export class WordMeasure {
       if (profile.table) {
         for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
       } else if (!korean && !fullCell(text, font)) {
-        // Keep the hyphen joined to its neighbours, with the same
-        // calibrated advance as a plain hyphen in a fixed-pitch face.
-        if (!profile.substitute || !font.fixedJapanese || !/^[ -~‑]+$/u.test(text)) return
+        if (!profile.substitute || !font.fixedJapanese) return
+        // Count an accented Latin base once in a fixed face. Preserve
+        // the full grapheme when wrapping and fitting the ink.
+        const bases = text.replace(/([A-Za-z])[\u0300-\u036f]+/gu, '$1')
+        if (!/^[ -~‑]+$/u.test(bases) && !cellText.test(bases)) return
+        if (bases !== text) return { ...profile, bases }
       }
     }
     return profile
@@ -690,7 +698,7 @@ export class WordMeasure {
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
     const profile = this.cellProfile(font, text)
-    text = displayText(text, font)
+    text = displayText(profile?.bases ?? text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
     // for simple Latin even when the face has an East Asian line cell.
@@ -1007,12 +1015,15 @@ export class WordMeasure {
         let x = 0,
           start = 0
         const keys = font.classicPair ? kerningText(text, font) : text
-        for (const ch of glyphs(text, profile.ligatures, profile.table)) {
+        const parts = profile.bases
+          ? fixedClusters(text)
+          : glyphs(text, profile.ligatures, profile.table)
+        for (const ch of parts) {
           if (start && font.classicPair)
             x +=
               font.classicPair(keys.charCodeAt(start - 1), keys.charCodeAt(start)) *
               (font.pairSize ?? font.size)
-          const length = this.substituteWidth(ch, font, profile)
+          const length = this.substituteWidth(profile.bases ? ch[0] : ch, font, profile)
           // Only the supported Latin glyphs share the bounded ink cache.
           // Its pair spacing moves the pen independently of the glyph fit.
           let ink = profile.letters?.get(ch)

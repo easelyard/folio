@@ -42,6 +42,7 @@ import { number, twips, value, type Font } from './styles.js'
 import {
   balancedAdvance,
   east,
+  fixedClusters,
   leaderUnitsPerPixel as dotsPerPixel,
   wordUnits,
   type WordMeasure,
@@ -1290,6 +1291,7 @@ export function lineBuilder(
         // retains its own width. Justification cannot add letter gaps.
         if (
           breakAnywhere &&
+          !profile?.bases &&
           unspaced &&
           !font.caps &&
           !boldAdvance &&
@@ -1316,7 +1318,10 @@ export function lineBuilder(
             }
             if (offset < text.length) finish()
           }
-        } else for (const ch of text) add(ch, original, part)
+        } else {
+          const parts = profile?.bases ? fixedClusters(text) : text
+          for (const ch of parts) add(ch, original, part)
+        }
         return
       }
       let boundary = savedAt
