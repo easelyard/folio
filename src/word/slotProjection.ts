@@ -121,7 +121,14 @@ export function fitSubstitutes(items: Item[], excess: number) {
     if (i >= count || item.kind !== 'text') continue
     const spacing = (item.text === ' ' ? (fraction * item.width) / 4 : 0) + tracking
     if (!spacing) continue
-    item.font = { ...item.font, spacing: -spacing }
+    const original = item.font
+    item.font = { ...original, spacing: -spacing }
+    // Keep a trailing word space in the same selectable run, with
+    // its original advance. Only the interior glyphs are tightened.
+    if (i + 1 === count && count + 1 === items.length) {
+      const tail = items[count]
+      if (tail.kind === 'text' && tail.font === original) tail.font = item.font
+    }
     item.width -= spacing * item.text.length
     shift += spacing * item.text.length
   }
