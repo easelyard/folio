@@ -1,6 +1,6 @@
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
-import { fillOverlay, relief, reflect, pictureShadow, sides } from './effects.js'
+import { fillOverlay, raisedPanel, relief, reflect, pictureShadow, sides } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
@@ -171,6 +171,41 @@ export async function paintShape(
   const { paths, rect } = shapeGeometry(frame, connector, typeof outline === 'string')
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
+  const d = c.lineWidth
+  // The lighting pass covers a complete rectangle. Restrict it to
+  // opaque paint so it cannot tint the slide through a gap or alpha.
+  function opaqueBrush() {
+    if (typeof brush === 'string') return brush.length === 7 || brush.endsWith('ff')
+    if (fill?.localName !== 'gradFill') return false
+    const stops = children(get(fill, 'gsLst'), 'gs')
+    return stops.length > 0 && stops.every((stop) => color(stop, theme, '').endsWith('ff'))
+  }
+  const raised =
+    get(props[0], 'sp3d') &&
+    kind === 'rect' &&
+    !slope &&
+    !get(pr, 'custGeom') &&
+    w > 0 &&
+    h > 0 &&
+    paths.length === 1 &&
+    paths[0].fill &&
+    c.globalAlpha === 1 &&
+    (!outline ||
+      (outline === true &&
+        !c.getLineDash().length &&
+        c.lineJoin === 'miter' &&
+        c.miterLimit >= Math.SQRT2 &&
+        typeof c.strokeStyle === 'string' &&
+        c.strokeStyle.startsWith('#'))) &&
+    !overlay &&
+    (bitmap || opaqueBrush()) &&
+    raisedPanel(c, props[0], w, h, outline ? d / 2 : 0)
+  let light = brush && raised
+  const covered = raised
+    ? () => {
+        light = raised
+      }
+    : undefined
   // With a rotated child under nonuniform scales, the image or brush
   // follows the skewed path while the outline keeps a circular pen.
   function fillPart(ctx: Context, part: ShapePath, shadowMask = false) {
@@ -187,10 +222,9 @@ export async function paintShape(
       ctx.save()
       ctx.clip(part.path)
       if (slope) ctx.transform(1, 0, slope, 1, -shift, 0)
-      return images.draw(ctx, bitmap, w, h, theme, shadowMask).finally(() => ctx.restore())
+      return images.draw(ctx, bitmap, w, h, theme, shadowMask, covered).finally(() => ctx.restore())
     }
   }
-  const d = c.lineWidth
   const polygon =
     slidePicture &&
     outline &&
@@ -199,6 +233,7 @@ export async function paintShape(
     outsidePolygon(paths[0], d / 2)
   function border(ctx: Context) {
     if (!frame.pictureMode || !outline) return
+    if (light) return outlinePath(ctx, paths[0], outline)
     if (polygon) return outlinePath(ctx, polygon, outline)
     // Picture borders sit outside the bitmap. Keep the original mask
     // and expand only the path followed by the center of the pen.
@@ -253,7 +288,7 @@ export async function paintShape(
     if (pending) await pending
     // Zero-area shapes can carry a fill but only their stroke casts a shadow.
     if (part.fill && brush && w && h) c.shadowColor = 'transparent'
-    if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
+    if (!light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
     if (depth && brush) {
       const model = get(pr, 'sp3d')
       const contour = px(num(model, 'contourW'))
@@ -268,6 +303,7 @@ export async function paintShape(
     if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
   }
   border(c)
+  if (light) light()
   if (outline && paths.some((p) => p.stroke)) {
     const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
     const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle

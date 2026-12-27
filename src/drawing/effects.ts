@@ -80,6 +80,123 @@ export function project(c: Context, pr: NodeRef) {
   c.transform(Math.cos(a), Math.sin(a) * Math.sin(b), 0, Math.cos(b), 0, 0)
 }
 
+// A front-facing rectangular bevel includes the pen. Paint the four
+// mitered strips after the picture/brush and border have both landed.
+export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: number) {
+  const shape = get(pr, 'sp3d')
+  const bevel = get(shape, 'bevelT')
+  if (!bevel) return
+  const camera = get(pr, 'scene3d', 'camera')
+  const rig = get(pr, 'scene3d', 'lightRig')
+  const rot = get(rig, 'rot')
+  const three = attr(rig, 'rig') === 'threePt'
+  const preset = attr(bevel, 'prst') ?? 'circle'
+  const plastic = attr(shape, 'prstMaterial') === 'plastic'
+  const height = px(num(bevel, 'h', 76200))
+  w += 2 * pad
+  h += 2 * pad
+  const d = Math.min(w / 2, h / 2, px(num(bevel, 'w', 76200)) * (preset === 'coolSlant' ? 0.5 : 1))
+  const slope = height / d
+  if (
+    attr(camera, 'prst') !== 'orthographicFront' ||
+    get(camera, 'rot') ||
+    (!three && attr(rig, 'rig') !== 'twoPt') ||
+    num(rot, 'lat') ||
+    num(rot, 'lon') ||
+    (!plastic && attr(shape, 'prstMaterial') !== 'matte') ||
+    !['circle', 'relaxedInset', 'angle', 'coolSlant'].includes(preset) ||
+    !(height > 0 && d > 0 && Number.isFinite(w + h + slope))
+  )
+    return
+  const dir = ['t', 'tr', 'r', 'br', 'b', 'bl', 'l', 'tl'].indexOf(attr(rig, 'dir') ?? '')
+  if (dir < 0) return
+  const turn = (dir * Math.PI) / 4 + (num(rot, 'rev') / 10800000) * Math.PI
+  // Approximate the preset rigs by intensity-weighted directions inferred
+  // from solid panels under rotated lights. The viewer is on the +z axis.
+  const lights = three
+    ? [
+        [-0.31, -0.77, 0.8],
+        [0.14, 0.48, 0.24],
+        [-0.36, 0.36, -0.6],
+      ]
+    : [
+        [-0.34, 0.45, 0.61],
+        [0.07, -0.27, 0.123],
+      ]
+  return () => {
+    c.save()
+    c.shadowColor = 'transparent'
+    c.translate(-pad, -pad)
+    for (let i = 0; i <= 4; i++) {
+      const length = i % 2 ? h : w
+      const a = ((i - 1) * Math.PI) / 2 - turn
+      const path = new Path2D()
+      if (i === 4) path.rect(d, d, w - 2 * d, h - 2 * d)
+      else {
+        path.moveTo(0, 0)
+        path.lineTo(length, 0)
+        path.lineTo(length - d, d)
+        path.lineTo(d, d)
+        path.closePath()
+      }
+      const shade = c.createLinearGradient(0, 0, 0, d)
+      const boost = c.createLinearGradient(0, 0, 0, d)
+      const shine = c.createLinearGradient(0, 0, 0, d)
+      // Sample the elliptical section at fixed intervals. Flat strips
+      // and the central plane each require just one normal.
+      const steps = i === 4 || preset === 'angle' ? 0 : 24
+      // The inset reverses slope halfway in. Two stops at the crease
+      // keep its bright and recessed halves from bleeding together.
+      const inset = steps && preset === 'relaxedInset'
+      for (let j = 0; j <= steps + Number(inset); j++) {
+        const inner = inset && j > steps / 2
+        const t = steps ? (j - Number(inner)) / steps : 1
+        const u = 1 - t
+        let tilt = 0
+        if (i !== 4) {
+          if (preset === 'angle') tilt = Math.atan(slope)
+          else if (preset === 'coolSlant') tilt = Math.atan(2 * u * slope)
+          else if (inner) tilt = -Math.atan(slope * Math.min(1.25, 3.5 * u))
+          else tilt = Math.atan2(slope * u, Math.sqrt(inset ? t : 1 - u * u))
+        }
+        const x = Math.sin(tilt) * Math.cos(a),
+          y = Math.sin(tilt) * Math.sin(a),
+          z = Math.cos(tilt)
+        let gain = three ? 0 : 0.25,
+          highlight = 0
+        // Lambert diffuse light plus a Blinn highlight on plastic.
+        for (const [dx, dy, dz] of lights) {
+          const dot = dx * x + dy * y + dz * z
+          gain += Math.max(0, dot)
+          if (plastic) {
+            const brightness = Math.hypot(dx, dy, dz)
+            const half = (dot + z * brightness) / Math.hypot(dx, dy, dz + brightness)
+            highlight += 0.55 * brightness * Math.max(0, half) ** 50
+          }
+        }
+        shade.addColorStop(t, 'rgba(0,0,0,' + clamp(1 - gain) + ')')
+        // Color dodge multiplies by 1 / (1 - source), retaining hue
+        // above unit gain. Add the specular term independently.
+        const b = Math.round(255 * (1 - 1 / Math.max(1, gain)))
+        boost.addColorStop(t, 'rgb(' + [b, b, b] + ')')
+        shine.addColorStop(t, 'rgba(255,255,255,' + clamp(highlight) + ')')
+      }
+      c.globalCompositeOperation = 'source-over'
+      c.fillStyle = shade
+      c.fill(path)
+      c.globalCompositeOperation = 'color-dodge'
+      c.fillStyle = boost
+      c.fill(path)
+      c.globalCompositeOperation = 'lighter'
+      c.fillStyle = shine
+      c.fill(path)
+      c.translate(length, 0)
+      c.rotate(Math.PI / 2)
+    }
+    c.restore()
+  }
+}
+
 export function relief(c: Context, pr: NodeRef, path: Path2D, front: boolean) {
   const shape = get(pr, 'sp3d')
   if (!shape) return

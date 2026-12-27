@@ -153,6 +153,7 @@ export class Images {
     h: number,
     theme: Theme = { root: undefined, map: undefined },
     shadowMask = false,
+    onOpaque?: () => void,
   ) {
     const blip = fill.localName === 'imagedata' ? fill : get(fill, 'blip')
     if (!blip) return
@@ -244,6 +245,16 @@ export class Images {
           ...rect(src, source.width, source.height),
           ...rect(frame ? undefined : dst, w, h),
         )
+        if (
+          onOpaque &&
+          !processed &&
+          !filters.length &&
+          !dst?.attributes.length &&
+          !src?.attributes.length &&
+          c.globalAlpha === 1 &&
+          opaque(data)
+        )
+          onOpaque()
       }
       c.restore()
       break
