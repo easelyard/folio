@@ -269,7 +269,7 @@ interface ScaleOptions {
   nearest?: boolean
   integerTicks?: boolean
   capacity?: number
-  xy?: { padding: number; cells?: number }
+  xy?: { padding: number; fit: (digits: number) => number }
 }
 
 // Pick the nearest 1/2/5 unit by geometric distance, or the next
@@ -282,10 +282,10 @@ function automaticUnit(
   { intervals = 5, nearest, integerTicks, capacity, xy }: ScaleOptions,
 ) {
   const whole = integerTicks && span >= 2
-  if (xy?.cells != null) {
-    // The horizontal budget allows at least six digits per interval.
+  if (xy) {
+    // The nominal label box allows at least six digits per interval.
     const digits = 1 + Math.floor(Math.log10(Math.max(1, Math.abs(max))))
-    intervals = Math.floor(xy.cells / Math.max(6, digits))
+    intervals = xy.fit(Math.max(6, digits))
   }
   const target = Math.max(xy ? 1 : 2, Math.min(maxAutoIntervals, intervals))
   const rough = Math.max(whole ? 1 : 0, (max - min) / target) || 1

@@ -37,7 +37,7 @@ export function automaticAxis(axis: NodeRef) {
   )
 }
 
-function horizontalCells(ctx: ChartContext, axis: NodeRef, size: number, preferredLength: number) {
+function digitWidth(ctx: ChartContext, axis: NodeRef, size: number) {
   // Measure at an integral em to avoid fractional CSS font-size rounding.
   // Round the wider digit to 1/200 pt, then to a whole EMU.
   // Round each padded cell outwards.
@@ -45,7 +45,31 @@ function horizontalCells(ctx: ChartContext, axis: NodeRef, size: number, preferr
   const digit = Math.round((Math.max(probe('0'), probe('8')) * size * 150) / 512)
   const advance = Math.round((digit * 12700) / 200)
   const cell = Math.ceil(advance * 1.25)
-  return Math.floor(preferredLength / (px(cell) || size * 0.75) + 1e-10)
+  return px(cell) || size * 0.75
+}
+
+// Use the projected digit box on the axis closest to the baseline.
+// Perpendicular axes reserve two end cells. At 45° both axes use the
+// baseline budget. A quarter turn swaps the two unrotated directions.
+function xyIntervals(
+  ctx: ChartContext,
+  axis: NodeRef,
+  size: number,
+  length: number,
+  alongX: boolean,
+) {
+  const rotation = Math.abs(axisAngle(axis) ?? 0)
+  const baseline = alongX ? rotation <= Math.PI / 4 : rotation >= Math.PI / 4
+  const angle = rotation === Math.PI / 2 ? 0 : rotation
+  const digit = baseline || angle ? digitWidth(ctx, axis, size) : 0
+  const cell = !baseline || angle ? classicTicks(ctx, axis, size).cell : 0
+  const sin = Math.sin(angle),
+    cos = Math.cos(angle)
+  return (digits: number) => {
+    const advance = digits * digit
+    const pitch = baseline ? advance * cos + cell * sin : advance * sin + cell * cos
+    return Math.floor(length / pitch + 1e-10) - (baseline ? 0 : 2)
+  }
 }
 
 // Choose a readable 1/2/5 step, then check the projected tick labels.
@@ -99,10 +123,8 @@ export function automaticScale(
   const magnitude = bars && ctx.autoPlot && !ctx.classic && !percentage
   let intervals: number
   if (magnitude) {
-    intervals = Math.max(
-      2,
-      Math.min(maxAutoIntervals, Math.floor(horizontalCells(ctx, axis, size, preferredLength) / 6)),
-    )
+    const cells = Math.floor(preferredLength / digitWidth(ctx, axis, size) + 1e-10)
+    intervals = Math.max(2, Math.min(maxAutoIntervals, Math.floor(cells / 6)))
   } else {
     const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
     const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
@@ -160,12 +182,9 @@ export function valueAxes(
             for (const p of s.points) if (p) values.push(alongX ? p.x : p.high)
         }
         const n = textSize(axis, size)
-        const cells = alongX ? horizontalCells(ctx, axis, n, width) : undefined
-        const intervals = alongX
-          ? undefined
-          : Math.floor(height / classicTicks(ctx, axis, n).cell) - 2
+        const fit = xyIntervals(ctx, axis, n, alongX ? width : height, alongX)
         const format = alongX ? undefined : valueFormat(axis, related)
-        domains.set(axis, scale(axis, values, { intervals, format, xy: { padding, cells } }))
+        domains.set(axis, scale(axis, values, { format, xy: { padding, fit } }))
       }
     }
     return { axes, refit, xDomain }

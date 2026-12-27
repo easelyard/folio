@@ -52,11 +52,18 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       label(text, x, y, limit, alongX ? 'center' : high ? 'left' : 'right', n, ink, bold, rp)
       return
     }
+    const sin = Math.sin(angle),
+      cos = Math.cos(angle)
+    if (ctx.xy) limit = alongX ? ctx.w : ctx.h
     const length = Math.min(limit, ticks.measure(text))
-    const dx = (length * Math.abs(Math.cos(angle)) + cell * Math.abs(Math.sin(angle))) / 2
-    const dy = (length * Math.abs(Math.sin(angle)) + cell * Math.abs(Math.cos(angle))) / 2
-    const cx = alongX ? x : x + (high ? dx : -dx),
-      cy = alongX ? y + (high ? -1 : 1) * (dy - cell / 2) : y
+    const dx = (length * cos + cell * Math.abs(sin)) / 2
+    const dy = (length * Math.abs(sin) + cell * cos) / 2
+    // On a diagonal XY label the near end of the baseline aligns
+    // with the tick. A quarter turn centers the label again.
+    const sign = high ? -1 : 1
+    const offset = ctx.xy && Math.abs(angle) < Math.PI / 2 ? (sign * length) / 2 : 0
+    const cx = alongX ? x + Math.sign(angle) * cos * offset : x - sign * dx
+    const cy = alongX ? y + sign * (dy - cell / 2) : y - sin * offset
     c.save()
     c.translate(Math.max(dx, Math.min(ctx.w - dx, cx)), Math.max(dy, Math.min(ctx.h - dy, cy)))
     c.rotate(angle)
@@ -157,6 +164,10 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
         const grid = get(cat, 'majorGridlines')
         const tickStyle = catTicks ?? tickText(ctx, cat, catSize)
         const angle = axisAngle(cat)
+        // An authored number format can expand beyond its tick slot.
+        const styled = numericX.format && !/^general$/i.test(numericX.format)
+        const slots = Math.max(1, numericX.ticks.length - (ctx.xy ? 1 : 0))
+        const limit = ctx.xy && styled ? ctx.w : width / slots
         for (const mark of numericX.ticks) {
           const x = l + numericX.ratio(mark) * width
           if (grid)
@@ -175,7 +186,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
                 formatted(mark, numericX.format, epoch),
                 x,
                 labelY,
-                width / Math.max(1, numericX.ticks.length - (ctx.xy ? 1 : 0)),
+                limit,
                 angle,
                 true,
                 catSign < 0,

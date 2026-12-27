@@ -74,7 +74,20 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       if (catTitle) l += size * 1.6
     } else {
       if (showCat && first.numeric) {
-        const depth = catTicks?.depth() ?? catSize * 1.5
+        // Diagonal labels reserve their projected height. A quarter
+        // turn changes tick density but keeps the unrotated side depth.
+        const domain = ctx.xy ? xDomain.get(cat) : undefined
+        const angle = axisAngle(cat)
+        let depth = catTicks?.depth() ?? catSize * 1.5
+        if (catTicks && domain && angle && Math.abs(angle) < Math.PI / 2) {
+          const longest = Math.max(
+            0,
+            ...domain.ticks.map((n) => catTicks.measure(formatted(n, domain.format, epoch))),
+          )
+          depth = catTicks.depth(
+            Math.abs(Math.sin(angle)) * longest + Math.cos(angle) * catTicks.cell,
+          )
+        }
         if (ctx.xy && catPos === 'high') t += depth
         else b -= outsideDepth(depth, b - t, ctx.xy && catPos === 'nextTo' ? base : 0)
       }
@@ -97,7 +110,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       )
       const sin = Math.abs(Math.sin(angle)),
         cos = Math.abs(Math.cos(angle))
-      const projected = cos * longest + sin * cell
+      const projected =
+        ctx.xy && Math.abs(angle) === Math.PI / 2 ? longest : cos * longest + sin * cell
       const gap = ticks?.sideSpace ?? (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7)
       const span = hidden
         ? 0
@@ -253,9 +267,16 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const measured = ticks.measure(formatted(value, domain.format, epoch))
       const length = ctx.xy ? measured : Math.min(slot, measured)
       if (alongX) {
-        const half = Math.min(width / 2, (length * cos + ticks.cell * sin) / 2)
-        l = Math.max(l, bounds.l + half - u * width)
-        r = Math.min(r, bounds.r - half + (1 - u) * width)
+        // A tilted XY label reserves a cell at the start of the
+        // baseline and its full text advance at the opposite end.
+        const start = angle > 0 ? u === 0 : u === 1
+        const reach =
+          ctx.xy && angle
+            ? (start ? ticks.cell : length) * cos
+            : (length * cos + ticks.cell * sin) / 2
+        const inset = Math.min(width / 2, reach)
+        l = Math.max(l, bounds.l + inset - u * width)
+        r = Math.min(r, bounds.r - inset + (1 - u) * width)
       } else {
         const available = ctx.xy ? bounds.b - bounds.t : height
         const half = Math.min(available / 2, (length * sin + ticks.cell * cos) / 2) - 6 * pt
@@ -263,13 +284,11 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         b = Math.min(b, bounds.b - half + u * height)
       }
     }
-    // Recheck automatic X labels against the inner width. Only advance
-    // the major tick stride, keeping the selected range and crossings.
-    if (ctx.xy && alongX && !angle && automaticAxis(axis) && domain.ticks.length > 2 && r > l) {
+    // Recheck the raw magnitudes against the inner width. Authored
+    // formatting affects margins but does not alter the major unit.
+    if (ctx.xy && alongX && automaticAxis(axis) && domain.ticks.length > 2 && r > l) {
       const labels = domain.ticks
-      const longest = Math.max(
-        ...labels.map((v) => ticks.measure(formatted(Math.abs(v), domain.format, epoch))),
-      )
+      const longest = Math.max(...labels.map((v) => ticks.measure(formatted(Math.abs(v)))))
       const skip = Math.min(labels.length - 1, Math.ceil((longest * (labels.length - 1)) / (r - l)))
       if (skip > 1) domain.ticks = labels.filter((_, i) => i % skip === 0)
     }
