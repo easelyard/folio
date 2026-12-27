@@ -1,5 +1,5 @@
 import { get, num } from '../container/package.js'
-import { uprightCell, verticalPitch } from './vertical.js'
+import { columnCell, verticalPitch } from './vertical.js'
 import { sourceMetrics } from '../fonts/metrics.js'
 import {
   ascent as cellAscent,
@@ -367,7 +367,7 @@ export function finishLine(
       if (item.kind === 'image' && item.picture) {
         hasPicture = true
         pictureCell = Math.max(pictureCell, item.picture.cell ?? 0)
-      } else if (item.kind === 'image' && rule === 'auto' && grid > 0) {
+      } else if (!metrics.vertical && item.kind === 'image' && rule === 'auto' && grid > 0) {
         const inline = item.fill.closest('*|inline')
         if (inline) {
           // Include wp:effectExtent at the same scale as the drawing.
@@ -427,12 +427,12 @@ export function finishLine(
       ? cellHeight(font, size)
       : size * (mathSize ? math.leading : 1.2)
   let natural = metrics.vertical
-    ? tallestCell || verticalPitch(font)
+    ? Math.max(tallestCell || verticalPitch(font), above + below, imageHeight)
     : Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
-  const autoHeight = !grid && (above || below) ? pitch : natural
+  const autoHeight = !metrics.vertical && !grid && (above || below) ? pitch : natural
   // Additional lines use the tallest individual cell, even if the
   // maximum ascent and descent belong to different runs.
   const multiple = number(spacing, 240)
@@ -463,6 +463,7 @@ export function finishLine(
       : undefined
   let baseline: number
   const inline =
+    !metrics.vertical &&
     imageHeight > 0 &&
     !above &&
     !below &&
@@ -683,13 +684,15 @@ export function finishLine(
           (metrics.vertical ? cellAscent(item.font) - cellHeight(item.font) / 2 : 0) -
           (item.font.vertical ? cellAscent(item.font) : selectionBaseline(item.font.size)) -
           item.font.shift
-        : item.kind === 'formula'
-          ? baseline - item.box.above * item.scale
-          : pictureBottom - item.height
+        : metrics.vertical
+          ? baseline - item.height / 2
+          : item.kind === 'formula'
+            ? baseline - item.box.above * item.scale
+            : pictureBottom - item.height
     if (item.kind === 'image') {
       // Picture ink may overhang the box, up to either line edge.
       // Unqualified legacy elements keep their displaced ink.
-      if (item.picture) item.picture.clip = { y: -item.y, height }
+      if (item.picture && !metrics.vertical) item.picture.clip = { y: -item.y, height }
       else if (inline && item.fill.namespaceURI && item.height > baseline)
         item.clipTop = item.height - baseline
     }
@@ -719,7 +722,7 @@ export function finishLine(
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
-      !(metrics.vertical && (uprightCell(item.text) || uprightCell(prev.text))) &&
+      !(metrics.vertical && (columnCell.test(item.text) || columnCell.test(prev.text))) &&
       !item.font.vertical &&
       !adjusted &&
       !previousAdjusted &&

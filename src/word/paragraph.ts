@@ -21,11 +21,11 @@ import { runSize, value, type Font, type WordStyles } from './styles.js'
 import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
 
-// Isolated CJK tokens can carry combining marks or variation selectors.
 // Keep supplementary ideographs in separate cells, including their
 // combining marks and ideographic variation selectors.
 const columnTokens =
   /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\ufe10-\ufe6f\uff00-\uffef\p{Script=Han}\-/‐]+[-/‐]?|.\p{Mark}*/gu
+// Isolated CJK tokens can carry combining marks or variation selectors.
 const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flags)
 
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
@@ -393,7 +393,14 @@ export class Layout {
             vmlTextBoxes(this, n, sheet, grid, cursor, floats, cellHeight(base), width)
           )
             break
-          const drawing = inlineDrawing(n, width, cursor.x, cursor.top, flow?.wrapBody)
+          const drawing = inlineDrawing(
+            n,
+            width,
+            cursor.x,
+            cursor.top,
+            flow?.wrapBody,
+            metrics.vertical,
+          )
           if (!drawing) {
             const box = descendant(n, 'txbxContent')
             if (box)

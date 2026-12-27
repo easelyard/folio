@@ -7,7 +7,14 @@ import { number, twips, value } from './styles.js'
 
 // Resolve the object and its paragraph-local placement. Page and margin
 // origins are applied by pagination once the destination page is known.
-export function inlineDrawing(n: Element, width: number, x: number, lineTop: number, body = false) {
+export function inlineDrawing(
+  n: Element,
+  width: number,
+  x: number,
+  lineTop: number,
+  body = false,
+  column = false,
+) {
   const anchor = get(n, 'anchor')
   const container = anchor ?? get(n, 'inline')
   const extent = get(container, 'extent')
@@ -68,14 +75,16 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
     if (!(cx > 0 && cy > 0 && Number.isFinite(cx + cy))) return
     picture = { x: (left - right) / 2, y: (top - bottom) / 2, width: w, height: h, advance: cx }
   }
-  const scale = anchor ? 1 : Math.min(1, width / cx)
+  // Upright inline pictures advance by their physical height.
+  const upright = column && !anchor
+  const scale = anchor ? 1 : Math.min(1, width / (upright ? cy : cx))
   const image: Item = {
     kind: 'image',
     fill: fill === pic && bitmap && plainPicture(pic) ? bitmap : fill,
     x,
     y: 0,
-    width: cx * scale,
-    height: cy * scale,
+    width: (upright ? cy : cx) * scale,
+    height: (upright ? cx : cy) * scale,
     picture,
     behind: false,
   }
@@ -111,7 +120,7 @@ export function inlineDrawing(n: Element, width: number, x: number, lineTop: num
       : undefined
   // Anchored text is laid out inside its own frame. Leave the anchor
   // paragraph's mark and any visible runs in normal pagination.
-  if (image.wrap || textBox || get(anchor, 'wrapNone') || image.behind) {
+  if (column || image.wrap || textBox || get(anchor, 'wrapNone') || image.behind) {
     if (vertical?.getAttribute('relativeFrom') === 'line') image.y += lineTop
     return { image, textBox, placement: 'float' } as const
   }

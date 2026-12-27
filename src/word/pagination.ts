@@ -88,7 +88,7 @@ export type Sheet = ReturnType<typeof paper>
 
 export interface PaperPage {
   // The body uses logical coordinates. Decorations stay in paper space.
-  vertical?: { left: number; width: number }
+  vertical?: { left: number; width: number; physical: Item[] }
   size: PageSize
   items: Item[]
   header: Item[]
@@ -107,10 +107,21 @@ export interface PaperPage {
   floatBottom?: number
 }
 
-function place(page: PaperPage, items: Item[], x: number, y: number) {
+// Leave room for font overhang, descenders and borders when folding.
+function includeInk(page: PaperPage, box: Item, column: boolean) {
+  const pad = box.kind === 'text' ? box.font.size * 0.3 + 2 : 2
+  const top = column ? box.x : box.y
+  const depth = column ? box.width : box.height
+  page.size.top = Math.max(0, Math.min(page.size.top, top - pad))
+  page.size.bottom = Math.max(0, Math.min(page.size.bottom, page.size.height - top - depth - pad))
+}
+
+function place(page: PaperPage, items: Item[], x: number, y: number, physical = false) {
+  const target = physical && page.vertical ? page.vertical.physical : page.items
+  const column = !physical && page.vertical
   for (const item of items) {
     const box = { ...item, x: item.x + x, y: item.y + y }
-    page.items.push(box)
+    target.push(box)
     if (
       item.kind === 'text' &&
       !item.text.trim() &&
@@ -119,12 +130,7 @@ function place(page: PaperPage, items: Item[], x: number, y: number) {
       !item.font.strike
     )
       continue
-    // Leave room for font overhang, descenders and borders when folding.
-    const pad = item.kind === 'text' ? item.font.size * 0.3 + 2 : 2
-    const top = page.vertical ? box.x : box.y
-    const depth = page.vertical ? box.width : box.height
-    page.size.top = Math.max(0, Math.min(page.size.top, top - pad))
-    page.size.bottom = Math.max(0, Math.min(page.size.bottom, page.size.height - top - depth - pad))
+    includeInk(page, box, !!column)
   }
 }
 
@@ -134,6 +140,7 @@ function decorate(
   layout: Layout,
   capacity = Infinity,
   tables?: FloatingTable[],
+  vertical = false,
 ) {
   const lines: (Line & { before?: number; after?: number })[] = []
   let keepNext = false
@@ -154,7 +161,14 @@ function decorate(
         for (const fragment of splitRow(row, capacity, layout.styles.legacy)) target.push(fragment)
       }
     } else if (block.localName === 'p') {
-      const p = layout.paragraph(block, width)
+      const p = layout.paragraph(
+        block,
+        width,
+        0,
+        [],
+        undefined,
+        vertical ? { vertical } : undefined,
+      )
       p.lines[0].items.push(...p.floats)
       if (root?.localName === 'footnote') {
         const fragments = noteFragments(p, capacity)
@@ -304,7 +318,7 @@ function paginateBody(
     { story: Story; left: number; edge: number; reserved: number; margin: number }
   >()
   let resized = false
-  const notices = new Map<number, Line[]>()
+  const notices = new Map<string, Line[]>()
   const evenOdd = enabled(get(settings, 'evenAndOddHeaders'))
   const output: PaperPage[] = []
   let numberNext = 1
@@ -323,21 +337,11 @@ function paginateBody(
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
     const columns = sectionColumns(section.props, content, width)
-    // Section textDirection (w:sectPr) applies to the main story.
-    // Keep tables, drawings and notes in their physical coordinate systems.
+    // Only the main text and its notes follow w:sectPr/textDirection.
+    // A table or floating drawing retains its own physical axes.
     const vertical =
-      !layout.styles.legacy &&
-      !columns &&
-      !endnotes.length &&
-      value(get(section.props, 'textDirection')) === 'tbRl' &&
-      section.content.every(
-        (block) =>
-          block.localName === 'p' &&
-          !block.querySelector(
-            '*|drawing,*|pict,*|object,*|framePr,*|footnoteReference,*|endnoteReference,*|oMath',
-          ),
-      )
-    const wrapBody = !!wrapped && !columns && !vertical
+      !layout.styles.legacy && !columns && value(get(section.props, 'textDirection')) === 'tbRl'
+    const wrapBody = !columns && (!!wrapped || vertical)
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
@@ -408,7 +412,8 @@ function paginateBody(
       if (vertical) {
         // Inline progression starts below the physical header. Each
         // succeeding line consumes space from the right margin to the left.
-        page.vertical = { left: page.start, width: page.end - page.start }
+        page.vertical = { left: page.start, width: page.end - page.start, physical: [] }
+        page.noteLeft = page.start
         page.start = sheet.right
         page.end = width - left
       }
@@ -509,21 +514,22 @@ function paginateBody(
     }
     const full = () => page.end - page.start
 
+    const noteWidth = page.vertical?.width ?? content
     const defaultRule: Line = {
       height: 12,
       items: [
-        { kind: 'rect', x: 0, y: 5, width: Math.min(160, content / 3), height: 1, fill: '#333' },
+        { kind: 'rect', x: 0, y: 5, width: Math.min(160, noteWidth / 3), height: 1, fill: '#333' },
       ],
     }
 
     function rule(mark: NodeRef, fallback: Line) {
-      const line = noteRule(mark, noteLayout.styles, content, pitch, normalParagraph)
+      const line = noteRule(mark, noteLayout.styles, noteWidth, pitch, normalParagraph, vertical)
       return line && line.height > 0 && line.height < full() ? line : { ...fallback, clearance: 0 }
     }
     const separator = rule(separators.separator, defaultRule)
     const continuation = rule(separators.continuationSeparator, {
       ...defaultRule,
-      items: [{ ...defaultRule.items[0], width: content }],
+      items: [{ ...defaultRule.items[0], width: noteWidth }],
     })
     let notice: Line[] | undefined
     let outgoing = 0
@@ -562,10 +568,13 @@ function paginateBody(
           continue
         }
         const capacity = Math.max(1, full() - Math.max(separator.height, continuation.height))
-        const note = decorate(item.note.body, content, noteLayout, capacity)
+        const note = decorate(item.note.body, noteWidth, noteLayout, capacity, undefined, vertical)
         if (continuationNotice && !notice && note.length > 1) {
-          notice = notices.get(content) ?? decorate(continuationNotice, content, noteLayout)
-          notices.set(content, notice)
+          const key = noteWidth + ':' + vertical
+          notice =
+            notices.get(key) ??
+            decorate(continuationNotice, noteWidth, noteLayout, Infinity, undefined, vertical)
+          notices.set(key, notice)
           const height = notice.reduce((sum, line) => sum + line.height, 0)
           if (height > 0 && height < capacity) outgoing = height
         }
@@ -749,6 +758,35 @@ function paginateBody(
       }
     }
 
+    // A physical frame can reach back over the preceding column.
+    // Move just the last complete column beside or beyond it.
+    let lastColumn: { page: PaperPage; line: Line; top: number; index: number } | undefined
+    function across(area: Exclusion) {
+      const boxes = (page.drawings ??= [])
+      if (boxes.length >= 96) return
+      const box = {
+        left: area.top - columnLeft(),
+        right: area.bottom - columnLeft(),
+        top: width - area.right,
+        bottom: width - area.left,
+      }
+      boxes.push(box)
+      if (lastColumn?.page !== page) return
+      const { line, top, index } = lastColumn
+      const move = besideTables(line, top, columnWidth(), boxes)
+      if (move.y + line.height > columnEnd() + 0.01 || (!move.x && move.y === top)) return
+      for (let i = 0; i < line.items.length; i++) {
+        const item = page.items[index + i]
+        item.x = columnLeft() + line.items[i].x + move.x
+        item.y = move.y + line.items[i].y
+        includeInk(page, item, true)
+      }
+      if (move.y > top) {
+        lastColumn.top = move.y
+        y = Math.max(y, move.y + line.height)
+      }
+    }
+
     function print(line: Line, offset = 0, paragraph = false) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
@@ -787,6 +825,7 @@ function paginateBody(
           }
         }
       }
+      if (vertical && paragraph) lastColumn = { page, line, top: y, index: page.items.length }
       place(page, line.items, columnLeft() + (move?.x ?? 0), y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
@@ -828,7 +867,8 @@ function paginateBody(
       // A foreground box wrapping beside the paragraph needs room on its
       // anchor page. The body still advances only by its own lines.
       for (const item of p.floats) {
-        if (item.kind !== 'image' || (!item.wrap && (!item.textBox || item.behind))) continue
+        if (vertical || item.kind !== 'image' || (!item.wrap && (!item.textBox || item.behind)))
+          continue
         // A paragraph-relative frame can slide upward by its
         // positive offset before the paragraph must move.
         const bottom = item.wrap
@@ -889,6 +929,44 @@ function paginateBody(
         const horizontal = get(anchor, 'positionH'),
           vertical = get(anchor, 'positionV')
         const basis = vertical?.getAttribute('relativeFrom')
+        if (page.vertical) {
+          const origin = width - y
+          const rel = horizontal?.getAttribute('relativeFrom')
+          let ox =
+            rel === 'page'
+              ? 0
+              : rel === 'margin'
+                ? left
+                : rel === 'character'
+                  ? origin - image.width
+                  : origin
+          let oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : columnLeft()
+          const pos = yes(anchor?.getAttribute('simplePos') ?? '') && get(anchor, 'simplePos')
+          if (pos) {
+            image.x = px(num(pos, 'x'))
+            image.y = px(num(pos, 'y'))
+            ox = oy = 0
+          } else {
+            const align = get(horizontal, 'align')?.textContent
+            const room = (rel === 'page' ? width : content) - image.width
+            if (align === 'center' || align === 'right') {
+              ox = rel === 'page' ? 0 : left
+              image.x = align === 'center' ? room / 2 : room
+            }
+            const side = get(vertical, 'align')?.textContent
+            const space = (basis === 'page' ? height : columnWidth()) - image.height
+            if (side === 'center' || side === 'bottom')
+              image.y = side === 'center' ? space / 2 : space
+          }
+          image.x = Math.max(0, Math.min(width - image.width, ox + image.x))
+          image.y = Math.max(0, Math.min(height - image.height, oy + image.y))
+          if (image.wrap) {
+            const area = drawingArea(image, image.wrap, 0, 0, width)
+            across(area)
+          }
+          place(page, [image], 0, 0, true)
+          continue
+        }
         const pageRelative = horizontal?.getAttribute('relativeFrom') === 'page'
         const alignment = get(horizontal, 'align')?.textContent
         let ox = pageRelative
@@ -942,8 +1020,9 @@ function paginateBody(
       if (wrapBody && page.drawings && !lines.some((line) => prepared.has(line))) {
         const bands = drawingBands(page.drawings, y, columnEnd(), lines)
         if (bands) {
-          p = layout.paragraph(section.content[index], content, pitch, [], undefined, {
+          p = layout.paragraph(section.content[index], columnWidth(), pitch, [], undefined, {
             wrapBody,
+            vertical,
             bands,
           })
           lines = p.lines
@@ -973,6 +1052,64 @@ function paginateBody(
       // descender only affects flow after an uninterrupted paragraph.
       if (p.fallbackReserve && page === firstPage) y += p.fallbackReserve
       after = p.after
+    }
+
+    // In a vertical section a table is a horizontal story. Its right
+    // edge follows the column cursor and the body can run underneath.
+    function columnTable(block: Element, rows: TableRow[]) {
+      let min = Infinity,
+        max = -Infinity
+      for (const row of rows)
+        for (const cell of row.cells) {
+          min = Math.min(min, cell.x)
+          max = Math.max(max, cell.x + cell.width)
+        }
+      if (!(min < max)) return
+      const span = max - min
+      // The last cell's text edge is anchored to the right. Continue
+      // the table at the same physical x even on a fresh page.
+      const margin = get(block, 'tblPr', 'tblCellMar', 'right')
+      const inset =
+        layout.styles.compatibilityMode >= 15
+          ? 0
+          : twips(value(margin, 'w'), layout.styles.table().length ? 108 / 15 : 10 / 15)
+      const right = width - y + inset
+      let top = columnLeft()
+      // Adjacent tables stack along the page's physical vertical axis.
+      for (const box of page.drawings ?? []) {
+        if (box.top <= y && box.bottom > y) top = Math.max(top, columnLeft() + box.right)
+      }
+      let depth = 0
+      function excludeTable() {
+        // Include the outer pixel and a 1/8-inch gutter before the
+        // first complete column to the left of the table.
+        if (depth)
+          across({ left: right - span - 1 - 96 / 8, right: right + 1, top, bottom: top + depth })
+      }
+      for (const row of rows)
+        for (const line of splitRow(row, columnWidth())) {
+          if (
+            top + depth + line.height > columnLeft() + columnWidth() + 0.01 &&
+            (depth || top > columnLeft())
+          ) {
+            excludeTable()
+            advance()
+            top = columnLeft()
+            depth = 0
+          }
+          const notes = notesFor(line)
+          prepared.delete(line)
+          place(page, line.items, right - max, top + depth, true)
+          depth += line.height
+          if (notes.lines.length) {
+            excludeTable()
+            const here = page
+            reserve(notes.lines)
+            top = here === page ? top + depth : columnLeft()
+            depth = 0
+          }
+        }
+      excludeTable()
     }
 
     function floatTable(block: Element, rows: TableRow[], previous?: Paragraph) {
@@ -1112,7 +1249,12 @@ function paginateBody(
     const hasSectionBreak = !layout.styles.legacy && !!next
     const nextSheet =
       hasSectionBreak && value(get(next.props, 'type')) === 'continuous' ? paper(next) : undefined
-    const joinsNext = nextSheet?.width === width && nextSheet.height === height
+    const joinsNext =
+      nextSheet?.width === width &&
+      nextSheet.height === height &&
+      vertical ===
+        (value(get(next.props, 'textDirection')) === 'tbRl' &&
+          !sectionColumns(next.props, nextSheet.content, width))
     let lastIndex = section.content.length - 1
     // A bare section break attaches to the preceding paragraph. After a
     // table or on its own it still needs a line. Hidden text also counts.
@@ -1219,15 +1361,16 @@ function paginateBody(
       } else {
         const rows = tableRows(
           block,
-          columnWidth(),
+          vertical ? content : columnWidth(),
           layout,
           tablePitch,
           0,
           columns ? columnWidth() : centeredWidth,
         )
         const previous = pending
-        if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
-        if (!floatTable(block, rows, previous)) table(rows)
+        if (pending) flush(index - 1, vertical ? 0 : pending.after + (rows[0]?.height ?? 0))
+        if (vertical) columnTable(block, rows)
+        else if (!floatTable(block, rows, previous)) table(rows)
       }
     }
     // Defer only the terminal manual break so the next section owns
@@ -1256,7 +1399,7 @@ function paginateBody(
       let first = true
       let offset = 0
       for (const note of endnotes) {
-        const lines = decorate(note, content, noteLayout, full())
+        const lines = decorate(note, noteWidth, noteLayout, full(), undefined, vertical)
         for (const line of lines) {
           const before = line.before ?? 0
           const gap = first ? after + start.height + before : paragraphGap(after, before)
@@ -1265,7 +1408,7 @@ function paginateBody(
             if (!first) {
               // On continuation pages Word fits the note lines first,
               // then moves their ink down by the repeated separator.
-              place(page, more.items, left, y)
+              place(page, more.items, page.noteLeft, y)
               offset = more.height
             }
           } else {
@@ -1324,7 +1467,7 @@ function paginateBody(
     // retry to measure any corrected reference and note labels.
     if (pageRefs.size) {
       let ordinal = 0
-      for (const item of page.items) {
+      for (const item of page.vertical ? page.items.concat(page.vertical.physical) : page.items) {
         if (item.kind !== 'text' || !item.note) continue
         const ref = pageRefs.get(item.note)
         if (!ref) continue
@@ -1343,6 +1486,7 @@ function paginateBody(
     const values = pageFields(page.number, output.length, page.section.count)
     finishDecoration(page, values, true)
     finishStory(page.items, values)
+    if (page.vertical) finishStory(page.vertical.physical, values)
     finishDecoration(page, values, false)
     // Keep a small visible strip even on intentionally blank pages.
     const size = page.size

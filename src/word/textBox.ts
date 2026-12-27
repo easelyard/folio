@@ -13,7 +13,7 @@ import { splitRow, tableRows } from './table.js'
 // sheet instead, including when the same header repeats on different paper.
 export function pageTextBoxes(page: PaperPage) {
   const { size } = page
-  for (const story of [page.header, page.items, page.footer]) {
+  for (const story of [page.header, page.vertical?.physical ?? page.items, page.footer]) {
     for (const item of story) {
       if (item.kind !== 'image' || !item.textBox) continue
       const anchor = item.fill.closest('*|anchor')
@@ -24,7 +24,10 @@ export function pageTextBoxes(page: PaperPage) {
         const align = get(pos, 'align')?.textContent
         // The footer can reserve more space than the declared margin.
         const basis = attr(pos, 'relativeFrom')
-        if (!horizontal && basis === 'margin' && align === 'bottom') return page.end - item.height
+        if (!horizontal && basis === 'margin' && align === 'bottom') {
+          const bottom = page.vertical ? page.vertical.left + page.vertical.width : page.end
+          return bottom - item.height
+        }
         if (basis !== 'page') return offset
         if (align === 'center') return room / 2
         if (align === (horizontal ? 'right' : 'bottom')) return room
@@ -40,7 +43,7 @@ export function pageTextBoxes(page: PaperPage) {
           : 0
       item.x = axis(true, item.x, size.width - item.width) + shift
       const y = axis(false, item.y, size.height - item.height) - shift
-      if (y !== item.y && story === page.items) {
+      if (y !== item.y && (story === page.items || story === page.vertical?.physical)) {
         size.top = Math.max(0, Math.min(size.top, y - 2))
         size.bottom = Math.max(0, Math.min(size.bottom, size.height - y - item.height - 2))
       }

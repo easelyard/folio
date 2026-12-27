@@ -254,7 +254,16 @@ async function draw(
         if (item.kind === 'image') {
           if (!item.behind && !floating(item)) {
             host.close()
-            await image(item)
+            if (vertical) {
+              c.save()
+              try {
+                c.translate(x, y + height)
+                c.rotate(-Math.PI / 2)
+                await image({ ...item, x: 0, y: 0, width: height, height: width })
+              } finally {
+                c.restore()
+              }
+            } else await image(item)
           }
         } else if (item.kind === 'formula') {
           drawFormula(paint, item.box, x, y + item.box.above * item.scale, width)
@@ -279,6 +288,9 @@ async function draw(
     return
   }
   if (!paint.compact) await paintItems(page.header)
+  const { physical } = page.vertical
+  const behind = (item: Item) => item.kind === 'image' && item.behind
+  if (physical.some(behind)) await paintItems(physical.filter(behind))
   c.save()
   try {
     c.translate(page.size.width, 0)
@@ -287,6 +299,7 @@ async function draw(
   } finally {
     c.restore()
   }
+  if (physical.length) await paintItems(physical.filter((item) => !behind(item)))
   if (!paint.compact) await paintItems(page.footer)
 }
 

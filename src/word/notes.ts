@@ -108,6 +108,7 @@ export function noteRule(
   width: number,
   pitch: number,
   normal?: NodeRef,
+  vertical = false,
 ): (Line & { clearance: number }) | undefined {
   const p = mark ? mark.closest('*|p') : normal
   if (!p) return
@@ -117,6 +118,7 @@ export function noteRule(
     width,
     pitch,
     [],
+    vertical,
   )
   const rp = get(mark?.parentElement, 'rPr')
   if (rp) metrics.base = styles.font(styles.run(rp, runs), false)

@@ -306,6 +306,41 @@ test('Word fills vertical columns right to left and keeps the header horizontal'
   )
 })
 
+test('Word keeps inline pictures and tables upright when a vertical section ends', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    s,
+    art = '',
+    section = '',
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>${section}</w:pPr>
+ <w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:sz w:val="24"/></w:rPr>${art}<w:t>${s}</w:t></w:r></w:p>`
+  const picture = `<w:drawing><wp:inline><wp:extent cx="457200" cy="228600"/>
+ <a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="rect"/>
+ <a:solidFill><a:srgbClr val="00CCFF"/></a:solidFill></wps:spPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing>`
+  const table = `<w:tbl><w:tblPr><w:tblW w:w="1600" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="1600"/></w:tblGrid>
+ <w:tr><w:tc>${p('田園')}</w:tc></w:tr></w:tbl>`
+  const size =
+    '<w:pgSz w:w="6000" w:h="4800"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/>'
+  const section = `<w:sectPr>${size}<w:textDirection w:val="tbRl"/></w:sectPr>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+   xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+   xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
+   <w:body>${p('初夏', picture)}${p('清風')}${table}${p('白雲', '', section)}
+   ${p('夕陽')}<w:sectPr><w:type w:val="continuous"/>${size}</w:sectPr></w:body></w:document>`),
+  })
+  const [first, second] = await render(page, doc)
+  assert.equal(selected(first), '初夏清風白雲田園')
+  assert.equal(selected(second), '夕陽')
+  assert.deepEqual(
+    first.slice(0, 6).map(({ y }) => Math.round(y)),
+    [72, 88, 72, 88, 72, 88],
+  )
+  assert.ok(first[0].x > first[2].x && first[2].x > first[4].x)
+  assert.ok(first.at(-1).width > first.at(-1).height)
+  assert.ok(second[0].width > second[0].height)
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']
