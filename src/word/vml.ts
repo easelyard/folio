@@ -5,7 +5,7 @@ import { fontIdentity, windowsCell } from '../fonts/metrics.js'
 import { fontWarnings } from '../fonts/fallback.js'
 import { localCjkFallback, substitute } from '../fonts/family.js'
 import { readyFont } from '../fonts/ready.js'
-import { record, type PaintContext } from '../render/pages.js'
+import { prepareText, record, type PaintContext } from '../render/pages.js'
 import { cellHeight } from './characters.js'
 import type { Layout } from './paragraph.js'
 import type { Sheet } from './pagination.js'
@@ -313,6 +313,90 @@ export function vmlTextBoxes(
   return handledStory || (!story && floats.length > before)
 }
 
+// Word aligns the union of the upright frame and the rotated ink.
+// A rotated TextMetrics rectangle includes the glyphs' empty corners.
+// Sample the label alone at a fixed resolution independent of page scale.
+const masks = new WeakMap<PaintContext, { ctx: CanvasRenderingContext2D; remaining: number }>()
+
+function alignPath(
+  page: PaintContext,
+  shape: ReturnType<typeof style>,
+  w: number,
+  h: number,
+  rotation: number,
+  draw: (ctx: CanvasRenderingContext2D) => void,
+) {
+  const angle = ((rotation % 180) + 180) % 180
+  if (!(angle % 90)) return
+  const x = shape('mso-position-horizontal')
+  const vertical = shape('mso-position-vertical')
+  const basis = shape('mso-position-vertical-relative')
+  // Story-relative vertical offsets use the paragraph origin.
+  const y = (!basis || basis === 'text') && vertical !== 'top' ? '' : vertical
+  if (!/^(left|center|right)$/.test(x) && !/^(top|center|bottom)$/.test(y)) return
+  const size = 256
+  let mask = masks.get(page)
+  if (!mask) {
+    const canvas = page.canvas.canvas.ownerDocument.createElement('canvas')
+    canvas.width = canvas.height = size
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return
+    prepareText(ctx, 'alphabetic')
+    // Bound both the allocation and total readback for a single page.
+    mask = { ctx, remaining: 32 }
+    masks.set(page, mask)
+  }
+  if (mask.remaining-- <= 0) return
+  const radians = (angle * Math.PI) / 180
+  const a = Math.abs(Math.cos(radians)),
+    b = Math.abs(Math.sin(radians))
+  const width = w * a + h * b,
+    height = w * b + h * a
+  const { ctx } = mask
+  ctx.resetTransform()
+  ctx.clearRect(0, 0, size, size)
+  ctx.translate(size / 2, size / 2)
+  ctx.scale(size / width, size / height)
+  ctx.font = page.canvas.font
+  ctx.fontKerning = page.canvas.fontKerning
+  ctx.letterSpacing = page.canvas.letterSpacing
+  draw(ctx)
+  let data: Uint8ClampedArray
+  try {
+    data = ctx.getImageData(0, 0, size, size).data
+  } catch {
+    mask.remaining = 0
+    return
+  }
+  let left = size,
+    top = size,
+    right = 0,
+    bottom = 0
+  for (let p = 3; p < data.length; p += 4) {
+    if (data[p] < 16) continue
+    const i = (p >> 2) % size,
+      j = Math.floor(p / (4 * size))
+    left = Math.min(left, i)
+    top = Math.min(top, j)
+    right = Math.max(right, i + 1)
+    bottom = Math.max(bottom, j + 1)
+  }
+  if (left >= right || (left === 0 && top === 0 && right === size && bottom === size)) return
+  const swap = angle >= 45 && angle < 135
+  function offset(align: string, extent: number, frame: number, first: number, last: number) {
+    const low = Math.min(-frame / 2, (first / size - 0.5) * extent)
+    const high = Math.max(frame / 2, (last / size - 0.5) * extent)
+    if (align === 'center') return -(low + high) / 2
+    if (align === 'left' || align === 'top') return -extent / 2 - low
+    if (align === 'right' || align === 'bottom') return extent / 2 - high
+    return 0
+  }
+  page.canvas.translate(
+    offset(x, width, swap ? h : w, left, right),
+    offset(y, height, swap ? w : h, top, bottom),
+  )
+}
+
 // VML plain text WordArt maps the whole advance to the frame width
 // and one em to its height. Descenders fall below the baseline.
 export function paintTextPath(
@@ -348,16 +432,21 @@ export function paintTextPath(
   if (!(measure.width > 0)) return
   const cell = windowsCell(identity)
   const below = cell ? (cell.leading - cell.ascent) * em : measure.fontBoundingBoxDescent
+  const flip = shape('flip').split(/\s+/)
+  const rotation = degrees(shape('rotation'))
+  const draw = (ctx: CanvasRenderingContext2D) => {
+    ctx.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
+    ctx.rotate((rotation * Math.PI) / 180)
+    ctx.scale(w / measure.width, h / em)
+    ctx.fillText(text, -measure.width / 2, em / 2 - below)
+  }
   c.translate(w / 2, h / 2)
-  const flip = shape('flip')
-  c.scale(flip.includes('x') ? -1 : 1, flip.includes('y') ? -1 : 1)
-  c.rotate((degrees(shape('rotation')) * Math.PI) / 180)
-  c.scale(w / measure.width, h / em)
+  if (text.length <= 4096) alignPath(page, shape, w, h, rotation, draw)
   c.globalAlpha *= opacity(node)
   c.fillStyle = '#000'
   const ink = (attr(get(node, 'fill'), 'color') ?? attr(node, 'fillcolor') ?? '').split(' ')[0]
   if (/^(#[a-f0-9]{3}(?:[a-f0-9]{3})?|[a-z]+)$/i.test(ink)) c.fillStyle = ink
-  c.fillText(text, -measure.width / 2, em / 2 - below)
+  draw(c)
   if (c.globalAlpha > 0 && !/^transparent$/i.test(ink))
     fontWarnings(
       fonts,
