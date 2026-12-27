@@ -269,6 +269,7 @@ interface ScaleOptions {
   nearest?: boolean
   integerTicks?: boolean
   capacity?: number
+  xy?: { padding: number; cells?: number }
 }
 
 // Pick the nearest 1/2/5 unit by geometric distance, or the next
@@ -278,10 +279,15 @@ function automaticUnit(
   min: number,
   max: number,
   span: number,
-  { intervals = 5, nearest, integerTicks, capacity }: ScaleOptions,
+  { intervals = 5, nearest, integerTicks, capacity, xy }: ScaleOptions,
 ) {
   const whole = integerTicks && span >= 2
-  const target = Math.max(2, Math.min(maxAutoIntervals, intervals))
+  if (xy?.cells != null) {
+    // The horizontal budget allows at least six digits per interval.
+    const digits = 1 + Math.floor(Math.log10(Math.max(1, Math.abs(max))))
+    intervals = Math.floor(xy.cells / Math.max(6, digits))
+  }
+  const target = Math.max(xy ? 1 : 2, Math.min(maxAutoIntervals, intervals))
   const rough = Math.max(whole ? 1 : 0, (max - min) / target) || 1
   const power = 10 ** Math.floor(Math.log10(rough)) || 1
   const limit = Math.min(capacity ?? Infinity, Math.max(4, intervals * 1.5))
@@ -351,14 +357,25 @@ export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {
   // large relative to its distance from zero. Reserve headroom before rounding
   // outwards. Percent stacks already have meaningful bounds at +/-100%.
   const span = max - min
-  if (!percent) {
+  if (options.xy) {
+    // Include zero for constant data or when the spread exceeds one sixth
+    // of the largest magnitude. Bubbles use the padded span on both ends.
+    const baseline = !span || 6 * span > Math.max(Math.abs(min), Math.abs(max))
+    const lo = baseline ? Math.min(min, 0) : min
+    const hi = baseline ? Math.max(max, 0) : max
+    const room = (hi - lo) * 0.05
+    const margin = (hi - lo || 1) * 1.1 * options.xy.padding
+    min = margin ? Math.min(lo, min - margin) : lo ? lo - room : 0
+    max = margin ? Math.max(hi, max + margin) : hi ? hi + room : 0
+    if (!lo && !hi) max = 1
+  } else if (!percent) {
     const room = (span || (zero && nearest ? Math.abs(max) : 0)) * padding
     // Headroom must not introduce a negative tick into all-positive data
     // or vice versa. Bubble plots still need room around the zero point.
     if (min !== 0 || padding > 0.2) min = nearest && min > 0 ? Math.max(0, min - room) : min - room
     if (max !== 0 || padding > 0.2) max = nearest && max < 0 ? Math.min(0, max + room) : max + room
   }
-  if (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3) {
+  if (!options.xy && (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3)) {
     min = Math.min(0, min)
     max = Math.max(0, max)
   }

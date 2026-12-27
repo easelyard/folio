@@ -1,9 +1,15 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
 import { axisAngle, categoryLayout, classicTicks, tickText } from './wrapping.js'
-import { get, num, type NodeRef } from '../container/package.js'
+import { get, num, px, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
 import { circular, pt, type ChartContext, type Bounds } from './tools.js'
+
+// A label next to an interior axis only reserves its overhang. The plot
+// extends six points past the opposite edge for this calculation.
+function outsideDepth(depth: number, length: number, cross: number) {
+  return cross === 1 ? 0 : Math.max(0, (depth - (length + 6 * pt) * cross) / (1 - cross))
+}
 
 export type Plot = NonNullable<ReturnType<typeof layoutPlot>>
 export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
@@ -14,7 +20,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const horizontal = cartesian[0]?.horizontal
   // Compact charts can fall back from a classic style to standard spacing.
   const scaleContext = ctx.classic && !classic ? { ...ctx, classic: false } : ctx
-  const { axes, refit } = valueAxes(scaleContext, cartesian, horizontal, r - l, b - t)
+  const { axes, refit, xDomain } = valueAxes(scaleContext, cartesian, horizontal, r - l, b - t)
   const first = cartesian[0]
   const cat = first?.category
   let base = first ? axisCrossing(first.axis, axes.get(first.axis)!) : 0
@@ -67,7 +73,11 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       }
       if (catTitle) l += size * 1.6
     } else {
-      if (showCat && first.numeric) b -= catTicks?.depth() ?? catSize * 1.5
+      if (showCat && first.numeric) {
+        const depth = catTicks?.depth() ?? catSize * 1.5
+        if (ctx.xy && catPos === 'high') t += depth
+        else b -= outsideDepth(depth, b - t, ctx.xy && catPos === 'nextTo' ? base : 0)
+      }
       if (catTitle) b -= size * 1.6
     }
     for (const [axis, domain] of axes) {
@@ -89,7 +99,9 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         cos = Math.abs(Math.cos(angle))
       const projected = cos * longest + sin * cell
       const gap = ticks?.sideSpace ?? (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7)
-      const span = hidden ? 0 : Math.max(0, Math.min(w * 0.22, projected + gap))
+      const span = hidden
+        ? 0
+        : Math.max(0, Math.min(ctx.xy ? (bounds.r - bounds.l) * 0.5 : w * 0.22, projected + gap))
       sideWidth.set(axis, span)
       if (horizontal) {
         const height = sin * longest + cos * cell
@@ -97,7 +109,10 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         if (high) t += depth + extra
         else b -= depth + extra
       } else if (high) r -= span + extra
-      else l += span + extra
+      else {
+        const cross = ctx.xy && pos !== 'low' ? axisCrossing(cat, xDomain.get(cat)!) : 0
+        l += outsideDepth(span, r - l, cross) + extra
+      }
     }
   }
   const crossing = val(first?.axis, 'crossBetween')
@@ -191,14 +206,13 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     r = l + side
     b = t + side
   }
-  if (r - l < 8 || b - t < 8) {
-    return
-  }
+  // An automatic XY plot may collapse to a line and still display symbols.
+  const compact = ctx.xy && classic && bounds.b > t
+  if (r - l < 8 || (!compact && b - t < 8)) return
   let width = r - l,
-    height = b - t
+    height = Math.max(0, b - t)
   for (const [axis, plan] of refit) axes.set(axis, plan(horizontal ? width : height))
   if (first && refit.has(first.axis)) base = axisCrossing(first.axis, axes.get(first.axis)!)
-  const xDomain = new Map<NodeRef, ReturnType<typeof scale>>()
   for (const g of cartesian)
     if (g.numeric && !xDomain.has(g.category)) {
       const x: number[] = []
@@ -232,26 +246,41 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     const sin = Math.abs(Math.sin(angle)),
       cos = Math.abs(Math.cos(angle))
     for (const value of [domain.ticks[0], domain.ticks.at(-1)!]) {
-      const u = domain.ratio(value)
+      // With an authored maximum between ticks, XY axes still keep full end margins.
+      const ratio = domain.ratio(value)
+      const u = ctx.xy ? Math.round(ratio) : ratio
       const slot = (alongX ? width : height) / Math.max(2, domain.ticks.length)
-      const length = Math.min(slot, ticks.measure(formatted(value, domain.format, epoch)))
+      const measured = ticks.measure(formatted(value, domain.format, epoch))
+      const length = ctx.xy ? measured : Math.min(slot, measured)
       if (alongX) {
         const half = Math.min(width / 2, (length * cos + ticks.cell * sin) / 2)
         l = Math.max(l, bounds.l + half - u * width)
         r = Math.min(r, bounds.r - half + (1 - u) * width)
       } else {
-        const half = Math.min(height / 2, (length * sin + ticks.cell * cos) / 2) - 6 * pt
+        const available = ctx.xy ? bounds.b - bounds.t : height
+        const half = Math.min(available / 2, (length * sin + ticks.cell * cos) / 2) - 6 * pt
         t = Math.max(t, bounds.t + half - (1 - u) * height)
         b = Math.min(b, bounds.b - half + u * height)
       }
+    }
+    // Recheck automatic X labels against the inner width. Only advance
+    // the major tick stride, keeping the selected range and crossings.
+    if (ctx.xy && alongX && !angle && automaticAxis(axis) && domain.ticks.length > 2 && r > l) {
+      const labels = domain.ticks
+      const longest = Math.max(
+        ...labels.map((v) => ticks.measure(formatted(Math.abs(v), domain.format, epoch))),
+      )
+      const skip = Math.min(labels.length - 1, Math.ceil((longest * (labels.length - 1)) / (r - l)))
+      if (skip > 1) domain.ticks = labels.filter((_, i) => i % skip === 0)
     }
   }
   if (classic) {
     for (const [axis, domain] of axes) endpoints(axis, domain, horizontal)
     for (const [axis, domain] of xDomain) endpoints(axis, domain, true)
     width = r - l
+    if (compact) b = Math.max(b, t + px(10))
     height = b - t
-    if (width < 8 || height < 8) return
+    if (width < 8 || (!compact && height < 8)) return
   }
   const plotFill = fillNode(get(chart, 'plotArea', 'spPr'))
   if (plotFill) {
@@ -277,6 +306,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     width,
     height,
     classic,
+    bubbleLength: ctx.xy ? Math.min(bounds.r - bounds.l, bounds.b - bounds.t) + 12 * pt : undefined,
     catTicks,
     cartesian,
     horizontal,

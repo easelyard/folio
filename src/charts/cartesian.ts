@@ -1,7 +1,7 @@
 import { get, num, px } from '../container/package.js'
 import { accent, lineJoin } from '../drawing/style.js'
 import { chartColor, flag, val, type Group, type Point } from './model.js'
-import { tau, clamp, type ChartContext } from './tools.js'
+import { tau, bubblePadding, clamp, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
 import type { DataLabels } from './labels.js'
 
@@ -117,6 +117,9 @@ function plotPoints(
   if (g.type === 'bubble')
     for (const s of g.series)
       for (const p of s.points) if (p) maxBubble = Math.max(maxBubble, Math.abs(p.size))
+  // The outer plot and a six-point margin on each side include both radii.
+  const padding = bubblePadding(g)
+  const bubbleRadius = plot.bubbleLength && (plot.bubbleLength * padding) / (1 + 2 * padding)
   for (const [index, s] of g.series.entries()) {
     const logX = get(g.category, 'scaling', 'logBase'),
       logY = get(g.axis, 'scaling', 'logBase')
@@ -191,11 +194,13 @@ function plotPoints(
             const fraction = Math.abs(p.size) / (maxBubble || 1)
             const factor = val(g.node, 'sizeRepresents') === 'w' ? fraction : Math.sqrt(fraction)
             const radius =
-              Math.min(width, height) *
-              0.145 *
-              factor *
-              clamp(num(get(g.node, 'bubbleScale'), 'val', 100) / 300) *
-              3
+              bubbleRadius == null
+                ? Math.min(width, height) *
+                  0.145 *
+                  factor *
+                  clamp(num(get(g.node, 'bubbleScale'), 'val', 100) / 300) *
+                  3
+                : factor * bubbleRadius
             c.beginPath()
             c.arc(x, y, radius, 0, tau)
             c.fillStyle = pointColor(g, s, p.index)

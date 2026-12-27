@@ -16,9 +16,9 @@ export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
   // Respect the existing margin limits on compact charts.
   const classic =
-    (ctx.classic || ctx.standard) &&
+    (ctx.classic || ctx.standard || ctx.xy) &&
     ctx.autoPlot &&
-    inset <= Math.min(w, h) / (ctx.pieInset ? 4 : 12) &&
+    inset <= Math.min(w, h) / (ctx.pieInset || ctx.xy ? 4 : 12) &&
     !groups.some((g) => g.node.localName.endsWith('3DChart')) &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
@@ -85,7 +85,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     // The classic title has one padded block, irrespective of line count.
     const pitch = n * (classic && !family ? classicLine : 1.15)
     const block = pitch * lines.length + (classic ? padding : 0)
-    if (classic && edge + block + inset > h / 3) return arrange(ctx, false)
+    if (classic && !ctx.xy && edge + block + inset > h / 3) return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
     const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
     const center = top + (classic ? (pitch + padding) / 2 : n / 2)
@@ -205,7 +205,7 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   let n = requested,
     layout = pack(n)
   const available = (b - t) * (vertical ? 1 : 0.33)
-  if (layout.height > available) {
+  if (layout.height > available && !ctx.xy) {
     if (classic) return
     n *= Math.max(0.75, available / layout.height)
     layout = pack(n)

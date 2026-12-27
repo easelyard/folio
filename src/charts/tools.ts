@@ -34,6 +34,9 @@ export const pt = 4 / 3
 export const classicLine = sourceMetrics.Calibri.leading
 export const circular = (g: Group) => ['pie', 'ofPie', 'doughnut'].includes(g.type)
 export const clamp = (x: number) => Math.max(0, Math.min(1, x))
+// Reserve a radius of 15% at the default bubble scale.
+export const bubblePadding = (g: Group) =>
+  g.type === 'bubble' ? 0.15 * 3 * clamp(num(get(g.node, 'bubbleScale'), 'val', 100) / 300) : 0
 export const lineType = (g: Group) => ['line', 'scatter', 'radar'].includes(g.type)
 
 export function explosion(series: Element, point?: Element) {
@@ -77,6 +80,9 @@ export function chartContext(
     val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
     val(get(space, 'AlternateContent', 'Choice'), 'style')
   const classic = presentation && (styleId === '2' || styleId === '102')
+  const automatic =
+    presentation && groups.length > 0 && !get(chart, 'plotArea', 'layout', 'manualLayout')
+  const xy = automatic && groups.every((g) => g.numeric)
   const standard =
     presentation && groups.length > 0 && groups.every((g) => g.type === 'bar' || g.type === 'line')
   const foreground = classic || standard ? slideColor(theme, 'tx1') : undefined
@@ -303,20 +309,19 @@ export function chartContext(
     presentation,
     classic,
     standard,
+    xy,
     themeInk,
     // Keep flat auto pies square. The compact layout uses the unscaled
     // chart type size even when the legend has to shrink to fit.
-    pieInset:
-      presentation && flatPie && !get(chart, 'plotArea', 'layout', 'manualLayout')
-        ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4)
-        : 0,
+    pieInset: automatic && flatPie ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4) : 0,
     // Slide plots share a text-relative heading and margin. Preserve
-    // authored rectangles and the separate bubble and radar layouts.
+    // authored rectangles and the separate radar layout.
     autoPlot:
-      presentation &&
-      !get(chart, 'plotArea', 'layout', 'manualLayout') &&
-      groups.length > 0 &&
-      groups.every((g) => ['line', 'area', 'bar', 'scatter', 'pie', 'doughnut'].includes(g.type)),
+      xy ||
+      (automatic &&
+        groups.every((g) =>
+          ['line', 'area', 'bar', 'scatter', 'pie', 'doughnut'].includes(g.type),
+        )),
     lookup,
     epoch,
     groups,

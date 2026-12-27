@@ -85,7 +85,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       valueY = b - cross * height
     const categoryX = catPos === 'low' ? l : catPos === 'high' ? r : catX
     const categoryY = catPos === 'low' ? b : catPos === 'high' ? t : catY
-    const catSign = catPos === 'high' || (catPos === 'nextTo' && base === 1) ? -1 : 1
+    const catSign = catPos === 'high' || (catPos === 'nextTo' && !ctx.xy && base === 1) ? -1 : 1
     const labelY =
       categoryY +
       catSign *
@@ -175,7 +175,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
                 formatted(mark, numericX.format, epoch),
                 x,
                 labelY,
-                width / numericX.ticks.length,
+                width / Math.max(1, numericX.ticks.length - (ctx.xy ? 1 : 0)),
                 angle,
                 true,
                 catSign < 0,

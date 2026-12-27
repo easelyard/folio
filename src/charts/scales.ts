@@ -1,7 +1,7 @@
 import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { formatted, percentFormat, scale, val, type Group, maxAutoIntervals } from './model.js'
-import { clamp, type ChartContext } from './tools.js'
-import { axisAngle, tickText } from './wrapping.js'
+import { bubblePadding, clamp, type ChartContext } from './tools.js'
+import { classicTicks, axisAngle, tickText } from './wrapping.js'
 
 // Normalized stacks show shares rather than the series' source units.
 // Otherwise honor an explicit link only for an unambiguous numeric format.
@@ -35,6 +35,17 @@ export function automaticAxis(axis: NodeRef) {
     !get(axis, 'scaling', 'max') &&
     !get(axis, 'scaling', 'logBase')
   )
+}
+
+function horizontalCells(ctx: ChartContext, axis: NodeRef, size: number, preferredLength: number) {
+  // Measure at an integral em to avoid fractional CSS font-size rounding.
+  // Round the wider digit to 1/200 pt, then to a whole EMU.
+  // Round each padded cell outwards.
+  const probe = tickText(ctx, axis, 512).measure
+  const digit = Math.round((Math.max(probe('0'), probe('8')) * size * 150) / 512)
+  const advance = Math.round((digit * 12700) / 200)
+  const cell = Math.ceil(advance * 1.25)
+  return Math.floor(preferredLength / (px(cell) || size * 0.75) + 1e-10)
 }
 
 // Choose a readable 1/2/5 step, then check the projected tick labels.
@@ -88,15 +99,10 @@ export function automaticScale(
   const magnitude = bars && ctx.autoPlot && !ctx.classic && !percentage
   let intervals: number
   if (magnitude) {
-    // Measure at an integral em to avoid fractional CSS font-size rounding.
-    // Round the wider digit to 1/200 pt, then to a whole EMU. Budget
-    // six cells per interval, rounding each padded cell outwards.
-    const probe = tickText(ctx, axis, 512).measure
-    const digit = Math.round((Math.max(probe('0'), probe('8')) * size * 150) / 512)
-    const advance = Math.round((digit * 12700) / 200)
-    const cell = Math.ceil(advance * 1.25)
-    const target = preferredLength / (px(6 * cell) || size * 4.5)
-    intervals = Math.max(2, Math.min(maxAutoIntervals, Math.floor(target + 1e-10)))
+    intervals = Math.max(
+      2,
+      Math.min(maxAutoIntervals, Math.floor(horizontalCells(ctx, axis, size, preferredLength) / 6)),
+    )
   } else {
     const pitch = ctx.autoPlot ? { bar: 4.5, x: 2.5, y: percentage ? 1.5 : 1.8 }[direction] : 2
     const minimum = bars ? 3.5 : ctx.autoPlot && alongX ? 3 : 2
@@ -135,6 +141,35 @@ export function valueAxes(
   const axes = new Map<NodeRef, ReturnType<typeof scale>>()
   // Category wrapping and side labels determine the final usable length.
   const refit = new Map<NodeRef, (length: number) => ReturnType<typeof scale>>()
+  const xDomain = new Map<NodeRef, ReturnType<typeof scale>>()
+  if (ctx.xy) {
+    // Select both axes before reserving label space. Their crossings
+    // determine how much of each label block falls outside the plot.
+    for (const alongX of [true, false]) {
+      const domains = alongX ? xDomain : axes
+      const key = alongX ? 'category' : 'axis'
+      for (const g of cartesian) {
+        const axis = g[key]
+        if (domains.has(axis)) continue
+        const related = cartesian.filter((o) => o[key] === axis)
+        const values: number[] = []
+        let padding = 0
+        for (const group of related) {
+          padding = Math.max(padding, bubblePadding(group))
+          for (const s of group.series)
+            for (const p of s.points) if (p) values.push(alongX ? p.x : p.high)
+        }
+        const n = textSize(axis, size)
+        const cells = alongX ? horizontalCells(ctx, axis, n, width) : undefined
+        const intervals = alongX
+          ? undefined
+          : Math.floor(height / classicTicks(ctx, axis, n).cell) - 2
+        const format = alongX ? undefined : valueFormat(axis, related)
+        domains.set(axis, scale(axis, values, { intervals, format, xy: { padding, cells } }))
+      }
+    }
+    return { axes, refit, xDomain }
+  }
   for (const group of cartesian) {
     if (axes.has(group.axis)) continue
     const related = cartesian.filter((g) => g.axis === group.axis)
@@ -199,5 +234,5 @@ export function valueAxes(
       }),
     )
   }
-  return { axes, refit }
+  return { axes, refit, xDomain }
 }
