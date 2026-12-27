@@ -310,6 +310,8 @@ export function workbook(pkg: Package, path: string) {
         }
         if ((text || numeric) && columnWidth(col)) {
           if (report && rowHeight(row)) report.cell(text, xf?.style, label?.runs)
+          if (resize && !uncached && xf?.rotation && !line.hasAttribute('ht'))
+            wrapped.considerRotation(index, cell)
           if (uncached || !xf?.measurable || !xf.pitch || label?.measurable === false)
             canShrink = false
           if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {

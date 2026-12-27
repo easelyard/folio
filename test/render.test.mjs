@@ -114,7 +114,9 @@ test('offline reader preserves document order, page breaks and stored cell value
       <row r="7"><c r="A7" s="15"><v>12.3</v></c><c r="B7" s="16"><v>0</v></c><c r="C7" s="17"><v>12</v></c><c r="E7" s="12"><v>12</v></c>
       <c r="F7" s="13"><v>12</v></c></row>
       <row r="8" ht="75" customHeight="1"><c r="A8" s="18" t="str"><v>春夏秋冬</v></c>
-      <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c></row></sheetData>
+      <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c></row>
+      <row r="9"><c r="A9" s="18" t="str"><v>春夏秋冬</v></c></row>
+      <row r="10"><c r="A10" s="19" t="str"><v>ABCDEFGH</v></c></row></sheetData>
       <conditionalFormatting sqref="E7"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F7"><cfRule type="cellIs" dxfId="1" priority="2" operator="greaterThan"><formula>0</formula></cfRule></conditionalFormatting>
       <mergeCells><mergeCell ref="A1:B1"/><mergeCell ref="A8:B8"/></mergeCells>
@@ -258,6 +260,18 @@ test('offline reader preserves document order, page breaks and stored cell value
     assert.equal(stack.length, 4)
     assert.ok(stack.every(([x, y], i) => Math.abs(x) < 1 && (!i || y > stack[i - 1][1])))
     assert.ok(up[0][1] > up[2][1] && down[0][1] < down[2][1])
+
+    // Rows without a stored height must fit on first open, including
+    // workbooks with no ordinary wrapped labels in the measurement queue.
+    for (const row of [8, 9]) {
+      const handle = page.locator(`.row[data-index="${row}"]`)
+      const original = Number(await handle.getAttribute('aria-valuenow'))
+      assert.ok(original > 35)
+      await handle.press('ArrowUp')
+      assert.equal(Number(await handle.getAttribute('aria-valuenow')), original - 8)
+      await handle.press('Enter')
+      assert.equal(Number(await handle.getAttribute('aria-valuenow')), original)
+    }
 
     const value = at(0, 3)
     await at(5, 0).click()

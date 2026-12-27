@@ -1,5 +1,11 @@
 import type { Cell } from '../api.js'
-import { measureBox, richCells, substituteLabels } from './typography.js'
+import {
+  cellRotations,
+  measureBox,
+  orientedSize,
+  richCells,
+  substituteLabels,
+} from './typography.js'
 import { wrapSpacing } from './wrapSpacing.js'
 
 // Blank columns participate in the automatic row height, including
@@ -47,6 +53,8 @@ const limits = { cells: 8192, characters: 1_000_000, runs: 65_536 }
 // floors for cached automatic heights that can also shrink.
 export class WrappedRows {
   private growth = { ...limits }
+  private oriented = { ...limits }
+  private rotations: number[] = []
   private siblings = { ...limits }
   private pending: number[] = []
 
@@ -68,6 +76,20 @@ export class WrappedRows {
     return true
   }
 
+  considerRotation(index: number, cell: Cell) {
+    if (!this.oriented.cells || !cellRotations.has(cell)) return
+    this.rotations.push(index)
+    this.oriented.cells--
+  }
+
+  // BIFF can supply a ROW record after its labels.
+  skipStoredRotations(heights: ReadonlyMap<number, number>) {
+    if (this.rotations.length)
+      this.rotations = this.rotations.filter(
+        (index) => !heights.has(Math.floor(index / this.stride)),
+      )
+  }
+
   fit(
     cells: Map<number, Cell>,
     heights: Map<number, number>,
@@ -79,8 +101,10 @@ export class WrappedRows {
   ) {
     const pending = this.pending
     this.pending = []
+    const rotations = this.rotations
+    this.rotations = []
     if (
-      !pending.length ||
+      (!pending.length && !rotations.length) ||
       typeof document === 'undefined' ||
       !document.defaultView ||
       !document.body?.isConnected ||
@@ -119,14 +143,26 @@ export class WrappedRows {
         }
       }
     }
+    const ordinary = pending.length
+    if (rotations.length) pending.push(...rotations)
     const measured = new Set<number>()
-    const boxes: { row: number; box: HTMLElement; wrap: boolean; substitute?: Cell }[] = []
+    const boxes: {
+      row: number
+      box: HTMLElement
+      wrap: boolean
+      rotation?: number
+      substitute?: Cell
+    }[] = []
     for (const [i, index] of pending.entries()) {
       const cell = cells.get(index)
       const row = Math.floor(index / this.stride)
       const wrap = i < wrapCount
-      if (!wrap && !reflow?.has(row)) continue
-      const budget = wrap ? this.growth : this.siblings
+      const rotated = i >= ordinary
+      if (!rotated && !wrap && !reflow?.has(row)) continue
+      // A repeated address can replace the queued cell with a different format.
+      const rotation = cell && cellRotations.get(cell)
+      if (rotated !== !!rotation) continue
+      const budget = rotation ? this.oriented : wrap ? this.growth : this.siblings
       const width = columnWidth(index % this.stride)
       // Merged content has no independent row height. Other unmerged
       // cells in that row can still supply a reliable wrap measurement.
@@ -139,7 +175,7 @@ export class WrappedRows {
         runs > budget.runs ||
         fixed.has(row) ||
         !rowHeight(row) ||
-        width <= 4
+        width <= (rotation ? 0 : 4)
       ) {
         reflow?.delete(row)
         continue
@@ -155,7 +191,7 @@ export class WrappedRows {
           span.style.cssText = 'all:unset;' + span.style.cssText
       }
       root.appendChild(box)
-      boxes.push({ row, box, wrap, substitute })
+      boxes.push({ row, box, wrap, rotation, substitute })
       if (wrap) measured.add(row)
       budget.characters -= cell.text.length
       budget.runs -= runs
@@ -163,10 +199,16 @@ export class WrappedRows {
     if (!boxes.length) return
     try {
       document.body.appendChild(host)
-      for (const { row, box, wrap, substitute } of boxes) {
+      for (const { row, box, wrap, rotation, substitute } of boxes) {
         // The resolved border-box height stays in layout pixels even
         // when the embedding page scales the document.
         const style = document.defaultView.getComputedStyle(box)
+        if (rotation) {
+          const height = orientedSize(style, rotation).height
+          const required = Math.min(546, Math.ceil(height * 2) / 2)
+          if (required > rowHeight(row)) heights.set(row, required)
+          continue
+        }
         const height = parseFloat(style.height)
         if (!(height > 0 && Number.isFinite(height))) {
           reflow?.delete(row)

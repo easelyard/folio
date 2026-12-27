@@ -493,7 +493,9 @@ export function binaryWorkbook(
       if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
       cells.set(row * 256 + col, cell)
-      if (
+      if (xf?.rotation && !heights.has(row) && columnWidth(col))
+        wrapped.considerRotation(row * 256 + col, cell)
+      else if (
         typeof value === 'string' &&
         style?.whiteSpace === 'pre-wrap' &&
         !fixed.has(row) &&
@@ -648,6 +650,7 @@ export function binaryWorkbook(
         }
       }
     }
+    wrapped.skipStoredRotations(heights)
     for (const [index, pitch] of labelHeights) {
       const row = index >>> 8
       const cell = cells.get(index)

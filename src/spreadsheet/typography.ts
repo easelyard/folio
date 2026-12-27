@@ -620,6 +620,28 @@ export function cellMetrics(cell: Cell) {
   }
 }
 
+// Measure untransformed text in layout pixels. Bounding rectangles
+// include transforms and zoom on the embedding page.
+export function orientedSize(style: CSSStyleDeclaration, rotation: number) {
+  const w = parseFloat(style.width),
+    h = parseFloat(style.height)
+  let width = w,
+    height = h
+  if (rotation !== 255) {
+    const { cos, sin } = rotationAxes(rotation)
+    width = w * cos + h * sin
+    height = w * sin + h * cos
+  }
+  height += parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+  return { width, height }
+}
+
+export function rotationAxes(rotation: number) {
+  const angle = rotation <= 90 ? -rotation : rotation - 90
+  const theta = (Math.abs(angle) * Math.PI) / 180
+  return { angle, sin: Math.sin(theta), cos: Math.abs(angle) === 90 ? 0 : Math.cos(theta) }
+}
+
 // A natural-height copy of the grid cell. Both the imported row model
 // and the live auto-fit use CSS for fallback glyphs and Unicode breaks.
 export function measureBox(
@@ -627,6 +649,7 @@ export function measureBox(
   cell: Cell,
   width: number,
   text = displayText(cell.text),
+  stackHeight?: number,
 ) {
   const style = cell.style
   box.style.cssText =
@@ -652,6 +675,22 @@ export function measureBox(
     'borderRight',
   ] as const) {
     if (style?.[key]) box.style[key] = style[key]
+  }
+  const rotation = cellRotations.get(cell)
+  if (rotation) {
+    // Measure hard lines without wrapping along the original horizontal
+    // axis. Only column fitting constrains the height of an upright stack.
+    box.style.boxSizing = 'content-box'
+    box.style.width = 'max-content'
+    if (rotation === 255) {
+      box.style.writingMode = 'vertical-rl'
+      box.style.textOrientation = 'upright'
+      box.style.lineBreak = 'anywhere'
+      if (stackHeight && box.style.whiteSpace === 'pre-wrap') {
+        const padding = parseFloat(box.style.paddingTop) + parseFloat(box.style.paddingBottom)
+        box.style.height = Math.max(0, stackHeight - padding) + 'px'
+      } else box.style.whiteSpace = 'pre'
+    } else box.style.whiteSpace = 'pre'
   }
   // Excel draws top and bottom rules inside the available height. They
   // do not add space to an automatically sized row.

@@ -6,6 +6,8 @@ import {
   displayText,
   fitColumnText,
   measureBox,
+  orientedSize,
+  rotationAxes,
   paintCellText,
   sheetMetrics,
   shrinkToFit,
@@ -35,10 +37,7 @@ export function orientLabel(box: HTMLElement, rotation: number, width: number, h
     label.style.minHeight = '0'
   } else {
     // Values 1..90 turn counterclockwise, 91..180 turn clockwise.
-    const angle = rotation <= 90 ? -rotation : rotation - 90
-    const theta = (Math.abs(angle) * Math.PI) / 180
-    const cos = Math.cos(theta),
-      sin = Math.sin(theta)
+    const { angle, cos, sin } = rotationAxes(rotation)
     // Use the length of a line through the center as an approximate wrap limit.
     if (wrap) label.style.maxWidth = Math.min(width / cos, height / sin) + 'px'
     // A rotated w by h label occupies (w cos + h sin) by (h cos + w sin).
@@ -50,8 +49,6 @@ export function orientLabel(box: HTMLElement, rotation: number, width: number, h
       `translate(${x * (cos - 1)}%, ${y * (cos - 1)}%) ` +
       `rotate(90deg) translate(${y * sin}%, ${-x * sin}%) rotate(${angle - 90}deg)`
   }
-  // The AutoFit probe already contains the formatted runs.
-  while (box.firstChild) label.append(box.firstChild)
   box.append(label)
   return label
 }
@@ -328,21 +325,18 @@ export function autoFit(
         size = metrics.inset + fitColumnText(cell, Math.max(positions, metrics.width(label)))
       } else {
         if (!host.isConnected) document.body.append(host)
-        measureBox(probe, cell, width, visibleValue(cell, width))
+        measureBox(
+          probe,
+          cell,
+          width,
+          visibleValue(cell, width),
+          axis === 'column' ? height : undefined,
+        )
+        const style = getComputedStyle(probe)
         if (rotation) {
-          // For stacked column fitting keep the current row height.
-          // Otherwise size to the rotated bounds of the natural lines.
-          if (rotation === 255 && axis === 'column') probe.style.height = height + 'px'
-          else probe.style.whiteSpace = 'pre'
-          const label = orientLabel(probe, rotation, width, height)
-          const rect = label.getBoundingClientRect()
-          size =
-            axis === 'column'
-              ? rect.width + cellMetrics(cell).inset
-              : rect.height +
-                parseFloat(probe.style.paddingTop) +
-                parseFloat(probe.style.paddingBottom)
-        } else size = probe.getBoundingClientRect().height
+          const extent = orientedSize(style, rotation)
+          size = axis === 'row' ? extent.height : extent.width + cellMetrics(cell).inset
+        } else size = parseFloat(style.height)
       }
       required = Math.max(required, size - occupied)
     }
