@@ -54,7 +54,7 @@ function plainText(item: Item): item is TextItem {
 // Use final positions inside a single line fragment. Automatic script
 // spacing and justification advance the next cell without widening
 // the text or its selection. Paint one rule after its last run.
-function underlineRuns(items: Item[]) {
+function underlineRuns(items: Item[], end: number) {
   const bidi =
     /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
   const suppressed = [] as const
@@ -96,12 +96,15 @@ function underlineRuns(items: Item[]) {
       i++
     }
     // A new stroke resets the dash or wave phase even between touching runs.
-    if (last === first || (!spaced && !/dash|dotted|wav/i.test(font.underline ?? ''))) continue
+    const join = last !== first && (spaced || /dash|dotted|wav/i.test(font.underline ?? ''))
+    const clipped = last.x + last.width > end
+    if (!join && !clipped) continue
     for (let j = start; j < i - 1; j++) {
       const part = items[j]
       if (part.kind === 'text') part.underlineSpans = suppressed
     }
-    last.underlineSpans = [[first.x - last.x, last.x - first.x + last.width]]
+    const width = clipped ? end - first.x : last.x - first.x + last.width
+    last.underlineSpans = width > 0 ? [[first.x - last.x, width]] : suppressed
   }
 }
 
@@ -859,6 +862,17 @@ export function finishLine(
         offset += share + fraction * stretch(i, item)
     }
   }
+  // A soft wrap leaves separator spaces selectable but outside the rule.
+  // Capture the preceding edge before compaction absorbs their advances.
+  let underlineEnd = Infinity
+  if (underlined && !metrics.vertical && !last) {
+    for (let i = items.length - 1; i >= visible; i--) {
+      const item = items[i]
+      if (!plainText(item) || item.field || item.text !== ' ') break
+      const prior = items[i - 1]
+      underlineEnd = prior ? prior.x + prior.width : item.x
+    }
+  }
   // Coalesce contiguous fragments with identical typography. Preserve real
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []
@@ -930,7 +944,8 @@ export function finishLine(
     previousAdjusted = adjusted
   }
 
-  if (underlined && !metrics.vertical && compact.length > 1) underlineRuns(compact)
+  if (underlined && !metrics.vertical && (compact.length > 1 || underlineEnd < Infinity))
+    underlineRuns(compact, underlineEnd)
   if (decorated) characterBorders(compact)
   return { items: compact, height, breakHint, baseline }
 }
