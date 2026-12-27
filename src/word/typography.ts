@@ -31,6 +31,9 @@ const boldSamples = new Map([
 const unitsPerPixel = (4096 * 3) / 4
 export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
 
+// Word prints horizontal tab leaders on a 600 dpi page grid.
+export const leaderUnitsPerPixel = 600 / 96
+
 // Case (§17.3.2.5) and Japanese backslash substitution only affect the
 // displayed glyphs. Preserve one-to-one mapping and selection offsets.
 export function displayText(text: string, font: Font) {
@@ -977,6 +980,33 @@ export class WordMeasure {
     item.font = this.fittedInk(text, ink, width)
   }
 
+  // Tab leaders use print cells. Round the nominal em and the glyph's
+  // advance before applying the scaled average and independent tracking.
+  private leaderAdvance(text: string, font: Font) {
+    if (font.vertical) return this.advance(text, font)
+    const { widthScale, size, spacing, identity } = font
+    const plain = widthScale === 1 && !spacing ? font : { ...font, spacing: 0, widthScale: 1 }
+    const em = Math.round(size * leaderUnitsPerPixel)
+    const nominal = this.advance(text, plain) / size
+    // The print path rounds through sixteenths of a device unit.
+    let advance = Math.round(Math.round(nominal * em * 16) / 16)
+    const single = !identity.alias && !identity.embedded && singleWeight.test(identity.family ?? '')
+    if (single && identity.bold) advance++
+    if (widthScale !== 1) {
+      const latin = font.latinWidths ?? font.localLatin
+      const average = latin
+        ? latin.average / latin.em
+        : (averageWidthEm(identity) ?? this.scriptAverage(font, true) ?? (single ? 0.5 : 0))
+      const cell = average && Math.round(average * em)
+      advance = Math.round(
+        cell ? (advance * scaledAverage(cell, widthScale)) / cell : advance * widthScale,
+      )
+    }
+    const tracking =
+      Math.sign(spacing) * Math.round(Math.abs(spacing) * widthScale * leaderUnitsPerPixel)
+    return Math.max(1, advance + tracking) / leaderUnitsPerPixel
+  }
+
   // Repeated decorations already have their final field advances.
   finishText(item: TextItem, values: Readonly<Record<string, string>>, aligned = false) {
     const { field, font } = item
@@ -989,11 +1019,8 @@ export class WordMeasure {
     this.finishInk(item)
     item.naturalWidth = undefined
     if (field) return
-    if (item.leader && item.leaderCount === undefined) {
-      const step = Math.max(1, this.advance(item.leader, font))
-      const length = font.vertical ? item.height : item.width
-      item.leaderCount = Math.max(0, Math.min(1024, Math.floor(length / step)))
-    }
+    if (item.leader && item.leaderAdvance === undefined)
+      item.leaderAdvance = this.leaderAdvance(item.leader, font)
     if (font.caps === 'small' && !item.caseSpans && reduced.test(item.text)) {
       const spans: CaseSpan[] = []
       this.smallCaps(item.text, font, spans)

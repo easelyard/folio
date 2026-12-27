@@ -2,7 +2,7 @@ import { presetWarnings } from '../fonts/fallback.js'
 import { reportSlots } from './fontSlots.js'
 import { FeatureHost } from './features.js'
 import { paintShape } from '../drawing/shape.js'
-import { applyFont, paintText } from '../render/advances.js'
+import { applyFont, paintAdvance, paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
 import { ascent, cellHeight, runCell, selectionBaseline, type TextItem } from './characters.js'
 import type { Font } from './styles.js'
@@ -17,7 +17,7 @@ import { Images } from '../drawing/images.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
 import { paintTextPath } from './vml.js'
-import { displayText } from './typography.js'
+import { displayText, leaderUnitsPerPixel } from './typography.js'
 import { fillNode, type Theme } from '../drawing/style.js'
 function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number, w: number) {
   const kind = font.underline
@@ -47,6 +47,35 @@ function underline(c: CanvasRenderingContext2D, font: Font, x: number, y: number
   }
   c.stroke()
   c.restore()
+}
+
+function drawLeaders(
+  paint: PaintContext,
+  item: Readonly<TextItem>,
+  x: number,
+  y: number,
+  width: number,
+) {
+  const { leader, leaderAdvance, font } = item
+  if (!leader || !leaderAdvance) return
+  const c = paint.canvas
+  const scale = applyFont(c, font)
+  if (font.vertical) {
+    const count = Math.min(1024, Math.floor(width / Math.max(1, leaderAdvance)))
+    if (count > 0) paintText(c, leader.repeat(count), x, y, scale, width)
+    return
+  }
+  // Fit complete glyph cells between the rounded tab edges. Use page
+  // coordinates so margins and nested text-box offsets retain the phase.
+  const origin = paint.inverse.multiply(c.getTransform()).e
+  const step = Math.round(leaderAdvance * leaderUnitsPerPixel)
+  const start = Math.ceil(Math.round((x + origin) * leaderUnitsPerPixel) / step)
+  const end = Math.floor(Math.round((x + origin + width) * leaderUnitsPerPixel) / step)
+  const count = Math.min(1024, end - start)
+  for (let i = 0; i < count; i++) {
+    const left = ((start + i) * step) / leaderUnitsPerPixel - origin
+    paintAdvance(c, leader, font, left, y, undefined, scale)
+  }
 }
 
 function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHost) {
@@ -82,8 +111,7 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHos
     try {
       if (font.noLigatures) c.textRendering = 'optimizeSpeed'
       if (text === '\t') {
-        if (item.leader && item.leaderCount)
-          paintText(c, item.leader.repeat(item.leaderCount), x, y + offset, applyFont(c, font), w)
+        drawLeaders(paint, item, x, y + offset, w)
       } else if (item.latinSpans) {
         host.paintLetters(c, displayText(text, font), font, item.latinSpans, inkX, y + offset)
       } else if (item.caseSpans) {

@@ -59,6 +59,7 @@ const leaders = new Map([
   ['hyphen', '-'],
   ['middleDot', '·'],
   ['underscore', '_'],
+  ['heavy', '_'],
 ])
 
 function tabStops(props: NodeRef[]) {

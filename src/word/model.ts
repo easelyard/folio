@@ -43,7 +43,7 @@ export type Item = Box &
         field?: string
         note?: Note
         leader?: string
-        leaderCount?: number
+        leaderAdvance?: number
         underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         caseSpans?: readonly CaseSpan[]
         /** Fitted Latin glyphs, including multi-character ligatures. */
