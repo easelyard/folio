@@ -73,10 +73,13 @@ function fullCell(text: string, font: Font) {
 }
 
 // Use the design advance before weight and scale. The fixed-pitch
-// Japanese families use a narrow U+00B7, the Chinese families a full cell.
+// Japanese faces use half a cell for the middle dot and the nonbreaking
+// hyphen. Chinese faces retain a full cell for the middle dot.
 function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
   if (table) return (japaneseAdvance(text[0], table) * em) / 256
-  return text.charCodeAt(0) < 128 || (text === '·' && font.fixedJapanese) ? em / 2 : em
+  return text.charCodeAt(0) < 128 || (font.fixedJapanese && (text === '·' || text === '‑'))
+    ? em / 2
+    : em
 }
 
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
@@ -570,7 +573,11 @@ export class WordMeasure {
         return
       if (profile.table) {
         for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
-      } else if (!korean && !fullCell(text, font)) return
+      } else if (!korean && !fullCell(text, font)) {
+        // Keep the hyphen joined to its neighbours, with the same
+        // calibrated advance as a plain hyphen in a fixed-pitch face.
+        if (!profile.substitute || !font.fixedJapanese || !/^[ -~‑]+$/u.test(text)) return
+      }
     }
     return profile
   }
@@ -919,16 +926,27 @@ export class WordMeasure {
       const profile = this.cellProfile(font, text)
       // Layout already assigned every adjusted kana origin. Suppress
       // canvas kerning when classic mode or tracking disabled a pair.
-      if (font.japanese && text.length > 1 && !profile?.substitute && kanaFamily(font.identity)) {
-        const ink = font.kerning === 'none' ? font : { ...font, kerning: 'none' as const }
+      if (
+        font.japanese &&
+        text.length > 1 &&
+        !profile?.substitute &&
+        (kanaFamily(font.identity) || (font.fixedJapanese && this.cellProfile(font)?.substitute))
+      ) {
+        const ink =
+          font.fixedJapanese || font.kerning === 'none'
+            ? font
+            : { ...font, kerning: 'none' as const }
         item.font = ink
-        // Contextual half-width forms can still tighten two marks
-        // independently of kerning. Break only those paint boundaries.
+        // Contextual half-width forms can tighten punctuation even with
+        // kerning off. A fixed-pitch substitute can also do this before
+        // an ideographic space. Keep the searchable run intact.
         let start = 0,
           x = 0
         let spans: CaseSpan[] | undefined
         for (let end = 1; end < text.length; end++) {
-          if (!punctuationMark(text[end - 1]) || !punctuationMark(text[end])) continue
+          if (!punctuationMark(text[end - 1])) continue
+          if (!punctuationMark(text[end]) && !(font.fixedJapanese && text[end] === '\u3000'))
+            continue
           spans ??= []
           spans.push({ start, end, x, font: ink })
           x += this.measure(text.slice(start, end), ink)
