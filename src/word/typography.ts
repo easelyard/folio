@@ -922,6 +922,17 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
+    if (item.caseSpans) {
+      // Leave complex clusters to the shaper and ASCII to its own profile.
+      if (!/[ -~\p{M}\p{Cf}\u{10000}-\u{10ffff}]/u.test(text)) {
+        for (const [i, span] of item.caseSpans.entries()) {
+          const advance = (item.caseSpans[i + 1]?.x ?? width) - span.x
+          span.font = this.fittedInk(text.slice(span.start, span.end), font, advance)
+        }
+        return
+      }
+      item.caseSpans = undefined
+    }
     if (!item.fitted && text !== '\t') {
       const profile = this.cellProfile(font, text)
       // Layout already assigned every adjusted kana origin. Suppress

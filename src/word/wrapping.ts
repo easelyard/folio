@@ -458,7 +458,8 @@ export function lineBuilder(
       markerFont,
       anchored,
       breakFont,
-      align === 'distribute' && !style.bidi && !metrics.vertical ? measurement : undefined,
+      measurement,
+      align === 'distribute' && !style.bidi && !metrics.vertical,
     )
     markerFont = undefined
     // Finish alignment in each range separately, then merge their

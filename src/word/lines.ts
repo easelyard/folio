@@ -11,7 +11,7 @@ import {
   type TextItem,
 } from './characters.js'
 import { adjustJapaneseLine, fitsGroup, hangable, hangingMark, leadingMark } from './japanese.js'
-import type { Item, Line } from './model.js'
+import type { CaseSpan, Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
 import { wordUnits, type WordMeasure } from './typography.js'
 
@@ -241,7 +241,8 @@ export function finishLine(
   marker?: Font,
   alignedTab = false,
   breakFont?: Font,
-  distribute?: WordMeasure,
+  measurement?: WordMeasure,
+  distribute = false,
 ): Line & { baseline: number } {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
@@ -651,7 +652,7 @@ export function finishLine(
   }
   // Only an authored distribute alignment shares space inside a word.
   // Preserve the word-space adjustment on Western lines.
-  if (justify && distribute && !gaps && extra > 0.001) {
+  if (justify && distribute && measurement && !gaps && extra > 0.001) {
     const expanded: Item[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
@@ -664,7 +665,7 @@ export function finishLine(
         item.text.length > 1 &&
         westernWord.test(item.text)
       )
-        distribute.splitWord(item, expanded)
+        measurement.splitWord(item, expanded)
       else expanded.push(item)
     }
     visible += expanded.length - items.length
@@ -750,6 +751,8 @@ export function finishLine(
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []
   let previousAdjusted = false
+  let spans: CaseSpan[] | undefined
+  const punctuation = (ch: string) => ch > '~' && /[\p{P}\u3000]/u.test(ch)
   for (const item of items) {
     // Only a cell whose advance actually changed needs to stay separate.
     // Discard temporary spacing budgets before retaining the painted line.
@@ -782,9 +785,26 @@ export function finishLine(
       prev.text !== '\t' &&
       Math.abs(prev.x + prev.width - item.x) < 0.001
     ) {
+      // Fallback punctuation may be proportional or acquire contextual
+      // half-width forms. Preserve measured origins inside the selection.
+      const { font, text } = item
+      const start = prev.text.length
+      if (
+        font.chinese &&
+        !font.caps &&
+        (punctuation(prev.text[start - 1]) || punctuation(text[0])) &&
+        measurement?.cellProfile(font)?.substitute
+      ) {
+        spans ??= [{ start: 0, end: start, x: 0, font }]
+        spans.push({ start, end: start + text.length, x: prev.width, font })
+        prev.caseSpans = spans
+      } else if (spans) spans[spans.length - 1].end += text.length
       prev.text += item.text
       prev.width += item.width
-    } else compact.push(item)
+    } else {
+      spans = undefined
+      compact.push(item)
+    }
     previousAdjusted = adjusted
   }
 

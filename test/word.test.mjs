@@ -1597,6 +1597,39 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
   assert.equal(selected(textLines(disabled)[5]), pair.slice(0, 32))
 })
 
+test('Word preserves fixed Chinese cell origins when painting a substitute', async (t) => {
+  const page = await openPage(t)
+  // Exercise substitution even when SimSun is installed.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const font = Object.getOwnPropertyDescriptor(proto, 'font')
+    Object.defineProperty(proto, 'font', {
+      ...font,
+      set(value) {
+        font.set.call(this, value.replace(/SimSun|宋体/gi, 'MissingSerif'))
+      },
+    })
+  })
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:r><w:rPr><w:rFonts w:eastAsia="SimSun" w:hint="eastAsia"/>
+      <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/><w:kern w:val="0"/>
+      </w:rPr><w:t>春·夏」），</w:t></w:r></w:p>
+    </w:body></w:document>`),
+  })
+  const origins = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    Object.assign(canvas, file.pageSize(0))
+    const c = canvas.getContext('2d')
+    const x = []
+    c.fillText = (_, left, y) => x.push(c.getTransform().transformPoint({ x: left, y }).x)
+    await file.renderPage(0, canvas)
+    return x.map((value) => Math.round(value - x[0]))
+  })
+  assert.deepEqual(origins, [0, 16, 32, 48, 64, 80])
+})
+
 test('Word fits a SimSun bullet in half a cell with punctuation compression', async (t) => {
   const page = await openPage(t)
   const text = '漢漢•漢漢漢'
