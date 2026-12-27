@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { presetConstants } from '../scripts/presets.mjs'
 
 test('shared value axes respect all series, label space and explicit units', async (t) => {
   const browser = await chromium.launch(
@@ -39,4 +40,106 @@ test('shared value axes respect all series, label space and explicit units', asy
   }
   assert.ok(result.tall.length > result.short.length)
   assert.deepEqual(result.fixed, [-5, 0, 5, 10])
+})
+
+test('3D columns respect depth, labels, negative fills and legend spacing', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const { outputFiles } = await build({
+    entryPoints: ['src/charts/chart.ts'],
+    define: await presetConstants(),
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const [flat, rotated, reversed, negative, gaps] = await page.evaluate(async (code) => {
+    const { drawChart } = await import(
+      URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+    )
+    const series = (name, color, value, options = '') => `<ser><tx><v>${name}</v></tx>
+      <spPr><solidFill><srgbClr val="${color}"/></solidFill></spPr>${options}
+      <cat><strLit><pt idx="0"><v>June</v></pt></strLit></cat>
+      <val><numLit><pt idx="0"><v>${value}</v></pt></numLit></val></ser>`
+    async function render(angle, reverse = false) {
+      const xml = `<chartSpace><chart><view3D><rotX val="${angle}"/><rotY val="${angle}"/>
+          <rAngAx val="1"/></view3D><plotArea><bar3DChart>
+          <barDir val="col"/><grouping val="standard"/>
+          ${series('Near', 'ff0000', 2)}${series('Far', '00ff00', 4)}
+          <axId val="1"/><axId val="2"/><axId val="3"/></bar3DChart>
+          <catAx><axId val="1"/><title><tx><v>Month</v></tx></title></catAx>
+          <valAx><axId val="2"/><scaling><min val="0"/><max val="4"/></scaling><title><tx><v>Count</v></tx></title></valAx>
+          <serAx><axId val="3"/><scaling><orientation val="${reverse ? 'maxMin' : 'minMax'}"/></scaling>
+          <delete val="${Number(reverse)}"/></serAx></plotArea></chart></chartSpace>`
+      const chart = new DOMParser().parseFromString(xml, 'application/xml').documentElement
+      const el = document.createElement('canvas')
+      el.width = 480
+      el.height = 320
+      const canvas = el.getContext('2d')
+      const items = []
+      await drawChart({ canvas, items, inverse: new DOMMatrix() }, {}, chart, {}, 480, 320, {})
+      const pixels = canvas.getImageData(0, 0, 480, 320).data
+      const red = [],
+        green = []
+      let sides = 0
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b] = pixels.subarray(i, i + 3)
+        const x = (i / 4) % 480
+        if (!b && !g && r === 255) red.push(x)
+        if (!b && !r && g === 255) green.push(x)
+        if (!b && !g && r > 100 && r < 240) sides++
+      }
+      const center = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
+      return { x: center(green) - center(red), sides, labels: items.map((i) => i.text) }
+    }
+    // Two negative segments on an otherwise empty plot. The second
+    // series opts out of inversion and keeps its authored color.
+    const xml = `<chartSpace><chart><plotArea><bar3DChart>
+      <barDir val="col"/><grouping val="stacked"/>
+      ${series('A', 'ff0000', -2)}
+      ${series('B', '00ff00', -2, '<invertIfNegative val="0"/>')}
+      <axId val="1"/><axId val="2"/></bar3DChart>
+      <catAx><axId val="1"/><delete val="1"/></catAx>
+      <valAx><axId val="2"/><scaling><min val="-4"/><max val="0"/></scaling><delete val="1"/></valAx>
+      </plotArea></chart><spPr><noFill/></spPr></chartSpace>`
+    const chart = new DOMParser().parseFromString(xml, 'application/xml').documentElement
+    const canvas = document.createElement('canvas').getContext('2d')
+    await drawChart({ canvas, items: [], inverse: new DOMMatrix() }, {}, chart, {}, 300, 150, {})
+    const color = (y) => Array.from(canvas.getImageData(150, y, 1, 1).data)
+    const row = canvas.getImageData(0, 45, 300, 1).data
+    const outlined = row.some(
+      (v, i) => i % 4 === 3 && v > 64 && row[i - 3] + row[i - 2] + row[i - 1] === 0,
+    )
+    const negative = [color(45), color(105), outlined]
+    // Different label widths still leave equal gaps across a single row.
+    const space = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">
+        <chart><plotArea><bar3DChart><barDir val="col"/><grouping val="standard"/>
+          ${series('A', 'ff0000', 1)}${series('North', '00ff00', 2)}${series('Southeast', '0000ff', 3)}
+        </bar3DChart></plotArea><legend><legendPos val="b"/></legend></chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    canvas.canvas.width = 600
+    canvas.canvas.height = 300
+    const page = { canvas, items: [], inverse: new DOMMatrix() }
+    await drawChart(page, {}, space, {}, 600, 300, {}, undefined, 'presentation')
+    const [a, b, c] = page.items.filter((item) => ['A', 'North', 'Southeast'].includes(item.text))
+    return [
+      await render(0),
+      await render(25),
+      await render(25, true),
+      negative,
+      [b.x - a.x - a.width, c.x - b.x - b.width],
+    ]
+  }, outputFiles[0].text)
+  assert.ok(gaps[0] > 0 && Math.abs(gaps[1] - gaps[0]) < 0.5)
+  assert.ok(Math.abs(flat.x) < 1)
+  assert.ok(rotated.x > 20)
+  assert.ok(rotated.sides > 500)
+  assert.deepEqual(negative, [[255, 255, 255, 255], [0, 255, 0, 255], true])
+  assert.ok(reversed.x < -20)
+  assert.ok(!reversed.labels.includes('Near') && !reversed.labels.includes('Far'))
+  assert.ok(['June', 'Near', 'Far', 'Month', 'Count'].every((s) => rotated.labels.includes(s)))
 })

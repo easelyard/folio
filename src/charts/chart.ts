@@ -8,6 +8,7 @@ import { type RangeLookup } from './model.js'
 import { chartContext } from './tools.js'
 import { chartBounds } from './legend.js'
 import { layoutPlot } from './layout.js'
+import { bar3D } from './bar3d.js'
 import { paintAxes } from './axes.js'
 import { paintCartesian } from './cartesian.js'
 import { paintRadial } from './radial.js'
@@ -82,11 +83,15 @@ export async function drawChart(
         c.restore()
       }
     }
-    const axisLabels = paintAxes(ctx, plot)
     const output = dataLabels(ctx, plot)
-    // Paths clip to the plot. Symbols and labels paint above the data in chart space.
-    paintCartesian(ctx, plot, output)
-    paintRadial(ctx, plot, output)
+    const axisLabels = plot.camera
+      ? bar3D(ctx, plot, plot.first, output, plot.camera)
+      : paintAxes(ctx, plot)
+    if (!plot.camera) {
+      // Paths clip to the plot. Symbols and labels paint above the data in chart space.
+      paintCartesian(ctx, plot, output)
+      paintRadial(ctx, plot, output)
+    }
     frame(get(chart, 'plotArea'), plot.l, plot.t, plot.width, plot.height)
     for (const render of axisLabels) render()
     for (const render of output.labels) render()

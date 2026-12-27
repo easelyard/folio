@@ -1,6 +1,7 @@
 import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { formatted, percentFormat, scale, val, type Group, maxAutoIntervals } from './model.js'
 import { bubblePadding, clamp, type ChartContext } from './tools.js'
+import { barProjection } from './projection.js'
 import { classicTicks, axisAngle, tickText } from './wrapping.js'
 
 // Normalized stacks show shares rather than the series' source units.
@@ -202,6 +203,20 @@ export function valueAxes(
     const percent = related.every((g) => g.percent)
     const format = valueFormat(group.axis, related)
     const zero = related.some((g) => ['bar', 'area'].includes(g.type) || g.stacked)
+    if (automatic && ctx.groups?.length === 1 && group.node.localName === 'bar3DChart') {
+      // The projected value edge, before subtracting labels, sets
+      // the number of available ticks. Leave the extrema unpadded.
+      const camera = barProjection(ctx, group, { l: 0, t: 0, r: width, b: height }, width)
+      const z = !horizontal && camera.left ? 1 - camera.front : camera.front
+      const [x, y] = camera.project(0, 0, z)
+      const [r, b] = camera.project(Number(horizontal), Number(!horizontal), z)
+      const fit = numericIntervals(ctx, group.axis, axisSize, Math.hypot(r - x, b - y), horizontal)
+      axes.set(
+        group.axis,
+        scale(group.axis, values, { format, percent, padding: 0, slide: { fit, category: true } }),
+      )
+      continue
+    }
     // Like XY charts, automatic category plots choose the major unit
     // before allocating label margins. A percent stack already spans
     // its full range. Other percentage formats keep their own fitting.

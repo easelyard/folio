@@ -194,7 +194,6 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
     cell && entries.some(({ g, s }) => g.type === 'scatter' && s.line !== 'transparent')
   const inline = !!cell && !vertical
   function pack(n: number) {
-    const gap = cell ? 0 : n * 0.9
     const pitch = classic ? (cell ? cell * 0.99 : n * legendCell) + 2 * padding : n * 1.25
     const extent = inline ? w * 0.9 : Math.max(n * 2, r - l)
     const items = entries.map((entry) => {
@@ -215,21 +214,27 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
     const widest = total > extent ? items.reduce((m, v) => Math.max(m, v.width), 0) : 0
     const rows = widest ? Math.ceil(items.length / Math.max(1, Math.floor(extent / widest))) : 1
     const columns = Math.ceil(items.length / rows)
-    const spread = total && !widest ? Math.min(1.2, extent / total) : 1
+    // Distribute a single row's spare width evenly before, between
+    // and after the entries. The outer two gaps disappear on centering.
+    const gap =
+      total && !widest
+        ? Math.min(total * 0.2, extent - total) / (items.length + 1)
+        : cell
+          ? 0
+          : n * 0.9
     const lines: { span: number; items: typeof items }[] = []
     for (const item of items) {
       if (widest) item.width = widest
-      const width = item.width * spread
       let current = lines.at(-1)
       if (
         !current ||
         vertical ||
-        (inline ? current.items.length >= columns : current.span + gap + width > extent)
+        (inline ? current.items.length >= columns : current.span + gap + item.width > extent)
       ) {
         current = { span: 0, items: [] }
         lines.push(current)
       }
-      current.span += (current.items.length ? gap : 0) + width
+      current.span += (current.items.length ? gap : 0) + item.width
       current.items.push(item)
     }
     const overlap = widest ? padding / 2 : 0
@@ -237,7 +242,6 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
       lines,
       pitch,
       overlap,
-      spread,
       gap,
       height: lines.length * pitch - (rows - 1) * overlap,
       span: lines.reduce((m, v) => Math.max(m, v.span), 0),
@@ -265,8 +269,6 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
       const y = startY + (row + 0.5) * layout.pitch - row * layout.overlap
       let x = vertical ? startX : (w - items.span) / 2
       for (const { entry, key, width } of items.items) {
-        const inset = (width * (layout.spread - 1)) / 2
-        x += inset
         const { s, g, i } = entry
         if (lineKey(g)) {
           if (g.type === 'radar') {
@@ -301,7 +303,7 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
           ctx.c.fillRect(x + (classic ? (n - side) / 2 : 0), y - side / 2, side, side)
         }
         label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
-        x += width + inset + layout.gap
+        x += width + layout.gap
       }
     }
   }

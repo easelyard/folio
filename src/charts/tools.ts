@@ -96,7 +96,8 @@ export function chartContext(
     !get(chart, 'legend', 'layout', 'manualLayout')
   const categoryChart =
     slideLayout &&
-    groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName))
+    (groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName)) ||
+      (groups.length === 1 && groups[0].node.localName === 'bar3DChart'))
   const categoryPlot = automatic && categoryChart
   const radarPlot = automatic && slideLayout && groups.every((g) => g.type === 'radar')
   const roundPlot =
@@ -267,12 +268,18 @@ export function chartContext(
     c.lineTo(x2, y2)
     c.stroke()
   }
+  // 3D bars retain the default inverted fill even when stacked.
+  // Per-point and per-series flags take precedence over the chart type.
   const invertNegative = (g: Group, s: Series, p: Point) =>
     p.raw < 0 &&
     flag(
       p.node,
       'invertIfNegative',
-      flag(s.node, 'invertIfNegative', g.type === 'bar' && !g.stacked),
+      flag(
+        s.node,
+        'invertIfNegative',
+        g.type === 'bar' && (!g.stacked || g.node.localName === 'bar3DChart'),
+      ),
     )
   // Only a lone bar or line series can vary by category. A point
   // override can still require individual keys with variation disabled.
@@ -280,7 +287,7 @@ export function chartContext(
   const vary =
     single &&
     (single.type === 'bar' || single.type === 'line') &&
-    flag(single.node, 'varyColors', true)
+    flag(single.node, 'varyColors', single.node.localName !== 'bar3DChart')
   function pointKeys(g: Group) {
     if (circular(g)) return true
     if (g !== single) return false

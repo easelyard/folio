@@ -1,5 +1,6 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
 import { axisAngle, categoryLayout, classicTicks, tickText } from './wrapping.js'
+import { depthLabels, barProjection } from './projection.js'
 import { get, px, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
@@ -336,6 +337,19 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     height = b - t
     if (width < 8 || (!compact && height < 8)) return
   }
+  const volume = groups.length === 1 && first?.node.localName === 'bar3DChart'
+  const seriesAxis = volume ? depthLabels(ctx, first, { l, r, t, b }, bounds) : undefined
+  if (seriesAxis && !rect) {
+    if (seriesAxis.left) l = Math.max(l, bounds.l + seriesAxis.span)
+    else r = Math.min(r, bounds.r - seriesAxis.span)
+    if (seriesAxis.extra) {
+      b -= Math.min(seriesAxis.extra, height / 3)
+      height = b - t
+    }
+    width = r - l
+    if (width < 8 || height < 8) return
+  }
+  const camera = volume ? barProjection(ctx, first, { l, t, r, b }, bounds.r - bounds.l) : undefined
   const plotFill = fillNode(get(chart, 'plotArea', 'spPr'))
   if (plotFill) {
     c.save()
@@ -360,6 +374,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     width,
     height,
     classic,
+    camera,
+    seriesAxis,
     bubbleLength: ctx.xy ? Math.min(bounds.r - bounds.l, bounds.b - bounds.t) + 12 * pt : undefined,
     catTicks,
     cartesian,

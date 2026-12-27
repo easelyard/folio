@@ -5,6 +5,34 @@ import type { ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
 import { axisCrossing } from './scales.js'
 
+// Axis titles occupy the margins reserved by layoutPlot, including
+// when the ticks and series are projected into a 3D plot.
+export function paintAxisTitle(ctx: ChartContext, plot: Plot, axis: NodeRef, category = false) {
+  const text = category ? plot.catTitle : title(get(axis, 'title'))
+  if (!text) return
+  const { c, label, size } = ctx
+  const { l, r, t, b, width, height, horizontal, labels, catSize } = plot
+  function verticalTitle(text: string, x: number) {
+    c.save()
+    c.translate(x, (t + b) / 2)
+    c.rotate(-Math.PI / 2)
+    label(text, 0, 0, height)
+    c.restore()
+  }
+  if (category) {
+    if (horizontal) verticalTitle(text, size)
+    else {
+      const extra = !plot.highCategory && labels ? labels.depth - catSize * 1.5 : 0
+      label(text, (l + r) / 2, b + size * 2.35 + extra, width)
+    }
+  } else {
+    const opposite = plot.oppositeAxis(axis)
+    const span = plot.sideWidth.get(axis) ?? 0
+    if (horizontal) label(text, (l + r) / 2, opposite ? t - 2.3 * size : b + 2.3 * size, width)
+    else verticalTitle(text, opposite ? r + span + size * 0.6 : l - span - size * 0.6)
+  }
+}
+
 export function paintAxes(ctx: ChartContext, plot: Plot) {
   const { c, label, line, epoch, gridInk, size, textSize, theme, count } = ctx
   const {
@@ -22,20 +50,12 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
     catSize,
     catTicks,
     classic,
-    catTitle,
     labels,
     showCat,
     sideWidth,
     categoryRatio,
     between,
   } = plot
-  function verticalTitle(text: string, x: number) {
-    c.save()
-    c.translate(x, (t + b) / 2)
-    c.rotate(-Math.PI / 2)
-    label(text, 0, 0, height)
-    c.restore()
-  }
   function numberLabel(
     text: string,
     x: number,
@@ -108,7 +128,6 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const ticks = classic ? classicTicks(ctx, axis, axisSize) : undefined
       const tickStyle = ticks ?? tickText(ctx, axis, axisSize)
       const angle = axisAngle(axis)
-      const text = title(get(axis, 'title'))
       const span = sideWidth.get(axis) ?? 0
       const axisX = opposite ? r : valueX,
         axisY = opposite ? t : valueY
@@ -157,10 +176,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const edge = chartColor(axis, theme, axisInk, true)
       if (horizontal) line(l, axisY, r, axisY, edge)
       else line(axisX, t, axisX, b, edge)
-      if (text) {
-        if (horizontal) label(text, (l + r) / 2, opposite ? t - 2.3 * size : b + 2.3 * size, width)
-        else verticalTitle(text, opposite ? r + span + size * 0.6 : l - span - size * 0.6)
-      }
+      paintAxisTitle(ctx, plot, axis)
     }
     if (!flag(cat, 'delete')) {
       if (numericX) {
@@ -234,16 +250,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const edge = chartColor(cat, theme, axisInk, true)
       if (horizontal) line(catX, t, catX, b, edge)
       else line(l, catY, r, catY, edge)
-      if (catTitle) {
-        if (horizontal) verticalTitle(catTitle, size)
-        else
-          label(
-            catTitle,
-            (l + r) / 2,
-            b + size * 2.35 + (catSign > 0 && labels ? labels.depth - catSize * 1.5 : 0),
-            width,
-          )
-      }
+      paintAxisTitle(ctx, plot, cat, true)
     }
   }
 
