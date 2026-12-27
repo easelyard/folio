@@ -282,6 +282,8 @@ export function finishLine(
       ? markerAscent(marker)
       : undefined
   let dominant: Font | undefined
+  let spacedBorder = false,
+    tallestCell = 0
   let useRunCells = false
   let plainLine: boolean | undefined
   // Only the field after the last typed tab can absorb spacing adjustments.
@@ -294,6 +296,12 @@ export function finishLine(
       if (i === 0 && labelTop !== undefined) continue
       if (item.text === '\t') start = i + 1
       const font = item.font
+      // A border beginning with an ordinary space contributes no extra
+      // line height. A nonbreaking space retains the border clearance.
+      if (font.border && !metrics.legacy) {
+        const prior = items[i - 1]
+        if (prior?.kind !== 'text' || prior.font !== font) spacedBorder = item.text.startsWith(' ')
+      }
       size = Math.max(size, font.referenceSize ?? font.size + Math.abs(font.shift))
       let visible = !!item.text.trim()
       // A nonbreaking space reserves a descender beside a picture.
@@ -332,17 +340,16 @@ export function finishLine(
           font.referenceSize && font.ascent !== undefined
             ? font.referenceSize * font.ascent
             : cellAscent(font) + font.shift
+        const cellPitch = cellHeight(font, font.referenceSize)
+        const pad = font.border && !spacedBorder ? verticalInset(font.border) : 0
+        tallestCell = Math.max(tallestCell, cellPitch + 2 * pad)
         if (font.border || font.vertical) {
-          const pad = font.border ? verticalInset(font.border) : 0
           decorated ||= !!font.border
           runAbove = Math.max(runAbove, top + pad)
-          runBelow = Math.max(
-            runBelow,
-            (font.vertical ? item.height : cellHeight(font)) - top + pad,
-          )
+          runBelow = Math.max(runBelow, (font.vertical ? item.height : cellPitch) - top + pad)
         }
         ascent = Math.max(ascent, top)
-        descent = Math.max(descent, cellHeight(font, font.referenceSize) - top)
+        descent = Math.max(descent, cellPitch - top)
       }
     } else if (item.kind === 'formula') {
       mathSize = Math.max(mathSize, item.box.displaySize ?? 0)
@@ -381,6 +388,19 @@ export function finishLine(
   }
   const textOnly = !above && !below && !imageHeight
   const font = dominant ?? base
+  // Reserve the complete visible cell before applying a paragraph minimum
+  // or line multiple. A border may set the descent even on a smaller run.
+  const measureCells =
+    textOnly &&
+    !metrics.legacy &&
+    dominant?.ascent !== undefined &&
+    (rule === 'atLeast' || (decorated && rule === 'auto'))
+  if (measureCells) {
+    useRunCells = true
+    ascent = Math.max(ascent, runAbove)
+    descent = Math.max(descent, runBelow)
+    runAbove = runBelow = 0
+  }
   // On the grid the marker can raise the ascent before snapping. Only
   // the body contributes descent, even when the marker is larger.
   if (grid && labelTop !== undefined) {
@@ -404,6 +424,9 @@ export function finishLine(
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
   const autoHeight = !grid && (above || below) ? pitch : natural
+  // Additional lines use the tallest individual cell, even if the
+  // maximum ascent and descent belong to different runs.
+  const multiple = number(spacing, 240)
   // On a WordprocessingML grid the line multiple applies to a single
   // grid pitch. Tall text still needs enough whole bands for its cell.
   const line =
@@ -412,8 +435,10 @@ export function finishLine(
       : rule === 'atLeast'
         ? Math.max(natural, twips(spacing))
         : grid > 0 && textOnly && !metrics.legacy
-          ? Math.max(natural, (grid * number(spacing, 240)) / 240)
-          : (autoHeight * number(spacing, 240)) / 240
+          ? Math.max(natural, (grid * multiple) / 240)
+          : measureCells && multiple > 240
+            ? autoHeight + ((multiple - 240) * tallestCell) / 240
+            : (autoHeight * multiple) / 240
   // Word rounds the combined extent to twips before counting grid lines.
   // Icons that already fit in the text line keep their normal placement.
   const pictureTwips = Math.round((pictureAbove + pictureBelow) * 15)
