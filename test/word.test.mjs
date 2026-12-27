@@ -1652,16 +1652,16 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
   assert.equal(selected(textLines(disabled)[5]), pair.slice(0, 32))
 })
 
-test('Word preserves fixed Chinese cell origins when painting a substitute', async (t) => {
+test('Word preserves East Asian cell origins when painting a substitute', async (t) => {
   const page = await openPage(t)
-  // Exercise substitution even when SimSun is installed.
+  // Exercise substitution even when the requested fonts are installed.
   await page.evaluate(() => {
     const proto = CanvasRenderingContext2D.prototype
     const font = Object.getOwnPropertyDescriptor(proto, 'font')
     Object.defineProperty(proto, 'font', {
       ...font,
       set(value) {
-        font.set.call(this, value.replace(/SimSun|宋体/gi, 'MissingSerif'))
+        font.set.call(this, value.replace(/SimSun|宋体|MS Gothic|ＭＳ ゴシック/gi, 'MissingSerif'))
       },
     })
   })
@@ -1671,6 +1671,9 @@ test('Word preserves fixed Chinese cell origins when painting a substitute', asy
       <w:p><w:r><w:rPr><w:rFonts w:eastAsia="SimSun" w:hint="eastAsia"/>
       <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/><w:kern w:val="0"/>
       </w:rPr><w:t>春·夏」），</w:t></w:r></w:p>
+      <w:p><w:r><w:rPr><w:rFonts w:eastAsia="MS Gothic"/>
+      <w:lang w:eastAsia="ja-JP"/><w:sz w:val="21"/>
+      </w:rPr><w:t xml:space="preserve">　　（春</w:t></w:r></w:p>
     </w:body></w:document>`),
   })
   const origins = await render(page, doc, async (file) => {
@@ -1682,7 +1685,7 @@ test('Word preserves fixed Chinese cell origins when painting a substitute', asy
     await file.renderPage(0, canvas)
     return x.map((value) => Math.round(value - x[0]))
   })
-  assert.deepEqual(origins, [0, 16, 32, 48, 64, 80])
+  assert.deepEqual(origins, [0, 16, 32, 48, 64, 80, 0, 28, 42])
 })
 
 test('Word fits a SimSun bullet in half a cell with punctuation compression', async (t) => {

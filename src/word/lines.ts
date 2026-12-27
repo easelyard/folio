@@ -10,7 +10,14 @@ import {
   verticalInset,
   type TextItem,
 } from './characters.js'
-import { adjustJapaneseLine, fitsGroup, hangable, hangingMark, leadingMark } from './japanese.js'
+import {
+  adjustJapaneseLine,
+  fitsGroup,
+  hangable,
+  hangingMark,
+  leadingMark,
+  punctuationMark,
+} from './japanese.js'
 import type { CaseSpan, Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
 import { wordUnits, type WordMeasure } from './typography.js'
@@ -789,10 +796,20 @@ export function finishLine(
       // half-width forms. Preserve measured origins inside the selection.
       const { font, text } = item
       const start = prev.text.length
+      const left = prev.text[start - 1],
+        right = text[0]
+      // Fixed Japanese substitutes also shorten the bearing of an
+      // opening mark after an ideographic space. Preserve adjacent
+      // punctuation cuts when retaining the measured origins.
+      const japanesePair =
+        font.japanese &&
+        font.fixedJapanese &&
+        (left === '\u3000'
+          ? /\p{Ps}/u.test(right)
+          : punctuationMark(left) && (right === '\u3000' || punctuationMark(right)))
       if (
-        font.chinese &&
         !font.caps &&
-        (punctuation(prev.text[start - 1]) || punctuation(text[0])) &&
+        (japanesePair || (font.chinese && (punctuation(left) || punctuation(right)))) &&
         measurement?.cellProfile(font)?.substitute
       ) {
         spans ??= [{ start: 0, end: start, x: 0, font }]
