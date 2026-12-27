@@ -191,7 +191,9 @@ function joinRows(upper: CellLayout[], lower: CellLayout[]) {
     end: number,
     rule?: Edge,
   ) => {
-    if (rule?.width && end > start)
+    // Different span sums can leave a sub-twip sliver of an exposed
+    // rule. Such a fragment would reserve the full border height.
+    if (rule?.width && end > start + 0.001)
       (cell.seams ??= []).push({ x: start, width: end - start, borders: { [side]: rule } })
   }
   let top = upper[0]?.x,

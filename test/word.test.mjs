@@ -912,6 +912,23 @@ test('Word classic AutoFit uses the East Asian document default for Chinese text
   }
 })
 
+test('Word shares one border across merged and unmerged rows', async (t) => {
+  const page = await openPage(t)
+  const cell = (text, span = 1) => `<w:tc><w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>
+    <w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr>
+      <w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body><w:tbl>
+      <w:tblPr><w:tblBorders><w:insideH w:val="single" w:sz="8"/></w:tblBorders></w:tblPr>
+      <w:tblGrid>${'<w:gridCol w:w="1600"/>'.repeat(3)}</w:tblGrid>
+      <w:tr>${cell('A', 3)}</w:tr><w:tr>${cell('B')}${cell('C')}${cell('D')}</w:tr>
+    </w:tbl></w:body></w:document>`),
+  })
+  const [[a, b]] = await render(page, doc)
+  // One 12pt line and one 1pt rule, even when the sums differ by roundoff.
+  assert.ok(Math.abs((b.y - a.y) * 0.75 - 13) < 0.01)
+})
+
 test('Word AutoFit reserves nested table margins and omits the closing paragraph', async (t) => {
   const page = await openPage(t)
   const paragraph = (
