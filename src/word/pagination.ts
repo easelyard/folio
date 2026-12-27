@@ -87,6 +87,8 @@ function paper(section: Section) {
 export type Sheet = ReturnType<typeof paper>
 
 export interface PaperPage {
+  // The body uses logical coordinates. Decorations stay in paper space.
+  vertical?: { left: number; width: number }
   size: PageSize
   items: Item[]
   header: Item[]
@@ -119,11 +121,10 @@ function place(page: PaperPage, items: Item[], x: number, y: number) {
       continue
     // Leave room for font overhang, descenders and borders when folding.
     const pad = item.kind === 'text' ? item.font.size * 0.3 + 2 : 2
-    page.size.top = Math.max(0, Math.min(page.size.top, box.y - pad))
-    page.size.bottom = Math.max(
-      0,
-      Math.min(page.size.bottom, page.size.height - box.y - box.height - pad),
-    )
+    const top = page.vertical ? box.x : box.y
+    const depth = page.vertical ? box.width : box.height
+    page.size.top = Math.max(0, Math.min(page.size.top, top - pad))
+    page.size.bottom = Math.max(0, Math.min(page.size.bottom, page.size.height - top - depth - pad))
   }
 }
 
@@ -322,14 +323,28 @@ function paginateBody(
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
     const columns = sectionColumns(section.props, content, width)
-    const wrapBody = !!wrapped && !columns
+    // Section textDirection (w:sectPr) applies to the main story.
+    // Keep tables, drawings and notes in their physical coordinate systems.
+    const vertical =
+      !layout.styles.legacy &&
+      !columns &&
+      !endnotes.length &&
+      value(get(section.props, 'textDirection')) === 'tbRl' &&
+      section.content.every(
+        (block) =>
+          block.localName === 'p' &&
+          !block.querySelector(
+            '*|drawing,*|pict,*|object,*|framePr,*|footnoteReference,*|endnoteReference,*|oMath',
+          ),
+      )
+    const wrapBody = !!wrapped && !columns && !vertical
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
     previousColumn = undefined
     let column = nextColumn ? nextColumn.index + 1 : 0
-    const columnWidth = () => frames?.[column].width ?? content
-    const columnLeft = () => left + (frames?.[column].left ?? 0)
+    const columnWidth = () => frames?.[column].width ?? page.vertical?.width ?? content
+    const columnLeft = () => (page.vertical?.left ?? left) + (frames?.[column].left ?? 0)
     const start = value(get(section.props, 'pgNumType'), 'start')
     numberNext = number(start, numberNext)
 
@@ -378,7 +393,7 @@ function paginateBody(
         }
         const margin = header ? sheet.top : sheet.bottom
         const { height: depth, areas } = known ? story.resolve(known) : story.initial
-        if (areas) page.exclusions = (page.exclusions ?? []).concat(areas)
+        if (areas && !vertical) page.exclusions = (page.exclusions ?? []).concat(areas)
         const reserved = Math.min(height * 0.45, Math.max(margin, edge + depth))
         if (header) page.start = reserved
         else page.end = height - reserved
@@ -389,6 +404,13 @@ function paginateBody(
       if (border) {
         if (value(borderProps, 'zOrder') === 'back') page.header.unshift(border)
         else page.footer.push(border)
+      }
+      if (vertical) {
+        // Inline progression starts below the physical header. Each
+        // succeeding line consumes space from the right margin to the left.
+        page.vertical = { left: page.start, width: page.end - page.start }
+        page.start = sheet.right
+        page.end = width - left
       }
       output.push(page)
       y = page.start
@@ -401,6 +423,7 @@ function paginateBody(
       last &&
       !breakAtBoundary &&
       (type === 'continuous' || !!nextColumn) &&
+      !!last.vertical === vertical &&
       last.size.width === width &&
       last.size.height === height
     const previousMarkAfter = continuous && !nextColumn ? markAfter : undefined
@@ -580,7 +603,7 @@ function paginateBody(
         pitch,
         [],
         undefined,
-        wrapBody ? { wrapBody } : undefined,
+        wrapBody || vertical ? { wrapBody, vertical } : undefined,
       )
       measured.set(index, { paragraph: p, width })
       return p

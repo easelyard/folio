@@ -70,6 +70,7 @@ export function paragraphStyle(
   width: number,
   grid: number,
   table: NodeRef[],
+  vertical = false,
 ) {
   const {
     props,
@@ -160,6 +161,7 @@ export function paragraphStyle(
       ? get(single, 'rPr')
       : undefined
   const metrics = {
+    vertical,
     base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,
     westernLayout,

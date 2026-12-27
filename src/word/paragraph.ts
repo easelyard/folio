@@ -22,6 +22,10 @@ import { paragraphStyle } from './paragraphStyle.js'
 import { lineBuilder } from './wrapping.js'
 
 // Isolated CJK tokens can carry combining marks or variation selectors.
+// Keep supplementary ideographs in separate cells, including their
+// combining marks and ideographic variation selectors.
+const columnTokens =
+  /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\ufe10-\ufe6f\uff00-\uffef\p{Script=Han}\-/‐]+[-/‐]?|.\p{Mark}*/gu
 const slotTokens = new RegExp('(?:' + tokens.source + ')\\p{Mark}*', tokens.flags)
 
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
@@ -122,6 +126,7 @@ export class Layout {
     flow?: {
       nextWidth?: (line: Line, tail?: number) => number
       wrapBody?: boolean
+      vertical?: boolean
       bands?: DrawingBands
     },
   ): Paragraph {
@@ -132,7 +137,7 @@ export class Layout {
     const style =
       prior && (nextWidth || bands || prior.metrics.end !== width - prior.right)
         ? { ...prior, metrics: { ...prior.metrics, end: width - prior.right } }
-        : (prior ?? paragraphStyle(this.styles, p, width, grid, table))
+        : (prior ?? paragraphStyle(this.styles, p, width, grid, table, flow?.vertical))
     if (!prior) cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, align } = metrics
@@ -254,7 +259,9 @@ export class Layout {
               ? projectSymbols(run, style, builder, measure)
               : undefined
           let spaceFont: Font | undefined
-          for (const token of run.text.matchAll(run.slot ? slotTokens : tokens)) {
+          for (const token of run.text.matchAll(
+            metrics.vertical ? columnTokens : run.slot ? slotTokens : tokens,
+          )) {
             const text = token[0]
             const after = run.text[token.index + text.length] ?? following
             if (text !== ' ') leading = false
@@ -264,7 +271,7 @@ export class Layout {
                 run,
                 base,
                 leading,
-                style.wrapping.classicSpaces,
+                metrics.vertical || style.wrapping.classicSpaces,
                 cursor.items.at(-1),
                 after,
               )

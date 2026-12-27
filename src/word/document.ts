@@ -1,4 +1,5 @@
 import { presetWarnings } from '../fonts/fallback.js'
+import { paintCell, uprightCell } from './vertical.js'
 import { reportSlots } from './fontSlots.js'
 import { FeatureHost } from './features.js'
 import { paintShape } from '../drawing/shape.js'
@@ -78,7 +79,12 @@ function drawLeaders(
   }
 }
 
-function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHost) {
+function drawRun(
+  paint: PaintContext,
+  item: Readonly<TextItem>,
+  host: FeatureHost,
+  vertical: boolean,
+) {
   const { canvas: c } = paint
   const { font, text, width } = item
   const offset = selectionBaseline(font.size)
@@ -112,6 +118,8 @@ function drawRun(paint: PaintContext, item: Readonly<TextItem>, host: FeatureHos
       if (font.noLigatures) c.textRendering = 'optimizeSpeed'
       if (text === '\t') {
         drawLeaders(paint, item, x, y + offset, w)
+      } else if (vertical && !font.vertical && uprightCell(text)) {
+        paintCell(c, displayText(text, font), font, inkX, y + offset)
       } else if (item.latinSpans) {
         host.paintLetters(c, displayText(text, font), font, item.latinSpans, inkX, y + offset)
       } else if (item.caseSpans) {
@@ -139,7 +147,6 @@ async function draw(
   theme: Theme,
 ) {
   const report = presetWarnings(pkg.fonts)
-  const items = paint.compact ? page.items : page.header.concat(page.items, page.footer)
   const c = paint.canvas
   c.fillStyle = '#fff'
   c.fillRect(0, 0, page.size.width, page.size.height)
@@ -231,7 +238,7 @@ async function draw(
     else await images.draw(c, item.fill, w, h, theme)
     c.restore()
   }
-  async function paintItems(items: Item[]) {
+  async function paintItems(items: Item[], vertical = false) {
     const layers = items.filter(
       (item): item is ImageItem => item.kind === 'image' && floating(item),
     )
@@ -258,7 +265,7 @@ async function draw(
           }
           drawBorders(c, item)
         } else {
-          drawRun(paint, item, host)
+          drawRun(paint, item, host, vertical)
           if (report) reportSlots(item.font, item.text, report)
         }
       }
@@ -267,7 +274,20 @@ async function draw(
     }
     for (const item of layers) if (!item.behind) await image(item)
   }
-  await paintItems(items)
+  if (!page.vertical) {
+    await paintItems(paint.compact ? page.items : page.header.concat(page.items, page.footer))
+    return
+  }
+  if (!paint.compact) await paintItems(page.header)
+  c.save()
+  try {
+    c.translate(page.size.width, 0)
+    c.rotate(Math.PI / 2)
+    await paintItems(page.items, true)
+  } finally {
+    c.restore()
+  }
+  if (!paint.compact) await paintItems(page.footer)
 }
 
 export function wordDocument(pkg: Parts, path: string) {

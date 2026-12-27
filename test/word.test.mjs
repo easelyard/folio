@@ -264,6 +264,48 @@ test('Word wraps both sides of an anchored shape across paragraphs', async (t) =
   )
 })
 
+test('Word fills vertical columns right to left and keeps the header horizontal', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    text,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>
+ <w:r><w:rPr><w:rFonts w:eastAsia="SimSun" w:ascii="Calibri"/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const text = '春夏秋冬青山白雲'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('header'),
+    'word/header.xml': strToU8(`<w:hdr xmlns:w="${ns}">${p('新聞')}</w:hdr>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>
+   ${p(text)}${p('ABC')}<w:sectPr><w:headerReference w:type="default" r:id="header"/>
+   <w:pgSz w:w="6000" w:h="2880"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720" w:header="180"/>
+   <w:textDirection w:val="tbRl"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const { items, upright, sideways } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d')
+    const fill = c.fillText.bind(c)
+    let upright = '',
+      sideways = ''
+    c.fillText = (s, ...args) => {
+      const { a, b } = c.getTransform()
+      if (a > Math.abs(b)) upright += s
+      if (b > Math.abs(a)) sideways += s
+      fill(s, ...args)
+    }
+    const items = await file.renderPage(0, canvas)
+    return { items, upright, sideways }
+  })
+  assert.equal(selected(items), '新聞' + text + 'ABC')
+  assert.equal(upright, '新聞' + text)
+  assert.equal(sideways, 'ABC')
+  assert.ok(items[0].width > items[0].height)
+  assert.ok(items.at(-1).height > items.at(-1).width)
+  assert.deepEqual(
+    items.slice(1, 9).map(({ x, y }) => [Math.round(x), Math.round(y)]),
+    Array.from(text, (_, i) => [i < 6 ? 332 : 308, 48 + (i % 6) * 16]),
+  )
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

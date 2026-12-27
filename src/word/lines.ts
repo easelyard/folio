@@ -1,4 +1,5 @@
 import { get, num } from '../container/package.js'
+import { uprightCell, verticalPitch } from './vertical.js'
 import { sourceMetrics } from '../fonts/metrics.js'
 import {
   ascent as cellAscent,
@@ -15,6 +16,7 @@ import { markerAscent, twips, number, type Font } from './styles.js'
 import { wordUnits } from './typography.js'
 
 interface LineMetrics {
+  vertical?: boolean
   base: Font
   footnote?: boolean
   westernLayout?: boolean
@@ -263,6 +265,7 @@ export function finishLine(
   // Keep the marker's em out of the automatic body pitch. The marker
   // shares the first baseline and can require additional room above it.
   const labelTop =
+    !metrics.vertical &&
     marker &&
     !marker.shift &&
     rule === 'auto' &&
@@ -343,7 +346,10 @@ export function finishLine(
             : cellAscent(font) + font.shift
         const cellPitch = cellHeight(font, font.referenceSize)
         const pad = font.border && !spacedBorder ? verticalInset(font.border) : 0
-        tallestCell = Math.max(tallestCell, cellPitch + 2 * pad)
+        tallestCell = Math.max(
+          tallestCell,
+          (metrics.vertical ? verticalPitch(font) : cellPitch) + 2 * pad,
+        )
         if (font.border || font.vertical) {
           decorated ||= !!font.border
           runAbove = Math.max(runAbove, top + pad)
@@ -420,7 +426,9 @@ export function finishLine(
     : useFont
       ? cellHeight(font, size)
       : size * (mathSize ? math.leading : 1.2)
-  let natural = Math.max(pitch, above + below)
+  let natural = metrics.vertical
+    ? tallestCell || verticalPitch(font)
+    : Math.max(pitch, above + below)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
@@ -491,6 +499,12 @@ export function finishLine(
       baseline = excess + top * Math.min(1, factor)
       height = Math.max(1, excess + (top + descent) * factor)
     }
+  } else if (metrics.vertical) {
+    // Share the column center even when an exact width forces
+    // different-sized runs to protrude into neighboring columns.
+    const extra = rule === 'atLeast' ? height - natural : 0
+    const occupied = rule === 'auto' && !grid ? Math.min(height, natural) : height
+    baseline = (occupied + extra) / 2
   } else if (textOnly && rule === 'exact') baseline = height * 0.8
   else if (textOnly && textAscent !== undefined) {
     if (grid) {
@@ -517,7 +531,7 @@ export function finishLine(
     height += extra
     if (legacyCell && marker) height = Math.max(height, baseline + marker.size * legacyCell.descent)
   }
-  if (rule !== 'exact' && (runAbove || runBelow)) {
+  if (!metrics.vertical && rule !== 'exact' && (runAbove || runBelow)) {
     baseline = Math.max(baseline, runAbove)
     height = Math.max(height, baseline + runBelow)
   }
@@ -665,7 +679,8 @@ export function finishLine(
     }
     item.y =
       item.kind === 'text'
-        ? baseline -
+        ? baseline +
+          (metrics.vertical ? cellAscent(item.font) - cellHeight(item.font) / 2 : 0) -
           (item.font.vertical ? cellAscent(item.font) : selectionBaseline(item.font.size)) -
           item.font.shift
         : item.kind === 'formula'
@@ -704,6 +719,7 @@ export function finishLine(
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
+      !(metrics.vertical && (uprightCell(item.text) || uprightCell(prev.text))) &&
       !item.font.vertical &&
       !adjusted &&
       !previousAdjusted &&
