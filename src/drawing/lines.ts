@@ -2,7 +2,14 @@ import { readyFont } from '../fonts/ready.js'
 import { prepareRomanWidths } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
-import { metricFace, sourceCell, textCell } from '../fonts/metrics.js'
+import {
+  asianMetrics,
+  eastAsianCell,
+  metricFace,
+  sourceCell,
+  textCell,
+  type DesignCell,
+} from '../fonts/metrics.js'
 import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import { symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
@@ -12,6 +19,7 @@ import {
   type Run,
   type Row,
   type TextFrame,
+  isDiagramText,
   prop,
   number,
   child,
@@ -356,6 +364,31 @@ export function isSlideShape(frame: TextFrame) {
     : ['sld', 'sldMaster'].includes(body.ownerDocument.documentElement.localName)
 }
 
+// A persisted diagram uses each line's resolved font bounds. External
+// leading precedes the baseline. East Asian cells include their own padding.
+function diagramLine(frame: TextFrame, line: Row, base: Run) {
+  let above = 0,
+    below = 0
+  let previous: Run | undefined
+  for (const run of line.runs.length ? line.runs : [base]) {
+    if (run.box) return
+    if (previous?.font === run.font && previous.size === run.size) continue
+    previous = run
+    const { identity, face } = run.font
+    const selected = metricFace(identity)
+    const asian = selected.embedded?.eastAsianUnits
+      ? eastAsianCell(selected.embedded)
+      : asianMetrics(selected)
+    const cell: DesignCell | undefined =
+      asian ?? textCell(selected) ?? fallbackCell(frame.theme.fonts, identity, face, null)
+    if (!cell) return
+    const size = line.runs.length ? run.size : line.height || run.size
+    above = Math.max(above, size * (cell.ascent + (cell.externalLeading ?? 0)))
+    below = Math.max(below, size * (cell.leading - cell.ascent))
+  }
+  return { leading: above + below, descent: below }
+}
+
 const singleSpacing = 1.2
 
 export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
@@ -363,8 +396,9 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const body = bodies[0]
   const rows: Row[] = []
   const presentation = isSlideShape(frame)
+  const diagram = (!frame.vertical || frame.vertical === 'horz') && isDiagramText(frame)
   const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
-  const report = fontWarnings(frame.theme.fonts, presentation ? textCell : sourceCell)
+  const report = fontWarnings(frame.theme.fonts, presentation || diagram ? textCell : sourceCell)
   // Keep measurements local to this layout and its resolved font aliases.
   const advances =
     presentation && (!frame.vertical || frame.vertical === 'horz')
@@ -418,7 +452,10 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
     const separator = wrapEnd?.text === ' ' ? wrapEnd.width : 0
     // PowerPoint measures percentage gaps from the adjacent line's scaled
     // single spacing, before line spacing overrides or autofit reduction.
-    const gapBase = (line: Row) => (line.height || base.size) * (presentation ? singleSpacing : 1)
+    const cells = diagram ? lines.map((line) => diagramLine(frame, line, base)) : undefined
+    const gapBase = (index: number) =>
+      cells?.at(index)?.leading ??
+      (lines.at(index)!.height || base.size) * (presentation ? singleSpacing : 1)
     // Title and body placeholders use master spacing. Ordinary shapes
     // and footers use presentation defaults. Only matching levels apply.
     const kind = para.namespaceURI && frame.slide?.textStyle
@@ -429,7 +466,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       // The implicit body style adds 10 pt before level one and 5 pt
       // before deeper levels, independent of the previous paragraph.
       const before = missingMaster && kind === 'bodyStyle' ? (level === 0 ? 10 : 5) / 0.75 : 0
-      y += after + spacing(child(levels, 'spcBef'), gapBase(lines[0]), before)
+      y += after + spacing(child(levels, 'spcBef'), gapBase(0), before)
     }
     // Missing styles start at 90% for body levels and first-level
     // titles. An explicit empty style retains normal single spacing.
@@ -441,9 +478,10 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       (compact || (pptFit && reduction)) && !get(lineSpacing, 'spcPts')
         ? Math.max(0, percentage(get(lineSpacing, 'spcPct'), 'val', compact ? 0.9 : 1) - reduction)
         : undefined
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       const size = line.height || base.size
-      const natural = size * singleSpacing
+      const cell = cells?.[index]
+      const natural = cell?.leading ?? size * singleSpacing
       const advance =
         relative === undefined
           ? spacing(lineSpacing, natural, natural) * (pptFit ? 1 : 1 - reduction)
@@ -465,11 +503,13 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
         // the column. Compression removes one quarter at its far side.
         line.columnCenter = natural / 2 - below + Math.min(0, advance - natural) / 4
       } else if (!frame.vertical || frame.vertical === 'horz') {
-        const ratio = baselineRatio(frame, line, metrics, presentation)
+        const ratio = cell
+          ? 1 - cell.descent / natural
+          : baselineRatio(frame, line, metrics, presentation)
         if (ratio !== undefined) {
           const descent = natural * (1 - ratio)
           line.inkCenter = natural * (ratio - 0.5)
-          if (presentation) {
+          if (presentation || cell) {
             // In expanded lines Office reserves at least a quarter of the
             // pitch below the baseline. In compressed lines it reserves at
             // most that much. The terminal box retains the font descent,
@@ -508,7 +548,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       line.paragraph = paragraph
       rows.push(line)
     }
-    after = spacing(child(levels, 'spcAft'), gapBase(lines.at(-1)!))
+    after = spacing(child(levels, 'spcAft'), gapBase(-1))
   }
   // A single shift preserves relative positions across mixed alignments.
   const x = space && space.left < Infinity ? (space.right - space.left) / 2 : 0

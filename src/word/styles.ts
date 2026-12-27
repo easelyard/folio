@@ -45,7 +45,9 @@ import {
   type WordAlternates,
 } from '../fonts/family.js'
 import {
-  asianDesignCells,
+  asianFamilyCell,
+  asianMetrics,
+  eastAsianCell,
   fontIdentity,
   metricFace,
   sourceCell,
@@ -197,37 +199,8 @@ function capitalization(layers: NodeRef[], legacy: boolean): Font['caps'] {
   if (result) return result === 'caps' ? 'all' : 'small'
 }
 
-// Word adds 15% of the family pitch on each side of an East Asian
-// cell, rounded in the typeface's design units before scaling.
-function eastAsianCell(
-  { ascent, leading, eastAsianUnits, unitsPerEm }: DesignCell,
-  units = eastAsianUnits ?? unitsPerEm ?? 2048,
-) {
-  // Recover the face's integer pitch before rounding half units.
-  const pitch = leading * units
-  const pad = Math.round(0.15 * (eastAsianUnits || unitsPerEm ? Math.round(pitch) : pitch)) / units
-  return {
-    ascent: ascent + pad,
-    descent: leading - ascent,
-    leading: leading + 2 * pad,
-    eastAsianCell: true,
-  }
-}
-const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
-const jhenghei = eastAsianCell(sourceMetrics['Microsoft JhengHei'])
-const malgun = eastAsianCell(sourceMetrics['Malgun Gothic'])
-const meiryo = eastAsianCell(sourceMetrics.Meiryo)
-const fullEm = eastAsianCell(sourceMetrics.SimSun, 256)
-const asianCells = new Map(
-  Object.entries(asianDesignCells).map(([name, cell]) => [name, eastAsianCell(cell)]),
-)
-
-function familyCell({ family }: FontIdentity) {
-  if (family === 'Microsoft YaHei') return yahei
-  if (family === 'Microsoft JhengHei') return jhenghei
-  if (family === 'Malgun Gothic') return malgun
-  if (family === 'Meiryo') return meiryo
-}
+const fullEm = asianMetrics(fontIdentity('SimSun'))!
+const batang = asianMetrics(fontIdentity('Batang'))
 
 // A symbol bullet may be painted with a Unicode substitute. Its top
 // clearance still comes from the numbering font, independent of the glyph.
@@ -244,14 +217,6 @@ export function markerAscent(font: Font) {
     return font.size * fullEm.ascent
   if (!alias && (family === 'Wingdings' || family === 'Symbol'))
     return font.size * sourceMetrics[family].ascent
-}
-
-function asianMetrics(identity: FontIdentity) {
-  const { family, alias } = identity
-  if (alias || !family) return
-  if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/.test(family))
-    return fullEm
-  return asianCells.get(family) ?? familyCell(identity)
 }
 
 const romanCharsets = new Map([
@@ -1263,7 +1228,7 @@ export class WordStyles {
     const selected = metricFace(identity)
     const cell =
       fixedWidths && !alias
-        ? asianCells.get('Batang')
+        ? batang
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
           : (missingCell ??
@@ -1411,7 +1376,7 @@ export class WordStyles {
               ? 1.125
               : 1.05,
       ...cell,
-      legacyCell: this.legacy && !alias ? familyCell(identity) : undefined,
+      legacyCell: this.legacy && !alias ? asianFamilyCell(identity) : undefined,
       legacyTextCell,
       background,
       // Word adds tracking after scaling the glyphs. Canvas applies

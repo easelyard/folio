@@ -91,8 +91,8 @@ export async function diagram(
       const angle = (num(transform, 'rot') * Math.PI) / 10800000
       const horizontal = yes(attr(transform, 'flipH')) ? -1 : 1
       const vertical = yes(attr(transform, 'flipV')) ? -1 : 1
-      c.rotate(angle)
       c.save()
+      c.rotate(angle)
       c.scale(horizontal, vertical)
       c.translate(-width / 2, -height / 2)
       const rect = await paintShape(c, theme, images, undefined, {
@@ -119,13 +119,16 @@ export async function diagram(
         const txY = txOff ? px(num(txOff, 'y')) - y : 0
         const txW = txExt ? px(num(txExt, 'cx')) : width
         const txH = txExt ? px(num(txExt, 'cy')) : height
-        const [dx, dy, tw, th] =
+        const local =
           txX === 0 && txY === 0 && txW === width && txH === height && rotation % 10800000 === 0
-            ? rect
-            : [txX, txY, txW, txH]
-        // Shape flips move the text frame without mirroring the glyphs.
-        // The additional text transform acts about that frame's own center.
-        c.translate(horizontal * (dx + (tw - width) / 2), vertical * (dy + (th - height) / 2))
+        const [dx, dy, tw, th] = local ? rect : [txX, txY, txW, txH]
+        // The independent text box is already positioned in diagram
+        // space. Only its orientation inherits the shape's rotation.
+        const cx = dx + (tw - width) / 2
+        const cy = dy + (th - height) / 2
+        if (!local) c.translate(cx, cy)
+        c.rotate(angle)
+        if (local) c.translate(horizontal * cx, vertical * cy)
         if (yes(attr(get(body, 'bodyPr'), 'upright'))) c.rotate(-angle)
         else {
           c.rotate((rotation * Math.PI) / 10800000)

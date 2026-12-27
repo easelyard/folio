@@ -300,6 +300,46 @@ export function textCell(selected: FontIdentity): DesignCell | undefined {
   return designCells.get(name)
 }
 
+// Office adds 15% of the family pitch on each side of an East Asian
+// cell, rounded in the typeface's design units before scaling.
+export function eastAsianCell(
+  { ascent, leading, eastAsianUnits, unitsPerEm }: DesignCell,
+  units = eastAsianUnits ?? unitsPerEm ?? 2048,
+) {
+  // Recover the face's integer pitch before rounding half units.
+  const pitch = leading * units
+  const pad = Math.round(0.15 * (eastAsianUnits || unitsPerEm ? Math.round(pitch) : pitch)) / units
+  return {
+    ascent: ascent + pad,
+    descent: leading - ascent,
+    leading: leading + 2 * pad,
+    eastAsianCell: true,
+  }
+}
+const yahei = eastAsianCell(sourceMetrics['Microsoft YaHei'])
+const jhenghei = eastAsianCell(sourceMetrics['Microsoft JhengHei'])
+const malgun = eastAsianCell(sourceMetrics['Malgun Gothic'])
+const meiryo = eastAsianCell(sourceMetrics.Meiryo)
+const eastAsianFullEm = eastAsianCell(sourceMetrics.SimSun, 256)
+const asianCells = new Map(
+  Object.entries(asianDesignCells).map(([name, cell]) => [name, eastAsianCell(cell)]),
+)
+
+export function asianFamilyCell({ family }: FontIdentity) {
+  if (family === 'Microsoft YaHei') return yahei
+  if (family === 'Microsoft JhengHei') return jhenghei
+  if (family === 'Malgun Gothic') return malgun
+  if (family === 'Meiryo') return meiryo
+}
+
+export function asianMetrics(identity: FontIdentity) {
+  const { family, alias } = identity
+  if (alias || !family) return
+  if (/^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/.test(family))
+    return eastAsianFullEm
+  return asianCells.get(family) ?? asianFamilyCell(identity)
+}
+
 // The spreadsheet grid uses Windows bounds before device-specific rounding.
 const aptosWindows = cell(2068, 563)
 const windowsCells = new Map<string, DesignCell>([
