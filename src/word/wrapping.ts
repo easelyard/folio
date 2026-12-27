@@ -534,10 +534,9 @@ export function lineBuilder(
       prev?.kind === 'text' &&
       prev.text !== '\t' &&
       sameBorder(font.border, prev.font.border)
-    const prior =
-      prev?.kind === 'text' && !prev.note && !prev.font.shift && !prev.fitted
-        ? (prev.text.at(-1) ?? '')
-        : ''
+    const previous =
+      prev?.kind === 'text' && !prev.note && !prev.fitted ? (prev.text.at(-1) ?? '') : ''
+    const prior = prev?.kind === 'text' && prev.font.shift ? '' : previous
     let gap =
       prior &&
       text &&
@@ -553,8 +552,10 @@ export function lineBuilder(
             font.regional,
           )
         : 0
-    const horizontal = !field && !note && !vertical && !pad && !font.shift
-    const unspaced = horizontal && !font.spacing && !style.bidi
+    const simple = !field && !note && !vertical && !pad
+    const horizontal = simple && !font.shift
+    const plainRun = simple && !font.spacing && !style.bidi
+    const unspaced = plainRun && !font.shift
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete
     // bearings available. A proportional substitute already spent them.
     // Kerning between adjacent marks is independent of justification.
@@ -585,6 +586,11 @@ export function lineBuilder(
     let shrink = japaneseText ? bearing : Math.min(bearing, (font.size * font.widthScale) / 2)
     if (!punctuationSpacing) shrink = 0
     const japaneseClosing = (font.japanese || font.chinese) && hangingMark(text, font)
+    // Classic Chinese punctuation compression keeps a paragraph-final
+    // mark inside the margin when it has no compressible bearing.
+    const canHangJapanese =
+      japaneseClosing &&
+      !(classicJapanese && compressJapanese && !legacy && font.chinese && !next && !shrink)
     const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     // Both marks must meet their own w:kern threshold (§17.3.2.19).
     // A disabled pair can still tighten when justifying the line.
@@ -608,9 +614,15 @@ export function lineBuilder(
     // after it. U+2011 (also w:noBreakHyphen) joins both neighbours.
     const western =
       japanese && !font.japanese && /^(?:[a-z0-9.:/‑]+[–,;!?-]?|[–,;!?-])$/i.test(text)
-    const linked = prior === '‑' || text.startsWith('‑')
-    const continuation = western && split && /^[a-z0-9.:/]$/i.test(prior)
-    const plainJapanese = (japaneseText || (western && unspaced)) && !tabField && savedAt < 0
+    // In classic Chinese text a full-width tilde stays with the
+    // preceding character. A break is legal after it.
+    const range = !legacy && classicJapanese && font.chinese && text === '～'
+    const linked = prior === '‑' || text.startsWith('‑') || (range && kinsoku)
+    // Superscripts and subscripts suppress automatic script gaps, but
+    // a number still forms one group with its closing punctuation.
+    const continuation = western && split && /^[a-z0-9.:/]$/i.test(legacy ? prior : previous)
+    const plainJapanese =
+      (japaneseText || (western && (legacy ? unspaced : plainRun))) && !tabField && savedAt < 0
     // Run color and decoration do not change the metrics of a pair.
     const samePairs = font.classicPair && font.classicPair === priorFont?.classicPair
     // A balanced space keeps kerning on its left. Its new advance
@@ -791,7 +803,7 @@ export function lineBuilder(
       if (plainJapanese) {
         // Binary Word only hangs commas and periods.
         const canHang =
-          (japaneseClosing && (!legacy || hangable.test(text))) ||
+          (canHangJapanese && (!legacy || hangable.test(text))) ||
           (continuation && /^[.,]$/.test(text))
         const hang =
           canHang && (hangClosing || (hangJapanese && japaneseClosing)) && cursor.items.length
@@ -818,7 +830,7 @@ export function lineBuilder(
           kinsoku &&
           group &&
           group.index < cursor.items.length &&
-          (japaneseClosing || middleDot.test(text) || group.afterSpace)
+          (japaneseClosing || range || middleDot.test(text) || group.afterSpace)
         // Older Word keeps a character after an opening mark once
         // half the cell fits. An uncompressed hanging mark needs no room.
         const followsOpening =
@@ -835,6 +847,35 @@ export function lineBuilder(
         if (classicJapanese && spaces && shorter && prev?.kind === 'text') {
           const minimum = prior === '\u3000' ? prev.width / 2 : 0
           return shorter.room + 0.01 < minimum || need > allowance + hang + 0.01
+        }
+        // In classic Chinese layout, a Western word can use interior
+        // punctuation after its first character fits. A single glyph
+        // may itself overrun by half of the preceding ideograph.
+        if (
+          classicJapanese &&
+          !legacy &&
+          compressJapanese &&
+          western &&
+          split &&
+          !gap &&
+          shorter?.index
+        ) {
+          const before = cursor.items[shorter.index - 1]
+          const initial = cursor.items[shorter.index]
+          if (
+            before?.kind === 'text' &&
+            before.font.chinese &&
+            /[\p{Script=Han}～]$/u.test(before.text) &&
+            /^[a-z0-9]/i.test(!initial ? text : initial.kind === 'text' ? initial.text : '')
+          ) {
+            if (need > allowance + hang + 0.01) return true
+            if (shorter.index < cursor.items.length) return false
+            const single =
+              text.length === 1 && !/^[a-z0-9～~─—–-]$/i.test(next) && !westernClosing.test(next)
+            const first = text.length === 1 ? length : measurement.advance(text[0], font)
+            const minimum = single ? Math.max(0, first - before.width / 2) : first
+            return shorter.room + 0.01 < minimum
+          }
         }
         // At a Western-to-Japanese boundary, older Word can tighten the first
         // ideograph by a quarter cell plus half its automatic script gap.
@@ -867,7 +908,7 @@ export function lineBuilder(
       cursor.x <= end + 0.01 &&
       (!legacy || font.legacyLid === 0x0411) &&
       (!legacy && (font.japanese || font.chinese)
-        ? hangJapanese && japaneseClosing
+        ? hangJapanese && canHangJapanese
         : hangable.test(text))
     // Outside a Korean language run, disabling whole-word wrapping
     // also allows Latin fragments and spaces to start the next line.
@@ -1213,7 +1254,7 @@ export function lineBuilder(
       /[a-z0-9][.,]$/i.test(text) &&
       !/[a-z0-9]/i.test(next)
     ) {
-      add(text.slice(0, -1), font, { japaneseRun })
+      add(text.slice(0, -1), font, { japaneseRun, next: text.at(-1) })
       add(text.at(-1)!, font, { japaneseRun })
     } else add(text, font, { next, japaneseRun })
   }

@@ -321,6 +321,76 @@ test('Word keeps both opening marks selectable after classic kerning and justifi
   assert.equal(result.first, '桜と梅（「樹木」）、')
 })
 
+test('Word wraps superscript digits and terminal punctuation in classic Chinese text', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const prefix = '春風和煦，山綠水秋日斜，黃河長江花開滿園風雨如晦'
+  const run = (s, extra = '') => `<w:r><w:rPr>
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+    <w:lang w:eastAsia="zh-CN"/><w:sz w:val="20"/>${extra}</w:rPr><w:t>${s}</w:t></w:r>`
+  const raised = '<w:vertAlign w:val="superscript"/>'
+  const paragraph = (digits) => `<w:p><w:pPr><w:jc w:val="both"/><w:autoSpaceDN w:val="0"/></w:pPr>
+    ${run(prefix)}${digits}${run('。日月星辰')}
+  </w:p>`
+  const question = '青山綠水秋日斜陽黃河長？'
+  const ask = (ending) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="2440"/></w:pPr>
+    ${run(question + ending)}
+  </w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels':
+      strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+    </Relationships>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph(run('1', raised) + run('2', raised))}
+      ${paragraph(run('1', raised))}
+      ${ask('')}${ask('丙')}
+      <w:sectPr><w:pgSz w:w="6252" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const items = await page.evaluate(
+    async ({ code, bytes }) => {
+      const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))
+      const file = await api.openDocument(new Uint8Array(bytes))
+      const items = await file.renderPage(0, document.createElement('canvas'))
+      file.dispose?.()
+      return items
+    },
+    { code: await readFile(new URL('../dist/index.js', import.meta.url), 'utf8'), bytes: [...doc] },
+  )
+  assert.equal(
+    items.map((item) => item.text).join(''),
+    prefix + '12。日月星辰' + prefix + '1。日月星辰' + question + question + '丙',
+  )
+  // A multi-digit number needs room for its first digit at the
+  // margin. Move both digits to the next line with the full stop.
+  const digit = items.find((item) => item.text.startsWith('1'))
+  assert.equal(digit.x, items[0].x)
+  assert.ok(digit.y > items[0].y)
+  const stop = items.find((item) => item.text.startsWith('。'))
+  assert.ok(stop.x > digit.x && stop.x < digit.x + 12)
+  // A single digit can use the preceding commas' spare width.
+  const single = items.findLast((item) => item.text === '1')
+  assert.ok(single.x > items[0].x + 300)
+  assert.ok(items.findLast((item) => item.text.startsWith('。')).x > single.x)
+  // A full-width question mark may hang only when more text follows.
+  const questions = items.filter((item) => item.text.includes('？'))
+  const line = ({ y }) =>
+    items
+      .filter((item) => item.y === y)
+      .map((item) => item.text)
+      .join('')
+  assert.deepEqual(questions.map(line), ['長？', question])
+})
+
 test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
