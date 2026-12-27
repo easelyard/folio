@@ -239,6 +239,7 @@ export function chartContext(
     bold = false,
     style?: NodeRef,
     title?: { family?: string },
+    baseline?: number,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
     const selected = font(n, bold, style, title)
@@ -254,7 +255,14 @@ export function chartContext(
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))
     c.fillStyle = fill
-    paintAdvance(c, text, selected, left, y, measured)
+    // A design baseline only shifts ink inside the centered selection.
+    if (baseline === undefined) paintAdvance(c, text, selected, left, y, measured)
+    else {
+      c.save()
+      c.textBaseline = 'alphabetic'
+      paintAdvance(c, text, selected, left, y + baseline, measured)
+      c.restore()
+    }
     record(page, text, left, y - n / 2, width, n)
     // Layout also measures candidate labels that may never be painted.
     if (report && selected.requested && text.trim())

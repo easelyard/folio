@@ -64,6 +64,7 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
   return {
     ...text,
     cell,
+    baseline: size * ascent - cell / 2,
     gap,
     side,
     depth: (height = cell) => Math.max(0, height + gap - allowance),
@@ -236,12 +237,17 @@ export function categoryLayout(
     )
   }
   const skip = manual || intervalFit || Math.max(1, Math.ceil(pitch / spacing))
-  // Classic tilted labels anchor the nearest corner at the tick. The
-  // baseline and the cell height then project to opposite sides of it.
+  // The plot reserves the full projected corner. A diagonal date aligns
+  // the near end of the text with the tick, as on a numeric X axis.
   const direction = Math.sign(angle)
   const lengthAt = (i: number) =>
     Math.min(limit, i % stride ? measure(category(i)) : lengths[i / stride])
   const short = cell * sin * (classic ? 1 : 0.5)
+  const diagonalDate =
+    corner && ctx.categoryPlot && axis?.localName === 'dateAx' ? autoDate : undefined
+  // Shift the entire row into the shared outer margin. A side legend
+  // consumes only one side, so keep its extra inset intact.
+  const shift = diagonalDate ? Math.min(short / 2, left, ctx.w - right) : 0
   const reach = (i: number) => lengthAt(i) * cos + cell * sin - short
   const overhang = (last: boolean) => {
     if (upright) return 0
@@ -270,11 +276,11 @@ export function categoryLayout(
       const center = horizontal ? x - sign * dx : corner ? x + direction * sign * (dx - short) : x
       c.save()
       c.translate(
-        Math.max(left + dx, Math.min(right - dx, center)),
+        Math.max(left + dx, Math.min(right - dx, center)) + direction * sign * shift,
         Math.max(dy, Math.min(ctx.h - dy, horizontal ? y : y + sign * (inset + dy))),
       )
       c.rotate(angle)
-      label(text, 0, 0, limit, 'center', size, ink, bold, rp)
+      label(text, 0, 0, limit, 'center', size, ink, bold, rp, undefined, diagonalDate?.baseline)
       c.restore()
     } else {
       for (const [j, line] of wrap(text).entries())
