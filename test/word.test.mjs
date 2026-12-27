@@ -67,6 +67,8 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
   }
 })
 
+// Five lines fit with a 12 pt gap before X. The bare section mark
+// absorbs 2 pt of the 6 pt space above X and adds no line of its own.
 test('Word balances newspaper columns before a continuous section and honors explicit breaks', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
@@ -74,17 +76,20 @@ test('Word balances newspaper columns before a continuous section and honors exp
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   const section = (contents = '') => `<w:sectPr>
-    <w:pgSz w:w="12240" w:h="7200"/>
+    <w:pgSz w:w="12240" w:h="3480"/>
     <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>${contents}</w:sectPr>`
-  const p = (s, props = '') => `<w:p><w:pPr>
-    <w:spacing w:line="360" w:lineRule="exact" w:after="0"/>${props}
+  const p = (s, props = '', spacing = 'w:after="0"') => `<w:p><w:pPr>
+    <w:spacing w:line="360" w:lineRule="exact" ${spacing}/>${props}
     </w:pPr><w:r><w:t>${s}</w:t></w:r></w:p>`
   const doc = zipSync({
     'word/document.xml':
       strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
     <w:body>
       ${p('A')}${p('B')}${p('C')}${p('D')}${p('E', section('<w:cols w:num="2" w:space="480"/>'))}
-      ${p('F', section('<w:type w:val="continuous"/>'))}
+      ${p('F', '', 'w:after="160"')}
+      <w:p><w:pPr><w:spacing w:after="40"/>${section('<w:type w:val="continuous"/>')}</w:pPr></w:p>
+      ${p('</w:t><w:lastRenderedPageBreak/><w:t>X', '', 'w:before="120" w:after="0"')}
+      ${p('Y</w:t><w:br w:type="page"/><w:t>', section('<w:type w:val="continuous"/>'))}
       ${p('G</w:t><w:br w:type="column"/><w:t>H</w:t><w:br w:type="page"/><w:t>I')}
       ${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3120" w:space="600"/><w:col w:w="7080"/></w:cols>')}
     </w:body></w:document>`),
@@ -116,7 +121,9 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ['D', 424, 0],
       ['E', 424, 24],
       ['F', 48, 72],
+      ['X', 48, 112],
     ],
+    [['Y', 48, 0]],
     [
       ['G', 48, 0],
       ['H', 296, 0],

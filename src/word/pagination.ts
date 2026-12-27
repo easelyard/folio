@@ -304,6 +304,7 @@ function paginateBody(
     after = 0,
     remaining = 2_000_000
   let breakAtBoundary = false
+  let markAfter: number | undefined
   let previousColumn: { index: number; top: number; bottom: number } | undefined
   for (const [sectionIndex, section] of parts.entries()) {
     const sheet = paper(section)
@@ -389,6 +390,8 @@ function paginateBody(
       (type === 'continuous' || !!nextColumn) &&
       last.size.width === width &&
       last.size.height === height
+    const previousMarkAfter = continuous && !nextColumn ? markAfter : undefined
+    markAfter = undefined
     breakAtBoundary = false
     if (continuous && !layout.styles.legacy) {
       // The shared page retains its original decorations but counts as the
@@ -565,9 +568,9 @@ function paginateBody(
     let lastBoundary = page
     let explicitPage: PaperPage | undefined
     function hint(index: number, first: number, gap: number, initial = false) {
-      // Saved page boundaries in newspaper columns can describe a column
-      // advance or a stale wrap. Let measured heights determine the break.
-      if (columns) return
+      // Saved boundaries can be stale inside newspaper columns and
+      // where a continuous section shares the remaining space.
+      if (columns || (!layout.styles.legacy && continuous && !index && !first)) return
       // A manual break starts a new run of paragraphs. Only automatic
       // overflow can already have satisfied a later paragraph boundary.
       // Preserve the existing guard for hints inside a paragraph.
@@ -592,7 +595,7 @@ function paginateBody(
         i++
       ) {
         const p = at(i)
-        if (i !== index && p.breakBefore) break
+        if (i !== index && (p.breakBefore || sectionMark(i, p))) break
         for (let j = i === index ? first : 0; j < p.lines.length; j++) {
           const line = p.lines[j]
           if (line.pageBreak) break scan
@@ -765,9 +768,17 @@ function paginateBody(
       return terminal ? height - tailSpace(last) : height
     }
 
+    // A bare section mark absorbs part of the next paragraph's space
+    // above. Keep the full space below the preceding paragraph.
+    function spaceBefore(index: number, before: number) {
+      if (!index && previousMarkAfter !== undefined)
+        return after + paragraphGap(previousMarkAfter, before) - previousMarkAfter
+      return paragraphGap(after, before)
+    }
+
     function paragraph(p: Paragraph, following: number, index: number) {
       let lines = p.lines
-      const gap = paragraphGap(after, p.before)
+      const gap = spaceBefore(index, p.before)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
       let need = required(p, !next) + next
@@ -997,27 +1008,25 @@ function paginateBody(
     }
 
     const next = parts[sectionIndex + 1]
+    const hasSectionBreak = !layout.styles.legacy && !!next
     const nextSheet =
-      !layout.styles.legacy && next && value(get(next.props, 'type')) === 'continuous'
-        ? paper(next)
-        : undefined
+      hasSectionBreak && value(get(next.props, 'type')) === 'continuous' ? paper(next) : undefined
     const joinsNext = nextSheet?.width === width && nextSheet.height === height
     let lastIndex = section.content.length - 1
-    // A bare sectPr carrier must not occupy a page of its own. Keep
-    // ordinary empty paragraphs and explicit breaks in document order.
+    // A bare section break attaches to the preceding paragraph. After a
+    // table or on its own it still needs a line. Hidden text also counts.
     function sectionMark(index: number, p: Paragraph) {
       const block = section.content[index]
       return (
-        joinsNext &&
-        index === lastIndex &&
+        hasSectionBreak &&
+        index > 0 &&
+        index === section.content.length - 1 &&
         get(block, 'pPr', 'sectPr') &&
-        !p.breakBefore &&
         !p.floats.length &&
         p.lines.length === 1 &&
         !p.lines[0].items.length &&
         !p.lines[0].pageBreak &&
-        !block.getElementsByTagNameNS('*', 'br').length &&
-        !block.getElementsByTagNameNS('*', 'cr').length
+        !block.querySelector('*|br, *|cr, *|t:not(:empty)')
       )
     }
     function measureColumn(i: number, index: number, room: number, height: number) {
@@ -1063,7 +1072,7 @@ function paginateBody(
           paragraphs,
           initial:
             y > page.start
-              ? paragraphGap(after, paragraphs[0].before)
+              ? spaceBefore(0, paragraphs[0].before)
               : initialSpace
                 ? paragraphs[0].before
                 : 0,
@@ -1086,13 +1095,19 @@ function paginateBody(
       if (block.localName === 'p') {
         const p = at(index)
         const mark = sectionMark(index, p)
-        if (mark && (columns || pending?.lines.at(-1)?.pageBreak)) {
+        if (mark && pending) {
+          markAfter = p.after
           lastIndex--
           break
         }
         if (pending)
           flush(index - 1, p.breakBefore ? 0 : paragraphGap(pending.after, p.before) + required(p))
-        if (mark && y > page.start && paragraphGap(after, p.before) + required(p) > available())
+        if (
+          mark &&
+          joinsNext &&
+          y > page.start &&
+          paragraphGap(after, p.before) + required(p) > available()
+        )
           break
         pending = p
       } else {
@@ -1111,7 +1126,7 @@ function paginateBody(
     }
     // Defer only the terminal manual break so the next section owns
     // the new page, including its margins, headers and footers.
-    if (joinsNext && pending?.lines.at(-1)?.pageBreak === true) {
+    if (hasSectionBreak && pending?.lines.at(-1)?.pageBreak === true) {
       pending.lines.pop()
       breakAtBoundary = true
       if (!pending.lines.length && !pending.floats.length) pending = undefined
