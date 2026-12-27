@@ -467,8 +467,12 @@ export function finishLine(
     }
   } else if (textOnly && rule === 'exact') baseline = height * 0.8
   else if (textOnly && textAscent !== undefined) {
-    if (grid) baseline = textAscent + (height - pitch) / 2
-    else if (rule === 'atLeast') baseline = textAscent + height - pitch
+    if (grid) {
+      // Word centers text inside the occupied bands. A larger minimum
+      // adds the remaining space above those bands.
+      const extra = !metrics.legacy && rule === 'atLeast' ? height - natural : 0
+      baseline = textAscent + (height - pitch + extra) / 2
+    } else if (rule === 'atLeast') baseline = textAscent + height - pitch
     else baseline = textAscent * Math.min(1, height / pitch)
   } else {
     const center = imageHeight > line ? height - size * 0.14 : height / 2 + size * 0.36
