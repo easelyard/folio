@@ -39,7 +39,13 @@ import type { DrawingBands } from './drawingWrap.js'
 import type { Item, Line, Note, Paragraph } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
-import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
+import {
+  balancedAdvance,
+  east,
+  leaderUnitsPerPixel as dotsPerPixel,
+  wordUnits,
+  type WordMeasure,
+} from './typography.js'
 import { fitSubstitutes } from './slotProjection.js'
 
 function kanaBefore(item: Item | undefined) {
@@ -178,6 +184,7 @@ export function lineBuilder(
         tracking?: boolean
         wordBoundary?: boolean
         afterDash?: boolean
+        trimClosing?: boolean
       }
     | undefined
 
@@ -361,6 +368,49 @@ export function lineBuilder(
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
+    // Classic Chinese text can fill a line by shortening a closing
+    // mark even without an explicit paragraph alignment.
+    if (
+      !align &&
+      !layout.hangClosing &&
+      hangJapanese &&
+      compressJapanese &&
+      !metrics.vertical &&
+      cursor.x > end + 0.01 &&
+      tail?.kind === 'text' &&
+      tail.font.chinese &&
+      tail.shrink &&
+      hangingMark(tail.text, tail.font) &&
+      cursor.items.length > 1 &&
+      !cursor.items.some((item) => item.kind === 'text' && (item.fitted || item.text === '\t'))
+    ) {
+      const excess = cursor.x - end
+      // A centered stop has only a quarter em on the right.
+      const right = bearingSide(tail.text, tail.font) === 'center' ? tail.shrink / 2 : tail.shrink
+      if (group?.trimClosing && group.index === cursor.items.length) {
+        // A closing mark paired with a carried opening still loses its
+        // trailing bearing. The shorter line stays ragged.
+        cursor.x -= tail.shrink
+        trimMark(tail, tail.shrink)
+      } else if (
+        excess > right + 0.01 &&
+        excess <= capacity + middleSpace + scripts / 2 - right + 0.01
+      )
+        tail.shrink = 0
+      else if (excess <= tail.shrink + 0.01) {
+        const anchored = excess <= right + 0.01
+        const trim = anchored ? right : tail.shrink
+        trimMark(tail, trim, anchored)
+        // Share the released space in printer dots, putting the
+        // remainder at the rightmost intervals.
+        const extra = Math.max(0, trim - excess)
+        const count = cursor.items.length - 1
+        const step = Math.floor((extra * dotsPerPixel) / count) / dotsPerPixel
+        for (let i = 1; i <= count; i++)
+          cursor.items[i].x += Math.max(step * i, extra - (count - i) * (step + 1 / dotsPerPixel))
+        cursor.x -= trim - extra
+      }
+    }
     // Justified Chinese distributes even a final compressed line.
     // Modern Latin-only text can hang a final full cell without
     // enabling East Asian compression inside the word.
@@ -852,6 +902,7 @@ export function lineBuilder(
       group = {
         index: cursor.items.length,
         wordBoundary: !!spaces || !!afterBracket,
+        trimClosing: pair > 0 && leadingMark.test(text),
         afterDash: style.wrapping.classicWestern && prior === '—' && /^\p{Script=Han}$/u.test(text),
         room:
           end -

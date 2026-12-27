@@ -1330,6 +1330,47 @@ test('Word distributes letters across run boundaries after automatic script spac
   )
 })
 
+test('Word balances Chinese closing marks against interior bearings', async (t) => {
+  const page = await openPage(t)
+  const text = '春夏秋冬（山水田）花木，'
+  const closing = '山《青山水、林田春夏秋》'
+  const opening = '（山水田）'
+  const p = (
+    lang,
+    right,
+    props = '',
+    sample = text,
+    kern = 0,
+  ) => `<w:p><w:pPr><w:ind w:right="${right}"/>${props}</w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:lang w:eastAsia="${lang}"/>
+      <w:sz w:val="20"/><w:kern w:val="${kern}"/></w:rPr><w:t>${sample}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p('zh-CN', 188)}${p('zh-TW', 88)}${p('zh-TW', 35)}${p('zh-CN', 188, '<w:overflowPunct w:val="0"/>')}
+      ${p('zh-TW', 35, '', closing + opening, 2)}
+      <w:sectPr><w:pgSz w:w="3840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, text, text, text, closing, opening])
+  const point = (v) => v * 0.75
+  const last = lines.map((l) => l.at(-1))
+  const start = point(items[0].x)
+  // A 9.4 pt excess tightens both brackets by 4.7 pt.
+  assert.ok(Math.abs(point(lines[0].find((item) => item.text === '（').width) - 5.3) < 0.05)
+  // The centered comma has just 2.5 pt of trailing space.
+  assert.ok(Math.abs(point(lines[1].find((item) => item.text === '）').width) - 7.8) < 0.05)
+  assert.ok(Math.abs(point(last[2].x) - start - 110.75) < 0.05)
+  assert.ok(Math.abs(point(last[2].width) - 7.5) < 0.05)
+  assert.ok(Math.abs(point(last[3].width) - 5) < 0.05)
+  // The opening parenthesis moves to the next line. The closing
+  // bracket keeps its position and loses its right bearing.
+  assert.ok(Math.abs(point(last[4].x) - start - 110) < 0.05)
+  assert.ok(Math.abs(point(last[4].width) - 5) < 0.05)
+})
+
 test('Word uses the document East Asian default for punctuation spacing', async (t) => {
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'

@@ -207,11 +207,18 @@ export function adjustJapaneseLine(
   const scriptFraction = allocate(scripts, 1, 0.5, fillGaps)
   // A terminal Western word or the ideograph between Western words may
   // need the last fraction of an em. Keep fitted runs and objects fixed.
+  // With a centered Chinese stop kept at full width the leading
+  // quarter em can be shared across the line.
+  const centered =
+    tail.kind === 'text' &&
+    tail.shrink === 0 &&
+    tail.font.chinese &&
+    bearingSide(tail.text, tail.font) === 'center'
   const tracking =
     need > 0.01 &&
     tail.kind === 'text' &&
     (!tail.font.japanese || tail.autoGap) &&
-    need <= tail.font.size / 8 + 0.01
+    need <= tail.font.size / (centered ? 4 : 8) + 0.01
       ? need / (visible - start)
       : 0
   let shift = 0
