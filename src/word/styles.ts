@@ -1172,29 +1172,25 @@ export class WordStyles {
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const shapeLatin = !east && (!alias || !!identity.embedded)
     const modern = !this.legacy && this.compatibilityMode >= 15
+    const direct = shapeLatin && !this.legacy && !rotate && name === authored && this.fonts
+    // Older DOCX uses classic pairs even without a compatibility setting.
+    // An authored rPrDefault cancels implicit kerning. Only opt in known
+    // Latin faces, keeping CSS, aliases and embedded cuts authoritative.
+    const classic =
+      !modern &&
+      !!direct &&
+      !alias &&
+      !resolved.stack &&
+      !asianMetrics(identity) &&
+      !documentCells(direct).declaredCss(name) &&
+      (/^(?:Calibri|Arial|Cambria|Times New Roman)$/.test(key ?? '') ||
+        !!latinWidths(identity, direct, false, false))
     const registered =
-      shapeLatin &&
-      !this.legacy &&
-      this.compatibilityMode >= 12 &&
-      !rotate &&
-      name === authored &&
-      this.fonts
-        ? registeredLatin(identity, this.fonts, modern)
+      direct && (classic || this.compatibilityMode >= 12)
+        ? registeredLatin(identity, direct, modern)
         : undefined
     const local = ((!alias && !identity.embedded) || !!registered) && !rotate
     const shape = modern && (shapeLatin || (japaneseText && local))
-    // In older WordprocessingML even an empty rPrDefault cancels
-    // implicit classic kerning. Leave CSS and embedded cuts untouched.
-    const classic =
-      !modern &&
-      !this.legacy &&
-      local &&
-      shapeLatin &&
-      name === authored &&
-      !resolved.stack &&
-      /^(?:Calibri|Arial|Cambria|Times New Roman)$/.test(key ?? '') &&
-      !!this.fonts &&
-      !documentCells(this.fonts).declaredCss(name)
     const useRunDefaults = (shape || classic) && local && this.authoredRunDefaults
     const kern = number(setting(props, 'kern'), useRunDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning

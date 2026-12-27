@@ -205,7 +205,7 @@ const isolatedClusters = ['fi', 'fl']
 const groups = []
 const cache = new Map()
 const unique = new Map()
-function groupPairs(name, measured, shared = false) {
+function groupPairs(name, measured, initials = /^[A-Z][a-z]$/) {
   const grouped = new Map()
   for (const [word, change] of measured.sort()) {
     if (
@@ -217,10 +217,10 @@ function groupPairs(name, measured, shared = false) {
     )
       throw Error('Invalid pair for ' + name)
     // Keep running text and the AV/To probes used to verify local
-    // classic faces. Include all initials for cuts with their own pair
-    // measurements. Limit the remaining capitals to larger adjustments.
+    // classic faces. Device tables retain initials, and measured text
+    // cuts keep all-capital pairs too. Limit shared approximations.
     const common = /^(?:AV|To|[a-z][ a-z.,]| [A-Za-z]|[.,:;] |[0-9/.,-][0-9/.,-])$/.test(word)
-    const initial = !shared && /^[A-Z][a-z]$/.test(word)
+    const initial = initials?.test(word)
     const large = /^[A-Z][ A-Za-z.,]$/.test(word) && Math.abs(change) * 25 >= emSize(name)
     if (!full.has(name) && !common && !initial && !large) continue
     if (change) grouped.set(change, (grouped.get(change) ?? '') + word)
@@ -314,7 +314,7 @@ function shaping(name, cut, { widths }) {
         if (!Object.hasOwn(css, word) && !allClusters.includes(word))
           throw Error('Missing canvas pair for ' + name)
     }
-    cache.set(id, [groupPairs(name, measured, shared), modern])
+    cache.set(id, [groupPairs(name, measured, shared ? null : /^[A-Z][A-Za-z]$/), modern])
   }
   const [group, modern] = cache.get(id)
   if (!shared && !extended.has(name) && name !== 'Bell MT') return [group]
