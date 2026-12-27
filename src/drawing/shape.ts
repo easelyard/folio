@@ -66,9 +66,12 @@ function shapeGeometry(frame: ShapeFrame, options: GeometryOptions) {
   if (!units) return geometry(pr, w, h, options)
   const { x, y, shear } = units
   const sourceHeight = h / y
-  const result = geometry(pr, w / x, sourceHeight, options)
   const shift = (v: number) => (v - sourceHeight / 2) * shear
   const map = new DOMMatrix([x, 0, shear, y, shift(0), 0])
+  const result = geometry(pr, w / x, sourceHeight, {
+    ...options,
+    dashTransform: options.dashTransform?.multiply(map),
+  })
   for (const part of result.paths) {
     const path = new Path2D()
     path.addPath(part.path, map)
@@ -217,7 +220,7 @@ export async function paintShape(
     connector,
     compound: capture || combined || typeof outline === 'string',
     polygon: slidePicture && !frame.units,
-    dashed,
+    dashTransform: dashed ? c.getTransform() : undefined,
     trace,
   })
   const slope = frame.units ? frame.units.shear / frame.units.y : 0

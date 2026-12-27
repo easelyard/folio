@@ -4,7 +4,7 @@ export interface GeometryOptions {
   connector?: boolean
   compound?: boolean
   polygon?: boolean
-  dashed?: boolean
+  dashTransform?: DOMMatrixReadOnly
   trace?: boolean
 }
 export type Point = [number, number]
@@ -193,7 +193,6 @@ export function outsidePolygon(part: ShapePath, distance: number): ShapePath | u
 // Canvas ellipse() expects the angle of the corresponding unit-circle point.
 // Scale afterwards: a fixed-space path (e.g. a cloud) can be stretched.
 function arc(
-  path: Path2D,
   cmd: Element,
   value: ReturnType<typeof guides>,
   sx: number,
@@ -217,9 +216,64 @@ function arc(
   bounds?.include(cx - a, cy - b)
   bounds?.include(cx + a, cy + b)
   const end: [number, number] = [cx + a * Math.cos(to), cy + b * Math.sin(to)]
-  if (a && b) path.ellipse(cx, cy, a, b, 0, from, to, sweep < 0)
+  return { end, cx, cy, a, b, from, to, sweep }
+}
+
+function drawArc(path: Path2D, segment: ReturnType<typeof arc>, until = segment.to) {
+  const { cx, cy, a, b, from, sweep, end } = segment
+  if (a && b) path.ellipse(cx, cy, a, b, 0, from, until, sweep < 0)
   else path.lineTo(...end)
-  return end
+}
+
+function closingArc(segment: ReturnType<typeof arc>, closing: DOMMatrixReadOnly) {
+  const { cx, cy, a, b, from, to, sweep, end } = segment
+  if (!a || !b || !sweep) return
+  // Approximate the last quadrant with a cubic to find the split,
+  // then project it back onto the ellipse for the stroke.
+  const direction = Math.sign(sweep),
+    turn = 2 * Math.PI
+  const span = Math.abs(sweep) >= turn ? turn : ((to - from) * direction + turn) % turn
+  const delta = direction * Math.min(span, Math.PI / 2)
+  const begin = to - delta,
+    k = (4 / 3) * Math.tan(delta / 4)
+  const point = (t: number, f = 0): Point => [
+    cx + a * (Math.cos(t) - f * Math.sin(t)),
+    cy + b * (Math.sin(t) + f * Math.cos(t)),
+  ]
+  const { p, t } = dashEnd(closing, point(begin), point(begin, k), point(to, -k), end)
+  const stop = Math.atan2((p[1] - cy) / b, (p[0] - cx) / a)
+  return t || span > Math.PI / 2 + 1e-9 ? { join: point(stop), stop } : undefined
+}
+
+const mix = (p: Point, q: Point, t = 0.5): Point => [
+  p[0] + (q[0] - p[0]) * t,
+  p[1] + (q[1] - p[1]) * t,
+]
+
+// A closing curve starts the dash cycle at its final flattened chord.
+// Follow only the last half until the cubic control polygon's second
+// differences fit a quarter device pixel. Keep the rest as one curve.
+function dashEnd(m: DOMMatrixReadOnly, start: Point, first: Point, second: Point, end: Point) {
+  function curved(p: Point, q: Point, r: Point) {
+    const x = p[0] - 2 * q[0] + r[0],
+      y = p[1] - 2 * q[1] + r[1]
+    return Math.max(Math.abs(m.a * x + m.c * y), Math.abs(m.b * x + m.d * y)) > 0.25 + 1e-9
+  }
+  let p = start,
+    q = first,
+    r = second,
+    t = 0
+  for (let i = 0; i < 16 && (curved(p, q, r) || curved(q, r, end)); i++) {
+    const a = mix(p, q),
+      b = mix(q, r)
+    r = mix(r, end)
+    q = mix(b, r)
+    p = mix(mix(a, b), q)
+    t = (1 + t) / 2
+  }
+  const a = mix(start, first, t),
+    b = mix(a, mix(first, second, t), t)
+  return { a, b, p, t }
 }
 
 const controls: Record<string, number> = { lnTo: 1, quadBezTo: 2, cubicBezTo: 3 }
@@ -229,7 +283,7 @@ export function evaluate(
   width: number,
   height: number,
   overrides?: NodeRef,
-  { compound, polygon, dashed, trace }: GeometryOptions = {},
+  { compound, polygon, dashTransform, trace }: GeometryOptions = {},
 ): Geometry {
   const value = guides(geom, width, height, overrides)
   const paths = children(get(geom, 'pathLst'), 'path').map((n): ShapePath => {
@@ -247,16 +301,20 @@ export function evaluate(
     // PowerPoint starts each closed contour on its closing edge. Keep
     // the fill path and the geometry used for bounds in authored order.
     const strokes =
-      dashed && commands.some((cmd) => cmd.localName === 'close') ? new Path2D() : undefined
+      dashTransform && commands.some((cmd) => cmd.localName === 'close') ? new Path2D() : undefined
     const pending: (() => void)[] = []
-    let lastLine: [number, number] | undefined
+    let join: Point | undefined
+    function closingCurve(m: DOMMatrixReadOnly, first: Point, second: Point) {
+      if (!strokes) return
+      const { a, b, p, t } = dashEnd(m, [x, y], first, second, [startX, startY])
+      if (t) pending.push(() => strokes.bezierCurveTo(...a, ...b, ...p))
+      join = p
+    }
     function flush(closed = false) {
-      if (!strokes || !pending.length) return
+      if (!strokes || (!pending.length && !join)) return
       if (closed) {
-        // An explicit line back to the start already closes the contour.
-        const joined = x === startX && y === startY ? lastLine : undefined
-        if (joined) pending.pop()
-        const [u, v] = joined ?? [x, y]
+        const [u, v] = join ?? [x, y]
+        join = undefined
         strokes.moveTo(u, v)
         if (u !== startX || v !== startY) strokes.lineTo(startX, startY)
       } else strokes.moveTo(startX, startY)
@@ -274,7 +332,8 @@ export function evaluate(
       )
         ? []
         : undefined
-    for (const cmd of commands) {
+    for (const [index, cmd] of commands.entries()) {
+      const closing = commands[index + 1]?.localName === 'close' ? dashTransform : undefined
       const points = children(cmd, 'pt').map(
         (pt): Point => [value(attr(pt, 'x')) * sx, value(attr(pt, 'y')) * sy],
       )
@@ -297,17 +356,24 @@ export function evaluate(
         case 'lnTo':
           path.lineTo(a, b)
           if (strokes) {
-            lastLine = [x, y]
-            pending.push(() => strokes.lineTo(a, b))
+            if (closing && a === startX && b === startY) join = [x, y]
+            else pending.push(() => strokes.lineTo(a, b))
           }
           break
         case 'quadBezTo':
           path.quadraticCurveTo(a, b, d, e)
-          if (strokes) pending.push(() => strokes.quadraticCurveTo(a, b, d, e))
+          if (strokes) {
+            if (closing && d === startX && e === startY)
+              closingCurve(closing, mix([x, y], [a, b], 2 / 3), mix([d, e], [a, b], 2 / 3))
+            else pending.push(() => strokes.quadraticCurveTo(a, b, d, e))
+          }
           break
         case 'cubicBezTo':
           path.bezierCurveTo(a, b, d, e, f, g)
-          if (strokes) pending.push(() => strokes.bezierCurveTo(a, b, d, e, f, g))
+          if (strokes) {
+            if (closing && f === startX && g === startY) closingCurve(closing, [a, b], [d, e])
+            else pending.push(() => strokes.bezierCurveTo(a, b, d, e, f, g))
+          }
           break
         case 'close':
           flush(true)
@@ -315,16 +381,21 @@ export function evaluate(
           x = startX
           y = startY
           break
-        case 'arcTo':
+        case 'arcTo': {
+          const segment = arc(cmd, value, sx, sy, x, y, bounds)
+          drawArc(path, segment)
           if (strokes) {
-            const u = x,
-              v = y
-            pending.push(() => arc(strokes, cmd, value, sx, sy, u, v))
+            const [u, v] = segment.end
+            if (closing && Math.abs(u - startX) < 1e-8 && Math.abs(v - startY) < 1e-8) {
+              const split = closingArc(segment, closing)
+              join = split?.join ?? [x, y]
+              if (split) pending.push(() => drawArc(strokes, segment, split.stop))
+            } else pending.push(() => drawArc(strokes, segment))
           }
-          ;[x, y] = arc(path, cmd, value, sx, sy, x, y, bounds)
+          ;[x, y] = segment.end
           break
+        }
       }
-      if (cmd.localName !== 'lnTo') lastLine = undefined
       if (points.length) [x, y] = points.at(-1)!
     }
     flush()
