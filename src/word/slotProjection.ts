@@ -1,16 +1,53 @@
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { ascent, cellHeight } from './characters.js'
 import { fontParts } from './fontSlots.js'
-import type { Item } from './model.js'
+import type { Item, Line } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import type { Font } from './styles.js'
 import { east, type WordMeasure } from './typography.js'
 import type { lineBuilder } from './wrapping.js'
 
+const lookahead = 12
+
+// Estimate a third scan only when the first scan still reaches line
+// three, allowing a trailing space. Inspect the two completed lines once.
+function thirdBoundary(
+  text: string,
+  lines: Line[],
+  limit: number,
+  edge: number,
+  start: number,
+  earlyRestart: boolean,
+) {
+  if (lines.length < 2) return
+  let count = 0
+  for (let i = 0; i < 2; i++) {
+    for (const item of lines[i].items) {
+      if (item.kind !== 'text') return
+      count += item.text.length
+    }
+  }
+  if (count > limit + 1) return
+
+  // Scan past a space and an isolated letter bordering a buffer.
+  const space = (index: number) => text[index] === ' '
+  const single = (i: number) => Number((space(i - 1) && space(i + 1)) || (space(i) && space(i + 2)))
+  const first = single(limit)
+  const origin = start + Number(space(limit)) + first
+
+  // An overlap extending into the fixed lookahead adds one position.
+  // Carry that adjustment from the earlier scan if both restarted.
+  edge += Number(earlyRestart && start < limit) + first
+  const second = single(edge)
+  const offset = Number(space(edge) || space(edge - 1)) + second
+  const overlap = edge + Number(space(edge)) + second - origin
+  return origin + limit + offset + Number(overlap > limit - lookahead)
+}
+
 // Modern Word can break a carried substitution at an intermediate
 // buffer boundary, then restore the complete cluster for painting.
-// Estimate the first two buffers of plain fixed-pitch body text only.
+// Estimate the early buffers of plain fixed-pitch body text only.
 export function projectSymbols(
   { latin, slot, text: content }: Extract<Inline, { kind: 'content' }>,
   { left, first, bidi, label, metrics }: ReturnType<typeof paragraphStyle>,
@@ -40,7 +77,7 @@ export function projectSymbols(
     align !== 'left' ||
     rule !== 'auto' ||
     (spacing && spacing !== '240') ||
-    content.length <= 12 ||
+    content.length <= lookahead ||
     !wordSymbolCandidate(content) ||
     east.test(content) ||
     /[\p{Mark}\u{10000}-\u{10ffff}]/u.test(content)
@@ -50,10 +87,12 @@ export function projectSymbols(
   // Observed lookahead is one sixteenth of the available cells plus
   // twelve characters. Compute this at the run size before rounding.
   const width = end - left
-  const limit = Math.floor((17 * width) / (16 * measure('0', latin))) + 12
+  const limit = Math.floor((17 * width) / (16 * measure('0', latin))) + lookahead
   if (!(limit > 0 && limit < content.length)) return
   let restart = 0
   let stop = false
+  let resume = limit
+  let earlyRestart = false
   return (index: number, text: string, font: Font) => {
     if (!font.wordSymbol || text.length > 128 || (stop && index > limit)) return
     const length = measure(text, font)
@@ -63,9 +102,10 @@ export function projectSymbols(
     // leaves the next starting position ambiguous.
     if (index < limit && !stop) {
       const wraps = length + cursor.x > end + 0.01
-      if (!restart && (lines.length || wraps))
+      if (!restart && (lines.length || wraps)) {
         restart = index + Number(content[limit] === ' ' || content[limit - 1] === ' ')
-      else if (
+        earlyRestart = index + 1 < lookahead
+      } else if (
         restart &&
         wraps &&
         cursor.items.every(
@@ -74,11 +114,18 @@ export function projectSymbols(
       )
         stop = true
       else if (restart) restart++
+      if (lines.length + Number(wraps) >= 2) resume = Math.min(resume, index)
     }
     // The scan can include a leading space and an isolated letter.
     const slack = content[index - 2] !== ' ' && content[index - 3] === ' ' ? 3 : 1
-    const edge =
+    let edge =
       index <= limit + slack ? limit : limit + (restart || limit + Number(content[limit] === ' '))
+    // Only the first substitute past the initial scan has a known origin.
+    if (index >= limit && resume) {
+      if (index > edge + slack)
+        edge = thirdBoundary(content, lines, limit, edge, resume, earlyRestart) ?? edge
+      resume = 0
+    }
     const split = Math.max(1, edge - index)
     if (index > edge + slack || split >= text.length) return
 
