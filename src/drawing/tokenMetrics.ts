@@ -178,8 +178,16 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     let table = (bold && regular.bold) || regular
     if (metrics?.ascii) table = { ...table, ascii: metrics.ascii }
     const extra = Number(bold && !regular.bold)
+    const { meiryoMarks } = run
     run.substituteWidths = {
+      latin: meiryoMarks,
       nominal(ch) {
+        // Both Meiryo families share these advances in all four cuts.
+        if (meiryoMarks) {
+          if (ch === '×') ch = '+'
+          if (ch === '–') ch = '0'
+          if (ch === '—') return 1
+        }
         const units = japaneseAdvance(ch, table)
         return units && (units + extra) / 256
       },
@@ -645,7 +653,8 @@ function designAdvance(c: TextFrame['c'], text: string, style: Run) {
   if (
     style.slideWidths &&
     (!style.font.kerning || style.meiryoPairs) &&
-    (simSun(style.font.identity.family) ? simSunLatin : /^[\x20-\x7e]+$/).test(text)
+    (style.meiryoMarks ||
+      (simSun(style.font.identity.family) ? simSunLatin : /^[\x20-\x7e]+$/).test(text))
   )
     return roundedAdvance(c, text, style, style.slideWidths, true)
   if (

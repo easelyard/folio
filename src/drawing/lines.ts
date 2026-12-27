@@ -76,6 +76,11 @@ function paragraphContent(
   return { runs, runText, lastRun, mathOnly }
 }
 
+// Keep selectors and combining sequences on the shaping path,
+// even when they cross a formatting boundary.
+const japaneseText =
+  /^[ -~※×–—\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]*$/u
+
 function slideLevel(p: NodeRef, skip: NodeRef) {
   return p?.localName !== 'defPPr' && p?.parentElement !== skip
 }
@@ -179,6 +184,7 @@ function wrapParagraph(
     const sources = defs.filter((_, i) => slideLevel(ps[i], ordinary ? undefined : defaults))
     inheritedKern = number(sources, 'kern', para.namespaceURI && !style ? 1200 : 0)
   }
+  let simpleJapanese: boolean | undefined
   let equationAlign: string | undefined
   let breakSize = 0
   for (const [index, r] of runs.entries()) {
@@ -297,23 +303,25 @@ function wrapParagraph(
     }
     // Only mixed Japanese text and all-ASCII paragraphs with a hard
     // hyphen need explicit Meiryo pairs across punctuation and run breaks.
-    if (
-      advances &&
-      slideLtr &&
-      kern &&
-      latin.meiryoLatin &&
-      !embedded &&
-      !latin.font.spacing &&
-      latin.caps !== 'small' &&
-      !typeface
-    ) {
-      latin.kernAscii = plain
-        ? !!widths && ascii && hyphenated
-        : /[ -~]/.test(content) &&
-          /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content) &&
-          (japanese ??= runs.some(
-            (run) => run.localName === 'r' && japaneseScript.test(runText(run)),
-          ))
+    if (advances && slideLtr && latin.meiryoLatin && plainFace && !typeface) {
+      if (plain) latin.kernAscii = kern && !!widths && ascii && hyphenated
+      else if (
+        (japanese ??= runs.some(
+          (run) => run.localName === 'r' && japaneseScript.test(runText(run)),
+        ))
+      ) {
+        const fonts = frame.theme.fonts
+        if (/[※×–—]/u.test(content) && fonts && !documentCells(fonts).declaredCss(name))
+          latin.meiryoMarks = simpleJapanese ??= runs.every((run) =>
+            run.localName === 'r' || run.localName === 'fld'
+              ? japaneseText.test(runText(run))
+              : ['pPr', 'br', 'endParaRPr'].includes(run.localName),
+          )
+        latin.kernAscii =
+          kern &&
+          /[ -~]/.test(content) &&
+          (latin.meiryoMarks || /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content))
+      }
     }
     // Persisted diagrams retain shaped advances. Apply their threshold
     // to measurement and paint without rounding individual glyphs.

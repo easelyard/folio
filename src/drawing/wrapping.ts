@@ -310,7 +310,8 @@ export function lineBuilder(
       list.attach(lines[0], latin, asian, content[0])
     if (widths) content = notoGlyphs(frame, latin, content, widths)
     if (slideHorizontal) {
-      if (/[ -~°\u00a0–—‘’“”•…]/u.test(content)) prepareEastAsianWidths(frame, latin, true)
+      if (latin.meiryoMarks || /[ -~°\u00a0–—‘’“”•…]/u.test(content))
+        prepareEastAsianWidths(frame, latin, true)
       // Share plain Latin measurements while the cache can still hold
       // every printable ASCII glyph for the per-glyph paint pass.
       if (widths && latin.meiryoPairs && latin.slideWidths && widths.size + 95 < 256)

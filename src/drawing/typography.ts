@@ -62,6 +62,7 @@ export type Run = {
   nominal?: Float64Array
   meiryoWidths?: GlyphWidths
   kernAscii?: boolean
+  meiryoMarks?: boolean
   meiryoPairs?: ReadonlyMap<string, number>
   digits?: Map<string, TextAdvance>
   substituteWidths?: {
