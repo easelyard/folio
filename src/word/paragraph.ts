@@ -1,6 +1,6 @@
 import type { FeatureHost } from './features.js'
 import { legacyTokens } from './legacy/breaks.js'
-import { east, fitRuns, placeFit, tokens, WordMeasure } from './typography.js'
+import { east, fitRuns, placeFit, tokens, WordMeasure, wordUnits } from './typography.js'
 import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
@@ -238,9 +238,9 @@ export class Layout {
         case 'break':
           if (!run.column) trailingBreak = run.page ? 'page' : 'line'
           if (run.page) {
-            if (cursor.items.length) finish(true)
+            if (cursor.items.length) finish(true, run.font)
             lines.push({ items: [], height: 0, pageBreak: true })
-          } else finish(true)
+          } else finish(true, run.font)
           break
         case 'drawing': {
           const { node: n, font: asian } = run
@@ -260,7 +260,16 @@ export class Layout {
             cursor.items.push(image)
             finish()
           } else {
-            if (cursor.x + image.width > end && cursor.items.length) finish()
+            // In Word 2013 and later the drawing run supplies a text cell.
+            if (
+              image.picture &&
+              this.styles.compatibilityMode >= 15 &&
+              metrics.rule === 'auto' &&
+              !metrics.grid
+            )
+              image.picture.cell = cellHeight(run.latin)
+            const excess = cursor.x + image.width - end
+            if (cursor.items.length && (image.picture ? wordUnits(excess) : excess) > 0) finish()
             image.x = cursor.x
             cursor.items.push(image)
             cursor.x += image.width

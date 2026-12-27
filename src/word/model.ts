@@ -66,7 +66,7 @@ export type Item = Box &
         textBox?: Item[]
         clipTop?: number
         /** Original picture and center offset inside its inline advance. */
-        picture?: Box & { advance: number; clip?: { y: number; height: number } }
+        picture?: Box & { advance: number; cell?: number; clip?: { y: number; height: number } }
       }
     | { kind: 'rect'; fill?: string; borders?: Borders; omitTop?: boolean; omitBottom?: boolean }
   )

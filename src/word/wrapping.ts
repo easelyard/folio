@@ -187,7 +187,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   }
 
   let markerFont: Font | undefined
-  const finish = (last = false) => {
+  const finish = (last = false, breakFont?: Font) => {
     const anchored = !!tabField
     alignTab()
 
@@ -297,7 +297,16 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const mark = tail.text === ' ' ? cursor.items.at(-2) : tail
       if (mark?.kind === 'text' && mark.overhang) layout = { ...metrics, align: 'distribute' }
     }
-    const line = finishLine(cursor.items, cursor.x, last, breakHint, layout, markerFont, anchored)
+    const line = finishLine(
+      cursor.items,
+      cursor.x,
+      last,
+      breakHint,
+      layout,
+      markerFont,
+      anchored,
+      breakFont,
+    )
     markerFont = undefined
     lines.push(line)
     cursor.top += line.height

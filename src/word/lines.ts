@@ -205,6 +205,20 @@ export function gridTail(line: Line) {
   return visible ? Math.max(0, line.height - bottom) : 0
 }
 
+// Before Word 2013 a picture has no text cell of its own. In a
+// line without visible text, spaces can supply the cell. Whitespace
+// immediately before the paragraph mark or break is ignored.
+function blankPictureCell(items: Item[], mark?: Font) {
+  let trailing = !!mark,
+    height = 0
+  for (let i = items.length - 1; i >= 0; i--) {
+    const part = items[i]
+    if (part.kind !== 'text') trailing = false
+    else if (!trailing && part.text !== '\u200b') height = Math.max(height, cellHeight(part.font))
+  }
+  return height || (mark ? cellHeight(mark) : 0)
+}
+
 export function finishLine(
   items: Item[],
   x: number,
@@ -213,6 +227,7 @@ export function finishLine(
   metrics: LineMetrics,
   marker?: Font,
   alignedTab = false,
+  breakFont?: Font,
 ): Line {
   const { base, rule, grid, spacing, end, align } = metrics
   let size = base.size,
@@ -221,7 +236,8 @@ export function finishLine(
     pictureBelow = 0,
     above = 0,
     below = 0
-  let hasPicture = false
+  let pictureCell = 0
+  let hasPicture: boolean | undefined
   let decorated = false,
     runAbove = 0,
     runBelow = 0
@@ -277,7 +293,14 @@ export function finishLine(
       if (item.text === '\t') start = i + 1
       const font = item.font
       size = Math.max(size, font.referenceSize ?? font.size + Math.abs(font.shift))
-      if (item.text.trim()) {
+      let visible = !!item.text.trim()
+      // A nonbreaking space reserves a descender beside a picture.
+      // A zero-width break opportunity has no cell.
+      if (item.text === '\u00a0' || item.text === '\u200b') {
+        hasPicture ??= items.some((part) => part.kind === 'image' && !!part.picture)
+        if (hasPicture) visible = item.text === '\u00a0'
+      }
+      if (visible) {
         if (!dominant || font.leading > dominant.leading) dominant = font
         // In automatic text lines the visible runs supply the ascent and
         // descent. An empty line still uses its paragraph mark.
@@ -324,8 +347,10 @@ export function finishLine(
       below = Math.max(below, item.box.below * item.scale)
     } else {
       imageHeight = Math.max(imageHeight, item.height)
-      if (item.kind === 'image' && item.picture) hasPicture = true
-      else if (item.kind === 'image' && rule === 'auto' && grid > 0) {
+      if (item.kind === 'image' && item.picture) {
+        hasPicture = true
+        pictureCell = Math.max(pictureCell, item.picture.cell ?? 0)
+      } else if (item.kind === 'image' && rule === 'auto' && grid > 0) {
         const inline = item.fill.closest('*|inline')
         if (inline) {
           // Include wp:effectExtent at the same scale as the drawing.
@@ -408,7 +433,6 @@ export function finishLine(
   if (inline) {
     // A picture sits on the text baseline. With no visible text it uses
     // the whole line cell and leaves no separate descent.
-    const top = dominant ? ascent : cellHeight(base)
     if (rule === 'exact') {
       height = Math.max(1, line)
       baseline = height * 0.8
@@ -416,16 +440,21 @@ export function finishLine(
       // Align the complete inline cell, including visible text descenders.
       // Minimum spacing adds room above the last occupied grid band.
       // Without visible text the grid centers the picture alone.
-      const cell = Math.max(imageHeight, grid ? ascent : top) + descent
+      const cell = Math.max(imageHeight, ascent) + descent
       const snapped = grid
         ? Math.ceil(Math.round(cell * 15) / Math.max(1, Math.round(grid * 15))) * grid
         : cell
       height = Math.max(1, snapped, grid ? line : twips(spacing))
       baseline = height - descent - ((rule === 'auto' ? height : snapped) - cell) / 2
     } else {
+      if (!pictureCell && !dominant)
+        pictureCell = hasPicture
+          ? blankPictureCell(items, last ? (breakFont ?? base) : undefined)
+          : cellHeight(base)
       const factor = Math.max(0, number(spacing, 240) / 240)
       // Space only the font cell. The part of the picture above the
       // ascent contributes its full height at any line spacing.
+      const top = Math.max(ascent, pictureCell - descent)
       const excess = Math.max(0, imageHeight - top)
       baseline = excess + top * Math.min(1, factor)
       height = Math.max(1, excess + (top + descent) * factor)

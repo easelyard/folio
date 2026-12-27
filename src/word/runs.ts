@@ -27,9 +27,9 @@ export type Inline =
       slot?: (segment: string) => Font
     }
   | { kind: 'tab'; font: Font; pageRef?: boolean }
-  | { kind: 'break'; page: boolean; column: boolean }
+  | { kind: 'break'; page: boolean; column: boolean; font: Font }
   | { kind: 'hint' }
-  | { kind: 'drawing'; node: Element; font: Font }
+  | { kind: 'drawing'; node: Element; font: Font; latin: Font }
 
 const fieldName = (code: string) =>
   /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i.exec(code)?.[1].toUpperCase()
@@ -313,6 +313,7 @@ export function* paragraphRuns(
         case 'cr':
           yield {
             kind: 'break',
+            font: latin,
             page: value(n, 'type') === 'page',
             column: value(n, 'type') === 'column' || value(n, 'legacyColumn') === '1',
           }
@@ -320,7 +321,7 @@ export function* paragraphRuns(
         case 'object':
         case 'pict':
         case 'drawing':
-          yield { kind: 'drawing', node: n, font: asian }
+          yield { kind: 'drawing', node: n, font: asian, latin }
           break
       }
     }
