@@ -58,19 +58,20 @@ function startsWithNote(items: Item[]) {
 
 // A space-delimited word can span Hangul cells, Latin fragments,
 // slashes and formatting boundaries. Move it before splitting it.
-export const westernWord = /^[\x21-\x7e’”…]+$/u
-const mixedWord = /^[\x21-\x7e’”…\uac00-\ud7a3]+$/u
+export const westernWord = /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—]+$/u
+const mixedWord = /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—\uac00-\ud7a3]+$/u
 export function wholeWordStart(
   items: Item[],
   text: string,
   room: number,
+  wordEnd: RegExp,
   hangul: boolean,
   latinOnly = false,
 ) {
   // In the Latin-only slot a fallback ideograph remains part of
   // its space-delimited word, even across a change of typeface.
   const wordPart = latinOnly
-    ? /^[\x21-\x7e’”…\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+$/u
+    ? /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+$/u
     : hangul
       ? mixedWord
       : westernWord
@@ -80,12 +81,14 @@ export function wholeWordStart(
     const item = items[start - 1]
     if (!plainText(item)) return -1
     if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
+    // A Latin word can start directly after a Chinese character.
+    if (!latinOnly && !item.font.koreanLanguage && /^\p{Script=Han}$/u.test(item.text)) break
     if (
       !wordPart.test(item.text) ||
       (latinOnly && !item.font.latinOnly && !westernWord.test(item.text))
     )
       return -1
-    if (item.text.endsWith('-')) break
+    if (wordEnd.test(item.text)) break
     // A hanging indent can make the following line narrower.
     room -= item.width
     if (room < -0.01) return -1

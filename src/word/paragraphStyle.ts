@@ -133,6 +133,7 @@ export function paragraphStyle(
   const wordWrap = defaultOn('wordWrap')
   const automatic = simple && wordWrap
   const bodyText = simple && body && styles.compatibilityMode >= 12
+  const wordParagraph = simple && (body || p.parentElement?.localName === 'tc')
   const wrapWords =
     automatic && styles.compatibilityMode >= 15 && (body || (footnote && align === 'both'))
   const compressSpaces =
@@ -236,10 +237,12 @@ export function paragraphStyle(
       overflow,
       hangJapanese,
       hangWestern: bodyText && (wordWrap || classicJapanese) && canHang,
-      wholeWords: bodyText && wordWrap,
+      wholeWords: wordParagraph && wordWrap && styles.compatibilityMode >= 12,
+      // A slash stays inside the word. Only Word 2013 and later
+      // also break after the Unicode hyphen (U+2010).
+      wordEnd: styles.compatibilityMode >= 15 ? /[-‐–—]$/u : /[-–—]$/u,
       betweenLetters:
-        simple &&
-        body &&
+        wordParagraph &&
         (styles.compatibilityMode >= 12 || (classicJapanese && styles.useFELayout)) &&
         !wordWrap,
       wrapWords,

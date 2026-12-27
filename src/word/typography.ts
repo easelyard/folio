@@ -15,8 +15,9 @@ import { value, twips, type Font } from './styles.js'
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
-// U+2010 HYPHEN allows a break after it, just like an ASCII hyphen.
-export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/‐]+[-/‐]?|./gu
+// Break Latin compounds at a dash without splitting Asian dash sequences.
+export const tokens =
+  /[\p{Script=Latin}0-9]+[–—](?=[\p{Script=Latin}0-9])|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/‐]+[-/‐]?|./gu
 const fullEm = { fullEm: true }
 // Bold design average and the four verification advances (W, i, m, 0)
 // in the same 2048-unit em as Word's automatic DE/DN spacing.

@@ -2,6 +2,7 @@ import { children, get, type NodeRef } from '../container/package.js'
 import { extent } from './borderStyles.js'
 import { fontParts } from './fontSlots.js'
 import { leadingMark, trailingMark } from './japanese.js'
+import { westernWord } from './lines.js'
 import type { Note } from './model.js'
 import type { Layout } from './paragraph.js'
 import { paragraphStyle } from './paragraphStyle.js'
@@ -107,6 +108,17 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
         previous = font
         last = token.at(-1)!
         line += width
+        if (style.wrapping.betweenLetters && !font.koreanLanguage && westernWord.test(token)) {
+          // An explicit letter break only needs the widest glyph.
+          for (const ch of token) {
+            if (--words < 0) return
+            min = Math.max(min, layout.measurement.measure(ch, run.slot?.(ch) ?? font))
+          }
+          natural = Math.max(natural, line)
+          word = 0
+          attach = priorCell = false
+          continue
+        }
         if (token === ' ') {
           word = 0
           attach = priorCell = false
@@ -123,7 +135,7 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
         natural = Math.max(natural, line)
         attach = cell && style.wrapping.kinsoku && leadingMark.test(token)
         priorCell = cell
-        if (/[-/‐]$/.test(token)) word = 0
+        if (style.wrapping.wordEnd.test(token)) word = 0
       }
     }
     return { min, natural, padding: 0 }

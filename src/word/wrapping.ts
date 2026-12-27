@@ -897,9 +897,12 @@ export function lineBuilder(
         (style.wrapping.classicSpaces && unspaced && !font.eastAsianCell && /[a-z]$/i.test(text)))
         ? measurement.pairKerning(text, ' ', font)
         : 0
+    // A script gap and a kern pair disappear together when their
+    // neighbours move to different lines.
+    const precedingAdvance = () => ((gap || kern) && cursor.items.at(-1) === prev ? gap + kern : 0)
     const exceedsWidth = () => {
-      const adjustment = kern && cursor.items.at(-1) === prev ? kern : 0
-      const position = cursor.x + gap + adjustment + length + trailingPair + (joined ? 0 : 2 * pad)
+      const position =
+        cursor.x + precedingAdvance() + length + trailingPair + (joined ? 0 : 2 * pad)
       const projected = position + cursor.provisional + (options.provisional ?? 0)
       const need = projected - end
       if (need <= 0) return false
@@ -1168,10 +1171,16 @@ export function lineBuilder(
       }
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
-      const { wholeWords, betweenLetters } = style.wrapping
+      const { wholeWords, betweenLetters, wordEnd } = style.wrapping
       const start =
-        plain && !japanese && (wholeWords || (font.koreanLanguage && betweenLetters))
-          ? wholeWordStart(cursor.items, text, end - left, wholeWords, font.latinOnly)
+        plain &&
+        (!japanese ||
+          (!classicJapanese &&
+            !punctuationSpacing &&
+            font.chineseLanguage &&
+            /^\p{Script=Latin}/u.test(text))) &&
+        (wholeWords || (font.koreanLanguage && betweenLetters))
+          ? wholeWordStart(cursor.items, text, end - left, wordEnd, wholeWords, font.latinOnly)
           : -1
       if (start > 0) {
         wrapAt(start)
@@ -1222,7 +1231,12 @@ export function lineBuilder(
         ) {
           let offset = 0
           while (offset < text.length) {
-            const count = measurement.wordPrefix(text, offset, original, end - cursor.x)
+            const count = measurement.wordPrefix(
+              text,
+              offset,
+              original,
+              end - cursor.x - (offset ? 0 : precedingAdvance()),
+            )
             if (count || !cursor.items.length) {
               const stop = offset + Math.max(1, count)
               add(text.slice(offset, stop), original, part)
@@ -1237,6 +1251,7 @@ export function lineBuilder(
       if (
         start < 0 &&
         plain &&
+        !byLetter &&
         !group &&
         (linked || latinToken.test(text) || (ordinary && /^\p{Script=Latin}/u.test(text)))
       )

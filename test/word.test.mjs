@@ -561,6 +561,60 @@ test('Word AutoFit reserves nested table margins and omits the closing paragraph
   assert.equal(Math.round((items.at(-1).y - items[0].y) * 0.75), 90)
 })
 
+test('Word wraps hyphens across formatted runs in paragraphs and table cells', async (t) => {
+  const page = await openPage(t)
+  const paragraph = (parts, right = 0, letters = false) =>
+    `<w:p><w:pPr><w:ind w:right="${right}"/>${letters ? '<w:wordWrap w:val="0"/>' : ''}</w:pPr>${parts
+      .map(
+        (s, i) => `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>
+   <w:color w:val="${i % 2 ? '224466' : '000000'}"/><w:kern w:val="0"/><w:sz w:val="20"/></w:rPr>
+   ${s ? '<w:t>' + s + '</w:t>' : '<w:noBreakHyphen/>'}</w:r>`,
+      )
+      .join('')}</w:p>`
+  const cell = (
+    parts,
+    layout,
+    letters = false,
+  ) => `<w:tbl><w:tblPr><w:tblW w:type="dxa" w:w="1720"/>
+   <w:tblLayout w:type="${layout}"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/>
+   <w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>
+   <w:tblGrid><w:gridCol w:w="860"/><w:gridCol w:w="860"/></w:tblGrid><w:tr>
+   ${[parts, []].map((content) => `<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="860"/></w:tcPr>${paragraph(content, 0, letters)}</w:tc>`).join('')}
+   </w:tr></w:tbl><w:p/>`
+  for (const mode of [12, 15]) {
+    const split = ['long-', 'prefe', 'rence']
+    const joined = ['long', null, 'preference']
+    const cases = [
+      [paragraph(['long—preference'], 9940), 'long—|preference'],
+      [paragraph(split, 9940), 'long-|preference'],
+      [paragraph(joined, 9940), 'long‑prefe|rence'],
+      [paragraph(['long‐preference'], 9940), mode === 15 ? 'long‐|preference' : 'long‐prefe|rence'],
+      [cell(split, 'fixed'), 'long-|preference'],
+      [cell(['ab-abcdefghijklmn'], 'fixed'), 'ab-|abcdefghij|klmn'],
+      [cell(['long/preference'], 'fixed'), 'long/prefe|rence'],
+      [cell(['long/preference'], 'autofit', true), 'long/prefe|rence'],
+      [cell(split, 'autofit'), 'long-|preference'],
+      [cell(joined, 'autofit'), 'long‑preference'],
+      [cell(['long/preference'], 'autofit'), 'long/preference'],
+    ]
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+      </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${cases.map(([xml]) => xml).join('')}
+      <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    assert.deepEqual(
+      textLines(items).map(selected),
+      cases.flatMap(([, lines]) => lines.split('|')),
+    )
+  }
+})
+
 test('Word splits a table row on the section line grid when enabled', async (t) => {
   const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')

@@ -307,7 +307,7 @@ export function* paragraphRuns(
           yield { kind: 'tab', font: latin, position: n }
           break
         case 'noBreakHyphen':
-          yield { kind: 'text', text: '‑', font: latin }
+          yield { kind: 'content', text: '‑', latin, asian }
           break
         case 'sym': {
           const symbol = parseInt(value(n, 'char') ?? '', 16)
