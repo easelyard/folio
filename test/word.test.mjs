@@ -268,6 +268,31 @@ test('Word keeps page fields with adjacent letters and punctuation', async (t) =
   assert.deepEqual(await render(page, file(false)), await render(page, file(true)))
 })
 
+test('Word kerns right tab text across runs and page fields', async (t) => {
+  const page = await openPage(t)
+  const run = (text) => `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+    <w:sz w:val="36"/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r>`
+  const row = (content) => `<w:p><w:pPr><w:tabs><w:tab w:val="right" w:pos="7200"/>
+    </w:tabs></w:pPr><w:r><w:tab/></w:r>${content}</w:p>`
+  const field = `<w:fldSimple w:instr="PAGE \\* ALPHABETIC">${run('A')}</w:fldSimple>`
+  const file = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml':
+      strToU8(`<w:settings xmlns:w="${ns}"><w:compat><w:compatSetting w:name="compatibilityMode"
+        w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${row(run('V') + field + run('V')) + row(run('V') + run('A') + run('V')) + row(run('VAV'))}
+      ${row(run('“') + field) + row(run('“A'))}
+      <w:sectPr/></w:body></w:document>`),
+  })
+  const [items] = await render(page, file)
+  const starts = textLines(items.filter((i) => i.text.trim())).map((line) => line[0].x)
+  assert.equal(starts.length, 5)
+  assert.ok(Math.abs(starts[0] - starts[2]) < 0.05)
+  assert.ok(Math.abs(starts[1] - starts[2]) < 0.05)
+  assert.ok(Math.abs(starts[3] - starts[4]) < 0.05)
+})
+
 test('Word resolves shared header and footer fields at each section margin', async (t) => {
   const page = await openPage(t)
   const paragraph = (items, section = '') => `<w:p><w:pPr>

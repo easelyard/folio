@@ -706,6 +706,9 @@ export function lineBuilder(
       !priorFont?.noteMark &&
       /^[a-z]$/i.test(prior) &&
       /^[a-z]/i.test(text)
+    // Align a right tab after shaping its content. The tab itself
+    // interrupts kerning, but an interior run boundary need not.
+    const pairPosition = !tabField || (wrapWords && tabField.align === 'right' && prior !== '\t')
     // A forced break measures each substitute glyph separately. Keep
     // the same pair adjustments that its finished line will paint.
     const kernPair = japanese
@@ -714,15 +717,16 @@ export function lineBuilder(
           horizontal &&
           !style.bidi &&
           (split || (options.breakAnywhere && !!font.latinWidths)) &&
-          !tabField) ||
+          pairPosition) ||
         spacePair ||
         (unspaced &&
           wrapWords &&
           split &&
-          !tabField &&
+          pairPosition &&
           !font.caps &&
-          /^[a-z ]$/i.test(prior) &&
-          /^[a-z .,/-]/i.test(text))
+          ((/^[a-z ]$/i.test(prior) && /^[a-z .,/-]/i.test(text)) ||
+            (/^\d$/.test(prior) && /^\d/.test(text)) ||
+            (/^[“‘]$/.test(prior) && /^[a-z]/i.test(text))))
     // Word 2013+ shapes kana even when line compression is disabled.
     // Kana kerning belongs to the first advance. A prolonged sound
     // mark takes the preceding script, or the following one at the start.

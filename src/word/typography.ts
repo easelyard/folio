@@ -867,7 +867,7 @@ export class WordMeasure {
       return (spaces.get(displayText(source, font)) ?? 0) * font.size
     }
     const classic = this.classicScale.get(font)
-    const punctuation = /^[a-z][.,/-]$/i.test(source)
+    const punctuation = /^[a-z][.,/-]$/i.test(source) || /^[“‘][a-z]$/i.test(source)
     if (punctuation) {
       // Proportional East Asian faces also kern Latin punctuation.
       if (
@@ -889,8 +889,8 @@ export class WordMeasure {
       font = this.smallFont(font)
     }
     const pair = displayText(source, font)
-    const letters = /^[a-z]{2}$/i.test(pair)
-    if (!letters && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
+    const wordPair = /^(?:[a-z]{2}|\d{2})$/i.test(pair)
+    if (!wordPair && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
       return 0
     // Cache the untracked adjustment. Modern shaping stretches it with
     // the glyphs, while classic Word adds it after horizontal scaling.
@@ -912,7 +912,7 @@ export class WordMeasure {
     // Across differently painted runs, preserve kerning but do not
     // borrow the width of a ligature which cannot be painted together.
     const unkerned =
-      letters || sample !== pair
+      wordPair || sample !== pair
         ? this.advance(sample, { ...font, kerning: 'none' })
         : first + second
     const delta = this.advance(sample, font) - unkerned
