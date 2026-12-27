@@ -110,7 +110,7 @@ function repeatedStory(root: NodeRef, sheet: Sheet, layout: Layout, side: Side) 
     return items.some((item) => {
       if (item.kind === 'image' && item.textBox) return changed(item.textBox, values)
       if (item.kind !== 'text' || !item.field) return false
-      const text = values[item.field]
+      const text = values[item.field.name]
       return text !== item.text && layout.measurement.advance(text, item.font) !== item.width
     })
   }

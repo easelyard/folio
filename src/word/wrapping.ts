@@ -36,7 +36,7 @@ import {
   westernDashLimit,
 } from './lineBreaks.js'
 import type { DrawingBands } from './drawingWrap.js'
-import type { Item, Line, Note, Paragraph } from './model.js'
+import type { Item, Line, Note, Paragraph, PageField } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
 import {
@@ -658,7 +658,7 @@ export function lineBuilder(
 
   type TextOptions = {
     provisional?: number
-    field?: string
+    field?: PageField
     split?: boolean
     note?: Note
     length?: number

@@ -1149,7 +1149,7 @@ export class WordMeasure {
   finishText(item: TextItem, values: Readonly<Record<string, string>>, aligned = false) {
     const { field, font } = item
     if (field) {
-      item.text = values[field]
+      item.text = values[field.name]
       if (!aligned) item.width = this.advance(item.text, font)
       item.field = undefined
       if (font.underline === 'words') item.underlineSpans = [[0, item.width]]

@@ -125,6 +125,45 @@ test('Word anchors VML picture watermarks independently of repeated header text'
   for (const { pixels } of observed) assert.deepEqual(pixels, [white, mark, mark, white])
 })
 
+test('Word fits body page fields with the same spacing and alignment as literal values', async (t) => {
+  const page = await openPage(t)
+  const text = (value) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`
+  const paragraph = (content, align = 'left') => `<w:p><w:pPr><w:jc w:val="${align}"/>
+    <w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="360"/></w:pPr>${content}</w:p>`
+  const file = (start, cached, literal) => {
+    const field = (name, actual, complex = false) => {
+      if (literal) return text(actual)
+      return complex
+        ? `<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>${name}</w:instrText>
+        <w:fldChar w:fldCharType="separate"/></w:r>${text(cached)}<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+        : `<w:fldSimple w:instr="${name}">${text(cached)}</w:fldSimple>`
+    }
+    const sentence = (value) => text('Page ') + value + text(' follows.')
+    const row = paragraph(sentence(field('PAGE', start, true)), 'center')
+    const tail = '<w:r><w:br w:type="page"/></w:r>' + text('Next')
+    return zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+       ${paragraph(sentence(field('PAGE', start)))}
+       ${paragraph(sentence(field('NUMPAGES', 10, true)), 'right')}
+       ${paragraph(sentence(field('SECTIONPAGES', 10)), 'center')}
+       <w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3900"/></w:tblGrid>
+         <w:tr><w:tc>${row}</w:tc></w:tr></w:tbl>
+       ${paragraph(text('More') + tail.repeat(9))}
+       <w:sectPr><w:pgNumType w:start="${start}"/></w:sectPr>
+       </w:body></w:document>`),
+    })
+  }
+  for (const [start, cached] of [
+    [10, 1],
+    [9, 10],
+  ]) {
+    const actual = await render(page, file(start, cached, false))
+    const literal = await render(page, file(start, cached, true))
+    assert.equal(actual.length, 10)
+    assert.deepEqual(actual, literal)
+  }
+})
+
 test('Word resolves shared header and footer fields at each section margin', async (t) => {
   const page = await openPage(t)
   const paragraph = (items, section = '') => `<w:p><w:pPr>

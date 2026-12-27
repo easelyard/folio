@@ -140,6 +140,7 @@ interface Counts {
   total: number
   sections: number[]
   notes: WeakMap<Element, number>
+  fields?: WeakMap<Element, string>
 }
 
 export function paginate(pkg: Parts, path: string, body: Element) {
@@ -192,6 +193,7 @@ function paginateBody(
   // ECMA-376 §17.6.5: table cells opt in to the section's line grid.
   const gridInTables = enabled(get(settings, 'compat', 'adjustLineHeightInTable'))
   const noteLayout = new Layout(new WordStyles(pkg, path), markers, false, notes)
+  layout.fields = noteLayout.fields = counts?.fields
   // Without an authored separator Word uses a Normal paragraph.
   const normalParagraph =
     !noteLayout.styles.legacy && (pkg.link(path, 'footnotes') || pkg.link(path, 'endnotes'))
@@ -1358,9 +1360,24 @@ function paginateBody(
     }
     finishNotes()
   }
+  // Repeated table headers share a measured row. Reserve the widest
+  // result across physical copies, but print each page's own value.
+  const fields = new Map<Element, { text: string; width: number; changed: boolean }>()
   function finishStory(items: Item[], values: Readonly<Record<string, string>>, aligned = false) {
     for (const item of items) {
-      if (item.kind === 'text') layout.measurement.finishText(item, values, aligned)
+      if (item.kind === 'text') {
+        const { field, width, text } = item
+        layout.measurement.finishText(item, values, aligned)
+        if (field && !aligned) {
+          const previous = fields.get(field.source)
+          if (!previous || previous.width < item.width)
+            fields.set(field.source, {
+              text: item.text,
+              width: item.width,
+              changed: text !== item.text && width !== item.width,
+            })
+        }
+      }
       if (item.kind !== 'image' || !item.textBox) continue
       remaining -= item.textBox.length
       if (remaining < 0) throw Error('Document layout too large')
@@ -1425,8 +1442,19 @@ function paginateBody(
       size.bottom = size.height - 24 - size.top
     }
   }
+  let resolved = counts?.fields
+  for (const [source, { text, changed }] of fields) {
+    if (!changed) continue
+    ;(resolved ??= new WeakMap()).set(source, text)
+    resized = true
+  }
   const retry = resized
-    ? { total: output.length, sections: parts.map((part) => part.count), notes: noteNumbers }
+    ? {
+        total: output.length,
+        sections: parts.map((part) => part.count),
+        notes: noteNumbers,
+        fields: resolved,
+      }
     : undefined
   return { output, retry }
 }

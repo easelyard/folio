@@ -156,6 +156,7 @@ function closingQuote(font: Font, asian: Font, previous: Item | undefined, compr
 
 export class Layout {
   sheet?: Sheet
+  fields?: Readonly<WeakMap<Element, string>>
   private readonly c: CanvasRenderingContext2D
   readonly measurement: WordMeasure
   // Keep resolved styles when laying out a repeated story again. Resolving
@@ -411,8 +412,13 @@ export class Layout {
           break
         }
         case 'text': {
-          const text = run.field ? (this.decoration?.values?.[run.field] ?? run.text) : run.text
-          add(text, run.font, run)
+          const field = run.field
+          const value =
+            field &&
+            (this.decoration
+              ? this.decoration.values?.[field.name]
+              : this.fields?.get(field.source))
+          add(value ?? run.text, run.font, run)
           break
         }
         case 'hint':

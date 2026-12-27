@@ -26,6 +26,12 @@ export interface Note {
   end: boolean
 }
 
+// The source survives line copies and remeasurement on a later pagination pass.
+export interface PageField {
+  name: string
+  source: Element
+}
+
 export interface CaseSpan {
   start: number
   end: number
@@ -40,7 +46,7 @@ export type Item = Box &
         kind: 'text'
         text: string
         font: Font
-        field?: string
+        field?: PageField
         note?: Note
         leader?: string
         leaderAdvance?: number

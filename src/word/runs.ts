@@ -1,5 +1,5 @@
 import { explicitSymbol, symbolSlot } from '../fonts/symbols.js'
-import type { Note } from './model.js'
+import type { Note, PageField } from './model.js'
 import { supportedMath } from '../drawing/math.js'
 import { children, get, rel, type NodeRef } from '../container/package.js'
 import { edge } from './borders.js'
@@ -18,7 +18,7 @@ export function* blocks(parent: NodeRef, member?: 'tr' | 'tc', depth = 0): Gener
 
 export type Inline =
   | { kind: 'math'; node: Element }
-  | { kind: 'text'; text: string; font: Font; field?: string; note?: Note; split?: boolean }
+  | { kind: 'text'; text: string; font: Font; field?: PageField; note?: Note; split?: boolean }
   | {
       kind: 'content'
       text: string
@@ -195,6 +195,8 @@ export function* paragraphRuns(
     // no runs, one run, or several. Retain the result's run formatting.
     if (r.localName === 'fldSimple') {
       if (reading) continue
+      const name = fieldName(value(r, 'instr') ?? '')
+      if (!name) continue
       const cached = descendant(r, 't')
       const rp = styles.run(get(cached?.parentElement ?? get(r, 'r'), 'rPr'), runs)
       if (!enabled(property(rp, 'vanish')))
@@ -202,7 +204,7 @@ export function* paragraphRuns(
           kind: 'text',
           text: cached?.textContent || '1',
           font: styles.font(rp, false, r.parentElement?.localName === 'hyperlink'),
-          field: fieldName(value(r, 'instr') ?? ''),
+          field: { name, source: r },
         }
       continue
     }
@@ -278,8 +280,8 @@ export function* paragraphRuns(
             reading = false
             field = fieldName(instruction)
           } else if (kind === 'end') {
-            if (field || (reading && fieldName(instruction)))
-              yield { kind: 'text', text: '1', font: latin, field: field ?? fieldName(instruction) }
+            const name = field ?? (reading ? fieldName(instruction) : undefined)
+            if (name) yield { kind: 'text', text: '1', font: latin, field: { name, source: n } }
             reading = false
             field = undefined
           }
@@ -291,7 +293,12 @@ export function* paragraphRuns(
         case 't': {
           if (reading) break
           if (field) {
-            yield { kind: 'text', text: n.textContent || '1', font: latin, field }
+            yield {
+              kind: 'text',
+              text: n.textContent || '1',
+              font: latin,
+              field: { name: field, source: n },
+            }
             field = undefined
             break
           }
