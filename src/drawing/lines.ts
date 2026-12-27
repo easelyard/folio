@@ -123,8 +123,11 @@ function wrapParagraph(
   // The sign may be in its own run. Preserve shaping across the whole
   // paragraph when a custom face supplies any part of the measurement.
   let degree = false
+  const diagram =
+    isDiagramText(frame) &&
+    (!frame.vertical || ['horz', 'vert', 'vert270'].includes(frame.vertical))
   const plain =
-    advances &&
+    (advances || diagram) &&
     runs.every((r) => {
       if (r.localName !== 'r' && r.localName !== 'fld')
         return ['pPr', 'br', 'endParaRPr'].includes(r.localName)
@@ -132,7 +135,9 @@ function wrapParagraph(
       degree ||= text.includes('°')
       return /^[\x20-\x7e°\p{Script=Latin}\u2010-\u201f\u2026\n]*$/u.test(text)
     })
-  let inheritedKern = 0
+  // A missing threshold leaves diagram shaping to the browser.
+  // Distinguish it from an explicit zero, which disables kerning.
+  let inheritedKern = diagram ? number(defs, 'kern', -1) : 0
   if (advances) {
     // MS-OI29500 §2.1.1399. Ordinary shapes use presentation defaults.
     // Placeholders use the master. Only matching list levels contribute
@@ -219,11 +224,11 @@ function wrapParagraph(
       prepareRomanWidths(frame, latin, kern)
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
+    const plainLatin = plain && device && !latin.shift && latin.caps !== 'small'
     let widths: GlyphWidths | undefined
     if (
-      plain &&
-      device &&
-      !latin.shift &&
+      advances &&
+      plainLatin &&
       (!degree ||
         latin.substituteWidths ||
         (!alias &&
@@ -233,8 +238,7 @@ function wrapParagraph(
       (!latin.font.spacing ||
         latin.substituteWidths ||
         latin.meiryoLatin ||
-        (!alias && !embedded && (family === 'MS PGothic' || /^[\x20-\x7e]+$/.test(content)))) &&
-      latin.caps !== 'small'
+        (!alias && !embedded && (family === 'MS PGothic' || /^[\x20-\x7e]+$/.test(content))))
     ) {
       widths = advances.get(latin.font.face)
       if (!widths && advances.size < 64) {
@@ -242,14 +246,17 @@ function wrapParagraph(
         advances.set(latin.font.face, widths)
       }
     }
-    if (widths) {
+    // Persisted diagrams retain shaped advances. Apply their threshold
+    // to measurement and paint without rounding individual glyphs.
+    const setKerning = widths || (diagram && plainLatin && threshold >= 0)
+    if (setKerning) {
       latin.font = { ...latin.font, kerning: kern ? 'normal' : 'none' }
       // Suppress optional Latin ligatures independently of pair kerning.
       c.save()
       c.textRendering = 'optimizeSpeed'
     }
     addText(content, latin, asian, r === lastRun, nextChar, widths)
-    if (widths) c.restore()
+    if (setKerning) c.restore()
   }
   const row = finish()
   const endMark = get(para, 'endParaRPr')

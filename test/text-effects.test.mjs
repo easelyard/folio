@@ -4,6 +4,66 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
+test('persisted diagram labels honor kerning thresholds before wrapping', async (t) => {
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const ns = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  const d = 'http://schemas.openxmlformats.org/drawingml/2006/diagram'
+  const dsp = 'http://schemas.microsoft.com/office/drawing/2008/diagram'
+  const link = (type, target) =>
+    strToU8(`<Relationships>
+   <Relationship Id="a" Type="${type}" Target="${target}"/></Relationships>`)
+  // At 10.5 pt the pair adjustments let both words fit within 70 pt.
+  const label = (x, vert, props) => `<dsp:sp><dsp:spPr>
+   <a:xfrm><a:off x="${x * 12700}" y="0"/><a:ext cx="889000" cy="889000"/></a:xfrm>
+   <a:prstGeom prst="rect"/></dsp:spPr><dsp:txBody>
+   <a:bodyPr vert="${vert}" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"/>
+   <a:p><a:pPr><a:defRPr kern="1200"/></a:pPr>
+   <a:r><a:rPr sz="1050" ${props}><a:latin typeface="Calibri"/></a:rPr><a:t>AVATAR AVATAR</a:t></a:r>
+   </a:p></dsp:txBody></dsp:sp>`
+  const data = zipSync({
+    'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${ns}" xmlns:r="${rel}">
+      <p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst>
+      <p:sldSz cx="4064000" cy="1270000"/></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': link(rel + '/slide', 'slide.xml'),
+    'ppt/slide.xml':
+      strToU8(`<p:sld xmlns:p="${ns}" xmlns:a="${a}" xmlns:r="${rel}" xmlns:dgm="${d}">
+      <p:cSld><p:spTree><p:graphicFrame><p:xfrm><a:ext cx="4064000" cy="1270000"/></p:xfrm>
+      <a:graphic><a:graphicData uri="${d}"><dgm:relIds r:dm="a"/></a:graphicData></a:graphic>
+      </p:graphicFrame></p:spTree></p:cSld></p:sld>`),
+    'ppt/_rels/slide.xml.rels': link(rel + '/diagramData', 'data.xml'),
+    'ppt/data.xml': strToU8(`<dgm:dataModel xmlns:dgm="${d}"/>`),
+    'ppt/_rels/data.xml.rels': link(
+      'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing',
+      'drawing.xml',
+    ),
+    'ppt/drawing.xml': strToU8(`<dsp:drawing xmlns:dsp="${dsp}" xmlns:a="${a}"><dsp:spTree>
+      ${label(0, 'vert270', 'kern="1200"')}${label(80, 'vert270', 'kern="1050"')}
+      ${label(160, 'horz', '')}${label(240, 'horz', 'kern="1050"')}
+      </dsp:spTree></dsp:drawing>`),
+  })
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const lines = await page.evaluate(
+    async ({ code, bytes }) => {
+      const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+      const api = await import(url)
+      URL.revokeObjectURL(url)
+      const doc = await api.openDocument(new Uint8Array(bytes))
+      const items = await doc.renderPage(0, document.createElement('canvas'))
+      doc.dispose?.()
+      return items.map((item) => item.text.trim())
+    },
+    { code, bytes: [...data] },
+  )
+  const expected = ['AVATAR', 'AVATAR', 'AVATAR AVATAR']
+  assert.deepEqual(lines, [...expected, ...expected])
+})
+
 test('PowerPoint reflections and outlined gradients preserve text and ink', async (t) => {
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const ns = 'http://schemas.openxmlformats.org/presentationml/2006/main'
