@@ -201,18 +201,28 @@ function wrapParagraph(
     // An explicit zero switches off inherited kerning.
     const threshold = num(rp, 'kern', inheritedKern)
     const kern = threshold > 0 && Math.round(latin.size * 75) >= threshold
+    // Custom faces in tables retain their own shaping. Keep complex
+    // paragraphs on the cell layout path as well.
+    const { alias, embedded, family, name } = latin.font.identity
+    const device =
+      presentation ||
+      (plain &&
+        !alias &&
+        !embedded &&
+        frame.theme.fonts &&
+        !documentCells(frame.theme.fonts).declaredCss(name))
     if (
       advances &&
-      (latin.font.identity.family === 'Cambria Math' ||
-        /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
+      device &&
+      (family === 'Cambria Math' || /[\x20-\x7e\p{Script=Latin}\u00a0°¥·–—‘’“”•…]/u.test(content))
     )
       prepareRomanWidths(frame, latin, kern)
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
-    const { alias, embedded, family } = latin.font.identity
     let widths: GlyphWidths | undefined
     if (
       plain &&
+      device &&
       !latin.shift &&
       (!degree ||
         latin.substituteWidths ||
@@ -399,8 +409,8 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const presentation = isSlideShape(frame)
   const horizontal = !frame.vertical || frame.vertical === 'horz'
   const diagram = horizontal && isDiagramText(frame)
-  // PowerPoint tables share the slide's baseline and paragraph pitch.
-  // Keep their own wrap rules and advances for the available cell width.
+  // PowerPoint tables share slide metrics and horizontal Latin advances.
+  // Paragraph layout still uses the available width of each cell.
   const slideMetrics =
     presentation ||
     (horizontal &&
@@ -408,7 +418,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
   const report = fontWarnings(frame.theme.fonts, slideMetrics || diagram ? textCell : sourceCell)
   // Keep measurements local to this layout and its resolved font aliases.
-  const advances = presentation && horizontal ? new Map<string, GlyphWidths>() : undefined
+  const advances = slideMetrics && horizontal ? new Map<string, GlyphWidths>() : undefined
   const pptFit = fit && presentation
   const reduction = percentage(fit, 'lnSpcReduction', 0)
   let y = 0,
