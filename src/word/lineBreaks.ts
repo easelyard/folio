@@ -1,4 +1,4 @@
-import { dashRun, trailingMark } from './japanese.js'
+import { bearingSide, dashRun, hangable, hangingMark, middleDot, trailingMark } from './japanese.js'
 import { latinToken, westernWord } from './lines.js'
 import type { Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
@@ -36,12 +36,50 @@ export function westernHangingMark(text: string, font: Font) {
   return /[.,!?;:)\]]$/.test(text) || (font.chineseLanguage !== 'Hant' && text.endsWith('%'))
 }
 
+const ordinaryEnd = { closing: false, canHang: false, canOverflow: false, deferShrink: false }
+
 // The same rules govern a trial fit and a later forced break.
 // Resolve paragraph settings once, without carrying any line state.
-export function lineBreakRules(rules: ReturnType<typeof paragraphStyle>['wrapping']) {
+export function lineBreakRules({ wrapping: rules, metrics }: ReturnType<typeof paragraphStyle>) {
   const { classicJapanese, legacy, kinsoku, strictBreaks, betweenLetters } = rules
+  const { punctuationSpacing, hangJapanese } = rules
+  const { hangClosing } = metrics
   const classicXml = classicJapanese && !legacy
-  const classicUncompressed = !rules.punctuationSpacing && rules.classicSpaces
+  const classicUncompressed = !punctuationSpacing && rules.classicSpaces
+  const compressJapanese = metrics.compress && punctuationSpacing
+  const allowHang = hangJapanese || hangClosing
+  const latinOverflow = classicJapanese ? hangJapanese && !punctuationSpacing : allowHang
+  const overflow = !rules.compress && rules.overflow
+
+  // A ragged Chinese line can still hang a final Western mark.
+  const hangLatin = (font: Font) =>
+    hangClosing || (hangJapanese && compressJapanese && font.chineseLanguage)
+
+  // Resolve the mark's contribution to a trial line. Its bearings
+  // remain available for spacing after the break has been chosen.
+  function lineEnd(text: string, font: Font, next: string, shrink: number) {
+    if (text.length !== 1) return ordinaryEnd
+    const asian = !!(font.japanese || font.chinese)
+    const closing = asian && hangingMark(text, font, !next && !punctuationSpacing)
+    const stop = hangable.test(text)
+    const dot = classicJapanese && !closing && middleDot.test(text)
+    if (!closing && !stop && !dot) return ordinaryEnd
+    // A paragraph-final centered stop in classic Chinese must fit
+    // using only the interior bearings. A non-closing middle dot
+    // can tighten only once another character follows it on the line.
+    const finalChinese = classicXml && compressJapanese && font.chinese && !next
+    const centered = finalChinese && allowHang && stop && bearingSide(text, font) === 'center'
+    const deferShrink = centered || dot
+    const keepInside = finalChinese && (!shrink || centered)
+    // Binary Word only hangs commas and periods.
+    const canHang = allowHang && closing && !keepInside && (!legacy || stop)
+    const canOverflow =
+      (font.latinOnly ? !next && latinOverflow : overflow) &&
+      (!legacy || font.legacyLid === 0x0411) &&
+      (!legacy && asian ? hangJapanese && canHang : stop)
+    return { closing, canHang, canOverflow, deferShrink }
+  }
+
   const noBreak = (
     before: string,
     after: string,
@@ -123,6 +161,9 @@ export function lineBreakRules(rules: ReturnType<typeof paragraphStyle>['wrappin
   }
   return {
     classicXml,
+    compressJapanese,
+    hangLatin,
+    lineEnd,
     startsDashRun,
     classicUncompressed,
     noBreak,

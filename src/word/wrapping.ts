@@ -77,11 +77,10 @@ export function lineBuilder(
   }
   const { compress, overflow, wrapWords, kinsoku, balanceWidths, legacy } = style.wrapping
   const { classicJapanese, punctuationSpacing, hangJapanese } = style.wrapping
-  const compressJapanese = adjustJapanese && punctuationSpacing
   // In uncompressed Chinese text automatic DE/DN spaces cannot
   // shrink. A justified line can still double their width.
-  const rules = lineBreakRules(style.wrapping)
-  const { classicUncompressed, noBreak, classicXml } = rules
+  const rules = lineBreakRules(style)
+  const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
   const expandGaps = classicUncompressed && align === 'both'
   const adjustsGap = (font: Font) =>
     adjustJapanese
@@ -94,9 +93,6 @@ export function lineBuilder(
   // A balanced Western space can shrink to one quarter em.
   // Otherwise use half of the actual face's average advance.
   const spaceAverage = balanceWidths ? () => 0.5 : measurement.averageWidth
-  // A ragged Chinese line can still hang a final Western mark.
-  const hangLatin = (font: Font) =>
-    hangClosing || (hangJapanese && compressJapanese && font.chineseLanguage)
   const nextTab = tabStops(style)
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
@@ -658,18 +654,7 @@ export function lineBuilder(
     const bearing = fullMark ? length / 2 : 0
     let shrink = japaneseText ? bearing : Math.min(bearing, (font.size * font.widthScale) / 2)
     if (!punctuationSpacing) shrink = 0
-    const japaneseClosing =
-      (font.japanese || font.chinese) && hangingMark(text, font, !next && !punctuationSpacing)
-    // In classic Chinese text a paragraph-final centered stop must
-    // fit using only the interior bearings. Its own bearings remain
-    // available for spacing once that line has been chosen.
-    const finalChinese = classicXml && compressJapanese && font.chinese && !next
-    const centeredEnd =
-      finalChinese &&
-      (hangJapanese || hangClosing) &&
-      hangable.test(text) &&
-      bearingSide(text, font) === 'center'
-    const canHangJapanese = japaneseClosing && !(finalChinese && (!shrink || centeredEnd))
+    const edge = rules.lineEnd(text, font, next, shrink)
     const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     // Both marks must meet their own w:kern threshold (§17.3.2.19).
     // A disabled pair can still tighten when justifying the line.
@@ -843,7 +828,7 @@ export function lineBuilder(
         // moves as a word when the document uses Western breaks.
         !(group.afterDash && /^\p{Script=Han}$/u.test(text)) &&
         !linked &&
-        !noBreak(prior, text, !!japaneseClosing, font) &&
+        !noBreak(prior, text, edge.closing, font) &&
         !hangingBeforeOpen)
     )
       group = {
@@ -916,7 +901,7 @@ export function lineBuilder(
         latinToken.test(text)
       )
         return (
-          (!japaneseClosing && trailing.x > end + 0.01) ||
+          (!edge.closing && trailing.x > end + 0.01) ||
           need > capacity + middleSpace + scripts / 2 + 0.01
         )
       // Use Word's layout units when no bearings or gaps can compress.
@@ -925,7 +910,7 @@ export function lineBuilder(
         horizontal &&
         !mandatory &&
         !japanese &&
-        !(japaneseClosing && hangJapanese) &&
+        !(edge.closing && hangJapanese) &&
         !capacity &&
         !middleSpace &&
         ((!font.japanese && !gap && latinToken.test(text)) ||
@@ -934,14 +919,9 @@ export function lineBuilder(
         return wordUnits(projected) > wordUnits(end)
       if (need <= 0.01) return false
       if (plainJapanese) {
-        // Binary Word only hangs commas and periods.
         const canHang =
-          (canHangJapanese && (!legacy || hangable.test(text))) ||
-          ((continuation || afterBracket) && /^[.,]$/.test(text))
-        const hang =
-          canHang && (hangLatin(font) || (hangJapanese && japaneseClosing)) && cursor.items.length
-            ? length - shrink
-            : 0
+          edge.canHang || ((continuation || afterBracket) && hangLatin(font) && /^[.,]$/.test(text))
+        const hang = canHang && cursor.items.length ? length - shrink : 0
         if (rules.startsDashRun(text, font, prior, next)) return true
         const automatic = scripts + gap
         // At a script boundary, the last eighth em is available for
@@ -950,10 +930,7 @@ export function lineBuilder(
           ? group?.tracking && /[a-z0-9]$/i.test(text)
           : gap && scriptBoundary(text, next)
         const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
-        // A centered mark in older Word versions only contributes compression once
-        // another character follows it onto the same line.
-        const optional =
-          centeredEnd || (classicJapanese && !japaneseClosing && middleDot.test(text)) ? 0 : shrink
+        const optional = edge.deferShrink ? 0 : shrink
         const allowance = compressJapanese
           ? capacity + middleSpace + optional + automatic / 2 + tracking
           : mandatory + (adjustJapanese ? automatic / 2 : 0)
@@ -965,7 +942,7 @@ export function lineBuilder(
           kinsoku &&
           group &&
           group.index < cursor.items.length &&
-          (japaneseClosing || attachedMark || middleDot.test(text) || group.wordBoundary)
+          (edge.closing || attachedMark || middleDot.test(text) || group.wordBoundary)
         // Older Word keeps a character after an opening mark once
         // half the cell fits. An uncompressed hanging mark needs no room.
         const followsOpening =
@@ -1009,23 +986,12 @@ export function lineBuilder(
       // Complete a character straddling the margin. A long run of dots
       // must not keep pulling ordinary characters from beyond that edge.
       const hang =
-        hangClosing && cursor.items.length && (!font.japanese || japaneseClosing) ? shrink : 0
+        hangClosing && cursor.items.length && (!font.japanese || edge.closing) ? shrink : 0
       const adjust =
         numberStart >= 0 || (font.japanese && (cursor.x + gap < end || hang)) ? middleSpace : 0
       return need > capacity + adjust + (compress ? shrink : 0) + hang + 0.01
     }
-    const hanging =
-      (font.latinOnly
-        ? !next &&
-          ((classicJapanese && hangJapanese && !punctuationSpacing) ||
-            (!classicJapanese && (hangClosing || hangJapanese)))
-        : !compress && overflow) &&
-      cursor.items.length > 0 &&
-      cursor.x <= end + 0.01 &&
-      (!legacy || font.legacyLid === 0x0411) &&
-      (!legacy && (font.japanese || font.chinese)
-        ? hangJapanese && canHangJapanese
-        : hangable.test(text))
+    const hanging = edge.canOverflow && cursor.items.length > 0 && cursor.x <= end + 0.01
     // Outside a Korean language run, disabling whole-word wrapping
     // also allows Latin fragments and spaces to start the next line.
     const byLetter =
@@ -1302,7 +1268,7 @@ export function lineBuilder(
           !options.breakAnywhere &&
           (!byLetter || font.japaneseLanguage) &&
           start < 0 &&
-          (note || noBreak(last.text, text, !!japaneseClosing, font, byLetter)) &&
+          (note || noBreak(last.text, text, edge.closing, font, byLetter)) &&
           // A wide Western token can fill a narrow column on its own.
           // Moving an opening mark with it must not overflow the new line.
           (!last.font.japanese || last.width + length <= end - left + 0.01)
