@@ -16,7 +16,12 @@ import {
   officeStyle,
   type LatinWidths,
 } from '../fonts/latinWidths.js'
-import { wordSymbolCandidate, wordSymbolFace, wordSymbolSlot } from '../fonts/wordSymbols.js'
+import {
+  wordMathWidths,
+  wordSymbolCandidate,
+  wordSymbolFace,
+  wordSymbolSlot,
+} from '../fonts/wordSymbols.js'
 import { japaneseHan, fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
@@ -1333,6 +1338,18 @@ export class WordStyles {
       // Balanced Japanese double-byte cells also double the tracking.
       spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
       widthScale,
+    }
+    if (
+      modern &&
+      shapeLatin &&
+      local &&
+      !resolved.stack &&
+      name === authored &&
+      key === 'Cambria Math' &&
+      this.fonts
+    ) {
+      font.latinWidths = wordMathWidths(identity, this.fonts)
+      if (font.latinWidths && widthScale !== 1) font.pairSize = size * widthScale
     }
     if (widths && cells && this.fonts) {
       // The verified marks share design precision and synthetic weight

@@ -329,6 +329,97 @@ function symbolWidths(identity: FontIdentity) {
   return widths
 }
 
+// Measured Greek pair adjustments of the upright mathematical cut.
+// prettier-ignore
+const greekPairs: [number, string][] = [
+  [-182, 'ΥΑΥΔΥΛΥαΥοΥςΥσΥφ'],
+  [-166, 'Το'],
+  [-162, 'ΓΑΓΔΓΛΤΑΤΔΤΛΥρ'],
+  [-152, 'ΥεΥω'],
+  [-143, 'ΡΑΡΔΡΛ'],
+  [-141, 'ΓσΤαΨΑΨΔΨΛΨφ'],
+  [-131, 'ΨοΨω'],
+  [-121, 'ΑΤΑΥΑΨΓαΓοΓρΓςΓφΓωΔΤΔΥΔΨΛΤΛΥΛΨΥτΥχΨσ'],
+  [-111, 'ΓεΥΦΦΥΨς'],
+  [-100, 'ΚτΤεΤρΤσΤφΤωΥμΥπΨα'],
+  [-90, 'ΑτΔτΚΘΚΟΚΦΚψΛτΡαΡδΡρΡσΡωΦΣΦΧΦλΧτΨδ'],
+  [-80, 'ΓμΡλΡφΣτΤδΤμΤςΥδΥηΥκΥψΧΦλτχλψλ'],
+  [-70, 'ΘΥΚγΚυΟΥΡςζτλννλ'],
+  [-59, 'ΑγΔγΘΑΘΔΘΛΘΣΚδΚςΛγΟΑΟΔΟΛΟΣΤιΥΘΥΟΥιΥυΧιζνοχ'],
+  [-49, 'ΑνΑχΓΦΓδΔνΔχΚσΚφΛνΛχΦΑΦΔΦΛδχζγ'],
+  [-47, 'ΧΘΧΟ'],
+  [-45, 'Κο'],
+  [-43, 'ΘΧΟΧ'],
+  [-41, 'ΘΖΟΖΧο'],
+  [-39, 'ΑΦΒχΓκΔΦΘλΚκΚμΚωΛΦΝΑΝΔΝΛΟλΡοΣΦΣχΤΦΤκΥζΦΖΦΤΧυΧψβτγρζςζψλχογφχχδωχ'],
+  [-33, 'ΑΘΑΟΔΘΔΟΖΘΖΟΛΘΛΟ'],
+  [-29, 'ΘΤΚαΚθΞλΟΤΤΘΤΟβχδγζσλψρχ'],
+  [-27, 'ΒΑΒΔΒΛ'],
+  [-23, 'ΒΧ'],
+  [-18, 'ΑψΓΘΓΟΓΩΓπΔψΚιΛψΣλΤζγδδπδτζαζδζοζυζφζωυχχεχω'],
+  [-16, 'ΑοΔοΛοΡΧ'],
+  [-14, 'ΒΖΒΤΕΑΕΔΕΛ'],
+  [-12, 'ΝΧ'],
+  [-10, 'ΕοΚΤ'],
+  [-8, 'ΑθΑυΒΥΔθΔυΕΧΛθΛυτδχα'],
+  [12, 'ΑΩΓΖΔΩΕΤΛΩκακδνξνρ'],
+  [23, 'ΑλΔλΚΖΛλΣΞΤΧΤηΤπΤτΤυΥΤνανςνσπππτσντττχ'],
+  [33, 'ΑΣΓξΔΣΚΣΚΧΚλΛΣΤΤΧΑΧΔΧΛΧΣγτνονφσχχυ'],
+  [43, 'ΑΧΓΤΓΥΓυΔΧΛΧΤΥΧΤΩΑΩΔΩΛγπκοκςκσκφκωνωσγτν'],
+  [53, 'ιλλλτγχχ'],
+  [63, 'κλπγ'],
+]
+let authoredMath: LatinWidths | undefined
+
+// Text in Cambria Math has one upright cut. Its ASCII metrics follow
+// Cambria except for parentheses and the wider mathematical operators.
+export function wordMathWidths(identity: FontIdentity, fonts: Fonts) {
+  const { name, alias, embedded } = identity
+  if (alias || embedded) return
+  const cells = documentCells(fonts)
+  const regular = cambriaWidths[0]
+  if (
+    cells.declaredCss(name) ||
+    (!cells.missingLatin(identity) &&
+      !cells.matchesSymbolFace(
+        name,
+        'Wim0(+⇒№ψλ',
+        [1887, 569, 1704, 1134, 850, 1530, 1773, 2127, 1473, 999],
+      ))
+  )
+    return
+  if (!authoredMath) {
+    const ascii = [...regular.ascii]
+    for (const ch of '()') ascii[ch.charCodeAt(0) - 32] = 850
+    for (const ch of '+=') ascii[ch.charCodeAt(0) - 32] = 1530
+    for (const ch of '<>') ascii[ch.charCodeAt(0) - 32] = 1534
+    const math = symbolWidths({ ...identity, name: 'Cambria Math' })!
+    const pairs = new Map<string, number>()
+    for (const [amount, names] of greekPairs)
+      for (let i = 0; i < names.length; i += 2) pairs.set(names.slice(i, i + 2), amount / 2048)
+    const pair = (left: number, right: number) =>
+      pairs.get(String.fromCharCode(left, right)) ?? regular.substitutePair!(left, right)
+    authoredMath = {
+      ...regular,
+      ...math,
+      ascii,
+      yen: regular.yen,
+      classicPair: pair,
+      substitutePair: pair,
+      symbols: {
+        ...math.symbols,
+        ...same('¬±÷', 1530),
+        ...same('‘’', 453),
+        ...same('“”', 769),
+        '€': 1287,
+        '¯': 583,
+        '…': 1540,
+      },
+    }
+  }
+  return authoredMath
+}
+
 export function wordSymbolSlot(identity: FontIdentity, fonts: Fonts, ch: string, authored: string) {
   const { alias, embedded, bold, name } = identity
   if (alias || embedded) return
