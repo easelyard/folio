@@ -1,4 +1,5 @@
 import type { Edge } from './model.js'
+import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,
   localizedAsian,
@@ -1290,6 +1291,37 @@ export class WordStyles {
           retained ??
           fixedWidths ??
           latinWidths(identity, this.fonts, kerning === 'normal', modern)
+    }
+    // In an unkerned run Arial and Liberation Sans agree on the
+    // printable ASCII advances. Preserve either local or supplied cut.
+    if (
+      !widths &&
+      !this.legacy &&
+      key === 'Arial' &&
+      shapeLatin &&
+      local &&
+      name === authored &&
+      !resolved.stack &&
+      !alias &&
+      !identity.embedded &&
+      kerning === 'none' &&
+      widthScale === 1 &&
+      this.fonts
+    ) {
+      const cells = documentCells(this.fonts)
+      if (
+        !this.fonts.has('liberation sans') &&
+        cells.missingLatin(identity) &&
+        cells.missingLatin({ ...identity, name: 'Liberation Sans' })
+      ) {
+        const ascii = arialAscii[Number(bold)]
+        widths = {
+          em: 2048,
+          ascii,
+          average: bold ? 980 : sourceMetrics.Arial.averageWidth * 2048,
+          yen: ascii[16],
+        }
+      }
     }
     const cells = widths && this.fonts && documentCells(this.fonts)
     const missingLatin = !registered && cells?.missingWordLatin(identity)
