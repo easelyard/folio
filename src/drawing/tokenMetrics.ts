@@ -89,6 +89,22 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     }
     return
   }
+  // A fractional slide em can fall between master units. Round the
+  // nominal full cell before tracking, leaving proportional glyphs alone.
+  if (
+    !latin &&
+    !run.reduced &&
+    !Number.isInteger(run.font.size * 6) &&
+    (!frame.cell ||
+      frame.cell.ownerDocument.documentElement.namespaceURI?.includes('/presentationml/'))
+  ) {
+    const cells = documentCells(fonts)
+    const custom = Array.from(run.font.face.matchAll(/"([^"]+)"/g)).some(([, name]) =>
+      cells.declaredCss(name),
+    )
+    const cell = masterUnits(run.font.size * 6) / 6
+    if (!custom && Math.min(cell, run.font.size) + run.font.spacing > 0) run.fullEm = cell
+  }
   if (simSun(family)) {
     const cells = documentCells(fonts)
     if (cells.localFamily(identity.name)) {
@@ -664,6 +680,15 @@ function advance(
   if (widths || style.nominal) {
     const rounded = roundedAdvance(c, text, style, widths ?? new Map())
     if (rounded) return rounded
+  }
+  if (asian && style.fullEm && !approximate && text.length === 1 && !/\p{M}/u.test(text)) {
+    // At display sizes even a full-em glyph can miss the em by more
+    // than 1/64 px. Check the resolved face at design size instead.
+    const probe = designFont(font)
+    if (measureAdvance(c, text, probe, { fullEm: true }).advance === probe.size) {
+      const advance = style.fullEm + font.spacing
+      return layoutAdvance(text, font, advance, undefined, font.size + font.spacing)
+    }
   }
   return measureAdvance(c, text, style.font, {
     fullEm: asian,
