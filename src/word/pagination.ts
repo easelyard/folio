@@ -803,7 +803,9 @@ function paginateBody(
         (y > page.start || (p.breakBefore && (page.notes.length > 0 || column > 0))) &&
         (p.breakBefore || (need <= full() && need + gap > available() + 0.01))
       ) {
-        advance(p.breakBefore)
+        // All columns start at the same depth on a shared page.
+        // A fresh column cannot rescue a line taller than its frame.
+        advance(p.breakBefore || (y === columnTop && need > available() + 0.01))
         if (p.breakBefore) explicitPage = page
       }
       if (y > columnTop || (!column && y > page.start)) y += gap

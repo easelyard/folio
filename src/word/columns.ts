@@ -106,7 +106,15 @@ export function balanceColumns({
           : 0
       const need = required(p, !keep) + keep
       const space = used ? gap(after, p.before) : !i && target !== 0 ? initial : 0
+      // Nothing fits in any column when a shared page is already full.
       if (
+        !i &&
+        room < full &&
+        !p.lines[0]?.pageBreak &&
+        (p.breakBefore || (need <= full && need > room + 0.01))
+      )
+        next(true)
+      else if (
         (p.breakBefore && (used || column)) ||
         (used && need <= full && used + space + need > height + 0.01)
       )

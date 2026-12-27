@@ -92,7 +92,10 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ${p('Y</w:t><w:br w:type="page"/><w:br/><w:t>Z</w:t><w:br w:type="page"/><w:t>')}
       <w:p><w:pPr><w:spacing w:line="540" w:lineRule="exact"/>${section('<w:type w:val="continuous"/>')}</w:pPr></w:p>
       ${p('G</w:t><w:br w:type="column"/><w:t>H</w:t><w:br w:type="page"/><w:t>I')}
-      ${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3120" w:space="600"/><w:col w:w="7080"/></w:cols>')}
+      <w:p><w:pPr>${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3120" w:space="600"/><w:col w:w="7080"/></w:cols>')}</w:pPr></w:p>
+      ${p('J').repeat(4)}${p('J', section())}
+      ${p('K').repeat(14)}${p('K', section('<w:type w:val="continuous"/><w:cols w:num="3" w:space="540"/>'))}
+      ${p('L')}${section('<w:type w:val="continuous"/>')}
     </w:body></w:document>`),
   })
   const pages = await page.evaluate(
@@ -134,6 +137,11 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ['H', 296, 0],
     ],
     [['I', 48, 0]],
+    // The five rows leave less than one line on the shared page.
+    // All three columns must start on the following page.
+    Array.from({ length: 5 }, (_, i) => ['J', 48, i * 24]),
+    [48, 300, 552].flatMap((x) => Array.from({ length: 5 }, (_, i) => ['K', x, i * 24])),
+    [['L', 48, 0]],
   ])
 })
 
