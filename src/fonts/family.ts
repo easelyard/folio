@@ -148,10 +148,13 @@ export function localCjkFallback(name?: string, first = name) {
 }
 
 // A separate key space keeps the fallback out of caller and embedded aliases.
-export const bundledFamilies = new WeakMap<ReadonlyMap<string, string>, string>()
+export const bundledFamilies = new WeakMap<
+  ReadonlyMap<string, string>,
+  { family: string; bold: boolean }
+>()
 
 export function calibriStack(fonts: ReadonlyMap<string, string> | undefined, name = 'Calibri') {
-  const bundled = fonts && /^calibri$/i.test(name.trim()) && bundledFamilies.get(fonts)
+  const bundled = fonts && /^calibri$/i.test(name.trim()) && bundledFamilies.get(fonts)?.family
   return 'Calibri, Carlito, ' + (bundled ? '"' + bundled + '", ' : '')
 }
 

@@ -227,6 +227,9 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
       paintAdvance(c, step.text, step.font, cursor, y, step.measured, undefined, outline)
       cursor += step.measured.advance
     }
+  } else if (r.measured?.fragments) {
+    for (const part of r.measured.fragments)
+      paintAdvance(c, part.text, r.font, x + part.x, y, undefined, factor, outline)
   } else if (r.nominal && r.font.kerning === 'none' && glyphs.length > 1) {
     for (let i = 0; i < glyphs.length; i++) {
       const cursor = x + (r.nominal[i] - r.nominal[0]) / 6 + i * r.font.spacing

@@ -409,6 +409,16 @@ function designFont(font: MeasuredFont): MeasuredFont {
   return { ...font, face: font.face.replace(/[\d.]+px/, '2048px'), size: 2048, spacing: 0 }
 }
 
+// Printable pairs positioned by the private bold substitute alone.
+// All other pairs retain the browser's own shaping.
+const carlitoPairs = new Set(
+  (
+    "'- '. 'A 'O 'V 'W 'Y 'a 'o (O (o -' -. -A -T -V -W -X -Z .' " +
+    "A' C- F? Fn L' L- L. L? Lo O' O) RU V' V? Vf Vt Vv Vx W' W? Y' Y? Z? Zs " +
+    "f' n' o' o) oV oW vA"
+  ).split(' '),
+)
+
 // Tokenization splits words, spaces, punctuation and formatted runs.
 // Keep pair positioning across those boundaries only on the same line.
 export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: GlyphWidths) {
@@ -433,6 +443,7 @@ export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: G
     simulation(frame.c, left.font)
   )
     return 0
+  if (right.carlitoBold && carlitoPairs.has(a + b)) return 0
   if (right.substituteWidths) return pairOffset(right, a, b) * right.font.size
   const first = widths.get(a),
     second = widths.get(b)
@@ -709,6 +720,25 @@ function advance(
   }
   if (style.slideWidths && text.length === 1 && asian && !/\p{M}/u.test(text))
     widths ??= style.slideWidths
+  // Split shaping only. The complete token still wraps and records as one.
+  if (style.carlitoBold && widths) {
+    let start = 0,
+      x = 0
+    const fragments = []
+    for (let i = 1; i < text.length; i++) {
+      if (!carlitoPairs.has(text.slice(i - 1, i + 1))) continue
+      const part = text.slice(start, i)
+      fragments.push({ text: part, x })
+      x += roundedAdvance(c, part, style, widths)!.advance
+      start = i
+    }
+    if (start) {
+      const rest = text.slice(start)
+      fragments.push({ text: rest, x })
+      x += roundedAdvance(c, rest, style, widths)!.advance
+      return { ...layoutAdvance(text, font, x), fragments }
+    }
+  }
   if (widths || style.nominal) {
     const rounded = roundedAdvance(c, text, style, widths ?? new Map())
     if (rounded) return rounded

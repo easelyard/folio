@@ -1,5 +1,6 @@
 import { attr, children, num, px, yes, type NodeRef } from '../container/package.js'
 import { fallbackCalibration } from '../render/advances.js'
+import { bundledFamilies, calibriStack } from '../fonts/family.js'
 import { documentCells } from '../fonts/fallback.js'
 import type { Formula } from './math.js'
 import {
@@ -310,6 +311,27 @@ export function lineBuilder(
     if (marker && !lines[0].bullet && content.trim())
       list.attach(lines[0], latin, asian, content[0])
     if (widths) content = notoGlyphs(frame, latin, content, widths)
+    // A missing custom sans may also reach the private Calibri fallback.
+    const fonts = frame.theme.fonts
+    const { identity, face, kerning } = latin.font
+    if (
+      widths &&
+      presentation &&
+      !latin.substituteWidths &&
+      kerning === 'normal' &&
+      identity.bold &&
+      !identity.italic &&
+      !identity.alias &&
+      !identity.embedded &&
+      fonts &&
+      bundledFamilies.get(fonts)?.bold &&
+      face.includes(calibriStack(fonts))
+    ) {
+      const cells = documentCells(fonts)
+      latin.carlitoBold = [identity.name, 'Calibri', 'Carlito'].every(
+        (name) => !fonts.has(name.toLowerCase()) && cells.missingLatin({ ...identity, name }),
+      )
+    }
     if (slideHorizontal) {
       if (latin.meiryoMarks || /[ -~°\u00a0–—‘’“”•…]/u.test(content))
         prepareEastAsianWidths(frame, latin, true)

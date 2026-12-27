@@ -35,7 +35,8 @@ export type Run = {
   // Inline symbol slots retain the surrounding run's baseline.
   cellFont?: MeasuredFont
   // Layout can add justification or pair spacing without stretching ink.
-  measured?: TextAdvance
+  measured?: TextAdvance & { fragments?: { text: string; x: number }[] }
+  carlitoBold?: boolean
   // Line em, independent of any rounding of a reduced glyph size.
   size: number
   width: number
