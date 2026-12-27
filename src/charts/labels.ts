@@ -9,7 +9,13 @@ import {
   type Series,
   type Point,
 } from './model.js'
-import { piePosition, roundedShares, type Position } from './pieLabels.js'
+import {
+  pieLeaders,
+  piePosition,
+  roundedShares,
+  type PieFrame,
+  type Position,
+} from './pieLabels.js'
 import { pt, type ChartContext } from './tools.js'
 import { wrapWords } from './wrapping.js'
 import type { Plot } from './layout.js'
@@ -57,6 +63,8 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
   const { l, t, r, b, width } = plot
   const labels: (() => void)[] = []
   const limit = 3000
+  const frames: PieFrame[] = []
+  const disk: Position = [(l + r) / 2, (t + b) / 2]
   function ringLabels(g: Group, s: Series, total: number) {
     const shares =
       s.points.length <= limit - labels.length &&
@@ -138,6 +146,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const maxWidth = nowrap ? wrapWidth : slice ? ctx.w : width * 0.6
     const pitch = n * (flat ? ctx.lineCell(n, bold, style).leading : 1.2)
     const half = ((lines.length - 1) * pitch + n) / 2
+    let frame: PieFrame | undefined
     if (slice) {
       const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
       const span = Math.min(maxWidth, Math.max(...lines.map(measure)))
@@ -145,20 +154,41 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       // side and three points to the full line block.
       const w = flat ? Math.min(ctx.w, span + 6 * pt) : span
       const h = flat ? Math.min(ctx.h, pitch * lines.length + 3 * pt) : 2 * half
+      const centered = x === disk[0] && y === disk[1]
       ;[x, y] = piePosition(pos, [x, y], slice.outer, slice.portion, w, h, n / 4, flat)
       if (flat) {
         x = Math.max(w / 2, Math.min(ctx.w - w / 2, x))
         y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
+        // Bound the pairwise work to a single, unexpanded slide pie.
+        if (
+          centered &&
+          ctx.groups.length === 1 &&
+          g.node.localName === 'pieChart' &&
+          pos === 'bestFit' &&
+          labels.length < 256 &&
+          half <= ctx.h / 2 &&
+          show('showLeaderLines')
+        ) {
+          frame = { at: [x, y], size: [w, h], anchor: slice.outer }
+          frames.push(frame)
+        }
       }
     }
     // Outside-end labels can use the chart margin beyond the plot.
     const cy = slice ? y : Math.max(t, Math.min(b, y))
     const center = !slice && lines.length === 1 ? cy : Math.max(half, Math.min(ctx.h - half, cy))
     const cx = slice ? x : Math.max(l, Math.min(r, x))
+    const first = frame && labels.length === 0
+    const leader = first ? get(pick('leaderLines'), 'spPr', 'ln') : undefined
     labels.push(() => {
+      // Leave mixed or manually positioned rings intact.
+      if (first && frames.length === labels.length && !get(leader, 'noFill'))
+        pieLeaders(ctx, disk, frames, leader)
+      const middleX = frame?.at[0] ?? cx,
+        middleY = frame?.at[1] ?? center
       for (const [i, line] of lines.entries()) {
         const dy = (i - (lines.length - 1) / 2) * pitch
-        label(line, cx, center + dy, maxWidth, 'center', n, foreground, bold, style, kerned)
+        label(line, middleX, middleY + dy, maxWidth, 'center', n, foreground, bold, style, kerned)
       }
     })
   }
