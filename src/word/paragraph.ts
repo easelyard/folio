@@ -6,6 +6,7 @@ import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
 import type { Item, Paragraph, Note } from './model.js'
 import { gridTail, latinToken } from './lines.js'
+import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { fontParts } from './fontSlots.js'
 import { cellHeight } from './characters.js'
 import { paragraphBox } from './borders.js'
@@ -208,12 +209,21 @@ export class Layout {
               addToken(text, font, after, asian.japanese)
               continue
             }
-            // Older modes and table cells do not carry styled word
-            // fragments to the next line. Check a mixed word as a unit.
+            // Font substitution can split a word at a punctuation mark or
+            // symbol that does not itself start a Latin word. Measure the
+            // token before placing its fragments on different lines.
             let parts: Iterable<{ text: string; font: Font }> = fontParts(text, run.slot)
-            if (!style.wrapping.wrapWords && text.length <= 4096 && latinToken.test(text)) {
+            const styled = !style.wrapping.wrapWords && latinToken.test(text)
+            if (
+              text.length <= 4096 &&
+              (styled || (style.wrapping.wholeWords && wordSymbolCandidate(text)))
+            ) {
               const word = Array.from(parts)
-              if (word.length > 1) prepareWord(word)
+              if (
+                word.length > 1 &&
+                (styled || word.some(({ font }) => font.wordSymbol || font.markSource))
+              )
+                prepareWord(word)
               parts = word
             }
             let offset = 0

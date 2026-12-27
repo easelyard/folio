@@ -1053,11 +1053,12 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const markedSpace =
       text === ' ' &&
       retained &&
-      font.partialLatin &&
       prev?.kind === 'text' &&
-      priorFont === font &&
-      prev.font !== font &&
-      measurement.cellProfile(font, prev.text)?.ink === prev.font
+      (priorFont?.markSource === font ||
+        (font.partialLatin &&
+          priorFont === font &&
+          prev.font !== font &&
+          measurement.cellProfile(font, prev.text)?.ink === prev.font))
         ? prev.font
         : undefined
     const item: Item = {

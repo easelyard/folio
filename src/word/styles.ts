@@ -134,8 +134,9 @@ export interface Font extends MeasuredFont, LineFont {
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
   registeredLatin?: boolean
-  measuredMarks?: boolean
+  measuredMarks?: LatinWidths
   wordSymbol?: LatinWidths['symbols']
+  markSource?: Font
   measuredAsian?: MeasuredAsian
   partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
@@ -626,7 +627,7 @@ export class WordStyles {
           return (resolved = eastAsianCell(cell))
       }
       const bare = noLeading || (!legacy && font.widthScale !== 1)
-      const historical = wordPitch(font.identity, authored, cell, bare, font.measuredMarks)
+      const historical = wordPitch(font.identity, authored, cell, bare, !!font.measuredMarks)
       if (historical && fonts && documentCells(fonts).available(authored.trim()))
         resolved = historical
       else
@@ -935,7 +936,10 @@ export class WordStyles {
       })
       if (slot.identity.name === name) {
         const profile = wordSymbolSlot(slot.identity, this.fonts, ch, identity.name)
-        if (profile?.widths) slot.latinWidths = profile.widths
+        if (profile?.widths) {
+          slot.latinWidths = profile.widths
+          if (!profile.symbols) slot.markSource = font
+        }
         slot.wordSymbol = profile?.symbols
       }
       cache.set(ch, slot)
@@ -946,11 +950,7 @@ export class WordStyles {
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
     // A Latin-only run can still need an individual symbol fallback.
     const slot = latinOnly
-      ? (text: string) =>
-          (latin.identity.family === 'Times New Roman' || latin.identity.family === 'Calibri') &&
-          text.charCodeAt(0) >= 128
-            ? ansiGlyph(text[0])
-            : latin
+      ? (text: string) => (text.charCodeAt(0) >= 128 ? ansiGlyph(text[0]) : latin)
       : fontSelector(
           latin,
           asian,
@@ -1331,7 +1331,7 @@ export class WordStyles {
         (key === 'Cambria' || widths.simulatedBold) &&
         (registered || cells.matchesOffice(identity, widths))
       )
-        font.measuredMarks = true
+        font.measuredMarks = widths
       const local =
         !noto &&
         !missingLatin &&

@@ -664,12 +664,28 @@ class DocumentCells {
     return same
   }
 
+  // Arial and Times can resolve to compatible Latin substitutes
+  // whose double arrows differ from the Windows repertoire.
+  private liberationSymbol({ name, family, bold, italic }: FontIdentity, ch: string) {
+    const serif = family === 'Times New Roman'
+    if ((!serif && family !== 'Arial') || !this.localFamily(name)) return false
+    const other = serif ? 'Liberation Serif' : 'Liberation Sans'
+    if (!this.localFamily(other)) return false
+    // Require the same Latin cut, a one-em double arrow and the
+    // actual mark. An uncertain measurement keeps native shaping.
+    const chars = 'Wim03⇔' + ch
+    const a = this.sampleAdvances(name, bold, italic, chars)
+    if (a?.[5] !== 1) return false
+    const b = this.sampleAdvances(other, bold, italic, chars)
+    return !!b && a.every((v, i) => Number.isFinite(v) && v > 0 && v === b[i])
+  }
+
   private readonly symbolFallbacks = new Map<string, boolean>()
 
   // A verified local cut may still rely on fallback for a symbol.
-  missingSymbol(identity: FontIdentity, symbol: string) {
+  missingSymbol(identity: FontIdentity, symbol: string, math = false) {
     const font = primaryFont(identity.alias ?? identity.name.trim(), identity.bold, identity.italic)
-    const key = font.toLowerCase() + symbol
+    const key = font.toLowerCase() + symbol + Number(math)
     const prior = this.symbolFallbacks.get(key)
     if (prior !== undefined) return prior
     const c = this.layout.context
@@ -688,7 +704,7 @@ class DocumentCells {
           : undefined
       const present = availability(c, font + ', ', symbol, alternate)
       let fallback = present === false
-      if (present && '▶‣✓★◎◇'.includes(symbol)) {
+      if (present && (math || '▶‣✓★◎◇'.includes(symbol))) {
         let family = 'Cambria Math'
         if (symbol === '‣') family = 'Times New Roman'
         if (symbol === '✓' || symbol === '★') {
@@ -704,7 +720,10 @@ class DocumentCells {
           c.font = readyFont(font + ', "Segoe UI Symbol"')
           const b = c.measureText(symbol).width
           fallback = a > 0 && b > 0 && Number.isFinite(a + b) && a !== b
-        }
+        } else if (math && this.localFamily('MS Gothic'))
+          fallback = availability(c, font + ', ', symbol, '"MS Gothic"') === false
+        if (!fallback && math && !identity.alias && !identity.embedded)
+          fallback = this.liberationSymbol(identity, symbol)
       }
       // A long document can exceed one cache of individual glyphs.
       // Evict old probes without disabling later measurements.
@@ -734,15 +753,33 @@ class DocumentCells {
     widths: Pick<LatinWidths, 'ascii' | 'em'>,
     one?: number,
   ) {
-    if (!this.layout.context) return false
-    const font = primaryFont(name, bold, italic)
     const chars = one === undefined ? 'Wim03AVTo' : 'Wim03AVTo1'
-    if (readyFont(font) !== font) return false
+    const sample = this.sampleAdvances(name, bold, italic, chars)
+    return (
+      !!sample &&
+      sample.every(
+        (v, i) =>
+          Math.round(v * widths.em) ===
+          (chars[i] === '1' ? one : widths.ascii[chars.charCodeAt(i) - 32]),
+      )
+    )
+  }
+
+  matchesSymbolFace(name: string, chars: string, widths: readonly number[]) {
+    if (!this.localFamily(name)) return false
+    const sample = this.sampleAdvances(name, false, false, chars)
+    return !!sample && sample.every((v, i) => v * 2048 === widths[i])
+  }
+
+  private sampleAdvances(name: string, bold: boolean, italic: boolean, chars: string) {
+    if (!this.layout.context) return
+    const font = primaryFont(name, bold, italic)
+    if (readyFont(font) !== font) return
     const key = font + chars
     let sample = this.office.get(key)
     if (!sample) {
       const c = this.layout.context
-      if (this.office.size >= limit) return false
+      if (this.office.size >= limit) return
       c.save()
       try {
         c.letterSpacing = '0px'
@@ -751,16 +788,12 @@ class DocumentCells {
         sample = Array.from(chars, (ch) => c.measureText(ch).width / em)
         this.office.set(key, sample)
       } catch {
-        return false
+        return
       } finally {
         c.restore()
       }
     }
-    return sample.every(
-      (v, i) =>
-        Math.round(v * widths.em) ===
-        (chars[i] === '1' ? one : widths.ascii[chars.charCodeAt(i) - 32]),
-    )
+    return sample
   }
 
   // Canvas does not expose the source of pair positioning. Require the

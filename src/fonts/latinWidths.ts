@@ -302,6 +302,64 @@ function cambriaKerning(column: 1 | 2 | 3) {
 
 const italic = cambriaKerning(2)
 const adjustments = [cambriaKerning(1), italic, cambriaKerning(3), italic]
+export const greekLetters = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψω'
+// Unaccented Greek capitals and lowercase, including final sigma.
+// prettier-ignore
+const cambriaGreek = [
+  [
+    1276, 1252, 1098, 1220, 1178, 1101, 1406, 1338, 664, 1289, 1240, 1670,
+    1394, 1171, 1338, 1381, 1163, 1122, 1214, 1244, 1608, 1170, 1603, 1391,
+    1176, 1137, 1038, 1075, 909, 819, 1112, 1120, 582, 1079, 999, 1118,
+    987, 829, 1087, 1233, 1090, 883, 1171, 979, 1108, 1458, 995, 1473,
+    1538,
+  ],
+  [
+    1205, 1221, 1073, 1171, 1164, 1049, 1370, 1274, 656, 1235, 1205, 1622,
+    1374, 1112, 1273, 1350, 1137, 1077, 1175, 1145, 1481, 1116, 1509, 1325,
+    1143, 1079, 979, 1024, 887, 854, 1094, 1112, 588, 1010, 961, 1110,
+    977, 877, 1038, 1194, 1077, 861, 1135, 980, 1073, 1389, 958, 1386,
+    1489,
+  ],
+  [
+    1335, 1334, 1128, 1315, 1183, 1160, 1478, 1444, 716, 1396, 1336, 1733,
+    1391, 1211, 1424, 1436, 1257, 1210, 1309, 1352, 1642, 1267, 1716, 1524,
+    1268, 1231, 1157, 1169, 1009, 934, 1227, 1188, 672, 1237, 1081, 1246,
+    1137, 911, 1166, 1286, 1199, 979, 1253, 1141, 1188, 1544, 1100, 1642,
+    1636,
+  ],
+  [
+    1258, 1280, 1128, 1279, 1150, 1114, 1415, 1403, 699, 1341, 1258, 1676,
+    1355, 1188, 1383, 1397, 1221, 1186, 1234, 1352, 1677, 1200, 1641, 1534,
+    1309, 1180, 1135, 1135, 988, 893, 1188, 1214, 672, 1227, 1081, 1221,
+    1100, 829, 1106, 1343, 1178, 977, 1253, 1141, 1167, 1497, 1090, 1518,
+    1569,
+  ],
+]
+
+function greek(cut: number) {
+  return Object.fromEntries(Array.from(greekLetters, (ch, i) => [ch, cambriaGreek[cut][i]]))
+}
+// Regular Cambria and Cambria Math share these operator advances.
+export const mathOperators: Readonly<Record<string, number>> = {
+  '⇐': 1773,
+  '⇒': 1773,
+  '⇑': 1200,
+  '⇓': 1200,
+  '⇔': 2120,
+  '⇕': 1200,
+  '∴': 1174,
+  '∵': 1174,
+  '∼': 1459,
+  '≃': 1530,
+  '≅': 1530,
+  '≔': 1915,
+  '⌊': 717,
+  '⌋': 717,
+  '⌈': 717,
+  '⌉': 717,
+  '⟨': 736,
+  '⟩': 736,
+}
 export const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   ascii,
   em: 2048,
@@ -310,12 +368,28 @@ export const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   substitutePair: adjustments[cut],
   classicPair: adjustments[cut],
   symbols: {
+    ...greek(cut),
+    '→': 1716,
+    '−': [1134, 1082, 1213, 1173][cut],
+    '×': [1134, 1082, 1213, 1173][cut],
+    '∆': [1220, 1171, 1315, 1288][cut],
+    '‐': [680, 653, 690, 666][cut],
+    '‒': [1114, 1114, 1213, 1173][cut],
     '·': [578, 494, 565, 551][cut],
     '–': 1024,
     '—': 2048,
     '•': 908,
     '○': 1230,
-    ...(cut === 0 ? { '▪': 1711, '◦': 1711, '■': 1730, '●': 1711, '▶': 1711 } : {}),
+    ...(cut === 0
+      ? {
+          ...mathOperators,
+          '▪': 1711,
+          '◦': 1711,
+          '■': 1730,
+          '●': 1711,
+          '▶': 1711,
+        }
+      : {}),
   },
   yen: [1248, 1227, 1313, 1251][cut],
 }))
@@ -584,6 +658,7 @@ function officeSymbols(
     for (const ch of '¡¢£¤¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÆÐ×ØÞßæð÷øþ•€∞') extra[ch] = units[i++]
     if (juice) Object.assign(extra, { '−': 1706, Ł: 614, ł: 371 })
     extra['∙'] = extra['·']
+    extra['∆'] = extra['•']
     return extra
   }
   if (name === 'bell mt') return { '•': 725 }
@@ -866,7 +941,7 @@ function fixedLatin(advance: number, extra = '', overrides?: Record<string, numb
     symbols: Object.assign(symbols, overrides),
   }
 }
-const codeMarks = '‐―‗‛․′″‼₩←↑→↓↔↕−■□▲○●◦№'
+const codeMarks = greekLetters + '℮ƒ∆‐―‗‛․′″‼₩←↑→↓↔↕−■□▲○●◦№'
 // Cascadia includes Extended-A and Vietnamese letters but only
 // a subset of the remaining precomposed accented letters.
 let cascadia: LatinWidths | undefined
@@ -883,9 +958,9 @@ const lucidaConsole = { ...fixedLatin(1234, '―‗‼←↑→↓↔↕−■�
 // Word takes both from Calibri for the other three styles.
 // The numero sign comes from Cambria Math, with a simulated bold unit.
 const typewriter = [
-  fixedLatin(1234, 'ŠšŸ', { '¯': 807, '·': 517, '№': 2127 }),
-  fixedLatin(1234, 'ŠšŸ', { '№': 2127 }),
-  fixedLatin(1234, 'ŠšŸ', { '¯': 799, '·': 548, '№': 2128 }),
+  fixedLatin(1234, 'ŠšŸƒ∆', { '¯': 807, '·': 517, '№': 2127 }),
+  fixedLatin(1234, 'ŠšŸƒ∆', { '№': 2127 }),
+  fixedLatin(1234, 'ŠšŸƒ∆', { '¯': 799, '·': 548, '№': 2128 }),
 ]
 let consolas: LatinWidths | undefined
 

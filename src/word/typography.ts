@@ -15,7 +15,8 @@ import { value, twips, type Font } from './styles.js'
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
-export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
+// U+2010 HYPHEN allows a break after it, just like an ASCII hyphen.
+export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/‐]+[-/‐]?|./gu
 const fullEm = { fullEm: true }
 // Bold design average and the four verification advances (W, i, m, 0)
 // in the same 2048-unit em as Word's automatic DE/DN spacing.
@@ -78,7 +79,7 @@ function plainLatin(font: Font, allowSpacing = false) {
 }
 
 function simpleLatin(text: string, font: Font) {
-  return latin.test(text) || (!!font.measuredMarks && /^[\x20-\x7e·•]+$/u.test(text))
+  return latin.test(text) || (!!font.measuredMarks && supportedLatin(text, font.measuredMarks))
 }
 
 function supportedLatin(text: string, widths?: Font['latinWidths']) {
