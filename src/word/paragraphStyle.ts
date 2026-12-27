@@ -96,7 +96,7 @@ export function paragraphStyle(
     digits = defaultOn('autoSpaceDN')
   const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
   const scriptBoundary = (prior: string, next: string) =>
-    !westernLayout &&
+    styles.scriptSpacing &&
     ((ideograph.test(prior) && autoSpace(next)) || (ideograph.test(next) && autoSpace(prior)))
   const { left, right, first } = paragraphIndents(styles, p, props, runs, base, legacyIndents)
   const spacing = setting(props, 'spacing', 'line')

@@ -233,9 +233,9 @@ export function markerAscent(font: Font) {
     return font.size * sourceMetrics[family].ascent
 }
 
-// In a compressed document Word infers East Asian layout from the
-// default font slot, before Normal or direct run formatting. Omitted
-// run defaults use the minor theme. An empty rPrDefault clears it.
+// Word infers East Asian layout from the default font slot, before
+// Normal or direct run formatting. Omitted run defaults use the minor
+// theme. An empty rPrDefault clears it.
 function defaultEastAsianLayout(defaults: NodeRef) {
   if (!defaults) return true
   const fonts = get(defaults, 'rPr', 'rFonts')
@@ -324,6 +324,7 @@ export class WordStyles {
   readonly compressPunctuation: boolean
   readonly noPunctuationKerning: boolean
   readonly useFELayout: boolean
+  readonly scriptSpacing: boolean
   readonly compressKana: boolean
   readonly noGridCompression: boolean
   readonly noGridHanging: boolean
@@ -410,9 +411,12 @@ export class WordStyles {
     const compression = value(get(settings, 'characterSpacingControl'))
     this.compressKana = compression === 'compressPunctuationAndJapaneseKana'
     this.compressPunctuation = compression === 'compressPunctuation' || this.compressKana
+    const eastDefault = !this.legacy && defaultEastAsianLayout(run)
     this.useFELayout =
-      enabled(get(settings, 'compat', 'useFELayout')) ||
-      (!this.legacy && this.compressPunctuation && defaultEastAsianLayout(run))
+      enabled(get(settings, 'compat', 'useFELayout')) || (this.compressPunctuation && eastDefault)
+    // Automatic DE/DN spacing uses the document's East Asian font
+    // default even when punctuation compression is disabled.
+    this.scriptSpacing = this.legacy || this.useFELayout || eastDefault
     this.noGridCompression =
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))
