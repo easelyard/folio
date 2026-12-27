@@ -860,6 +860,29 @@ test('Word fits runs with automatic spacing around numbers', async (t) => {
   )
 })
 
+test('Word tucks subscripts under italic capitals according to their right corners', async (t) => {
+  const page = await openPage(t)
+  const pair = (base, sub, style = '') => `<m:sSub>
+    <m:e><m:r>${style}<m:t>${base}</m:t></m:r></m:e>
+    <m:sub><m:r><m:t>${sub}</m:t></m:r></m:sub>
+  </m:sSub>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body><w:p><w:pPr><w:rPr><w:sz w:val="24"/></w:rPr></w:pPr>
+      <m:oMathPara><m:oMath>
+        ${pair('Y', 'n')}${pair('F', 'n')}${pair('F', 'k')}
+        ${pair('Y', 'n', '<m:rPr><m:sty m:val="p"/></m:rPr>')}
+      </m:oMath></m:oMathPara></w:p></w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.equal(selected(items), 'YnFnFkYn')
+  const tuck = (i) => (items[i].x + items[i].width - items[i + 1].x) * 0.75
+  assert.ok(Math.abs(tuck(0) - 1.97) < 0.1)
+  assert.ok(tuck(2) > tuck(4))
+  assert.ok(Math.abs(tuck(6)) < 0.01)
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']
