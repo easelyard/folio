@@ -1243,7 +1243,17 @@ export class WordStyles {
         : undefined
     const local = ((!alias && !identity.embedded) || !!registered) && !rotate
     const shape = modern && (shapeLatin || (japaneseText && local))
-    const useRunDefaults = (shape || classic) && local && this.authoredRunDefaults
+    // In classic DOCX a supplied face or an alternate still inherits
+    // the run defaults, independently of any measured width profile.
+    const classicSubstitute =
+      !this.legacy &&
+      !modern &&
+      !east &&
+      !rotate &&
+      (alias || resolved.name !== request.name) &&
+      !asianMetrics(identity)
+    const useRunDefaults =
+      this.authoredRunDefaults && (((shape || classic) && local) || classicSubstitute)
     // Authored run defaults also suppress implicit kerning of
     // Chinese punctuation, independently of the Latin shaping mode.
     const chineseDefaults =

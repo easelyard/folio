@@ -214,6 +214,7 @@ test('Word and slides substitute missing faces and report the requested family',
     runFormat,
     WordStyles,
     LegacyParts,
+    embeddedFaces,
     documentCells,
     fontWarnings,
     deviceLatinWidths,
@@ -269,6 +270,15 @@ test('Word and slides substitute missing faces and report the requested family',
   assert.equal(binary('Cambria')?.ascii[0], 451)
   assert.equal(binary('Century')?.classicPair(65, 86), -227 / 2048)
   assert.equal(binary('Cambria', new Map([['cambria', 'Private']])), undefined)
+  const supplied = new Map([['display', 'Private']])
+  const regular = { ascent: 0.8, leading: 1.15 }
+  const classic = new WordStyles({ fonts: supplied, link() {}, xml: () => styles }, '')
+  const display = [{ firstElementChild: node('rFonts', 'w:ascii', 'Display') }]
+  assert.equal(classic.font(display, false).kerning, 'none')
+  embeddedFaces.set(supplied, new Map([['display', new Map([['embedRegular', regular]])]]))
+  assert.equal(classic.font(display, false).kerning, 'none')
+  const explicit = { firstElementChild: node('kern', 'w:val', '2') }
+  assert.equal(classic.font([...display, explicit], false).kerning, 'normal')
   const latin = run('Palatino')
   assert.equal(latin.identity.name, 'Palatino Linotype')
   assert.equal(latin.face, run('Palatino Linotype').face)
