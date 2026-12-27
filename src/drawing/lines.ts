@@ -211,6 +211,7 @@ function wrapParagraph(
   }
   let equationAlign: string | undefined
   let breakSize = 0
+  let lastLatin: Run | undefined
   for (const [index, r] of runs.entries()) {
     if (['m', 'oMath', 'oMathPara'].includes(r.localName)) {
       const style = runStyle(get(r, 'rPr'), false)
@@ -343,6 +344,7 @@ function wrapParagraph(
     const fonts = frame.theme.fonts
     const slots =
       typeface && advances && fonts ? symbolSlots(fonts, typeface, raw, latin) : undefined
+    if (content) lastLatin = latin
     addText(content, latin, asian, r === lastRun, nextChar, widths, slots)
     if (setKerning) c.restore()
   }
@@ -355,6 +357,17 @@ function wrapParagraph(
   if (!row.runs.length)
     row.height = !endMark && breakSize && (presentation || frame.cell) ? breakSize : endStyle.size
   else if (endMark) closeLine(row, endStyle)
+  // When Japanese text closes a paragraph, an omitted mark keeps the
+  // last run's Latin slot, even if only the East Asian slot drew glyphs.
+  else if (
+    presentation &&
+    para.namespaceURI &&
+    row.runs.at(-1)?.eastScript === 'Jpan' &&
+    lastLatin &&
+    !lastLatin.font.identity.alias &&
+    !lastLatin.font.identity.embedded
+  )
+    closeLine(row, lastLatin)
   // As in slide shapes, a line of raised or lowered text uses two
   // thirds of the authored em. Preserve cell shaping and advances.
   if (slideMetrics && frame.cell)
@@ -381,13 +394,17 @@ function baselineRatio(
 ) {
   let primary: Run | undefined
   let shifted: Run | undefined
+  let japanese = false
   for (const run of line.runs) {
     if (run.upright || !run.text.trim()) continue
     if (run.shift) {
       const { alias, embedded } = run.font.identity
       if (presentation && !alias && !embedded && (!shifted || run.size > shifted.size))
         shifted = run
-    } else if (!primary || run.size > primary.size) primary = run
+    } else {
+      if (!primary || run.size > primary.size) primary = run
+      japanese ||= run.eastScript === 'Jpan'
+    }
   }
   primary ??= shifted
   if (!primary) return
@@ -404,10 +421,35 @@ function baselineRatio(
   if (face) {
     const ratio = face.ascent / face.leading
     const mark = line.endCell && line.endCell.ascent / line.endCell.leading
-    if (mark === undefined || mark === ratio) return ratio
-    // Normalize the greater ascent and descent to a single line cell.
-    const above = Math.max(ratio * primary.size, mark * line.height)
-    const below = Math.max((1 - ratio) * primary.size, (1 - mark) * line.height)
+    let high = ratio,
+      low = ratio
+    // On Japanese slides all active slots at the largest em contribute,
+    // including spaces. Normalize ascent and descent only once.
+    if (
+      japanese &&
+      presentation &&
+      !frame.cell &&
+      frame.bodies[0]?.namespaceURI &&
+      known &&
+      !identity.alias &&
+      !identity.embedded
+    ) {
+      let previous = basis
+      for (const run of line.runs) {
+        const font = run.cellFont ?? run.font
+        if (previous === font || run.shift || run.upright || run.size !== primary.size) continue
+        if (!run.text || run.text === '\t' || font.identity.alias || font.identity.embedded)
+          continue
+        previous = font
+        const cell = textCell(font.identity)
+        if (!cell) continue
+        high = Math.max(high, cell.ascent / cell.leading)
+        low = Math.min(low, cell.ascent / cell.leading)
+      }
+    }
+    if (high === low && (mark === undefined || mark === ratio)) return ratio
+    const above = Math.max(high * primary.size, (mark ?? 0) * line.height)
+    const below = Math.max((1 - low) * primary.size, (1 - (mark ?? 1)) * line.height)
     return above / (above + below)
   }
 
