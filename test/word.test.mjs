@@ -162,6 +162,35 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
   }
 })
 
+test('Word uses the leading run size and horizontal scale for character indents', async (t) => {
+  const page = await openPage(t)
+  const hanging = (a, b, override = '') => `<w:p><w:pPr>
+ <w:pStyle w:val="Narrow"/><w:ind w:left="480" w:hanging="480" w:hangingChars="200"/>
+ </w:pPr><w:r>${override}<w:lastRenderedPageBreak/><w:t>${a}</w:t></w:r>
+ <w:r><w:rPr><w:w w:val="100"/></w:rPr><w:br/><w:t>${b}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles'),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
+ <w:style w:type="paragraph" w:styleId="Narrow"><w:name w:val="Narrow"/>
+ <w:rPr><w:w w:val="75"/><w:sz w:val="24"/></w:rPr></w:style></w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ <w:p><w:r><w:t>A</w:t></w:r></w:p>
+ <w:p><w:pPr><w:ind w:firstLineChars="200" w:firstLine="240"/></w:pPr>
+ <w:r><w:rPr><w:sz w:val="18"/></w:rPr><w:br w:type="page"/></w:r>
+ <w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>B</w:t></w:r></w:p>
+ ${hanging('C', 'D')}${hanging('E', 'F', '<w:rPr><w:w w:val="100"/></w:rPr>')}
+ <w:sectPr><w:pgMar w:left="720" w:top="720" w:right="720" w:bottom="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const pages = await render(page, doc)
+  assert.deepEqual(pages.map(selected), ['A', 'BCDEF'])
+  // Two 9 pt cells and two 12 pt cells at 75% width both span 24 px.
+  assert.deepEqual(
+    pages[1].map((item) => Math.round(item.x)),
+    [72, 48, 72, 48, 80],
+  )
+})
+
 test('Word balances leading spaces after automatic note marks', async (t) => {
   const page = await openPage(t)
   const note = (label, raised = true) => {

@@ -156,11 +156,17 @@ export function wordShape(drawing: Element) {
 
 // A text box has its own paragraphs. Use the same inline traversal as
 // the layout pass to skip deleted text and inactive compatibility branches.
-export function firstTextSize(p: Element, styles: WordStyles, runs: NodeRef[]) {
+export function indentSize(p: Element, styles: WordStyles, runs: NodeRef[]) {
   for (const r of inline(p)) {
-    if (r.localName !== 'r' || !get(r, 't')?.textContent) continue
+    if (r.localName !== 'r') continue
+    if (!get(r, 't')?.textContent && (styles.legacy || value(get(r, 'br'), 'type') !== 'page'))
+      continue
     const props = styles.run(get(r, 'rPr'), runs)
-    if (!enabled(property(props, 'vanish'))) return runSize(props).em
+    if (enabled(property(props, 'vanish'))) continue
+    const em = runSize(props).em
+    if (styles.legacy) return em
+    const percent = Number(setting(props, 'w')?.replace(/%$/, ''))
+    return percent >= 1 && percent <= 600 ? (em * percent) / 100 : em
   }
 }
 

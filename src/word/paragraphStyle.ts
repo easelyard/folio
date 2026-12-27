@@ -1,7 +1,7 @@
 import { get, type NodeRef } from '../container/package.js'
 import { legacyWordLayout } from './legacy/breaks.js'
 import { east } from './typography.js'
-import { firstTextSize } from './runs.js'
+import { indentSize } from './runs.js'
 import {
   enabled,
   number,
@@ -49,10 +49,11 @@ function paragraphIndents(
   const start = resolve('start', 'left')
   const offset = resolve('hanging', 'firstLine')
   // Character starts use the default paragraph style. First-line and
-  // hanging offsets use the first visible run's nominal em, even if raised.
+  // hanging offsets use the horizontal scale of the first run's
+  // nominal em. A leading page break carries its own formatting.
   let first = offset.physical
   if (offset.chars) {
-    const size = firstTextSize(p, styles, runs) ?? base.size
+    const size = indentSize(p, styles, runs) ?? base.size
     first = (offset.chars * size) / 100
   }
   // A physical left already includes the hanging distance. A character
