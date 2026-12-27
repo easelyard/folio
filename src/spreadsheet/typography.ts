@@ -12,7 +12,7 @@ import {
   type FontIdentity,
   type MeasuredFont,
 } from '../fonts/metrics.js'
-import { officeCell } from '../fonts/wordMetrics.js'
+import { officeCell, substitutePitch } from '../fonts/wordMetrics.js'
 import { measureAdvance, setTextFont } from '../render/advances.js'
 
 type Style = Partial<CSSStyleDeclaration>
@@ -137,15 +137,17 @@ export function rowMetrics(
   const em = gridEm(points)
   const variants = identity.alias ? undefined : localSheetStyles(selected.name, aliases)
   const metrics = fontPitch(selected, em, variants || undefined)
-  if (metrics) return metrics
+  // Prefer a missing face's worksheet device profile over a
+  // general design estimate, retaining the latter for CSS overrides.
+  const key = name.trim().toLowerCase()
+  const sheet = !identity.alias && !variants ? sheetStyles.get(key) : undefined
+  if (metrics && !sheet) return metrics
   const cells = aliases && documentCells(aliases)
   const present = variants !== false && cells?.available(selected.name)
   // An Office installation may supply a face absent in the browser.
   // Preserve taller cached heights with either kind of substitute.
   if (present === false && aliases && cells) {
-    const key = name.trim().toLowerCase()
-    const sheet = sheetStyles.get(key)
-    const design = sheet ? undefined : officeCell(identity)
+    const design = sheet ? undefined : (officeCell(identity) ?? substitutePitch(identity, true))
     const grid =
       (sheet || design) &&
       !identity.alias &&
@@ -155,7 +157,7 @@ export function rowMetrics(
         : undefined
     const substitute =
       grid ??
-      (fallback && cells.available(fallback)
+      (!metrics && fallback && cells.available(fallback)
         ? fontPitch(fontIdentity(fallback, undefined, bold, italic), em)
         : undefined)
     if (substitute) {
@@ -165,6 +167,7 @@ export function rowMetrics(
       return { ...substitute, estimated: true, fallback: grid ? undefined : fallback, warning }
     }
   }
+  if (metrics) return metrics
   // CSS normal can include part of the Windows ascender in its gap.
   // Treat it as part of the measured cell, not a second external margin.
   const stack = family && sheetFont(identity, family, em).face
