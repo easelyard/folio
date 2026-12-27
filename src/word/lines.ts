@@ -10,7 +10,7 @@ import {
   verticalInset,
   type TextItem,
 } from './characters.js'
-import { adjustJapaneseLine, fitsGroup, leadingMark } from './japanese.js'
+import { adjustJapaneseLine, fitsGroup, hangable, hangingMark, leadingMark } from './japanese.js'
 import type { Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
 import { wordUnits } from './typography.js'
@@ -556,11 +556,20 @@ export function finishLine(
   }
   const terminalWord = items[visible - 1]
   if (terminalWord?.kind === 'text' && terminalWord.overhang) used -= terminalWord.overhang
+  // Use the same hanging set as the line fitter. In binary Word
+  // a bracket gives up its own bearing before other marks tighten.
+  const mark =
+    terminalWord?.kind === 'text' && terminalWord.font.japanese ? terminalWord : undefined
+  const hang = metrics.hangClosing && (!metrics.legacy || !mark || hangable.test(mark.text))
+  // A closing mark can free half a cell on an overfull final line.
+  // Distribute that room as on a wrapped line.
+  const compressedEnd =
+    hang && used > end + 0.01 && !!mark?.shrink && hangingMark(mark.text, mark.font)
   // Stretching a field after it was aligned would move its tab anchor.
   const justify =
     !alignedTab &&
     (align === 'distribute' ||
-      (!last &&
+      ((!last || compressedEnd) &&
         align === 'both' &&
         !items.every(
           (item) => item.kind === 'text' && item.font.latinOnly && item.text !== ' ',
@@ -581,7 +590,7 @@ export function finishLine(
     )
   let extra = Math.max(0, end - used)
   if (japanese && (used > end || (extra && justify))) {
-    extra = adjustJapaneseLine(items, start, visible, used - end, metrics.hangClosing, justify)
+    extra = adjustJapaneseLine(items, start, visible, used - end, hang, justify)
   } else if (
     used > end &&
     visible > start &&

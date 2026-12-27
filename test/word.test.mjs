@@ -1235,6 +1235,43 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   )
 })
 
+test('Word distributes the space freed by a Japanese final stop on a full line', async (t) => {
+  const page = await openPage(t)
+  const text = '春夏秋、山川草木空。'
+  const paragraph = (right, extra = '') => `<w:p><w:pPr>
+    <w:ind w:right="${right}"/><w:jc w:val="both"/>${extra}
+  </w:pPr><w:r><w:rPr>
+    <w:rFonts w:eastAsia="MS Gothic"/><w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/>
+  </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+      </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph(180)}${paragraph(180, '<w:overflowPunct w:val="0"/>')}
+      ${paragraph(120)}${paragraph(0)}
+      <w:sectPr><w:pgSz w:w="3960" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), Array(4).fill(text))
+  // A half-width stop leaves 3 pt on the 117 pt line. Each of the
+  // nine gaps receives a third of a point. Disabling hanging keeps
+  // the interior at its natural width.
+  const [full, off, exact, short] = lines
+  const start = (line, i) => (line.at(i).x - line[0].x) * 0.75
+  assert.ok(Math.abs(start(full, -1) - 111) < 0.05)
+  assert.ok(Math.abs(start(full, 3) - 37) < 0.05)
+  assert.ok(Math.abs(start(off, -1) - 108) < 0.05)
+  for (const line of [exact, short]) {
+    assert.ok(Math.abs(start(line, -1) + line.at(-1).width * 0.75 - 120) < 0.05)
+  }
+})
+
 test('Word uses the document East Asian default for punctuation spacing', async (t) => {
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'

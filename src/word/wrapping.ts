@@ -3,6 +3,7 @@ import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
 import { children, get, type NodeRef } from '../container/package.js'
 import { cellHeight, sideInset, sameBorder } from './characters.js'
 import {
+  hangable,
   japaneseHang,
   splitDashRun,
   leadingMark,
@@ -28,7 +29,6 @@ import {
 import {
   westernClosing,
   quotedDash,
-  hangable,
   closingMark,
   westernHangingMark,
   lineBreakRules,

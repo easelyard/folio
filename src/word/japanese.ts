@@ -11,6 +11,8 @@ export const punctuationMark = (text: string) =>
   leadingMark.test(text) || trailingMark.test(text) || middleDot.test(text)
 // MS-OI29500 §2.1.52 limits hanging to a subset of the closing marks.
 export const japaneseHang = /^[、。，．）」』】］｝]$/u
+// Binary Word only hangs commas and periods.
+export const hangable = /^[、。，．]$/u
 
 // A box-drawing line can split between cells. Simplified Chinese
 // permits the same split between em dashes. Traditional Chinese

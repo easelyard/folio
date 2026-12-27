@@ -13,7 +13,6 @@ export const quotedDash = /^[”’]—+$/u
 const closingBracket = /^[）」』】〕〉》］｝]$/u
 const opening = /^[（【《“‘「『〈〔［｛(]$/u
 const strictClosing = /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー]$/u
-export const hangable = /^[、。，．]$/u
 // MS-DOC §2.7.16. Chinese permits the Japanese iteration marks and
 // middle dot at line start. An English LID uses Western break rules.
 export function closingMark(text: string, font: Font) {
