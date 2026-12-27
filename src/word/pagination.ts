@@ -94,6 +94,7 @@ export interface PaperPage {
   start: number
   end: number
   exclusions?: Exclusion[]
+  floatBottom?: number
 }
 
 function place(page: PaperPage, items: Item[], x: number, y: number) {
@@ -187,7 +188,13 @@ function decoration(
     const lines = decorate(root, sheet.content, layout, Infinity, tables)
     layout.decoration = undefined
     if (tables.length)
-      return floatingStory(lines, tables, sheet, header, layout.styles.compatibilityMode >= 15)
+      return floatingStory(
+        lines,
+        tables,
+        sheet,
+        header ? sheet.header : undefined,
+        layout.styles.compatibilityMode >= 15,
+      )
     const items: Item[] = []
     let height = 0
     for (const line of lines) {
@@ -612,13 +619,16 @@ function paginateBody(
             : notes.lines[0].height
         need += (page.notes.length ? 0 : separator.height) + minimum
       }
-      let move = paragraph ? avoidTables(line) : undefined
+      // A page-wide footnote separator cannot sit beside a body float.
+      const bottom = notes.lines.length ? page.floatBottom : undefined
+      let move =
+        bottom && bottom > y ? { x: 0, y: bottom } : paragraph ? avoidTables(line) : undefined
       if (
         need + (move ? move.y - y : 0) > available() + 0.01 &&
-        (y > page.start || page.notes.length)
+        (y > page.start || page.notes.length || page.floatBottom)
       ) {
         page = newPage()
-        if (paragraph) move = avoidTables(line)
+        move = paragraph ? avoidTables(line) : undefined
       }
       if (move) y = move.y
       if (line.height > full()) {
@@ -737,8 +747,52 @@ function paginateBody(
       after = p.after
     }
 
+    function floatTable(block: Element, rows: TableRow[]) {
+      const props = get(block, 'tblPr', 'tblpPr')
+      if (
+        !props ||
+        layout.styles.legacy ||
+        value(props, 'tblpYSpec') ||
+        !rows.length ||
+        // Include both decorations in the page's exclusion budget.
+        (page.exclusions?.length ?? 0) >= 96
+      )
+        return false
+      // Keep the normal fragment and note machinery for tables that
+      // cannot float intact at their text anchor on this page.
+      const top = y + (y > page.start ? after : 0)
+      let height = 0
+      for (const row of rows) {
+        height += row.height
+        if (row.breakHint || height + top > page.end - page.noteHeight) return false
+      }
+      const lines = rows.flatMap((row) => Array.from(splitRow(row, Infinity)))
+      if (lines.some((line) => line.items.some((item) => item.kind === 'text' && item.note)))
+        return false
+      const {
+        items,
+        areas: [box],
+      } = floatingStory([], [{ props, at: 0, rows: lines }], sheet, top)
+      if (
+        box.right <= 0 ||
+        box.left >= content ||
+        box.top < y - 0.001 ||
+        box.bottom > page.end - page.noteHeight ||
+        page.exclusions?.some(
+          (b) =>
+            box.left < b.right && box.right > b.left && box.top < b.bottom && box.bottom > b.top,
+        )
+      )
+        return false
+      place(page, items, left, top)
+      ;(page.exclusions ??= []).push(box)
+      page.floatBottom = Math.max(page.floatBottom ?? 0, box.bottom)
+      return true
+    }
+
     function table(rows: TableRow[]) {
       if (y > page.start) y += after
+      if (page.floatBottom) y = Math.max(y, page.floatBottom)
       after = 0
       const headers: Line[] = []
       let headerHeight = 0
@@ -844,7 +898,7 @@ function paginateBody(
       } else {
         const rows = tableRows(block, content, layout, tablePitch, 0, centeredWidth)
         if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
-        table(rows)
+        if (!floatTable(block, rows)) table(rows)
       }
     }
     // Defer only the terminal manual break so the next section owns
@@ -856,6 +910,7 @@ function paginateBody(
     }
     flush(lastIndex, 0)
     if (section === parts.at(-1) && endnotes.length) {
+      if (page.floatBottom) y = Math.max(y, page.floatBottom)
       const start = rule(endSeparators.separator, defaultRule)
       const more = rule(endSeparators.continuationSeparator, defaultRule)
       let first = true

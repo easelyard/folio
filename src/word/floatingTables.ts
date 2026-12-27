@@ -18,7 +18,6 @@ interface Sheet {
   left: number
   content: number
   top: number
-  header: number
   footer: number
 }
 
@@ -72,8 +71,8 @@ export function floatingStory(
   lines: Line[],
   tables: FloatingTable[],
   sheet: Sheet,
-  header: boolean,
-  wrap: boolean,
+  top?: number,
+  wrap = true,
 ) {
   const starts = [0]
   for (const line of lines) starts.push(starts.at(-1)! + line.height)
@@ -159,12 +158,12 @@ export function floatingStory(
   }
   // Footers are bottom-aligned using their in-flow text, before limiting
   // floating tables to the paper. Recheck clearance at that final position.
-  const depth = header ? 0 : flow().height
-  const origin = header ? sheet.header : sheet.height - sheet.footer - depth
+  const depth = top === undefined ? flow().height : 0
+  const origin = top ?? sheet.height - sheet.footer - depth
   const { items, height } = flow(origin)
   for (const area of areas) {
     area.top += origin
     area.bottom += origin
   }
-  return { items, height: header ? height : depth, areas }
+  return { items, height: top === undefined ? depth : height, areas }
 }
