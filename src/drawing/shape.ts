@@ -37,6 +37,8 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
+  // A front-facing orthographic view hides the extruded side faces.
+  extrude?: boolean
   // Word and Excel place picture borders outside the bitmap.
   // Slides also offset polygon edges and mask shadows with image alpha.
   pictureMode?: 'document' | 'slide'
@@ -243,10 +245,11 @@ export async function paintShape(
       for (const part of paths) await fillPart(ctx, part)
     })
   for (const part of paths) {
-    if (part.fill && brush) relief(c, props[0], part.path, false)
+    if (part.fill && brush && frame.extrude !== false) relief(c, props[0], part.path, false)
     const pending = fillPart(c, part)
     if (pending) await pending
-    if (part.fill && brush) c.shadowColor = 'transparent'
+    // Zero-area shapes can carry a fill but only their stroke casts a shadow.
+    if (part.fill && brush && w && h) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
     if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
   }

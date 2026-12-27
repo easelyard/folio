@@ -1,8 +1,7 @@
-import { outlinePath } from './compound.js'
+import { paintShape } from './shape.js'
 import { hierarchy } from './hierarchy.js'
 import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
-import { geometry, fillPath } from './presets.js'
-import { color, fillNode, matrix, paint, stroke, type Theme } from './style.js'
+import { color, fillNode, type Theme } from './style.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { fontIdentity } from '../fonts/metrics.js'
 import { applyFont, measureAdvance, paintAdvance } from '../render/advances.js'
@@ -33,17 +32,24 @@ export async function diagram(
   const drawing = target ? pkg.xml(target) : undefined
   const root = get(drawing, 'spTree')
   const c = page.canvas
-  c.save()
-  c.beginPath()
-  c.rect(0, 0, w, h)
-  c.clip()
   const nodes = children(root).filter((n) => ['sp', 'cxnSp', 'pic'].includes(n.localName))
+  function clip(pad = 0) {
+    c.beginPath()
+    c.rect(-pad, -pad, w + 2 * pad, h + 2 * pad)
+    c.clip()
+  }
+  c.save()
+  if (!nodes.length) clip()
   if (nodes.length) {
-    const xf = get(root, 'grpSpPr', 'xfrm')
+    const group = get(root, 'grpSpPr')
+    const groupFill = fillNode(group)
+    const xf = get(group, 'xfrm')
     const size = get(xf, 'chExt') ?? get(xf, 'ext')
     const pos = get(xf, 'chOff')
-    c.scale(w / (px(num(size, 'cx')) || w || 1), h / (px(num(size, 'cy')) || h || 1))
-    c.translate(-px(num(pos, 'x')), -px(num(pos, 'y')))
+    const sx = w / (px(num(size, 'cx')) || w || 1)
+    const sy = h / (px(num(size, 'cy')) || h || 1)
+    const left = px(num(pos, 'x')),
+      top = px(num(pos, 'y'))
     for (const n of nodes) {
       const pr = get(n, 'spPr'),
         transform = get(pr, 'xfrm')
@@ -55,6 +61,13 @@ export async function diagram(
         y = px(num(off, 'y'))
       if (width < 0 || height < 0) continue
       c.save()
+      // Shadows may extend past the diagram. Allow their reach only on
+      // the node casting them, keeping adjacent pictures clipped.
+      const shadow = get(pr, 'effectLst', 'outerShdw')
+      const reach = px(num(shadow, 'blurRad') + num(shadow, 'dist')) * Math.max(sx, sy)
+      clip(Math.min(Math.max(w, h), Math.max(0, reach)))
+      c.scale(sx, sy)
+      c.translate(-left, -top)
       c.translate(x + width / 2, y + height / 2)
       const angle = (num(transform, 'rot') * Math.PI) / 10800000
       const horizontal = yes(attr(transform, 'flipH')) ? -1 : 1
@@ -63,29 +76,16 @@ export async function diagram(
       c.save()
       c.scale(horizontal, vertical)
       c.translate(-width / 2, -height / 2)
-      const ref = get(n, 'style', 'fillRef')
-      const fill = get(n, 'blipFill') ?? fillNode(pr) ?? matrix(theme, ref)
-      const brush = paint(c, theme, fill, width, height, color(ref, theme))
-      const outline = stroke(c, theme, width, height, get(pr, 'ln'), get(n, 'style', 'lnRef'), {
-        geometry: pr,
-      })
-      const { paths, rect } = geometry(
+      const rect = await paintShape(c, theme, images, undefined, {
+        shape: n,
+        chain: [n],
+        props: [pr],
         pr,
-        width,
-        height,
-        n.localName === 'cxnSp',
-        typeof outline === 'string',
-      )
-      for (const shape of paths) {
-        if (brush) fillPath(c, shape, brush)
-        if (shape.fill && fill?.localName === 'blipFill') {
-          c.save()
-          c.clip(shape.path)
-          await images.draw(c, fill, width, height, theme)
-          c.restore()
-        }
-        if (outline && shape.stroke) outlinePath(c, shape, outline)
-      }
+        groupFill,
+        extrude: false,
+        w: width,
+        h: height,
+      })
       c.restore()
       const body = get(n, 'txBody') ?? get(n, 't')
       if (body) {
