@@ -1,9 +1,12 @@
-import { attr, children, get, num, type NodeRef } from '../container/package.js'
+import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
+import { canvasShadow, raisedPanel } from './effects.js'
 import {
   accent,
   color,
+  effectStyle,
   fillNode,
   matrix,
+  opaqueBrush,
   paint,
   stroke,
   type Context,
@@ -22,6 +25,7 @@ export function hierarchyStyle(
   org: boolean,
   half: number,
   height: number,
+  clip: (pad?: number) => void,
 ) {
   const colors = labels(cs),
     styles = labels(qs)
@@ -51,6 +55,7 @@ export function hierarchyStyle(
 
   function connections(w: number, h: number) {
     c.save()
+    if (org) clip()
     c.lineWidth = Math.max(0.5, Math.min(2, half / 28))
     if (!org) {
       c.strokeStyle = color(get(colors.get('conn0'), 'linClrLst'), theme, primary)
@@ -69,12 +74,25 @@ export function hierarchyStyle(
 
   function box(key: string, direct: NodeRef, x: number, y: number) {
     const palette = colors.get(key) ?? colors.get('node0')
-    const style = get(styles.get(key) ?? styles.get('node0'), 'style')
+    const label = styles.get(key) ?? styles.get('node0')
+    const style = get(label, 'style')
     const ref = get(style, 'fillRef')
     const base = color(get(palette, 'fillClrLst'), theme, color(ref, theme, primary))
     if (org) {
-      c.save()
-      c.translate(x, y)
+      // A local effect list, even an empty one, replaces the theme effects.
+      // The Quick Style carries its camera and surface separately.
+      const effectRef = get(style, 'effectRef')
+      const effects = get(direct, 'effectLst') ?? get(effectStyle(theme, effectRef), 'effectLst')
+      const scene = get(direct, 'scene3d') ?? get(label, 'scene3d')
+      const model = get(direct, 'sp3d') ?? get(label, 'sp3d')
+      const shadow = get(scene, 'backdrop') ? undefined : get(effects, 'outerShdw')
+      // Only the fill's shadow can extend outside the diagram frame.
+      function place(pad?: number) {
+        c.save()
+        clip(pad)
+        c.translate(x, y)
+      }
+      place(px(num(shadow, 'blurRad') + num(shadow, 'dist')))
       const fill = fillNode(direct) ?? matrix(theme, ref)
       const index = num(ref, 'idx')
       const brush = fill
@@ -83,9 +101,23 @@ export function hierarchyStyle(
           ? undefined
           : base
       if (brush) {
+        if (shadow) {
+          const ink = color(get(palette, 'effectClrLst'), theme, color(effectRef, theme))
+          canvasShadow(c, shadow, color(shadow, theme, ink))
+        }
         c.fillStyle = brush
         c.fillRect(0, 0, width, height)
+        // Flat Quick Styles can include a light rig and an empty sp3d.
+        if (
+          scene &&
+          get(model, 'bevelT') &&
+          c.globalAlpha === 1 &&
+          opaqueBrush(theme, fill, brush, base)
+        )
+          raisedPanel(scene, model, width, height, 0)?.(c)
       }
+      c.restore()
+      place()
       const line = get(direct, 'ln'),
         lineRef = get(style, 'lnRef')
       const ink = color(get(palette, 'linClrLst'), theme, color(lineRef, theme))

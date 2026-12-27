@@ -84,17 +84,17 @@ export function project(c: Context, pr: NodeRef) {
 // shade the brush and pen together. A translucent solid supplies its
 // own surface color and must be lit before blending with the slide.
 export function raisedPanel(
-  pr: NodeRef,
+  scene: NodeRef,
+  shape: NodeRef,
   w: number,
   h: number,
   pad: number,
   solid?: string,
   radius = 0,
 ) {
-  const shape = get(pr, 'sp3d')
   const bevel = get(shape, 'bevelT')
-  const camera = get(pr, 'scene3d', 'camera')
-  const rig = get(pr, 'scene3d', 'lightRig')
+  const camera = get(scene, 'camera')
+  const rig = get(scene, 'lightRig')
   const rot = get(rig, 'rot')
   const three = attr(rig, 'rig') === 'threePt'
   if (!bevel && !three) return
@@ -481,6 +481,18 @@ export function effectMask(c: Context, x: number, y: number, w: number, h: numbe
       apply(ink)
     },
   }
+}
+
+// One canvas operation casts a single shadow without a mask tile.
+export function canvasShadow(c: Context, shadow: Element, ink: string) {
+  const m = c.getTransform()
+  const scale = Math.hypot(m.a, m.b)
+  const angle = (num(shadow, 'dir') * Math.PI) / 10800000
+  const dist = px(num(shadow, 'dist')) * scale
+  c.shadowColor = ink
+  c.shadowBlur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
+  c.shadowOffsetX = dist * Math.cos(angle)
+  c.shadowOffsetY = dist * Math.sin(angle)
 }
 
 // Render the silhouette into a bounded mask. Tint before transforming

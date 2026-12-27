@@ -14,6 +14,24 @@ export function matrix(theme: Theme, ref: NodeRef, line = false) {
   return children(get(theme.root, 'fmtScheme', list))[idx - (idx > 1000 ? 1001 : 1)]
 }
 
+export function effectStyle(theme: Theme, ref: NodeRef) {
+  return children(get(theme.root, 'fmtScheme', 'effectStyleLst'))[num(ref, 'idx') - 1]
+}
+
+// Brushes are lit directly on the page. Only opaque ones can
+// receive light without tinting the background.
+export function opaqueBrush(
+  theme: Theme,
+  fill: NodeRef,
+  brush: Context['fillStyle'] | undefined,
+  base = '',
+) {
+  if (typeof brush === 'string') return brush.length === 7 || brush.endsWith('ff')
+  if (fill?.localName !== 'gradFill') return false
+  const stops = children(get(fill, 'gsLst'), 'gs')
+  return stops.length > 0 && stops.every((stop) => color(stop, theme, base).endsWith('ff'))
+}
+
 // A rectangular shade reaches its final stop along each far edge.
 // Sample a bounded color ramp so transparency and authored stops use
 // the same interpolation as the other canvas gradients.

@@ -35,12 +35,12 @@ export async function diagram(
   const c = page.canvas
   const nodes = children(root).filter((n) => ['sp', 'cxnSp', 'pic'].includes(n.localName))
   function clip(pad = 0) {
+    pad = Math.min(Math.max(w, h), Math.max(0, pad))
     c.beginPath()
     c.rect(-pad, -pad, w + 2 * pad, h + 2 * pad)
     c.clip()
   }
   c.save()
-  if (!nodes.length) clip()
   if (nodes.length) {
     const group = get(root, 'grpSpPr')
     const camera = get(group, 'scene3d')
@@ -84,7 +84,7 @@ export async function diagram(
       // the node casting them, keeping adjacent pictures clipped.
       const shadow = get(pr, 'effectLst', 'outerShdw')
       const reach = px(num(shadow, 'blurRad') + num(shadow, 'dist')) * Math.max(sx, sy)
-      clip(Math.min(Math.max(w, h), Math.max(0, reach + depth)))
+      clip(reach + depth)
       c.scale(sx, sy)
       c.translate(-left, -top)
       c.translate(x + width / 2, y + height / 2)
@@ -139,7 +139,8 @@ export async function diagram(
       }
       c.restore()
     }
-  } else if (!data || !hierarchy(page, pkg, ref, data, theme, w, h)) {
+  } else if (!data || !hierarchy(page, pkg, ref, data, theme, w, h, clip)) {
+    clip()
     const points = children(get(data, 'ptLst'), 'pt').filter(
       (n) => !attr(n, 'type') || ['node', 'asst'].includes(attr(n, 'type')!),
     )

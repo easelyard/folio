@@ -3,6 +3,7 @@ import { connectorEnds } from './markers.js'
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
 import {
+  canvasShadow,
   effectMask,
   fillOverlay,
   raisedPanel,
@@ -11,8 +12,18 @@ import {
   outerShadow,
   sides,
 } from './effects.js'
-import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
-import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
+import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
+import {
+  color,
+  effectStyle,
+  fillNode,
+  matrix,
+  opaqueBrush,
+  paint,
+  stroke,
+  type Context,
+  type Theme,
+} from './style.js'
 import { geometry, fillPath, arrow, arrowRadius } from './presets.js'
 import { outsidePolygon, type GeometryOptions, type ShapePath, type TextRect } from './geometry.js'
 import { Images } from './images.js'
@@ -159,10 +170,7 @@ export async function paintShape(
     .map((n) => get(n, 'effectLst'))
     .find(Boolean)
   const effectRef = refs.map((n) => get(n, 'effectRef')).find(Boolean)
-  const effectStyle = children(get(theme.root, 'fmtScheme', 'effectStyleLst'))[
-    num(effectRef, 'idx') - 1
-  ]
-  const effectList = effects ?? get(effectStyle, 'effectLst')
+  const effectList = effects ?? get(effectStyle(theme, effectRef), 'effectLst')
   const overlay = get(effectList, 'fillOverlay')
   const bitmap = fill?.localName === 'blipFill' ? fill : undefined
   if (overlay && (brush || bitmap)) {
@@ -185,6 +193,7 @@ export async function paintShape(
       )) ?? original
   }
   const scene = get(props[0], 'scene3d')
+  const surface = get(props[0], 'sp3d')
   // The backdrop clips projected effects behind the surface. A bevel
   // also replaces the interior shadow with lighting on its curved rim.
   const external = get(scene, 'backdrop') ? undefined : effectList
@@ -196,26 +205,17 @@ export async function paintShape(
     shapeShadow &&
     (brush || bitmap) &&
     outline &&
-    (frame.presentation || !num(get(props[0], 'sp3d'), 'extrusionH'))
+    (frame.presentation || !num(surface, 'extrusionH'))
   )
   const shapeMask =
     shapeShadow &&
     (combined || ['sx', 'sy', 'kx', 'ky'].some((key) => attr(shadow, key) !== undefined))
   const maskShadow = ((slidePicture && bitmap) || shapeMask) && shadow
-  if (shadow && !maskShadow) {
-    const m = c.getTransform()
-    const scale = Math.hypot(m.a, m.b)
-    const angle = (num(shadow, 'dir') * Math.PI) / 10800000
-    const dist = px(num(shadow, 'dist')) * scale
-    c.shadowColor = color(shadow, theme, color(effectRef, theme))
-    c.shadowBlur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
-    c.shadowOffsetX = dist * Math.cos(angle)
-    c.shadowOffsetY = dist * Math.sin(angle)
-  }
+  if (shadow && !maskShadow) canvasShadow(c, shadow, color(shadow, theme, color(effectRef, theme)))
   const reflection = get(effectList, 'reflection')
   const glow = get(external, 'glow')
   const radius = px(num(glow, 'rad'))
-  const inner = scene && get(props[0], 'sp3d', 'bevelT') ? undefined : get(effectList, 'innerShdw')
+  const inner = scene && get(surface, 'bevelT') ? undefined : get(effectList, 'innerShdw')
   const capture = !!reflection || !!inner || radius > 0
   const dashed = !!(outline && frame.presentation && !frame.pictureMode && c.getLineDash().length)
   const head = get(line, 'headEnd')
@@ -243,14 +243,6 @@ export async function paintShape(
   const markers = trace
     ? paths.flatMap((part) => connectorEnds(part, head, tail, d) ?? [])
     : undefined
-  // Brushes are lit directly on the page. Only opaque ones can
-  // receive light without tinting the background.
-  function opaqueBrush() {
-    if (typeof brush === 'string') return brush.length === 7 || brush.endsWith('ff')
-    if (fill?.localName !== 'gradFill') return false
-    const stops = children(get(fill, 'gsLst'), 'gs')
-    return stops.length > 0 && stops.every((stop) => color(stop, theme, '').endsWith('ff'))
-  }
   // ECMA-376 Annex D roundRect. Recover the adjusted radius from
   // the text inset. A nonuniformly stretched arc is elliptical.
   const rounded = kind === 'roundRect' && rect[0] === rect[1]
@@ -272,7 +264,7 @@ export async function paintShape(
     !frame.extrude &&
     fill?.localName === 'solidFill' &&
     typeof brush === 'string' &&
-    raisedPanel(props[0], w, h, 0, brush)
+    raisedPanel(scene, surface, w, h, 0, brush)
   const raised =
     panel &&
     !cold &&
@@ -283,8 +275,16 @@ export async function paintShape(
         c.miterLimit >= Math.SQRT2 &&
         typeof c.strokeStyle === 'string' &&
         c.strokeStyle.startsWith('#'))) &&
-    (bitmap || opaqueBrush()) &&
-    raisedPanel(props[0], w, h, outline ? d / 2 : 0, undefined, rounded ? rect[0] / 0.29289 : 0)
+    (bitmap || opaqueBrush(theme, fill, brush)) &&
+    raisedPanel(
+      scene,
+      surface,
+      w,
+      h,
+      outline ? d / 2 : 0,
+      undefined,
+      rounded ? rect[0] / 0.29289 : 0,
+    )
   const picture = slidePicture && bitmap && raised
   let light = picture || (brush && raised)
   const covered =

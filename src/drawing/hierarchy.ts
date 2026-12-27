@@ -219,6 +219,7 @@ export function hierarchy(
   theme: Theme,
   w: number,
   h: number,
+  clip: (pad?: number) => void,
 ) {
   const base = pkg.paths.get(ref.ownerDocument)!
   const part = (key: string) => pkg.xml(pkg.link(base, undefined, rel(ref, key)))
@@ -229,13 +230,14 @@ export function hierarchy(
   const root = tree(data)
   if (!root) return false
   const org = kind === 'orgchart' ? orgGeometry(layout) : undefined
+  if (!org) clip()
   measure(root, org, true)
   const pad = org ? 0 : 0.25
   const unit = Math.min(w / (root.left + root.right + pad), h / (root.height + pad))
   const { height: boxHeight, gap } = org ?? hierarchyDefaults
   const height = boxHeight * unit
   const ctx = page.canvas
-  const paint = hierarchyStyle(ctx, theme, part('cs'), part('qs'), !!org, unit, height)
+  const paint = hierarchyStyle(ctx, theme, part('cs'), part('qs'), !!org, unit, height, clip)
   const boxes: { node: Branch; x: number; y: number }[] = []
   function connect(node: Branch, x: number, y: number, depth = 1) {
     boxes.push({ node, x, y })
