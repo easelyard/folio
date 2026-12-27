@@ -39,23 +39,26 @@ export function color(parent: NodeRef, theme: Theme, fallback = '#000000'): stri
   return colorValue(n, theme, fallback)
 }
 
-// Hue is measured in turns internally. Keep consecutive HSL operations in
-// HSL so that setting hue on an achromatic color survives a later saturation.
+// Hue is measured in turns. Use -1 for undefined hue to match Office on grays.
 const turn = (h: number) => h - Math.floor(h)
 function hsl([r, g, b]: number[]) {
   const hi = Math.max(r, g, b),
     lo = Math.min(r, g, b),
     span = hi - lo,
     l = (hi + lo) / 2
-  if (!span || l >= 1) return [0, 0, l]
+  if (!span || l >= 1) return [-1, 0, l]
   const sector = hi === r ? (g - b) / span : hi === g ? (b - r) / span + 2 : (r - g) / span + 4
   return [turn(sector / 6), span / (2 * Math.min(l, 1 - l)), l]
 }
 function fromHsl([h, s, l]: number[]) {
   const chroma = s * Math.min(l, 1 - l)
-  return [0, 8, 4].map((offset) => {
-    const k = (turn(h) * 12 + offset) % 12
-    return l - chroma * Math.max(-1, Math.min(1, k - 3, 9 - k))
+  // Wrap each RGB hue once. With undefined hue the blue channel stays
+  // below the first sector, extrapolating its ramp when saturation is added.
+  return [2, 0, -2].map((offset) => {
+    const sector = h * 6 + offset
+    const t = sector < 0 ? sector + 6 : sector > 6 ? sector - 6 : sector
+    const mix = t < 1 ? t : clamp(4 - t)
+    return clamp(l + chroma * (2 * mix - 1))
   })
 }
 function fraction(n: Element, key = 'val') {
@@ -80,7 +83,7 @@ function preset(name: string) {
   return palette.fillStyle
 }
 
-function transform(n: Element, rgb: number[], alpha: number, polar?: number[]) {
+function transform(n: Element, rgb: number[], alpha: number) {
   for (const tr of children(n)) {
     const op = tr.localName
     const f = fraction(tr)
@@ -91,20 +94,17 @@ function transform(n: Element, rgb: number[], alpha: number, polar?: number[]) {
     }
     const axis = /^(hue|sat|lum)(Mod|Off)?$/.exec(op)
     if (axis || op === 'comp') {
-      polar ??= hsl(rgb)
+      // Each adjustment starts from the previous RGB result. Saturation
+      // can go outside 0–100%, so clip the reconstructed channels instead.
+      const polar = hsl(rgb)
       if (op === 'comp') polar[0] = turn(polar[0] + 0.5)
       else if (axis?.[1] === 'hue') {
         const angle = num(tr, 'val') / 21600000
         polar[0] = turn(op === 'hueMod' ? polar[0] * f : op === 'hueOff' ? polar[0] + angle : angle)
-      } else {
-        const index = axis?.[1] === 'sat' ? 1 : 2
-        polar[index] = clamp(adjust(polar[index]))
-      }
-      continue
-    }
-    if (polar) {
+      } else if (axis?.[1] === 'sat') polar[1] = adjust(polar[1])
+      else polar[2] = clamp(adjust(polar[2]))
       rgb = fromHsl(polar)
-      polar = undefined
+      continue
     }
     // Channel operations use linear scRGB fractions, not encoded byte values.
     const channel = /^(red|green|blue)(Mod|Off)?$/.exec(op)
@@ -122,7 +122,8 @@ function transform(n: Element, rgb: number[], alpha: number, polar?: number[]) {
         rgb = rgb.map((x) => encoded(1 - linear(x)))
         break
       case 'gray': {
-        const gray = rgb[0] * 0.22 + rgb[1] * 0.72 + rgb[2] * 0.06
+        // Rec. 709 luma coefficients operate on the encoded channels.
+        const gray = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
         rgb = [gray, gray, gray]
         break
       }
@@ -134,7 +135,7 @@ function transform(n: Element, rgb: number[], alpha: number, polar?: number[]) {
         break
     }
   }
-  return { rgb: polar ? fromHsl(polar) : rgb, alpha }
+  return { rgb, alpha }
 }
 
 function resolve(
@@ -165,11 +166,11 @@ function resolve(
         1,
       )
     case 'hslClr':
-      return transform(n, [], 1, [
-        turn(num(n, 'hue') / 21600000),
-        clamp(fraction(n, 'sat')),
-        clamp(fraction(n, 'lum')),
-      ])
+      return transform(
+        n,
+        fromHsl([turn(num(n, 'hue') / 21600000), fraction(n, 'sat'), clamp(fraction(n, 'lum'))]),
+        1,
+      )
     case 'sysClr':
       // Use the light print palette for known system roles. lastClr
       // records the producer's last observation of a platform color.
