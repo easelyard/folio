@@ -245,8 +245,17 @@ export function formatCellNumber(
   else if (value === 0 && sections.length > 2) index = 2
   const part = sections[index]
   if (part === undefined) return general()
-  const sign =
-    value < 0 && (index !== 1 || (first !== undefined && second !== undefined)) ? '-' : ''
+  // A section that matches only negatives supplies its own sign.
+  // With one condition the second section acts as its complement.
+  let sign = ''
+  if (value < 0) {
+    const test = index === 0 ? a : index === 1 ? b : undefined
+    if (test) {
+      const { op, bound } = test
+      const negativeOnly = op === '<' ? bound <= 0 : (op === '<=' || op === '=') && bound < 0
+      if (!negativeOnly) sign = '-'
+    } else if (index !== 1 || a?.op === '=' || (a && a.bound > 0)) sign = '-'
+  }
   const pattern = part.replace(/"[^"]*"|\[([^\]]*)\]/g, (token, tag?: string) => {
     if (tag === undefined || /^[hms]+$/i.test(tag)) return token
     const currency = tag.match(/^\$([^\]-]+)/)?.[1]
@@ -269,18 +278,7 @@ export function formatCellNumber(
   if (dateField.test(mask)) {
     const text = calendar(value, pattern, mask, date1904, japanese)
     if (text === undefined) return { text: raw, numberKind: 'invalid-date' }
-    // A negative-only format supplies its own sign. In a two-section
-    // format the first comparison can also select the sign of the fallback.
-    let prefix = sign
-    if (value < 0 && (a || b)) {
-      const test = index === 0 ? a : index === 1 ? b : undefined
-      if (test) {
-        const { op, bound } = test
-        const magnitude = op === '<' ? bound <= 0 : (op === '<=' || op === '=') && bound < 0
-        prefix = magnitude ? '' : '-'
-      } else if (a && index === 1 && (a.op === '=' || a.bound > 0)) prefix = '-'
-    }
-    return { text: prefix + text, numberKind: 'date' }
+    return { text: sign + text, numberKind: 'date' }
   }
   return { text: numericMask(raw, value, pattern, mask, sign), numberKind: 'number' }
 }
@@ -333,6 +331,9 @@ function numericMask(raw: string, value: number, pattern: string, mask: string, 
     const min = fraction.lastIndexOf('0') + 1
     while (b.length > min && b.endsWith('0')) b = b.slice(0, -1)
     body = a + (b ? '.' + b : '')
+    // Suppress an automatic minus only when the scaled decimal
+    // rounds to zero. An authored prefix or suffix still applies.
+    if (sign && !/[1-9]/.test(body)) sign = ''
   }
   return sign + prefix + body + suffix
 }
