@@ -249,7 +249,9 @@ export function* paragraphRuns(
             yield {
               kind: 'text',
               text: note.label,
-              font: n.localName === 'footnoteRef' ? { ...font, noteMark: true } : font,
+              // An automatic label precedes the note's authored leading spaces.
+              // In the body the same number is an inline reference.
+              font: reference ? font : { ...font, noteMark: true },
               split: false,
               note: reference ? note : undefined,
             }

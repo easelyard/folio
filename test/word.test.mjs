@@ -162,6 +162,42 @@ test('Word places footnotes below text, restarts on physical pages and emits sec
   }
 })
 
+test('Word balances leading spaces after automatic note marks', async (t) => {
+  const page = await openPage(t)
+  const note = (label, raised = true) => {
+    const face =
+      '<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri"/><w:sz w:val="21"/><w:lang w:eastAsia="zh-CN"/>'
+    const mark = raised ? '<w:vertAlign w:val="superscript"/>' : ''
+    return `<w:p><w:r><w:rPr>${face}${mark}</w:rPr>${label}</w:r>
+      <w:r><w:rPr>${face}</w:rPr><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:rPr>${face}</w:rPr><w:t>Title</w:t></w:r></w:p>`
+  }
+  for (const east of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'endnotes'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:balanceSingleByteDoubleByteWidth/>${east ? '<w:useFELayout/>' : ''}
+      </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        ${note('<w:t>i</w:t>')}<w:p><w:r><w:endnoteReference w:id="1"/><w:endnoteReference w:id="2"/></w:r></w:p>
+        <w:sectPr/></w:body></w:document>`),
+      'word/endnotes.xml': strToU8(`<w:endnotes xmlns:w="${ns}">
+        <w:endnote w:id="1">${note('<w:endnoteRef/>')}</w:endnote>
+        <w:endnote w:id="2">${note('<w:endnoteRef/>', false)}</w:endnote></w:endnotes>`),
+    })
+    const [items] = await render(page, doc)
+    const spaces = items.filter((item) => item.text === ' ').map((item) => item.width)
+    assert.equal(spaces.length, 3)
+    const [ordinary, raised, baseline] = spaces
+    assert.ok(ordinary < 6)
+    if (east) {
+      // Half the 14 px em after a superscript, the Latin average otherwise.
+      assert.equal(raised, 7)
+      assert.ok(Math.abs(baseline - 7.3) < 0.05)
+    } else assert.deepEqual([raised, baseline], [ordinary, ordinary])
+  }
+})
+
 // Five lines fit with a 12 pt gap before X. The bare section mark
 // absorbs 2 pt of the 6 pt space above X and adds no line of its own.
 test('Word balances newspaper columns before a continuous section and honors explicit breaks', async (t) => {

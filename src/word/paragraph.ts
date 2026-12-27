@@ -35,7 +35,7 @@ function balancedSpace(
   measurement: WordMeasure,
   { latin, asian, latinOnly, slot }: Extract<Inline, { kind: 'content' }>,
   base: Font,
-  leading: boolean,
+  leading: boolean | 'raisedNote',
   classic: boolean,
   previous?: Item,
   next?: string,
@@ -44,7 +44,15 @@ function balancedSpace(
   const custom = latin.spacing || latin.widthScale !== 1
   if (leading) {
     if (custom) return
-    if (!latinOnly && (asian.eastAsianCell || base.eastAsianCell)) return latin.size / 2
+    // After a raised note mark, a Chinese run can use a half cell
+    // even when the East Asian slot names a Western font.
+    if (
+      !latinOnly &&
+      (asian.eastAsianCell ||
+        base.eastAsianCell ||
+        (leading === 'raisedNote' && latin.chineseLanguage))
+    )
+      return latin.size / 2
     const em = averageWidthEm(latin.identity)
     return em && latin.size * em
   }
@@ -180,7 +188,7 @@ export class Layout {
     if (prefix) add(prefix.label + ' ', base)
 
     const balance = metrics.balanceWidths
-    let leading = balance && !prefix && !style.label
+    let leading: boolean | 'raisedNote' = !!balance && !prefix && !style.label
     let trailingBreak: 'page' | 'line' | undefined
     const inline = paragraphRuns(p, runs, this.styles, this.notes, style.bidi)
     const fitted = fitRuns(inline, this.measurement)
@@ -191,13 +199,15 @@ export class Layout {
       next = stream.next()
       if (run.kind === 'content' && !run.text) continue
       if (run.kind !== 'hint') trailingBreak = undefined
-      // An automatic note label precedes the paragraph's authored text.
-      if (
-        run.kind !== 'hint' &&
-        run.kind !== 'content' &&
-        !(run.kind === 'text' && run.font.noteMark)
-      )
-        leading = false
+      // An automatic note label precedes the authored leading spaces.
+      // Width balancing for this indent depends on East Asian layout.
+      if (leading && run.kind !== 'hint' && run.kind !== 'content') {
+        if (run.kind !== 'text' || !run.font.noteMark) leading = false
+        else if (!metrics.vertical && !this.styles.legacy) {
+          if (!this.styles.useFELayout) leading = false
+          else if (run.font.shift > 0) leading = 'raisedNote'
+        }
+      }
       switch (run.kind) {
         case 'word': {
           prepareWord(run.parts)
