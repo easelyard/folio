@@ -102,12 +102,16 @@ test('PowerPoint reflections and outlined gradients preserve text and ink', asyn
     ${shape(140, run('HH', blue, '<a:effectLst/>') + run('WWW', red), `<a:defRPr>${fx}</a:defRPr>`)}
     ${shape(260, run('HH', blue), '', fx)}
     ${shape(375, run('H', gradient) + run('H', '<a:ln w="6350"><a:solidFill><a:srgbClr val="999999"/></a:solidFill></a:ln>' + gradient))}
+    <p:sp><p:spPr><a:xfrm><a:off x="381000" y="5715000"/><a:ext cx="2032000" cy="1270000"/></a:xfrm>
+    <a:noFill/></p:spPr><p:txBody><a:bodyPr tIns="0" lIns="0" rIns="0" wrap="square"/><a:p>
+    <a:pPr marL="381000" indent="-381000"><a:buClrTx/><a:buFont typeface="Arial"/><a:buChar char="I"/></a:pPr>
+    ${run('HHHH HHHH', gradient)}</a:p></p:txBody></p:sp>
    </p:spTree></p:cSld></p:sld>`)
   }
   const data = zipSync({
     'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${ns}" xmlns:r="${rel}">
   <p:sldIdLst><p:sldId id="256" r:id="a"/><p:sldId id="257" r:id="b"/></p:sldIdLst>
-  <p:sldSz cx="3810000" cy="5715000"/></p:presentation>`),
+  <p:sldSz cx="3810000" cy="6985000"/></p:presentation>`),
     'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
    <Relationship Id="a" Type="${rel}/slide" Target="a.xml"/>
    <Relationship Id="b" Type="${rel}/slide" Target="b.xml"/></Relationships>`),
@@ -128,18 +132,25 @@ test('PowerPoint reflections and outlined gradients preserve text and ink', asyn
       const doc = await api.openDocument(new Uint8Array(bytes))
       const canvas = document.createElement('canvas')
       canvas.width = 600
-      canvas.height = 900
+      canvas.height = 1100
       const c = canvas.getContext('2d', { willReadFrequently: true })
       const base = await doc.renderPage(0, canvas)
-      const before = c.getImageData(0, 0, 600, 900).data
+      const before = c.getImageData(0, 0, 600, 1100).data
       const items = await doc.renderPage(1, canvas)
-      const after = c.getImageData(0, 0, 600, 900).data
+      const after = c.getImageData(0, 0, 600, 1100).data
+      const rows = Array.from({ length: 3 }, () => [0, 0])
       const sweep = [-255, -255]
       const peaks = [0, 0, 0]
       let spill = 0
       for (let i = 0; i < after.length; i += 4) {
-        // The pen must not restart the second H's vertical gradient.
-        if (i >= 750 * 2400) {
+        if (i >= 900 * 2400) {
+          // The marker and both wrapped lines must each reach blue and red.
+          const band = rows[(i / 4) % 600 < 120 ? 0 : i < 986 * 2400 ? 1 : 2]
+          const contrast = after[i] - after[i + 2]
+          band[0] = Math.max(band[0], -contrast)
+          band[1] = Math.max(band[1], contrast)
+        } else if (i >= 750 * 2400) {
+          // The pen must not restart the second H's vertical gradient.
           const x = (i / 4) % 600
           const slot = x < 112 ? 0 : 1
           sweep[slot] = Math.max(sweep[slot], after[i] - after[i + 2])
@@ -158,12 +169,15 @@ test('PowerPoint reflections and outlined gradients preserve text and ink', asyn
         else spill++
       }
       doc.dispose?.()
-      return { base, items, peaks, spill, sweep }
+      return { base, items, peaks, spill, sweep, rows }
     },
     { code, bytes: [...data] },
   )
   assert.deepEqual(result.items, result.base)
-  assert.equal(result.items.map((r) => r.text).join(''), 'HHWWWHHWWWHHHH')
+  assert.equal(result.items.map((r) => r.text).join(''), 'HHWWWHHWWWHHHHIHHHH HHHH')
+  assert.ok(result.rows.flat().every((v) => v > 35))
+  for (const row of result.rows.slice(1))
+    assert.ok(row.every((value, i) => Math.abs(value - result.rows[0][i]) < 18))
   assert.ok(result.sweep.every((v) => v > 15))
   assert.ok(Math.abs(result.sweep[0] - result.sweep[1]) < 18)
   // The reflection cannot exceed the starting 60% opacity of the

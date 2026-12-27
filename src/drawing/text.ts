@@ -16,6 +16,7 @@ import {
 } from './typography.js'
 import { isSlideShape, layoutText, singleSpacing } from './lines.js'
 import { effectMask, reflect } from './effects.js'
+import { gradientStops } from './colors.js'
 
 // A horizontal highlight covers the union of the bare font cells.
 // Each cell ends at its single-spaced descent, before baseline shifts.
@@ -46,6 +47,27 @@ function highlightBox(row: Row, theme: Theme, baseline: number, center: number) 
     row.inkCenter === undefined ? center + (singleSpacing * size) / 2 : baseline + below
   const height = above + below
   return { height, top: bottom - height }
+}
+
+// A vertical slide text gradient spans the single-spaced line cell.
+// Reuse one brush across the marker, glyphs and their reflection.
+function rowGradients(c: Context, row: Row, theme: Theme, center: number) {
+  const half = (row.height * singleSpacing) / 2
+  let previous: Run | undefined
+  function setBrush(run: Run) {
+    const fill = run.rowGradient
+    if (fill) {
+      if (previous?.rowGradient === fill) run.brush = previous.brush
+      else {
+        const brush = c.createLinearGradient(0, center - half, 0, center + half)
+        gradientStops(brush, fill, theme)
+        run.brush = brush
+      }
+    }
+    previous = run
+  }
+  if (row.bullet) setBrush(row.bullet)
+  for (const run of row.runs) setBrush(run)
 }
 
 function underline(c: Context, r: Run, x: number, y: number) {
@@ -456,12 +478,14 @@ export function text(
       if (hidden?.(row.paragraph ?? 0)) continue
       let x = left + row.left
       const baseline = top + offset + row.top
+      const selectionTop = (size: number) =>
+        row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
+      if (row.bullet?.rowGradient || row.runs.some((run) => run.rowGradient))
+        rowGradients(c, row, theme, selectionTop(row.height) + row.height / 2)
       if (c === frame.output && row.runs.some((r) => r.reflection)) {
         tile ??= document.createElement('canvas')
         reflectRow(c, row, x, baseline, tile)
       }
-      const selectionTop = (size: number) =>
-        row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
       // Paint the line backgrounds first so italic overhangs stay visible.
       const runs = row.highlightRuns ?? row.runs
       if (runs.some((run) => run.highlight)) {
@@ -514,7 +538,7 @@ export function text(
           c.save()
           if (bullet.shadow) applyShadow(c, bullet.shadow, bullet.size)
           const marker = (c: Context) => {
-            c.fillStyle = c.strokeStyle = bullet.ink
+            c.fillStyle = c.strokeStyle = bullet.brush ?? bullet.ink
             c.lineWidth = Math.max(0.6, d * 0.1)
             c.setLineDash([])
             c.beginPath()

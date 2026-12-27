@@ -45,6 +45,7 @@ export type Run = {
   shadow?: { ink: string; dx: number; dy: number; blur: number; rotate: boolean }
   innerShadow?: Run['shadow']
   reflection?: Element
+  rowGradient?: Element
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
@@ -470,6 +471,16 @@ export function runFormat(
       scheme !== 'hlink' &&
       scheme !== 'folHlink' &&
       yes(attr(linkSetting, 'val') ?? '1')
+    const brush =
+      !useLink && fill && ['pattFill', 'gradFill'].includes(fill.localName) ? fill : undefined
+    const rowGradient =
+      output &&
+      presentation &&
+      (!vertical || vertical === 'horz') &&
+      brush?.localName === 'gradFill' &&
+      num(get(brush, 'lin'), 'ang') === 5400000
+        ? brush
+        : undefined
     return {
       text: '',
       caps,
@@ -495,10 +506,8 @@ export function runFormat(
       outline: outlineStyle(frame, rs),
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
-      brush:
-        output && !useLink && fill && ['pattFill', 'gradFill'].includes(fill.localName)
-          ? paint(output, theme, fill, w, h)
-          : undefined,
+      rowGradient,
+      brush: output && brush && !rowGradient ? paint(output, theme, brush, w, h) : undefined,
       eastScript: ea ? script : undefined,
       stopFace: keepStop ? kernFace : undefined,
       // DrawingML kern is the minimum effective size in hundredths of a point.
@@ -683,6 +692,8 @@ function measureBullet(
     reduced: undefined,
     symbolHeight: triangle ? size * 0.71 : square ? (size * 9) / 16 : undefined,
     brush: undefined,
+    rowGradient:
+      bulletColor?.localName === 'buClr' || base.markerInk ? undefined : base.rowGradient,
     reflection: get(effects, 'reflection'),
     size,
     text: glyph,
