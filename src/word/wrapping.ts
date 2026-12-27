@@ -814,6 +814,26 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       return add(text.at(-1)!, original, { next, japaneseRun })
     }
     if (exceeds && overhang === undefined) {
+      // Classic Word keeps a negative pair adjustment on a trailing
+      // word space. Commit only at the actual break, after any retry
+      // splitting an oversized token into individual letters.
+      const wrapAt = (boundary?: number) => {
+        if (
+          samePairs &&
+          kern < 0 &&
+          !font.modernKerning &&
+          !font.identity.embedded &&
+          !tabField &&
+          prev?.kind === 'text' &&
+          prev.text === ' ' &&
+          (boundary === undefined || boundary === cursor.items.length)
+        ) {
+          prev.width += kern
+          cursor.x += kern
+        }
+        if (boundary === undefined) finish()
+        else carryFrom(boundary)
+      }
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
       const { wholeWords, betweenLetters } = style.wrapping
@@ -822,7 +842,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           ? wholeWordStart(cursor.items, text, end - left, wholeWords)
           : -1
       if (start > 0) {
-        carryFrom(start)
+        wrapAt(start)
         // A fresh line can hold the letters even when the final
         // mark still overflows. On an empty line wholeWordStart cannot
         // return a positive index, so the retry cannot repeat.
@@ -897,7 +917,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         }
         if (i < cursor.items.length && i > 1) boundary = i - 1
       }
-      if (boundary > 0 && boundary <= cursor.items.length && !tabField) carryFrom(boundary)
+      if (boundary > 0 && boundary <= cursor.items.length && !tabField) wrapAt(boundary)
       if (cursor.items.length && exceedsWidth()) {
         const last = cursor.items.at(-1)!
         // The Japanese path has already tried the whole unbreakable
@@ -922,7 +942,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
           cursor.items.push(last)
           reserve(last)
           cursor.x += last.width
-        } else finish()
+        } else wrapAt()
       }
     }
     const retained = cursor.items.at(-1) === prev
