@@ -19,7 +19,12 @@ function padding(layers: NodeRef[], key: Side, rtl: boolean, fallback: number) {
 }
 
 // Resolve the style chain and index conditional regions once per table.
-export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
+export function tableStyles(
+  props: NodeRef,
+  rows: Element[],
+  word: WordStyles,
+  paddedPercentage: boolean,
+) {
   const id = value(get(props, 'tblStyle'))
   const styles = word.table(id)
   const base = [props, ...styles.map((n) => get(n, 'tblPr'))]
@@ -39,10 +44,11 @@ export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
     }
   const bandSize = Math.max(1, number(value(property(base, 'tblStyleRowBandSize')), 1))
   const fallback = id === 'TableGrid'
-  // In mode 15 the default horizontal inset without a table style
-  // is half a point (10 twips).
+  // An unstyled percentage grid uses the same half-point default
+  // horizontal inset as Word 2013.
   const modern = !word.legacy && word.compatibilityMode >= 15
-  const horizontal = modern && !id && !styles.length ? 10 / 15 : 7
+  const horizontal = (modern || paddedPercentage) && !id && !styles.length ? 10 / 15 : 7
+  const defaultStyle = ['1', 'true'].includes(value(styles[0], 'default') ?? '')
 
   function cellStyle(
     cp: NodeRef,
@@ -103,7 +109,10 @@ export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
     const cellMargins = [cp, ...cellsProps].map((n) => get(n, 'tcMar'))
     const tableMargins = tableProps.map((n) => get(n, 'tblCellMar'))
     const margins = [...cellMargins, ...tableMargins]
-    const inset = i === 0 && column === 0 ? padding(margins, rtl ? 'right' : 'left', rtl, 0) : 0
+    const inset =
+      i === 0 && column === 0
+        ? padding(margins, rtl ? 'right' : 'left', rtl, paddedPercentage ? horizontal : 0)
+        : 0
     const margin = (key: Side, fallback: number) => {
       const amount = padding(margins, key, rtl, fallback)
       const border = borders[key]?.width ?? 0
@@ -122,5 +131,5 @@ export function tableStyles(props: NodeRef, rows: Element[], word: WordStyles) {
       align: value(property([cp, ...cellsProps], 'vAlign')),
     }
   }
-  return { base, cellStyle }
+  return { base, cellStyle, defaultStyle }
 }

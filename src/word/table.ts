@@ -201,7 +201,17 @@ export function tableRows(
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
   const rows = Array.from(blocks(table, 'tr'))
-  const { base, cellStyle } = tableStyles(props, rows, layout.styles)
+  // With no compatibility setting Word uses its 2007 table alignment.
+  const mode = layout.styles.compatibilityMode || 12
+  const tblW = get(props, 'tblW')
+  const paddedPercentage =
+    !depth && !layout.styles.legacy && mode >= 11 && mode < 15 && value(tblW, 'type') === 'pct'
+  const { base, cellStyle, defaultStyle } = tableStyles(
+    props,
+    rows,
+    layout.styles,
+    paddedPercentage,
+  )
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
     base,
@@ -218,11 +228,30 @@ export function tableRows(
     const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
     const ind = indented ? twips(value(indent, 'w')) : 0
     const total = grid.reduce((a, b) => a + b, 0)
-    const tblW = get(props, 'tblW')
-    const requested = measure(tblW, width)
+    let available = width
+    // Before Word 2013 the first row's outside cell margins extend
+    // the grid beyond the percentage's reference text column.
+    if (paddedPercentage && rows.length) {
+      const first = Array.from(blocks(rows[0], 'tc'))
+      const count = grid.length || first.reduce((n, c) => n + span(c), 0)
+      for (const end of [false, true]) {
+        const node = first.at(end ? -1 : 0)
+        if (!node) break
+        const n = span(node),
+          start = end ? count - n : 0
+        const { margins } = cellStyle(get(node, 'tcPr'), 0, start, start + n, count, rtl)
+        available += end === rtl ? margins.left : margins.right
+      }
+    }
+    const requested = measure(tblW, available)
     // TDefTable's cell centers already specify physical widths.
     let size =
-      fixed && total > 0 ? total : Math.max(1, Math.min(width - ind, requested || total || width))
+      fixed && total > 0
+        ? total
+        : Math.max(
+            1,
+            Math.min(paddedPercentage ? available : width - ind, requested || total || width),
+          )
     // AutoFit starts with the preferred widths (ECMA-376 §17.18.87).
     // Word keeps a matching absolute grid when it fits on the paper.
     if (
@@ -240,8 +269,6 @@ export function tableRows(
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
   }
-  // An omitted compatibility setting uses Word 2007 table alignment.
-  const mode = layout.styles.compatibilityMode || 12
   let tableShift = 0
   const result: TableRow[] = []
   const merges: MergePart[][] = []
@@ -371,8 +398,12 @@ export function tableRows(
       let shift = 0
       if (mode >= 15) {
         shift = dims.centered ? (before - after) / 2 : leading ? before : -after
-      } else if (dims.indented) {
-        // An explicit indent, even zero, positions the first text cell.
+      } else if (
+        dims.indented ||
+        (leading && (defaultStyle || (paddedPercentage && !!get(props, 'tblpPr'))))
+      ) {
+        // Indented, default-style and floating percentage tables
+        // position the leading text cell at the alignment edge.
         shift = -Math.max(leadingInset, before)
       } else if (!leading && !dims.centered) {
         // In older modes the trailing alignment uses the leading margin.
