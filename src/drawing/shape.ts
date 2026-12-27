@@ -169,7 +169,12 @@ export async function paintShape(
     c.shadowOffsetX = dist * Math.cos(angle)
     c.shadowOffsetY = dist * Math.sin(angle)
   }
-  const { paths, rect } = shapeGeometry(frame, connector, typeof outline === 'string')
+  const reflection = get(effectList, 'reflection')
+  const { paths, rect } = shapeGeometry(
+    frame,
+    connector,
+    !!reflection || typeof outline === 'string',
+  )
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
@@ -181,7 +186,7 @@ export async function paintShape(
     const stops = children(get(fill, 'gsLst'), 'gs')
     return stops.length > 0 && stops.every((stop) => color(stop, theme, '').endsWith('ff'))
   }
-  const raised =
+  const panel =
     get(props[0], 'sp3d') &&
     kind === 'rect' &&
     !slope &&
@@ -191,6 +196,17 @@ export async function paintShape(
     paths.length === 1 &&
     paths[0].fill &&
     c.globalAlpha === 1 &&
+    !overlay
+  const cold =
+    panel &&
+    !shadow &&
+    !frame.extrude &&
+    fill?.localName === 'solidFill' &&
+    typeof brush === 'string' &&
+    raisedPanel(props[0], w, h, 0, brush)
+  const raised =
+    panel &&
+    !cold &&
     (!outline ||
       (outline === true &&
         !c.getLineDash().length &&
@@ -198,7 +214,6 @@ export async function paintShape(
         c.miterLimit >= Math.SQRT2 &&
         typeof c.strokeStyle === 'string' &&
         c.strokeStyle.startsWith('#'))) &&
-    !overlay &&
     (bitmap || opaqueBrush()) &&
     raisedPanel(props[0], w, h, outline ? d / 2 : 0)
   let light = brush && raised
@@ -211,6 +226,7 @@ export async function paintShape(
   // follows the skewed path while the outline keeps a circular pen.
   function fillPart(ctx: Context, part: ShapePath, shadowMask = false) {
     if (!part.fill) return
+    if (cold) return cold(ctx)
     if (brush) {
       if (!slope || typeof brush === 'string') return fillPath(ctx, part, brush)
       const path = new Path2D()
@@ -255,7 +271,6 @@ export async function paintShape(
     for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
     ctx.restore()
   }
-  const reflection = get(effectList, 'reflection')
   if (maskShadow || reflection) {
     const reach = c.lineJoin === 'miter' ? c.miterLimit : 1
     const bounds = polygon && polygon.bounds
@@ -285,7 +300,16 @@ export async function paintShape(
       )
       const arrows = outline && heads ? 3 * Math.max(2, d) : 0
       const text = frame.reflectText?.(rect)
-      const margin = Math.max(pad, arrows, text?.pad ?? 0) + Math.abs(shift)
+      // Guides can move handles, tails and curved paths beyond the
+      // declared frame. The control hull only sizes the capture.
+      let bleed = Math.abs(shift)
+      for (const { bounds, fill, stroke } of paths) {
+        if (!bounds || !((fill && (brush || bitmap)) || (stroke && outline))) continue
+        const dx = Math.max(0, -bounds.left, bounds.right - w)
+        const dy = Math.max(0, -bounds.top, bounds.bottom - h)
+        if (Number.isFinite(dx + dy)) bleed = Math.max(bleed, Math.hypot(dx, dy))
+      }
+      const margin = Math.max(pad, arrows, text?.pad ?? 0) + bleed
       await reflect(c, reflection, w, h, margin, async (ctx) => {
         await ink(ctx)
         text?.paint(ctx)
@@ -305,7 +329,7 @@ export async function paintShape(
       if (pending) await pending
       // Zero-area shapes can carry a fill but only their stroke casts a shadow.
       if (part.fill && brush && w && h) c.shadowColor = 'transparent'
-      if (!light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
+      if (!cold && !light && part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
       if (depth && brush) {
         const model = get(pr, 'sp3d')
         const contour = px(num(model, 'contourW'))

@@ -80,9 +80,10 @@ export function project(c: Context, pr: NodeRef) {
   c.transform(Math.cos(a), Math.sin(a) * Math.sin(b), 0, Math.cos(b), 0, 0)
 }
 
-// A front-facing rectangular bevel includes the pen. Paint the four
-// mitered strips after the picture/brush and border have both landed.
-export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
+// Light four mitered strips and the central plane. Opaque panels
+// shade the brush and pen together. A translucent solid supplies its
+// own surface color and must be lit before blending with the slide.
+export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number, solid?: string) {
   const shape = get(pr, 'sp3d')
   const bevel = get(shape, 'bevelT')
   if (!bevel) return
@@ -94,6 +95,21 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
   const preset = attr(bevel, 'prst') ?? 'circle'
   const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
   const plastic = material === 'plastic'
+  const powder = material === 'translucentPowder'
+  if (solid) {
+    if (
+      attr(rig, 'rig') !== 'chilly' ||
+      preset !== 'softRound' ||
+      (!powder && material !== 'dkEdge' && material !== 'matte') ||
+      !/^#[a-f\d]{6}([a-f\d]{2})?$/i.test(solid)
+    )
+      return
+  } else if (
+    (!three && attr(rig, 'rig') !== 'twoPt') ||
+    !['matte', 'warmMatte', 'plastic'].includes(material) ||
+    !['circle', 'relaxedInset', 'angle', 'coolSlant'].includes(preset)
+  )
+    return
   const height = px(num(bevel, 'h', 76200))
   w += 2 * pad
   h += 2 * pad
@@ -102,11 +118,8 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
   if (
     attr(camera, 'prst') !== 'orthographicFront' ||
     get(camera, 'rot') ||
-    (!three && attr(rig, 'rig') !== 'twoPt') ||
     num(rot, 'lat') ||
     num(rot, 'lon') ||
-    !['matte', 'warmMatte', 'plastic'].includes(material) ||
-    !['circle', 'relaxedInset', 'angle', 'coolSlant'].includes(preset) ||
     !(height > 0 && d > 0 && Number.isFinite(w + h + slope))
   )
     return
@@ -125,7 +138,12 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
         [-0.34, 0.45, 0.61],
         [0.07, -0.27, 0.123],
       ]
-  return (c: Context) => {
+  const cold = solid && [1, 3, 5, 7].map((i) => parseInt(solid.slice(i, i + 2) || 'ff', 16))
+  if (cold && !cold[3]) return
+  return (out: Context) => {
+    // Add complementary coverage at strip boundaries in isolation.
+    const layer = cold && effectLayer(out, w, h)
+    const c = layer ? layer.ctx : out
     c.save()
     c.shadowColor = 'transparent'
     c.translate(-pad, -pad)
@@ -158,12 +176,36 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
         if (i !== 4) {
           if (preset === 'angle') tilt = Math.atan(slope)
           else if (preset === 'coolSlant') tilt = Math.atan(2 * u * slope)
+          // The soft round lip slopes back toward the edge before
+          // rising into the broad curved face.
+          else if (cold) tilt = Math.atan(slope * u * Math.max(-2, Math.min(2, 18 * (t - 1 / 6))))
           else if (inner) tilt = -Math.atan(slope * Math.min(1.25, 3.5 * u))
           else tilt = Math.atan2(slope * u, Math.sqrt(inset ? t : 1 - u * u))
         }
         const x = Math.sin(tilt) * Math.cos(a),
           y = Math.sin(tilt) * Math.sin(a),
           z = Math.cos(tilt)
+        if (cold) {
+          // Powder loses opacity toward the lip. Dark edge attenuates
+          // the light there instead, retaining the authored alpha.
+          const edge = Math.sqrt(clamp(t / Math.min(1, slope * 0.275)))
+          const gain =
+            Math.max(0.3, 0.5 + 0.5 * z + 0.8 * x - 0.64 * y) * (material === 'dkEdge' ? edge : 1)
+          const alpha = powder ? 0.7 * z * edge : cold[3] / 255
+          const glow = powder ? 2 * z : 0
+          shade.addColorStop(
+            t,
+            'rgba(' +
+              [
+                cold[0] * 0.995 * gain + glow,
+                cold[1] * 0.995 * gain + glow,
+                cold[2] * 1.045 * gain + glow,
+                alpha,
+              ] +
+              ')',
+          )
+          continue
+        }
         let gain = three ? 0 : 0.25,
           highlight = 0
         // Lambert diffuse light plus a broader, weaker Blinn highlight
@@ -185,19 +227,22 @@ export function raisedPanel(pr: NodeRef, w: number, h: number, pad: number) {
         boost.addColorStop(t, 'rgb(' + [b, b, b] + ')')
         shine.addColorStop(t, 'rgba(255,255,255,' + clamp(highlight) + ')')
       }
-      c.globalCompositeOperation = 'source-over'
+      c.globalCompositeOperation = layer ? 'lighter' : 'source-over'
       c.fillStyle = shade
       c.fill(path)
-      c.globalCompositeOperation = 'color-dodge'
-      c.fillStyle = boost
-      c.fill(path)
-      c.globalCompositeOperation = 'lighter'
-      c.fillStyle = shine
-      c.fill(path)
+      if (!cold) {
+        c.globalCompositeOperation = 'color-dodge'
+        c.fillStyle = boost
+        c.fill(path)
+        c.globalCompositeOperation = 'lighter'
+        c.fillStyle = shine
+        c.fill(path)
+      }
       c.translate(length, 0)
       c.rotate(Math.PI / 2)
     }
     c.restore()
+    if (layer) out.drawImage(layer.tile, 0, 0, w, h)
   }
 }
 
@@ -416,10 +461,20 @@ export async function reflect(
   if (pad) copyPen(ctx, c)
   await paint(ctx)
   ctx.restore()
-  // A horizontal connector has ink but no frame height. Give its pen
-  // and arrowheads a full reflected band below the original.
-  const edge = height || pad
-  const mask = ctx.createLinearGradient(0, edge, 0, height ? 0 : -pad)
+  // Pivot about the bottom of the stroke, callout or arrowhead. Only
+  // the strip below the frame can extend it (at most half the tile).
+  let edge = height
+  const band = Math.ceil((pad / rows) * canvas.height)
+  if (band) {
+    const { data } = ctx.getImageData(0, canvas.height - band, canvas.width, band)
+    for (let i = data.length - 1; i >= 0; i -= 4) {
+      if (!data[i]) continue
+      const blank = Math.floor((data.length - 1 - i) / (4 * canvas.width))
+      edge += pad - (blank * rows) / canvas.height
+      break
+    }
+  }
+  const mask = ctx.createLinearGradient(0, edge, 0, height ? 0 : -edge)
   mask.addColorStop(
     clamp(percentage(effect, 'stPos', 0)),
     'rgba(0,0,0,' + clamp(percentage(effect, 'stA', 0.5)) + ')',
