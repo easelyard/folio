@@ -200,8 +200,8 @@ export async function paintShape(
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
-  // The lighting pass covers the complete panel. Restrict it to
-  // opaque paint so it cannot tint the slide through a gap or alpha.
+  // Brushes are lit directly on the page. Only opaque ones can
+  // receive light without tinting the background.
   function opaqueBrush() {
     if (typeof brush === 'string') return brush.length === 7 || brush.endsWith('ff')
     if (fill?.localName !== 'gradFill') return false
@@ -242,12 +242,14 @@ export async function paintShape(
         c.strokeStyle.startsWith('#'))) &&
     (bitmap || opaqueBrush()) &&
     raisedPanel(props[0], w, h, outline ? d / 2 : 0, undefined, rounded ? rect[0] / 0.29289 : 0)
-  let light = brush && raised
-  const covered = raised
-    ? () => {
-        light = raised
-      }
-    : undefined
+  const picture = slidePicture && bitmap && raised
+  let light = picture || (brush && raised)
+  const covered =
+    raised && !picture
+      ? () => {
+          light = raised
+        }
+      : undefined
   // With a rotated child under nonuniform scales, the image or brush
   // follows the skewed path while the outline keeps a circular pen.
   function fillPart(ctx: Context, part: ShapePath, shadowMask = false) {
@@ -276,6 +278,8 @@ export async function paintShape(
     outsidePolygon(paths[0], d / 2)
   function border(ctx: Context) {
     if (!frame.pictureMode || !outline) return
+    // The bevel includes the pen. Its centerline is the shape boundary
+    // for both the visible picture and its shadow, regardless of image alpha.
     if (light) return outlinePath(ctx, paths[0], outline)
     if (polygon) return outlinePath(ctx, polygon, outline)
     // Picture borders sit outside the bitmap. Keep the original mask
@@ -373,7 +377,12 @@ export async function paintShape(
   await ink(c)
   return rect
 
-  async function ink(c: Context, maskOnly = false) {
+  async function ink(out: Context, maskOnly = false) {
+    // Isolate the picture and its centered pen before lighting, preserving
+    // transparent pixels, partial coverage and gaps in the stretched image.
+    const pad = outline ? d / 2 : 0
+    const layer = picture && !maskOnly && effectMask(out, -pad, -pad, w + 2 * pad, h + 2 * pad)
+    const c = layer ? layer.ctx : out
     // All filled parts cast a single interior shadow beneath the pen.
     const inset =
       inner &&
@@ -417,12 +426,13 @@ export async function paintShape(
         for (const part of paths) if (part.stroke) outlinePath(c, part, outline)
     }
     border(c)
-    if (light) light(c)
+    if (light && (!picture || layer)) light(c, !!layer)
+    if (layer) layer.draw()
     if (outline && paths.some((p) => p.stroke)) {
       const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
       const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
-      arrow(c, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
-      arrow(c, get(line, 'tailEnd'), w + shift, h, tail)
+      arrow(out, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
+      arrow(out, get(line, 'tailEnd'), w + shift, h, tail)
     }
   }
 }

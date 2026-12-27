@@ -149,7 +149,7 @@ export function raisedPanel(
       ]
   const cold = solid && [1, 3, 5, 7].map((i) => parseInt(solid.slice(i, i + 2) || 'ff', 16))
   if (cold && !cold[3]) return
-  return (out: Context) => {
+  return (out: Context, preserveAlpha = false) => {
     // Add complementary coverage at strip boundaries in isolation.
     const layer = cold && effectLayer(out, w, h)
     const c = layer ? layer.ctx : out
@@ -261,6 +261,16 @@ export function raisedPanel(
               (plastic ? 0.55 : 0.2) * brightness * Math.max(0, half) ** (plastic ? 50 : 28)
           }
         }
+        if (preserveAlpha) {
+          // Source-atop keeps the original alpha. Mix in a gray whose
+          // premultiplied intensity supplies the highlight, limiting the
+          // diffuse term so their sum at white does not exceed one.
+          const specular = clamp(highlight)
+          const alpha = Math.max(1 - gain, specular)
+          const value = alpha ? Math.round((255 * specular) / alpha) : 0
+          shade.addColorStop(t, 'rgba(' + [value, value, value, alpha] + ')')
+          continue
+        }
         shade.addColorStop(t, 'rgba(0,0,0,' + clamp(1 - gain) + ')')
         // Color dodge multiplies by 1 / (1 - source), retaining hue
         // above unit gain. Add the specular term independently.
@@ -268,10 +278,10 @@ export function raisedPanel(
         boost.addColorStop(t, 'rgb(' + [b, b, b] + ')')
         shine.addColorStop(t, 'rgba(255,255,255,' + clamp(highlight) + ')')
       }
-      c.globalCompositeOperation = layer ? 'lighter' : 'source-over'
+      c.globalCompositeOperation = layer ? 'lighter' : preserveAlpha ? 'source-atop' : 'source-over'
       c.fillStyle = shade
       c.fill(path)
-      if (!cold) {
+      if (!cold && !preserveAlpha) {
         c.globalCompositeOperation = 'color-dodge'
         c.fillStyle = boost
         c.fill(path)
@@ -434,6 +444,9 @@ export function effectMask(c: Context, x: number, y: number, w: number, h: numbe
   }
   return {
     ctx,
+    draw() {
+      c.drawImage(tile, x, y, w, h)
+    },
     glow(ink: string, radius: number) {
       // Sweep along four axes to form an octagon. Start with one-pixel
       // steps to keep thin strokes connected. Add alpha so translucent
