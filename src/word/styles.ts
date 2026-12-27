@@ -13,6 +13,7 @@ import {
   latinWidths,
   wordKernedWidths,
   wordNotoWidths,
+  wordSubstituteWidths,
   registeredLatin,
   missingBatangChe,
   missingKoreanWidths,
@@ -1534,7 +1535,7 @@ export class WordStyles {
         (local === 'verified' && (kerning === 'normal' || widthScale !== 1))
       ) {
         if (local === 'verified') font.localLatin = widths
-        else font.latinWidths = widths
+        else font.latinWidths = missingLatin ? wordSubstituteWidths(widths) : widths
         // Tracked runs using an inferred face keep classic pair sizes.
         // Otherwise Cambria's pairs scale with the glyphs in modern Word.
         if (

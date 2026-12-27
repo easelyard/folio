@@ -9,6 +9,7 @@ async function loadFonts() {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
                  export { WordStyles } from '../word/styles.ts'
+                 export { WordMeasure } from '../word/typography.ts'
                  export { LegacyParts } from '../container/legacy.ts'
                  export { runFormat } from '../drawing/typography.ts'
                  export { documentCells, fontWarnings } from './fallback.ts'
@@ -213,6 +214,7 @@ test('Word and slides substitute missing faces and report the requested family',
     host,
     runFormat,
     WordStyles,
+    WordMeasure,
     LegacyParts,
     embeddedFaces,
     documentCells,
@@ -320,6 +322,13 @@ test('Word and slides substitute missing faces and report the requested family',
       ],
       false,
     ).latinWidths
+  const measure = new WordMeasure(host.createElement().getContext('2d'))
+  const century = run('Century')
+  for (const [curly, plain] of [
+    ['“Hi”', '"Hi"'],
+    ['‘Hi’', "'Hi'"],
+  ])
+    assert.equal(measure.advance(curly, century), measure.advance(plain, century))
   const ui = kerned('Segoe UI')
   assert.equal(ui.classicPair(65, 86), -117 / 2048)
   assert.equal(ui.classicPair(107, 45), -139 / 2048)

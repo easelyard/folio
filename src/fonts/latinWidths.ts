@@ -91,6 +91,22 @@ export const century = {
   ]),
 }
 
+// Century's curly quotes have the same advances as their ASCII forms.
+// Preserve the installed face's own punctuation shaping.
+const centurySubstitute: LatinWidths = {
+  ...century,
+  symbols: {
+    '‘': century.units("'"),
+    '’': century.units("'"),
+    '“': century.units('"'),
+    '”': century.units('"'),
+  },
+}
+
+export function wordSubstituteWidths(widths: LatinWidths) {
+  return widths === century ? centurySubstitute : widths
+}
+
 // Measured at 2048 px per em, with optional ligatures and kerning off.
 // Upright, italic, bold, bold italic. Each cut has its own native advances.
 // prettier-ignore
