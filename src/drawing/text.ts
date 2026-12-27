@@ -190,7 +190,8 @@ export function text(
     width,
     rightInset,
   }
-  const layout = (adjustment: number) => layoutText(frame, adjustment)
+  const anchorCtr = yes(prop(props, 'anchorCtr'))
+  const layout = (adjustment: number) => layoutText(frame, adjustment, anchorCtr)
   let result = layout(scale)
   // Default horizontal insets can split a centered worksheet label even
   // when the word fits the shape. Keep explicit margins and hard breaks.
@@ -244,20 +245,7 @@ export function text(
   const { rows, y } = result
   const anchor = prop(props, 'anchor')
   const offset = anchor === 'ctr' ? (height - y) / 2 : anchor === 'b' ? height - y : 0
-  // §21.1.2.1.1 anchorCtr centers the complete text block, including
-  // hanging markers and punctuation, after paragraph wrapping.
-  if (isSlideShape(frame) && yes(prop(props, 'anchorCtr'))) {
-    let start = Infinity,
-      end = -Infinity
-    for (const row of rows) {
-      if (!row.runs.length && !row.bullet) continue
-      const b = row.bullet
-      const marker = b ? row.left + (b.rtl ? row.width : 0) + b.offset : row.left
-      start = Math.min(start, row.left, marker)
-      end = Math.max(end, row.left + row.width, marker + (b?.width ?? 0))
-    }
-    if (end > start) left += (width - end - start) / 2
-  }
+  left += result.x
   const angle = yes(prop(props, 'upright')) ? 0 : (number(props, 'rot') * Math.PI) / 10800000
   if (angle) {
     c.translate(w / 2, h / 2)

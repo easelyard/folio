@@ -302,6 +302,7 @@ function alignLine(
   last: boolean,
   rtlMargin?: number,
   keepBlanks = false,
+  space?: { left: number; right: number },
 ) {
   // Keep trailing whitespace searchable even when it has no painted ink.
   let end = line.runs.length
@@ -322,13 +323,22 @@ function alignLine(
     extra -= gap
     if (line.bullet) line.bullet.offset += gap
   } else if (keepBlanks) extra -= trailing
-  if (align === 'ctr') line.left += extra / 2
-  if (align === 'r') line.left += extra
+  const shift = align === 'ctr' ? extra / 2 : align === 'r' ? extra : 0
+  line.left += shift
   if (extra > 0 && (align === 'dist' || (align === 'just' && !last))) {
     const spaces = line.runs.filter((r) => /^\s+$/.test(r.text))
     const gaps = spaces.length && align !== 'dist' ? spaces : line.runs.slice(0, -1)
     for (const r of gaps) r.width += extra / gaps.length
-    if (gaps.length) line.width += extra
+    if (gaps.length) {
+      line.width += extra
+      extra = 0
+    }
+  }
+  // §21.1.2.1.1 anchorCtr includes the paragraph margins, even when
+  // the marker starts inside them. Track the space outside those margins.
+  if (space && (line.runs.length || line.bullet)) {
+    space.left = Math.min(space.left, shift)
+    space.right = Math.min(space.right, extra - shift)
   }
 }
 
@@ -344,11 +354,12 @@ export function isSlideShape(frame: TextFrame) {
 
 const singleSpacing = 1.2
 
-export function layoutText(frame: TextFrame, scale: number) {
+export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const { bodies, styles, c, width, fit } = frame
   const body = bodies[0]
   const rows: Row[] = []
   const presentation = isSlideShape(frame)
+  const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
   const report = fontWarnings(frame.theme.fonts, presentation ? textCell : sourceCell)
   // Keep measurements local to this layout and its resolved font aliases.
   const advances =
@@ -478,6 +489,7 @@ export function layoutText(frame: TextFrame, scale: number) {
         line === lines.at(-1),
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',
+        space,
       )
       // Only the finished runs reveal which script slots were selected.
       // Include shifted and vertical text even without a baseline face.
@@ -490,7 +502,9 @@ export function layoutText(frame: TextFrame, scale: number) {
     }
     after = spacing(child(levels, 'spcAft'), gapBase(lines.at(-1)!))
   }
+  // A single shift preserves relative positions across mixed alignments.
+  const x = space && space.left < Infinity ? (space.right - space.left) / 2 : 0
   // Only the final line affects the block anchor. Intermediate lines
   // always consume their full authored pitch.
-  return { rows, y: y + endAdjustment }
+  return { rows, x, y: y + endAdjustment }
 }
