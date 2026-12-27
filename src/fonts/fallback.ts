@@ -358,14 +358,21 @@ class DocumentCells {
   // Private names created by the caller-supplied face loader.
   readonly supplied = new Set<string>()
   private readonly registered = new Map<string, Set<number> | null>()
-  private readonly ascii = new Map<string, boolean>()
+  private readonly ascii = new Map<string, { expected: readonly number[]; matches: boolean }>()
 
   // Check every printable Latin advance of a loaded cut, including
   // space. Even sub-unit differences can accumulate across a line.
-  matchesAscii(name: string, cut: number, widths: LatinWidths) {
+  matchesAscii(
+    name: string,
+    cut: number,
+    widths: Pick<LatinWidths, 'em' | 'ascii'>,
+    device = false,
+    stroke = 0,
+  ) {
     const font = primaryFont(name, cut >= 2, !!(cut % 2))
-    const prior = this.ascii.get(font)
-    if (prior !== undefined) return prior
+    const key = device ? 'device:' + stroke + font : font
+    const prior = this.ascii.get(key)
+    if (prior?.expected === widths.ascii) return prior.matches
     if (this.ascii.size >= limit || !this.available(name)) return false
     const c = this.layout.context
     if (!c) return false
@@ -373,18 +380,24 @@ class DocumentCells {
     c.save()
     try {
       c.font = font
+      // Isolate unshaped glyphs for device advances.
+      if (device) c.textRendering = 'optimizeSpeed'
       c.letterSpacing = '0px'
       c.fontKerning = 'none'
       matches = widths.ascii.every(
         (v, i) =>
-          Math.abs((c.measureText(String.fromCharCode(i + 32)).width * widths.em) / em - v) < 0.01,
+          Math.abs(
+            (c.measureText(String.fromCharCode(i + 32)).width * widths.em) / em -
+              v -
+              (i ? stroke : 0),
+          ) < 0.01,
       )
     } catch {
       // An inconclusive measurement preserves the registered metrics.
     } finally {
       c.restore()
     }
-    this.ascii.set(font, matches)
+    this.ascii.set(key, { expected: widths.ascii, matches })
     return matches
   }
 
@@ -709,7 +722,7 @@ class DocumentCells {
     return this.missingLatin(identity) && this.coversCjk(identity) === false
   }
 
-  // Only Word asks about coverage, after the run has used a local cell.
+  // Verify actual coverage independently of the Latin face probe.
   coversCjk({ alias, name, bold, italic }: FontIdentity) {
     const requested = primaryFont(alias ?? name.trim(), bold, italic)
     // Include the authored face and its local alternatives only if the

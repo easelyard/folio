@@ -1,5 +1,5 @@
 import { japaneseFamily } from '../fonts/family.js'
-import { century, deviceLatinWidths, latinWidths } from '../fonts/latinWidths.js'
+import { century, deviceLatinWidths } from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { documentCells } from '../fonts/fallback.js'
@@ -64,7 +64,7 @@ function prepareDeviceWidths(
 
 // PowerPoint rounds the nominal advances before adding tracking and
 // pair adjustments. Prefer measured advances if the face is available.
-// Only use a shared design profile after verifying both scripts are absent.
+// Apply synthetic bold only to absent faces or a matching installed cut.
 export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolean) {
   const { identity, kerning } = run.font
   const { family, alias, embedded, bold, italic } = identity
@@ -73,14 +73,15 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     run.meiryoLatin = run.meiryoDigits = run.meiryoUI = false
     run.kernFace = undefined
   }
-  if (
-    !fonts ||
-    alias ||
-    embedded ||
-    run.upright ||
-    (!run.reduced && (run.shift || run.caps === 'small'))
-  )
+  if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
+  if (alias || embedded) {
+    const supplied = !frame.cell && deviceAsianWidths(identity, fonts, true)
+    if (supplied) {
+      prepareDeviceWidths(run, supplied, latin)
+      run.kernFace = undefined
+    }
     return
+  }
   if (simSun(family)) {
     const cells = documentCells(fonts)
     if (cells.localFamily(identity.name)) {
@@ -127,7 +128,7 @@ export function prepareEastAsianWidths(frame: TextFrame, run: Run, latin: boolea
     return
   }
   if (family !== 'Meiryo' && family !== 'Meiryo UI' && family !== 'MS PGothic') {
-    const device = !frame.cell && deviceAsianWidths(identity, fonts)
+    const device = !frame.cell && deviceAsianWidths(identity, fonts, true)
     if (device) {
       prepareDeviceWidths(run, device, latin)
       run.kernFace = undefined
@@ -169,20 +170,17 @@ export function prepareRomanWidths(frame: TextFrame, run: Run, kern: boolean) {
   if (!fonts || run.upright || (!run.reduced && (run.shift || run.caps === 'small'))) return
   const pairs = run.reduced ? !!run.reduced.pairs : kern
   const { identity } = run.font
-  if (identity.alias || identity.embedded) return
-  const cells = identity.family === 'Century' && documentCells(fonts)
+  const cells =
+    !identity.alias && !identity.embedded && identity.family === 'Century' && documentCells(fonts)
   const metrics =
     cells && (cells.missingLatin(identity) || cells.matchesClassic(identity, century))
       ? century
       : romanMetrics(fonts, identity, pairs)
   if (!metrics) {
-    const device = deviceLatinWidths(identity, fonts, pairs)
+    const device = deviceLatinWidths(identity, fonts, pairs, true)
     if (device) {
       // Some cuts expose positioning through OpenType alone.
-      const positioned =
-        pairs && !device.pair && !run.reduced
-          ? latinWidths(identity, fonts, true, false)?.probePair
-          : undefined
+      const positioned = pairs && !device.pair && !run.reduced ? device.positioned : undefined
       prepareDeviceWidths(run, device, true, positioned)
     }
     return

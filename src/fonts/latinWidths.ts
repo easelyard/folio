@@ -891,21 +891,98 @@ let consolas: LatinWidths | undefined
 
 const romanWidths: LatinWidths[] = []
 
+// Device layout can differ from the browser when synthesizing a
+// style or choosing between Windows and OpenType pair positioning. Only
+// substitute a verified cut, retaining custom faces and incomplete subsets.
+function matchesDeviceCut(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  table: LatinWidths,
+  kern: boolean,
+) {
+  const { alias, name, bold, italic } = identity
+  const key = name.trim().toLowerCase()
+  const face = officeCuts.get(key)
+  const cut = Number(bold) * 2 + Number(italic)
+  const slant =
+    italic &&
+    face &&
+    face.cuts[0] !== face.cuts[1] &&
+    (face.devicePairs !== undefined || (bold && face.cuts[2] === face.cuts[3]))
+  const fixed = bold && table === lucidaConsole
+  const nirmala = kern && nirmalaCuts.get(key)
+  const projected = face?.deviceOnly || face?.devicePairs || (face?.compressed && bold)
+  if (!slant && !fixed && !nirmala && !projected && !(kern && table.probePair)) return false
+  const cells = documentCells(fonts)
+  const target = alias ?? name.trim()
+  const local = !alias && cells.localFamily(target)
+  const matches = (style: number, widths: LatinWidths) =>
+    cells.matchesAscii(target, style, widths, true)
+  if (!local) {
+    const cuts = cells.registeredCuts(target)
+    if (!cuts?.has(0) || (table.simulatedBold ? cuts.has(2) || cuts.has(3) : !cuts.has(2)))
+      return false
+    if (table.simulatedBold && face && face.cuts[0] !== face.cuts[1] && !cuts.has(1)) return false
+    for (const style of cuts) {
+      const required = face
+        ? measuredOffice(key, style, false)
+        : nirmala
+          ? nirmala.classic[Number(style >= 2)]
+          : table
+      if (!required || !matches(style, required)) return false
+    }
+  }
+  if (slant) {
+    // The browser may embolden the italic in a three-cut family or
+    // slant an upright face in a family with separate italic advances.
+    const source = face.cuts[2] === face.cuts[3] ? 1 : cut - 1
+    const other = measuredOffice(key, source, false)!
+    if (other !== table && cells.matchesAdvances(target, bold, italic, other)) {
+      if (!matches(source, other) || !matches(cut, other)) return false
+      return source !== 1 || matches(2, table)
+    }
+  }
+  // Some hosts expand every visible glyph when synthesizing a bold
+  // monospaced cut. Require the corresponding unmodified regular cut.
+  if (
+    fixed &&
+    matches(cut - 2, table) &&
+    cells.matchesAscii(target, cut, table, true, Math.round(table.em / 50))
+  )
+    return true
+  if (!matches(cut, table)) return false
+  return (
+    !(nirmala || (kern && table.probePair)) ||
+    cells.matchesClassic(identity, (nirmala && nirmala.modern[Number(bold)]) || table, !local)
+  )
+}
+
 // Unshaped device text uses a cut's original design advances. Keep
 // the requested simulation separate so hosts can apply it at their
-// own resolution before adding tracking and pair adjustments.
+// own resolution before adding tracking and pair adjustments. Hosts
+// opt in separately to measured cuts that match an available face.
 export function deviceLatinWidths(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
   kern = false,
+  verified = false,
 ) {
   const { family, name, alias, embedded, bold, italic } = identity
-  if (alias || embedded || family === 'Malgun Gothic' || family === 'Batang') return
+  if (family === 'Malgun Gothic' || family === 'Batang') return
+  if (
+    (alias || embedded) &&
+    !(verified && alias && embedded && documentCells(fonts).supplied.has(alias))
+  )
+    return
   const key = name.trim().toLowerCase()
   const cut = Number(bold) * 2 + Number(italic)
   const face = officeCuts.get(key)
-  const table = face ? measuredOffice(key, cut, false) : latinWidths(identity, fonts, kern, false)
-  if (!table || !documentCells(fonts).missingLatin(identity)) return
+  const own = alias ? { ...identity, alias: undefined, embedded: undefined } : identity
+  const table = face ? measuredOffice(key, cut, false) : latinWidths(own, fonts, kern, false)
+  if (!table) return
+  if (alias || !documentCells(fonts).missingLatin(identity)) {
+    if (!verified || !matchesDeviceCut(identity, fonts, table, kern)) return
+  }
   const group = face?.devicePairs?.[cut]
   let adjustment: Pair | undefined
   // Lato's measured OpenType pairs do not apply to classic positioning.
@@ -925,6 +1002,7 @@ export function deviceLatinWidths(
       return table.ascii[ch.charCodeAt(0) - 32] ?? table.symbols?.[ch] ?? 0
     },
     pair: adjustment,
+    positioned: table.probePair,
   }
 }
 

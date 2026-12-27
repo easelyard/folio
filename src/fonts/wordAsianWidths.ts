@@ -37,26 +37,48 @@ export function missingAsian(
 // These cuts have independent local and document registrations. A
 // Japanese profile can serve multiple hosts by converting the shared
 // 1/256-em widths back to the face's original design units.
-export function deviceAsianWidths(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+export function deviceAsianWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  verified = false,
+) {
   const { alias, embedded, bold, family } = identity
-  if (!family || alias || embedded) return
+  if (!family) return
   const cut = deviceJapaneseWidths.get(family)
   if (!cut) return
   const [localized, regular] = cut
-  if (!missingAsian(identity, fonts, family, localized)) return
   const table = (bold && regular.bold) || regular
   const simulatedBold = bold && !regular.bold && family !== 'Yu Gothic UI Semibold'
+  const compressed =
+    simulatedBold &&
+    (family === 'Yu Gothic UI Light' ||
+      family === 'Yu Gothic UI Semilight' ||
+      family === 'Yu Gothic Light')
+  if (alias || embedded || !missingAsian(identity, fonts, family, localized)) {
+    if (!verified || !compressed || !table.fractional) return
+    const cells = documentCells(fonts)
+    const target = alias ?? identity.name.trim()
+    if (alias || embedded) {
+      if (!alias || !embedded || !cells.supplied.has(alias)) return
+    } else if (fonts.has(localized.toLowerCase()) || fonts.has(family.toLowerCase())) return
+    if (alias || !cells.localFamily(target)) {
+      // A single, static light cut must supply both slant and weight.
+      const cuts = cells.registeredCuts(target)
+      if (!cuts?.has(0) || cuts.size !== 1 || !cells.matchesAscii(target, 0, table, true)) return
+    }
+    if (
+      !cells.matchesAscii(target, 2 + Number(identity.italic), table, true) ||
+      !cells.coversCjk({ ...identity, name: target })
+    )
+      return
+  }
   return {
     em: table.em,
     units(ch: string) {
       return japaneseAdvance(ch, table) * (table.em / 256)
     },
     simulatedBold,
-    compressed:
-      simulatedBold &&
-      (family === 'Yu Gothic UI Light' ||
-        family === 'Yu Gothic UI Semilight' ||
-        family === 'Yu Gothic Light'),
+    compressed,
   }
 }
 
