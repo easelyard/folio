@@ -215,9 +215,12 @@ export function categoryLayout(
   const thickness = autoDate ? cell : size
   const separation = autoDate ? size * labelClearance : gap
   const clearance = thickness + separation
+  // Fit tilted category labels against the authored height using their
+  // full line cell even when the plot margins were set manually.
+  const row = horizontal && angle && ctx.fixedCategory ? classicTicks(ctx, axis, size).cell : size
   const pitch = horizontal
     ? angle
-      ? Math.min(depth, size / Math.max(0.01, cos))
+      ? Math.min(depth, row / Math.max(0.01, cos))
       : size * 1.2
     : angle
       ? Math.min(limit * cos + thickness * sin + separation, clearance / Math.max(sin, 0.01))

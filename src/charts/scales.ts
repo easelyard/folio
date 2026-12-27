@@ -205,12 +205,18 @@ export function valueAxes(
     // Like XY charts, automatic category plots choose the major unit
     // before allocating label margins. A percent stack already spans
     // its full range. Other percentage formats keep their own fitting.
-    if (automatic && ctx.categoryPlot && (percent || !percentFormat(format))) {
+    if (
+      automatic &&
+      (ctx.categoryPlot || ctx.fixedCategory) &&
+      (percent || !percentFormat(format))
+    ) {
+      // Horizontal axes fit the authored inner width. Vertical axes keep
+      // the density selected before the manual rectangle is applied.
       const fit = numericIntervals(
         ctx,
         group.axis,
         axisSize,
-        horizontal ? width : height,
+        horizontal ? (ctx.fixedCategory?.width ?? width) : height,
         horizontal,
       )
       axes.set(

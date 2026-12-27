@@ -1,6 +1,6 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
 import { axisAngle, categoryLayout, classicTicks, tickText } from './wrapping.js'
-import { get, num, px, type NodeRef } from '../container/package.js'
+import { get, px, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
 import { circular, pt, type ChartContext, type Bounds } from './tools.js'
@@ -157,7 +157,6 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     : cartesian.some(
         (g) => g.type === 'bar' || g.type === 'stock' || (!dateAxis && g.type === 'line'),
       )
-  const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
   // Text categories choose wrapping and rotation once from the full
   // width between numeric axes. Their own overhangs do not shrink it.
   const fixedSlots = ctx.categoryPlot && classic && !dateAxis
@@ -165,7 +164,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds, verticalDates)
   let labels =
     first && !horizontal && !first.numeric && showCat && count && r > l ? plan(r - l) : undefined
-  if (labels && !(manual && val(manual, 'layoutTarget') === 'inner')) {
+  if (labels && !ctx.innerPlot) {
     const above = highCategory()
     const before = l,
       after = r
@@ -228,18 +227,13 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       b -= Math.max(0, (labels.depth - base * (b - t)) / (1 - base))
     } else if (!inward || base !== 1 || catPos !== 'nextTo') b -= labels.depth
   }
-  if (manual && val(manual, 'layoutTarget') === 'inner') {
-    const x = num(get(manual, 'x'), 'val', l / w),
-      y = num(get(manual, 'y'), 'val', t / h)
-    const width = num(get(manual, 'w'), 'val', (r - l) / w),
-      height = num(get(manual, 'h'), 'val', (b - t) / h)
-    if (width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= 1.01 && y + height <= 1.01) {
-      l = x * w
-      t = y * h
-      r = l + width * w
-      b = t + height * h
-      if (labels) labels = plan(r - l)
-    }
+  const rect = ctx.fixedCategory ?? ctx.innerPlot?.({ l, r, t, b })
+  if (rect) {
+    l = rect.x
+    t = rect.y
+    r = l + rect.width
+    b = t + rect.height
+    if (labels) labels = plan(r - l)
   }
   if (ctx.pieInset) {
     // Fit the plot itself, so its background and frame share the same

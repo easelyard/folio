@@ -82,18 +82,31 @@ export function chartContext(
     val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
     val(get(space, 'AlternateContent', 'Choice'), 'style')
   const classic = presentation && (styleId === '2' || styleId === '102')
-  const automatic =
-    presentation && groups.length > 0 && !get(chart, 'plotArea', 'layout', 'manualLayout')
+  const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
+  const slide = presentation && groups.length > 0
+  const automatic = slide && !manual
   const xy = automatic && groups.every((g) => g.numeric)
   // Detached legacy chart parts lack an OOXML namespace.
-  const categoryPlot =
-    automatic &&
+  const categoryChart =
+    slide &&
     !!space.namespaceURI &&
     groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName)) &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
-  const standard =
-    presentation && groups.length > 0 && groups.every((g) => g.type === 'bar' || g.type === 'line')
+  const categoryPlot = automatic && categoryChart
+  // Only complete, valid inner rectangles can set the numeric width
+  // before laying out labels. Partial ones inherit the measured bounds.
+  function plotBox(bounds?: Bounds) {
+    const x = num(get(manual, 'x'), 'val', bounds ? bounds.l / w : NaN),
+      y = num(get(manual, 'y'), 'val', bounds ? bounds.t / h : NaN)
+    const width = num(get(manual, 'w'), 'val', bounds ? (bounds.r - bounds.l) / w : NaN),
+      height = num(get(manual, 'h'), 'val', bounds ? (bounds.b - bounds.t) / h : NaN)
+    if (width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= 1.01 && y + height <= 1.01)
+      return { x: x * w, y: y * h, width: width * w, height: height * h }
+  }
+  const innerPlot = val(manual, 'layoutTarget') === 'inner' ? plotBox : undefined
+  const fixedCategory = categoryChart ? innerPlot?.() : undefined
+  const standard = slide && groups.every((g) => g.type === 'bar' || g.type === 'line')
   const foreground = classic || standard ? slideColor(theme, 'tx1') : undefined
   const themeInk = standard ? foreground : undefined
   const flatPie = groups.length > 0 && groups.every((g) => g.node.localName === 'pieChart')
@@ -167,7 +180,7 @@ export function chartContext(
   // A missing face can make measured fallback digits wider than the
   // numeric cells used to choose the major unit. Keep caller overrides.
   function tickDigit(n: number, bold: boolean, style?: NodeRef) {
-    if (!categoryPlot || !theme.fonts) return
+    if ((!categoryPlot && !fixedCategory) || !theme.fonts) return
     const { identity } = font(n, bold, style)
     const em = !identity.alias && digitEm(identity)
     if (em && documentCells(theme.fonts).missingLatin(identity)) return em * n
@@ -338,6 +351,8 @@ export function chartContext(
     classic,
     standard,
     categoryPlot,
+    fixedCategory,
+    innerPlot,
     xy,
     themeInk,
     // Keep flat auto pies square. The compact layout uses the unscaled
