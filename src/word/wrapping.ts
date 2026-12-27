@@ -651,7 +651,12 @@ export function lineBuilder(
       font.widthScale === 1 &&
       (classicUncompressed || (classicXml && font.chinese))
     ) {
-      const width = classicSymbolWidth(text, font.identity, punctuationSpacing)
+      const width = classicSymbolWidth(
+        text,
+        font.identity,
+        punctuationSpacing,
+        font.fullWidthSymbols,
+      )
       if (width) length = width * font.size
     }
     // MS-OI29500 §2.1.531. Only full-width punctuation has the complete

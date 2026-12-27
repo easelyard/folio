@@ -18,16 +18,17 @@ export interface MeasuredAsian extends JapaneseWidths {
 }
 
 // These SimSun symbols keep their source cells under substitution.
-// In the compressed layout only the em dash needs a fixed advance.
+// Punctuation compression leaves the bullet at half a cell.
 export function classicSymbolWidth(
   text: string,
   { family, alias, embedded }: FontIdentity,
   compressed: boolean,
+  missing?: boolean,
 ) {
   if (family !== 'SimSun' || alias || embedded) return
   if (/^—+$/u.test(text)) return text.length
+  if (text === '•' && (!compressed || missing)) return 0.5
   if (compressed) return
-  if (text === '•') return 0.5
   if (/^(?:[“”‘’]|[”’]—+)$/u.test(text)) return text.length
 }
 

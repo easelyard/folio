@@ -1539,6 +1539,27 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
   assert.equal(selected(textLines(disabled)[5]), pair.slice(0, 32))
 })
 
+test('Word fits a SimSun bullet in half a cell with punctuation compression', async (t) => {
+  const page = await openPage(t)
+  const text = '漢漢•漢漢漢'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" w:hint="eastAsia"/>
+        <w:lang w:eastAsia="zh-CN"/><w:sz w:val="23"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
+      <w:sectPr><w:pgSz w:w="2720" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(textLines(items).map(selected), [text])
+  assert.ok(Math.abs(items.reduce((sum, item) => sum + item.width, 0) * 0.75 - 63.25) < 0.02)
+})
+
 test('Word compresses Western spaces in a classic East Asian text cell', async (t) => {
   const page = await openPage(t)
   const words = (n) => Array(n).fill('AA').join(' ')
