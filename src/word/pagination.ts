@@ -4,6 +4,7 @@ import {
   type Exclusion,
   type FloatingTable,
 } from './floatingTables.js'
+import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
 import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
@@ -295,6 +296,7 @@ function paginateBody(
     remaining = 2_000_000
   const parts = sections(pkg, path, body)
   let breakAtBoundary = false
+  let previousColumn: { index: number; top: number; bottom: number } | undefined
   for (const [sectionIndex, section] of parts.entries()) {
     const sheet = paper(section)
     const { width, height, content, left, pitch } = sheet
@@ -302,6 +304,14 @@ function paginateBody(
     const centeredWidth = content + 2 * Math.min(left, sheet.right)
     const tablePitch = gridInTables && pitch > 0 ? pitch : 0
     const type = value(get(section.props, 'type'))
+    const columns = sectionColumns(section.props, content, width)
+    let frames = columns?.frames
+    const incoming = type === 'nextColumn' ? previousColumn : undefined
+    const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined
+    previousColumn = undefined
+    let column = nextColumn ? nextColumn.index + 1 : 0
+    const columnWidth = () => frames?.[column].width ?? content
+    const columnLeft = () => left + (frames?.[column].left ?? 0)
     const start = value(get(section.props, 'pgNumType'), 'start')
     numberNext = number(start, numberNext)
 
@@ -365,7 +375,7 @@ function paginateBody(
     const continuous =
       last &&
       !breakAtBoundary &&
-      type === 'continuous' &&
+      (type === 'continuous' || !!nextColumn) &&
       last.size.width === width &&
       last.size.height === height
     breakAtBoundary = false
@@ -376,7 +386,66 @@ function paginateBody(
       if (start !== undefined) numberNext++
     }
     let page = continuous ? last : newPage()
-    const available = () => page.end - page.noteHeight - y
+    if (!continuous) column = 0
+    let columnTop = continuous && nextColumn ? nextColumn.top : columns ? y : page.start
+    let bottom = continuous && nextColumn ? nextColumn.bottom : columnTop
+    if (continuous && nextColumn) {
+      y = columnTop
+      after = 0
+    }
+    let overflowed = false
+    let balanced: ReturnType<typeof balanceColumns> | undefined
+    // A next-page break follows the previous paragraph mark. Word
+    // suppresses leading paragraph space there in newspaper columns.
+    const initialSpace =
+      !columns ||
+      !sectionIndex ||
+      value(get(parts[sectionIndex - 1].props, 'type')) === 'continuous'
+    const firstCount = section.count
+    const columnEnd = () =>
+      balanced && balanced.page === section.count - firstCount
+        ? columnTop + balanced.height
+        : page.end - page.noteHeight
+    const available = () => columnEnd() - y
+    function closeColumns(end: number) {
+      if (!frames || !columns?.separate || end <= columnTop) return
+      for (let i = 1; i <= column; i++) {
+        const a = frames[i - 1],
+          b = frames[i]
+        // Half-point vertical rule centered in the gap.
+        const center = (a.left + b.left + (a.left < b.left ? a.width : b.width)) / 2
+        place(
+          page,
+          [
+            {
+              kind: 'rect',
+              x: center - 1 / 3,
+              y: 0,
+              width: 2 / 3,
+              height: end - columnTop,
+              fill: '#000',
+            },
+          ],
+          left,
+          columnTop,
+        )
+      }
+    }
+    function advance(physical = false, manual = false) {
+      if (!physical && frames && column + 1 < frames.length) {
+        bottom = Math.max(bottom, y + after)
+        overflowed ||= !manual
+        column++
+        y = columnTop
+        after = 0
+        return
+      }
+      closeColumns(overflowed ? page.end - page.noteHeight : Math.max(bottom, y + after))
+      overflowed = false
+      page = newPage()
+      column = 0
+      bottom = columnTop = page.start
+    }
     const full = () => page.end - page.start
 
     const defaultRule: Line = {
@@ -462,17 +531,21 @@ function paginateBody(
     // A saved page boundary is useful when the following run of content
     // fits on a fresh page but cannot fit here. Look ahead only as far as
     // the next boundary or one page, reusing measured paragraphs and notes.
-    const measured = new Map<number, Paragraph>()
+    const measured = new Map<number, { paragraph: Paragraph; width: number }>()
     function at(index: number) {
       const cached = measured.get(index)
-      if (cached) return cached
-      const p = layout.paragraph(section.content[index], content, pitch)
-      measured.set(index, p)
+      if (cached) return cached.paragraph
+      const width = columnWidth()
+      const p = layout.paragraph(section.content[index], width, pitch)
+      measured.set(index, { paragraph: p, width })
       return p
     }
     let lastBoundary = page
     let explicitPage: PaperPage | undefined
     function hint(index: number, first: number, gap: number, initial = false) {
+      // Saved page boundaries in newspaper columns can describe a column
+      // advance or a stale wrap. Let measured heights determine the break.
+      if (columns) return
       // A manual break starts a new run of paragraphs. Only automatic
       // overflow can already have satisfied a later paragraph boundary.
       // Preserve the existing guard for hints inside a paragraph.
@@ -539,7 +612,7 @@ function paginateBody(
         return
       const rule = noteHeight && !page.notes.length ? separator.height : 0
       if (canBreak && bodyHeight > 0 && bodyHeight + noteHeight + rule + gap > available() + 0.01) {
-        page = newPage()
+        advance(true)
         lastBoundary = page
       }
       if (!endsAtHint || !last || !tail) return
@@ -574,7 +647,7 @@ function paginateBody(
         const closed = notice?.length && page.notes.at(-1) === notice.at(-1)
         if (closed || (need > room + 0.01 && (page.notes.length || y > page.start))) {
           closeNote()
-          page = newPage()
+          advance(true)
         }
         if (!page.notes.length) {
           page.notes.push(y === page.start ? continuation : separator)
@@ -599,14 +672,20 @@ function paginateBody(
     }
 
     function avoidTables(line: Line) {
-      if (page.exclusions) return besideTables(line, y, content, page.exclusions)
+      if (page.exclusions) {
+        const dx = columnLeft() - left
+        const areas = dx
+          ? page.exclusions.map((box) => ({ ...box, left: box.left - dx, right: box.right - dx }))
+          : page.exclusions
+        return besideTables(line, y, columnWidth(), areas)
+      }
     }
 
     function print(line: Line, offset = 0, paragraph = false) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
-        if (y > page.start || !page.notes.length) page = newPage()
-        explicitPage = page
+        if (y > page.start || !page.notes.length) advance(line.pageBreak !== 'column', true)
+        if (line.pageBreak !== 'column' || !column) explicitPage = page
         return
       }
       const notes = notesFor(line)
@@ -627,7 +706,7 @@ function paginateBody(
         need + (move ? move.y - y : 0) > available() + 0.01 &&
         (y > page.start || page.notes.length || page.floatBottom)
       ) {
-        page = newPage()
+        advance()
         move = paragraph ? avoidTables(line) : undefined
       }
       if (move) y = move.y
@@ -640,7 +719,7 @@ function paginateBody(
           }
         }
       }
-      place(page, line.items, left + (move?.x ?? 0), y + offset)
+      place(page, line.items, columnLeft() + (move?.x ?? 0), y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
       const rest = continuations.get(line)
@@ -665,7 +744,7 @@ function paginateBody(
     }
 
     function paragraph(p: Paragraph, following: number, index: number) {
-      const lines = p.lines
+      let lines = p.lines
       const gap = paragraphGap(after, p.before)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
@@ -688,14 +767,19 @@ function paginateBody(
       const startsWithBreak = continuous && !index && !layout.styles.legacy && lines[0]?.pageBreak
       if (
         !startsWithBreak &&
-        (y > page.start || (p.breakBefore && page.notes.length > 0)) &&
+        (y > page.start || (p.breakBefore && (page.notes.length > 0 || column > 0))) &&
         (p.breakBefore || (need <= full() && need + gap > available() + 0.01))
       ) {
-        page = newPage()
+        advance(p.breakBefore)
         if (p.breakBefore) explicitPage = page
       }
-      if (y > page.start) y += gap
-      else if (section.count === 1 && page.items.length === 0 && p.before + need <= available())
+      if (y > columnTop || (!column && y > page.start)) y += gap
+      else if (
+        initialSpace &&
+        section.count === 1 &&
+        page.items.length === 0 &&
+        p.before + need <= available()
+      )
         y += p.before
       // The opening segment has no preceding marker. Account for its
       // first-paragraph spacing before planning any outgoing continuation.
@@ -708,6 +792,11 @@ function paginateBody(
         )
       )
         hint(index, 0, 0, true)
+      if (columns?.variable) {
+        p = measureColumn(index, column, available(), columnEnd() - columnTop)
+        lines = p.lines
+        if (breakAtBoundary && lines.at(-1)?.pageBreak === true) lines.pop()
+      }
       for (const image of p.floats) {
         if (image.kind !== 'image') continue
         const anchor = image.fill.closest('*|anchor')
@@ -722,7 +811,9 @@ function paginateBody(
             : alignment === 'right'
               ? width - content
               : 0
-          : left
+          : horizontal?.getAttribute('relativeFrom') === 'column'
+            ? columnLeft()
+            : left
         const oy = basis === 'page' ? 0 : basis === 'margin' ? sheet.top : y
         place(page, [image], ox, oy)
       }
@@ -737,7 +828,7 @@ function paginateBody(
           y > page.start
         ) {
           const pair = lines[i].height + lines[i + 1].height - tailSpace(lines[i + 1])
-          if (pair > available() && pair <= full()) page = newPage()
+          if (pair > available() && pair <= full()) advance()
         }
         print(lines[i], 0, true)
       }
@@ -751,6 +842,7 @@ function paginateBody(
       const props = get(block, 'tblPr', 'tblpPr')
       if (
         !props ||
+        columns ||
         layout.styles.legacy ||
         value(props, 'tblpYSpec') ||
         !rows.length ||
@@ -822,7 +914,7 @@ function paginateBody(
       const legacy = layout.styles.legacy && tablePitch === 0
       const repeatHeight = () => (headerHeight < full() * 0.5 ? headerHeight : 0)
       function next(need = 0) {
-        page = newPage()
+        advance()
         if (repeatHeight() && (legacy || need + headerHeight <= full() + 0.01))
           for (const header of headers) {
             remaining -= header.items.length
@@ -837,7 +929,7 @@ function paginateBody(
           need += row.header ? row.height : rowStart(row, full() - need)
           if (!row.header) break
         }
-        if (need > available() + 0.01) page = newPage()
+        if (need > available() + 0.01) advance()
       }
       let leading = true
       for (const row of rows) {
@@ -886,6 +978,78 @@ function paginateBody(
         : undefined
     const joinsNext = nextSheet?.width === width && nextSheet.height === height
     let lastIndex = section.content.length - 1
+    // A bare sectPr carrier must not occupy a page of its own. Keep
+    // ordinary empty paragraphs and explicit breaks in document order.
+    function sectionMark(index: number, p: Paragraph) {
+      const block = section.content[index]
+      return (
+        joinsNext &&
+        index === lastIndex &&
+        get(block, 'pPr', 'sectPr') &&
+        !p.breakBefore &&
+        !p.floats.length &&
+        p.lines.length === 1 &&
+        !p.lines[0].items.length &&
+        !p.lines[0].pageBreak &&
+        !block.getElementsByTagNameNS('*', 'br').length &&
+        !block.getElementsByTagNameNS('*', 'cr').length
+      )
+    }
+    function measureColumn(i: number, index: number, room: number, height: number) {
+      const set = columns!
+      const width = set.frames[index].width
+      const cached = measured.get(i)
+      let rest = room
+      if (
+        cached?.width === width &&
+        cached.paragraph.lines.every((line) => !line.pageBreak && (rest -= line.height) >= -0.01)
+      )
+        return cached.paragraph
+      return layout.paragraph(
+        section.content[i],
+        width,
+        pitch,
+        [],
+        undefined,
+        columnWidths(set, index, room, height, full()),
+      )
+    }
+    if (columns?.variable) layout.columnStyles = new WeakMap()
+    if (
+      columns &&
+      joinsNext &&
+      !column &&
+      !enabled(get(settings, 'compat', 'noColumnBalance')) &&
+      section.content.every((b) => b.localName === 'p')
+    ) {
+      const paragraphs = section.content.map((_, i) => at(i))
+      if (lastIndex >= 0 && sectionMark(lastIndex, paragraphs[lastIndex])) paragraphs.pop()
+      if (
+        paragraphs.length &&
+        paragraphs.every(
+          (p) =>
+            !p.floats.length &&
+            !p.lines.some((line) => line.items.some((item) => item.kind === 'text' && item.note)),
+        )
+      ) {
+        // Keep the existing flow for tables, notes and anchored drawings.
+        balanced = balanceColumns({
+          columnCount: columns.frames.length,
+          paragraphs,
+          initial:
+            y > page.start
+              ? paragraphGap(after, paragraphs[0].before)
+              : initialSpace
+                ? paragraphs[0].before
+                : 0,
+          room: available(),
+          full: full(),
+          gap: paragraphGap,
+          required,
+          measure: columns.variable ? measureColumn : undefined,
+        })
+      }
+    }
     let pending: Paragraph | undefined
     function flush(index: number, following: number) {
       if (!pending) return
@@ -896,20 +1060,8 @@ function paginateBody(
     for (const [index, block] of section.content.entries()) {
       if (block.localName === 'p') {
         const p = at(index)
-        // A bare sectPr carrier must not occupy a page of its own. Keep
-        // ordinary empty paragraphs and explicit breaks in document order.
-        const mark =
-          joinsNext &&
-          index === lastIndex &&
-          get(block, 'pPr', 'sectPr') &&
-          !p.breakBefore &&
-          !p.floats.length &&
-          p.lines.length === 1 &&
-          !p.lines[0].items.length &&
-          !p.lines[0].pageBreak &&
-          !block.getElementsByTagNameNS('*', 'br').length &&
-          !block.getElementsByTagNameNS('*', 'cr').length
-        if (mark && pending?.lines.at(-1)?.pageBreak) {
+        const mark = sectionMark(index, p)
+        if (mark && (columns || pending?.lines.at(-1)?.pageBreak)) {
           lastIndex--
           break
         }
@@ -919,7 +1071,14 @@ function paginateBody(
           break
         pending = p
       } else {
-        const rows = tableRows(block, content, layout, tablePitch, 0, centeredWidth)
+        const rows = tableRows(
+          block,
+          columnWidth(),
+          layout,
+          tablePitch,
+          0,
+          columns ? columnWidth() : centeredWidth,
+        )
         const previous = pending
         if (pending) flush(index - 1, pending.after + (rows[0]?.height ?? 0))
         if (!floatTable(block, rows, previous)) table(rows)
@@ -927,12 +1086,22 @@ function paginateBody(
     }
     // Defer only the terminal manual break so the next section owns
     // the new page, including its margins, headers and footers.
-    if (joinsNext && pending?.lines.at(-1)?.pageBreak) {
+    if (joinsNext && pending?.lines.at(-1)?.pageBreak === true) {
       pending.lines.pop()
       breakAtBoundary = true
       if (!pending.lines.length && !pending.floats.length) pending = undefined
     }
     flush(lastIndex, 0)
+    layout.columnStyles = undefined
+    if (columns) {
+      bottom = Math.max(bottom, y + after)
+      if (value(get(next?.props, 'type')) === 'nextColumn' && column + 1 < columns.frames.length)
+        previousColumn = { index: column, top: columnTop, bottom }
+      else closeColumns(joinsNext || !overflowed ? bottom : page.end - page.noteHeight)
+      y = bottom - after
+      column = 0
+      frames = balanced = undefined
+    }
     if (section === parts.at(-1) && endnotes.length) {
       if (page.floatBottom) y = Math.max(y, page.floatBottom)
       const start = rule(endSeparators.separator, defaultRule)

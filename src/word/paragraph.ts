@@ -4,7 +4,7 @@ import { east, fitRuns, placeFit, tokens, WordMeasure, wordUnits } from './typog
 import { inlineDrawing } from './drawings.js'
 import { layoutTextBox } from './textBox.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
-import type { Item, Paragraph, Note } from './model.js'
+import type { Item, Line, Paragraph, Note } from './model.js'
 import { gridTail, latinToken } from './lines.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
 import { fontParts } from './fontSlots.js'
@@ -79,23 +79,32 @@ export class Layout {
     this.measurement = new WordMeasure(c, host)
   }
 
+  // Rewrapping a paragraph in another column must not advance list numbers.
+  columnStyles?: WeakMap<Element, ReturnType<typeof paragraphStyle>>
+
   paragraph(
     p: Element,
     width: number,
     grid = 0,
     table: NodeRef[] = [],
     fit?: (items: Item[], end: number, align: number) => void,
+    nextWidth?: (line: Line) => number,
   ): Paragraph {
-    const cache = this.decoration?.styles
-    const style = cache?.get(p) ?? paragraphStyle(this.styles, p, width, grid, table)
-    cache?.set(p, style)
+    const cache = this.decoration?.styles ?? this.columnStyles
+    const prior = cache?.get(p)
+    const style =
+      prior && nextWidth
+        ? { ...prior, metrics: { ...prior.metrics, end: width - prior.right } }
+        : (prior ?? paragraphStyle(this.styles, p, width, grid, table))
+    if (!prior) cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
-    const { base, end, align } = metrics
+    const { base, align } = metrics
     // Unwrapped text boxes align their paragraphs after the longest
     // line has established a common width.
     const builder = lineBuilder(
       fit ? { ...style, metrics: { ...metrics, align: 'left' } } : style,
       this.measurement,
+      nextWidth,
     )
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const floats: Item[] = []
@@ -109,11 +118,11 @@ export class Layout {
           width += scriptGap(prev.font, balance && !!part.font.japanese)
         part.width = measure(part.text, part.font)
         width += part.width
-        if (width > end - left + 0.01) break
+        if (width > metrics.end - left + 0.01) break
       }
       if (
-        cursor.x + width > end + 0.01 &&
-        width <= end - left + 0.01 &&
+        cursor.x + width > metrics.end + 0.01 &&
+        width <= metrics.end - left + 0.01 &&
         cursor.items.some((item) => item.kind === 'text' && item.text.trim())
       )
         finish()
@@ -147,7 +156,7 @@ export class Layout {
           break
         }
         case 'fit': {
-          if (cursor.x + run.target > end + 0.01 && cursor.items.length) finish()
+          if (cursor.x + run.target > metrics.end + 0.01 && cursor.items.length) finish()
           cursor.x = placeFit(cursor.items, cursor.x, run)
           break
         }
@@ -164,12 +173,12 @@ export class Layout {
             fonts: this.styles.fonts,
           })
           if (!box.width) continue
-          const scale = Math.min(1, Math.max(1, end - left) / box.width)
-          if (cursor.items.length && cursor.x + box.width * scale > end) finish()
+          const scale = Math.min(1, Math.max(1, metrics.end - left) / box.width)
+          if (cursor.items.length && cursor.x + box.width * scale > metrics.end) finish()
           if (r.localName === 'oMathPara' && !align && !cursor.items.length) {
             const jc =
               value(get(r, 'oMathParaPr', 'jc')) ?? value(get(this.styles.mathProperties, 'defJc'))
-            const room = end - left - box.width * scale
+            const room = metrics.end - left - box.width * scale
             if (jc !== 'left') cursor.x = left + (jc === 'right' ? room : room / 2)
           }
           cursor.items.push({
@@ -274,11 +283,17 @@ export class Layout {
           tab(run.font, false, run.pageRef, run.position)
           break
         case 'break':
-          if (!run.column) trailingBreak = run.page ? 'page' : 'line'
-          if (run.page) {
+          if (run.page || (run.column && !table.length && !this.decoration)) {
+            // The paragraph mark following a column break belongs in
+            // the new column. Legacy page markers already end the line.
+            if (!run.page) trailingBreak = 'line'
+            else if (!run.column) trailingBreak = 'page'
             if (cursor.items.length) finish(true, run.font)
-            lines.push({ items: [], height: 0, pageBreak: true })
-          } else finish(true, run.font)
+            builder.push({ items: [], height: 0, pageBreak: run.page ? true : 'column' })
+          } else {
+            if (!run.column) trailingBreak = 'line'
+            finish(true, run.font)
+          }
           break
         case 'drawing': {
           const { node: n, font: asian } = run
@@ -306,7 +321,7 @@ export class Layout {
               !metrics.grid
             )
               image.picture.cell = cellHeight(run.latin)
-            const excess = cursor.x + image.width - end
+            const excess = cursor.x + image.width - metrics.end
             if (cursor.items.length && (image.picture ? wordUnits(excess) : excess) > 0) finish()
             image.x = cursor.x
             cursor.items.push(image)

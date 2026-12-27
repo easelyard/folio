@@ -72,9 +72,18 @@ function tabStops(props: NodeRef[]) {
   return [...stops].sort(([a], [b]) => a - b).map(([, tab]) => tab)
 }
 
-export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measurement: WordMeasure) {
+export function lineBuilder(
+  style: ReturnType<typeof paragraphStyle>,
+  measurement: WordMeasure,
+  nextWidth?: (line: Line) => number,
+) {
   const { left, first, label, metrics, scriptBoundary } = style
-  const { end, align, hangClosing, compress: adjustJapanese } = metrics
+  const { align, hangClosing, compress: adjustJapanese } = metrics
+  let end = metrics.end
+  function push(line: Line) {
+    lines.push(line)
+    if (nextWidth) end = metrics.end = nextWidth(line) - style.right
+  }
   const { compress, overflow, wrapWords, kinsoku, strictBreaks, balanceWidths, legacy } =
     style.wrapping
   const { classicJapanese, punctuationSpacing, hangJapanese } = style.wrapping
@@ -312,7 +321,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       breakFont,
     )
     markerFont = undefined
-    lines.push(line)
+    push(line)
     cursor.top += line.height
     breakHint = false
     savedAt = -1
@@ -1199,5 +1208,5 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       add(text.at(-1)!, font, { japaneseRun })
     } else add(text, font, { next, japaneseRun })
   }
-  return { cursor, lines, add, addToken, finish, tab, hint }
+  return { cursor, lines, add, addToken, finish, tab, hint, push }
 }

@@ -78,7 +78,7 @@ export type Item = Box &
 export interface Line {
   items: Item[]
   height: number
-  pageBreak?: boolean
+  pageBreak?: true | 'column'
   breakHint?: boolean
   gridTail?: number
 }
