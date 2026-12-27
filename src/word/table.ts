@@ -227,7 +227,7 @@ export function tableRows(
     const indent = property(base, 'tblInd')
     const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
     const ind = indented ? twips(value(indent, 'w')) : 0
-    const total = grid.reduce((a, b) => a + b, 0)
+    let total = grid.reduce((a, b) => a + b, 0)
     let available = width
     // Before Word 2013 the first row's outside cell margins extend
     // the grid beyond the percentage's reference text column.
@@ -266,6 +266,52 @@ export function tableRows(
       Math.round(total * 15) === Math.round(requested * 15)
     )
       size = requested
+    // With no preferred table width, a fixed row of percentage
+    // cells establishes the grid. A later complete row can replace
+    // the shares. Each column needs its padding plus a point of text.
+    if (
+      !depth &&
+      !layout.styles.legacy &&
+      mode >= 11 &&
+      rows.length &&
+      grid.length &&
+      !requested &&
+      value(tblW, 'type') === 'auto' &&
+      value(property(base, 'tblLayout'), 'type') === 'fixed'
+    ) {
+      const shares: number[] = []
+      const minimum: number[] = []
+      if (
+        rows.every((row, i) => {
+          let sum = 0,
+            j = 0
+          for (const node of blocks(row, 'tc')) {
+            const cp = get(node, 'tcPr')
+            const tcW = get(cp, 'tcW')
+            const fraction = number(value(tcW, 'w'))
+            if (
+              j >= grid.length ||
+              span(node) !== 1 ||
+              value(tcW, 'type') !== 'pct' ||
+              fraction <= 0
+            )
+              return false
+            const { margins } = cellStyle(cp, i, j, j + 1, grid.length, rtl)
+            minimum[j] = Math.max(minimum[j] ?? 0, margins.left + margins.right + 20 / 15)
+            shares[j++] = fraction
+            sum += fraction
+          }
+          return j === grid.length && sum === 5000
+        })
+      ) {
+        grid = shares
+        total = 5000
+        size = Math.min(
+          width,
+          minimum.reduce((w, m, i) => Math.max(w, (m * total) / shares[i]), 1),
+        )
+      }
+    }
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
   }
