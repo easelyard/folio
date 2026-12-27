@@ -5,6 +5,7 @@ import {
   metricFace,
   sourceMetrics,
   textCell,
+  type DesignCell,
   type MeasuredFont,
 } from '../fonts/metrics.js'
 import {
@@ -83,6 +84,13 @@ export function chartContext(
   const automatic =
     presentation && groups.length > 0 && !get(chart, 'plotArea', 'layout', 'manualLayout')
   const xy = automatic && groups.every((g) => g.numeric)
+  // Detached legacy chart parts lack an OOXML namespace.
+  const categoryPlot =
+    automatic &&
+    !!space.namespaceURI &&
+    groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName)) &&
+    !get(chart, 'title', 'layout', 'manualLayout') &&
+    !get(chart, 'legend', 'layout', 'manualLayout')
   const standard =
     presentation && groups.length > 0 && groups.every((g) => g.type === 'bar' || g.type === 'line')
   const foreground = classic || standard ? slideColor(theme, 'tx1') : undefined
@@ -100,10 +108,12 @@ export function chartContext(
     n: number,
     bold = false,
     style?: NodeRef,
-    fallback?: string,
+    title?: { family?: string },
   ): MeasuredFont & { requested?: string } => {
     const requested =
-      attr(get(style, 'latin'), 'typeface') ?? attr(get(defaults, 'latin'), 'typeface') ?? fallback
+      attr(get(style, 'latin'), 'typeface') ??
+      attr(get(defaults, 'latin'), 'typeface') ??
+      title?.family
     let resolved = requested
     if (requested?.startsWith('+')) {
       const lang = eastLanguage(
@@ -126,11 +136,14 @@ export function chartContext(
       localCjkFallback(resolved, face) +
       calibriStack(theme.fonts, resolved) +
       'Arial, "Microsoft YaHei", sans-serif'
-    return { requested: resolved, identity, face: css, size: n, spacing: 0, widthScale: 1 }
+    // Titles keep their normal pair kerning. Category, legend and axis
+    // labels use individual glyph advances for both layout and painting.
+    const kerning = categoryPlot ? (title ? 'auto' : 'none') : undefined
+    return { requested: resolved, identity, face: css, size: n, spacing: 0, widthScale: 1, kerning }
   }
   // Share the requested face's measured cell with label(), which reports
   // only painted labels. Missing faces use the chart's Calibri default.
-  function lineCell(n: number, bold: boolean, style?: NodeRef) {
+  function lineCell(n: number, bold: boolean, style?: NodeRef): DesignCell {
     const { identity, face } = font(n, bold, style)
     const known = textCell(metricFace(identity))
     if (known) return known
@@ -141,8 +154,14 @@ export function chartContext(
     }
     return browserTextCell(cell, 'chart')
   }
-  function measure(text: string, n: number, bold = false, style?: NodeRef, fallback?: string) {
-    return measureAdvance(layout, text, font(n, bold, style, fallback)).advance
+  function measure(
+    text: string,
+    n: number,
+    bold = false,
+    style?: NodeRef,
+    title?: { family?: string },
+  ) {
+    return measureAdvance(layout, text, font(n, bold, style, title)).advance
   }
   let textBudget = 8000
   function label(
@@ -155,10 +174,10 @@ export function chartContext(
     fill = ink,
     bold = false,
     style?: NodeRef,
-    fallback?: string,
+    title?: { family?: string },
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    const selected = font(n, bold, style, fallback)
+    const selected = font(n, bold, style, title)
     const measured = measureAdvance(layout, text, selected, { maxWidth: limit })
     const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
@@ -309,6 +328,7 @@ export function chartContext(
     presentation,
     classic,
     standard,
+    categoryPlot,
     xy,
     themeInk,
     // Keep flat auto pies square. The compact layout uses the unscaled

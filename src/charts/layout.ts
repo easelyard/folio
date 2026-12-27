@@ -35,6 +35,15 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     !get(cat, 'crossesAt') &&
     !get(cat, 'crosses')
   const catPos = val(cat, 'tickLblPos') ?? (outside ? 'low' : 'nextTo')
+  // With an automatic zero crossing and all negative data, category
+  // labels face the data even when the crossing is on the far edge.
+  const inward =
+    classic &&
+    ctx.categoryPlot &&
+    val(first?.axis, 'crosses') === 'autoZero' &&
+    val(get(first?.axis, 'scaling'), 'orientation') !== 'maxMin'
+  const highCategory = () =>
+    catPos === 'high' || (catPos === 'nextTo' && !ctx.xy && base === 1 && !inward)
   const catTitle = title(get(cat, 'title'))
   const catSize = textSize(cat, size)
   const showCat = !flag(cat, 'delete') && val(cat, 'tickLblPos') !== 'none'
@@ -60,12 +69,16 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         const widest = names.reduce((m, v) => Math.max(m, measure(v)), catTicks ? 0 : size * 2)
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
+        const angle = ctx.categoryPlot && catTicks ? (axisAngle(cat) ?? 0) : 0
+        const projected =
+          Math.abs(Math.cos(angle)) * widest + Math.abs(Math.sin(angle)) * (catTicks?.cell ?? 0)
+        const available = ctx.categoryPlot && catTicks ? (r - l) / 2 : w * 0.33
         const required = Math.max(
           0,
-          Math.min(w * 0.33, widest + (catTicks?.sideSpace ?? catSize * 0.7)),
+          Math.min(available, projected + (catTicks?.sideSpace ?? catSize * 0.7)),
         )
-        if (classic && (catPos === 'high' || cross === 1)) r -= required
-        else
+        if (classic && highCategory()) r -= required
+        else if (!inward || cross !== 1)
           l +=
             cross > 0 && cross < 1
               ? Math.max(0, (required - (r - l) * cross) / (1 - cross))
@@ -115,7 +128,13 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const gap = ticks?.sideSpace ?? (ctx.autoPlot && !horizontal ? axisSize * 0.55 : size * 0.7)
       const span = hidden
         ? 0
-        : Math.max(0, Math.min(ctx.xy ? (bounds.r - bounds.l) * 0.5 : w * 0.22, projected + gap))
+        : Math.max(
+            0,
+            Math.min(
+              ctx.xy || ctx.categoryPlot ? (bounds.r - bounds.l) * 0.5 : w * 0.22,
+              projected + gap,
+            ),
+          )
       sideWidth.set(axis, span)
       if (horizontal) {
         const height = sin * longest + cos * cell
@@ -139,12 +158,15 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         (g) => g.type === 'bar' || g.type === 'stock' || (!dateAxis && g.type === 'line'),
       )
   const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
+  // Text categories choose wrapping and rotation once from the full
+  // width between numeric axes. Their own overhangs do not shrink it.
+  const fixedSlots = ctx.categoryPlot && classic && !dateAxis
   const plan = (width: number, verticalDates = false) =>
     categoryLayout(ctx, cat, catSize, width, b - t, between, false, bounds, verticalDates)
   let labels =
     first && !horizontal && !first.numeric && showCat && count && r > l ? plan(r - l) : undefined
   if (labels && !(manual && val(manual, 'layoutTarget') === 'inner')) {
-    const above = catPos === 'high' || (catPos === 'nextTo' && base === 1)
+    const above = highCategory()
     const before = l,
       after = r
     // Reserving space for horizontal end labels can itself trigger tilt.
@@ -155,7 +177,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     if (!labels.tilt) {
       l = flatLeft
       r = flatRight
-      if (r > l && (before !== l || after !== r)) labels = plan(r - l)
+      if (!fixedSlots && r > l && (before !== l || after !== r)) labels = plan(r - l)
     }
     if (labels.tilt) {
       l = before
@@ -168,8 +190,16 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         const left = baseline ? !rightward : rightward
         for (let i = 0; i < count && i / labels.skip < 8000; i += labels.skip) {
           const u = categoryRatio(i, cat)
-          const x = l + (r - l) * u
           const extent = baseline ? reach(i) : short
+          // Between-tick charts estimate the first and last half slots
+          // on the outer width, including the shared six-point margins.
+          if (fixedSlots && between) {
+            const offset = (left ? u : 1 - u) * (bounds.r - bounds.l + 12 * pt)
+            if (left) l = Math.max(l, bounds.l + extent - offset)
+            else r = Math.min(r, bounds.r - extent + offset)
+            continue
+          }
+          const x = l + (r - l) * u
           if (left && u < 1) l += Math.max(0, (bounds.l + extent - x) / (1 - u))
           if (!left && u > 0) r -= Math.max(0, (x + extent - bounds.r) / u)
         }
@@ -181,7 +211,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         l = before
         r = after
       }
-      const fitted = r - l >= 8 ? plan(r - l, verticalDates) : undefined
+      const fitted = r - l >= 8 ? (fixedSlots ? labels : plan(r - l, verticalDates)) : undefined
       if (fitted?.tilt) labels = fitted
       // A tilted box can free just enough width for horizontal text,
       // but restoring the horizontal end margins would force tilt again.
@@ -196,7 +226,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       // Only reserve the portion of the label block below the plot.
       if (!classic) b = Math.min(b, h - size * 0.875)
       b -= Math.max(0, (labels.depth - base * (b - t)) / (1 - base))
-    } else b -= labels.depth
+    } else if (!inward || base !== 1 || catPos !== 'nextTo') b -= labels.depth
   }
   if (manual && val(manual, 'layoutTarget') === 'inner') {
     const x = num(get(manual, 'x'), 'val', l / w),
@@ -334,6 +364,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     cat,
     base,
     catPos,
+    highCategory: highCategory(),
     catTitle,
     labels,
     catSize,

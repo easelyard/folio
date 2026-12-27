@@ -53,8 +53,13 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
   const offset = labelOffset(axis)
   const clearance = (size * ascent * 2) / 3
   const tick = outsideTick(ctx, axis)
-  const gap = Math.max(tick, offset * clearance)
-  const side = Math.max(tick, (offset * (cell + clearance)) / 2)
+  // Category offsets adjust either orientation by a quarter cell per
+  // hundred percent. Preserve the axis-specific default clearance.
+  const category = ctx.categoryPlot && axis?.localName === 'catAx'
+  const shift = ((offset - 1) * cell) / 4
+  const gap = Math.max(tick, category ? clearance + shift : offset * clearance)
+  const half = (cell + clearance) / 2
+  const side = Math.max(tick, category ? half + shift : offset * half)
   const allowance = 4.5 * pt
   return {
     ...text,
@@ -124,12 +129,20 @@ export function categoryLayout(
   // of using the modest fitting allowance for ordinary category words.
   const dates = !horizontal && (axis?.localName === 'dateAx' || ctx.dateCategories)
   const gap = dates ? size * 0.5 : 0
-  const available = horizontal ? width : Math.max(size, slot - (dates ? gap : size * 0.25))
+  const textAxis = classic && ctx.categoryPlot && !horizontal && !dates
+  // Even when the end categories sit directly on the plot edges, each
+  // label gets one equal share of the width for the fit decision.
+  const available = horizontal
+    ? width
+    : textAxis
+      ? (width * Math.max(1, manual)) / Math.max(1, count)
+      : Math.max(size, slot - (dates ? gap : size * 0.25))
   const budget = Math.max(1, Math.min(3, Math.floor((height * 0.3) / (size * 1.2))))
+  const fit = textAxis ? available : available * 1.1
   const wrap = (text: string) => {
     // Keep a short final word with its predecessor. A small width
     // adjustment is preferable to isolating a number on a second line.
-    if (dates || measure(text) <= available * 1.1) return [text]
+    if (dates || measure(text) <= fit) return [text]
     const lines = wrapWords(text, available, budget, measure)
     if (lines.length > 1 && /^\S$/u.test(lines.at(-1)!)) {
       const last = lines.pop()!
@@ -155,26 +168,37 @@ export function categoryLayout(
   }
   // Parallel tilted labels need only a line height of perpendicular
   // separation. Their projected width instead governs the outer margins.
-  const crowded = dates ? longest + gap > slot : widest > available * 1.1
+  const crowded = dates ? longest + gap > slot : widest > fit
   const diagonal = (longest + cell) * Math.SQRT1_2
   const canTilt = !dates || (classic?.depth(diagonal) ?? diagonal + size * 0.5) < height - size * 2
   const autoAngle = verticalDates
     ? -Math.PI / 2
     : !horizontal && crowded && canTilt
-      ? -Math.PI / 4
+      ? textAxis && available < cell * Math.SQRT2
+        ? -Math.PI / 2
+        : -Math.PI / 4
       : 0
   const angle = rotation ?? autoAngle
   const fittedWidth = dates || crowded ? widest : Math.min(widest, available)
   const sin = Math.abs(Math.sin(angle)),
     cos = Math.abs(Math.cos(angle))
   const tilted = !!angle && !horizontal && ctx.autoPlot
-  const corner = tilted && !verticalDates
+  // Upright text centers on its tick without a diagonal corner inset.
+  const upright = textAxis && Math.abs(angle) === Math.PI / 2
+  // Fit whole rows before choosing the displayed category interval.
+  const across = horizontal && classic && ctx.categoryPlot && !angle ? height : upright ? width : 0
+  const intervalFit = across ? Math.ceil(count / Math.max(1, Math.floor(across / cell))) : 0
+  if (upright && !manual && intervalFit > 1 && stride === 1)
+    longest = lengths.reduce((m, length, i) => (i % intervalFit ? m : Math.max(m, length)), 0)
+  const corner = tilted && !verticalDates && !upright
   const left = corner && bounds ? bounds.l : 0
   const right = corner && bounds ? bounds.r : ctx.w
   const naturalLimit = dates
     ? longest
     : horizontal
-      ? Math.min(width, longest)
+      ? ctx.categoryPlot && angle
+        ? longest
+        : Math.min(width, longest)
       : angle
         ? Math.min(longest, Math.max(size * 2, (height * 0.36 - size * cos) / Math.max(sin, 0.01)))
         : fittedWidth
@@ -208,7 +232,7 @@ export function categoryLayout(
       autoDate.depth(longest) < height - size * 2
     )
   }
-  const skip = manual > 0 ? manual : Math.max(1, Math.ceil(pitch / spacing))
+  const skip = manual || intervalFit || Math.max(1, Math.ceil(pitch / spacing))
   // Classic tilted labels anchor the nearest corner at the tick. The
   // baseline and the cell height then project to opposite sides of it.
   const direction = Math.sign(angle)
@@ -217,10 +241,18 @@ export function categoryLayout(
   const short = cell * sin * (classic ? 1 : 0.5)
   const reach = (i: number) => lengthAt(i) * cos + cell * sin - short
   const overhang = (last: boolean) => {
-    const ends = classic && dates && !angle
+    if (upright) return 0
+    const ends = classic && (dates || textAxis) && !angle
     const skipped = ends && last ? (count - 1) % skip : 0
-    const extent = ends ? lengthAt(last ? count - 1 - skipped : 0) : limit
-    const offset = skipped + (between || (ends && count === 1) ? 0.5 : 0)
+    const index = last ? count - 1 - skipped : 0
+    // Only the longest visible line at that end extends beyond the tick.
+    const extent =
+      ends && rows > 1
+        ? Math.max(...wrap(category(index)).map(measure))
+        : ends
+          ? lengthAt(index)
+          : limit
+    const offset = (dates ? skipped : 0) + (between || (ends && count === 1) ? 0.5 : 0)
     return Math.max(0, (extent * cos + cell * sin) / 2 - offset * spacing)
   }
   function draw(i: number, x: number, y: number, sign: number) {
@@ -260,7 +292,7 @@ export function categoryLayout(
     draw,
     skip,
     overhang,
-    tilt: tilted ? { direction, reach, short, preferVertical } : undefined,
+    tilt: tilted && !upright ? { direction, reach, short, preferVertical } : undefined,
     depth: classic?.depth(depth) ?? depth + size * 0.5 + extra,
   }
 }

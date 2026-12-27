@@ -39,7 +39,8 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
   const { axes, categoryRatio, height, width, b, l } = plot
   const domain = axes.get(g.axis)!
   const at = (i: number) => categoryRatio(i, g.category)
-  const band = (g.horizontal ? height : width) / Math.max(count, 1)
+  const slotsBetweenTicks = ctx.categoryPlot && !plot.between ? count - 1 : count
+  const band = (g.horizontal ? height : width) / Math.max(slotsBetweenTicks, 1)
   const gap = Math.max(0, num(get(g.node, 'gapWidth'), 'val', 150)) / 100
   const overlap = g.stacked
     ? 1

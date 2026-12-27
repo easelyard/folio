@@ -6,7 +6,7 @@ import { flag, title, val, type Group } from './model.js'
 import { classicLine, lineType, pt, type ChartContext, type Bounds } from './tools.js'
 
 // Automatic slide charts keep the outer spacing in chart points. Their
-// measured Calibri line cells scale with the effective title/legend em.
+// title and legend line cells scale with the effective font.
 const edge = 6 * pt
 const inset = 11 * pt
 const padding = 3 * pt
@@ -16,7 +16,7 @@ export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
   // Respect the existing margin limits on compact charts.
   const classic =
-    (ctx.classic || ctx.standard || ctx.xy) &&
+    (ctx.classic || ctx.standard || ctx.categoryPlot || ctx.xy) &&
     ctx.autoPlot &&
     inset <= Math.min(w, h) / (ctx.pieInset || ctx.xy ? 4 : 12) &&
     !groups.some((g) => g.node.localName.endsWith('3DChart')) &&
@@ -68,22 +68,35 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       h / 4,
       Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
     )
-    const bold = yes(attr(source('b'), 'b') ?? (plain ? '0' : '1'))
+    const bold = yes(attr(source('b'), 'b') ?? (plain && !(ctx.categoryPlot && rp) ? '0' : '1'))
     const body = get(heading, 'tx', 'rich', 'bodyPr')
     const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
     const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
     // Leave breathing room at each end of an automatic heading. Keep the
     // wider drawing area available for an unbreakable word or authored size.
     const width = w - 2 * margin
+    // A slide title leaves a tenth of the width on each side, then
+    // reserves its horizontal text padding even at an authored size.
+    const fitted =
+      classic && ctx.categoryPlot
+        ? Math.max(n, w * 0.8 - 2 * padding)
+        : automatic
+          ? Math.min(width, w * 0.85)
+          : width
+    const titleFont = { family }
     const lines = wrapWords(
       caption,
-      automatic ? Math.min(width, w * 0.85) : width,
+      fitted,
       wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
-      (s) => ctx.measure(s, n, bold, rp, family),
+      (s) => ctx.measure(s, n, bold, rp, titleFont),
     )
     const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
     // The classic title has one padded block, irrespective of line count.
-    const pitch = n * (classic && !family ? classicLine : 1.15)
+    let pitch = n * (classic && !family ? classicLine : 1.15)
+    if (classic && ctx.categoryPlot && !family) {
+      const { leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp)
+      pitch = n * (leading + externalLeading)
+    }
     const block = pitch * lines.length + (classic ? padding : 0)
     if (classic && !ctx.xy && edge + block + inset > h / 3) return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
@@ -91,7 +104,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     const center = top + (classic ? (pitch + padding) / 2 : n / 2)
     drawTitle = () => {
       for (const [i, text] of lines.entries())
-        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp, family)
+        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp, titleFont)
     }
     if (!flag(heading, 'overlay'))
       t = ctx.autoPlot
@@ -170,35 +183,57 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   const foreground = color(get(rp, 'solidFill'), theme, ink)
   if (classic && !entries.length) return { bounds }
   const requested = textSize(legend, classic ? size : textSize(space, Math.min(size, 40 / 3)))
-  // Pack by measured label width, then wrap. Never truncate a final
-  // incomplete row to make the legend fit an estimated column count.
+  // In slide charts the square key consumes 90% of a line cell. A line
+  // sample reserves 24 pt independent of the label font. Horizontal rows
+  // distribute another 20% of their total measured width between entries.
+  const cell =
+    classic && ctx.categoryPlot ? ctx.lineCell(requested, bold, rp).leading * requested : 0
+  const inline = !!cell && !vertical
   function pack(n: number) {
-    const gap = n * 0.9,
-      pitch = classic ? n * legendCell + 2 * padding : n * 1.25
-    const extent = Math.max(n * 2, r - l)
-    const lines: {
-      span: number
-      items: { entry: (typeof entries)[number]; key: number; width: number }[]
-    }[] = []
-    for (const entry of entries) {
+    const gap = cell ? 0 : n * 0.9
+    const pitch = classic ? (cell ? cell * 0.99 : n * legendCell) + 2 * padding : n * 1.25
+    const extent = inline ? w * 0.9 : Math.max(n * 2, r - l)
+    const items = entries.map((entry) => {
       let key = 1.1 * n
-      if (lineKey(entry.g)) {
+      if (cell) key = lineKey(entry.g) ? 24 * pt : 0.9 * cell
+      else if (lineKey(entry.g)) {
         const sample = markerOnly(entry.g) ? 0.8 : 1.2
         key = n * (ctx.autoPlot && vertical ? sample : 2.15)
       }
       const width = Math.min(measure(entry.name, n, bold, rp) + key, extent * (vertical ? 0.38 : 1))
+      return { entry, key, width }
+    })
+    // Use the natural widths on a single row. A wrapping slide legend
+    // balances the rows and gives every entry the widest measured column.
+    const total = inline ? items.reduce((s, v) => s + v.width, 0) : 0
+    const widest = total > extent ? items.reduce((m, v) => Math.max(m, v.width), 0) : 0
+    const rows = widest ? Math.ceil(items.length / Math.max(1, Math.floor(extent / widest))) : 1
+    const columns = Math.ceil(items.length / rows)
+    const spread = total && !widest ? Math.min(1.2, extent / total) : 1
+    const lines: { span: number; items: typeof items }[] = []
+    for (const item of items) {
+      if (widest) item.width = widest
+      const width = item.width * spread
       let current = lines.at(-1)
-      if (!current || vertical || current.span + gap + width > extent) {
+      if (
+        !current ||
+        vertical ||
+        (inline ? current.items.length >= columns : current.span + gap + width > extent)
+      ) {
         current = { span: 0, items: [] }
         lines.push(current)
       }
       current.span += (current.items.length ? gap : 0) + width
-      current.items.push({ entry, key, width })
+      current.items.push(item)
     }
+    const overlap = widest ? padding / 2 : 0
     return {
       lines,
       pitch,
-      height: lines.length * pitch,
+      overlap,
+      spread,
+      gap,
+      height: lines.length * pitch - (rows - 1) * overlap,
       span: lines.reduce((m, v) => Math.max(m, v.span), 0),
     }
   }
@@ -221,9 +256,11 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   const startX = pos === 'l' ? l - outset + pad : r + outset - pad - layout.span
   const draw = () => {
     for (const [row, items] of layout.lines.entries()) {
-      const y = startY + (row + 0.5) * layout.pitch
+      const y = startY + (row + 0.5) * layout.pitch - row * layout.overlap
       let x = vertical ? startX : (w - items.span) / 2
       for (const { entry, key, width } of items.items) {
+        const inset = (width * (layout.spread - 1)) / 2
+        x += inset
         const { s, g, i } = entry
         if (lineKey(g)) {
           if (g.type === 'radar') {
@@ -258,7 +295,7 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
           ctx.c.fillRect(x + (classic ? (n - side) / 2 : 0), y - side / 2, side, side)
         }
         label(entry.name, x + key, y, width - key, 'left', n, foreground, bold, rp)
-        x += width + n * 0.9
+        x += width + inset + layout.gap
       }
     }
   }

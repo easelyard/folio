@@ -51,7 +51,7 @@ function digitWidth(ctx: ChartContext, axis: NodeRef, size: number) {
 // Use the projected digit box on the axis closest to the baseline.
 // Perpendicular axes reserve two end cells. At 45° both axes use the
 // baseline budget. A quarter turn swaps the two unrotated directions.
-function xyIntervals(
+function numericIntervals(
   ctx: ChartContext,
   axis: NodeRef,
   size: number,
@@ -182,9 +182,9 @@ export function valueAxes(
             for (const p of s.points) if (p) values.push(alongX ? p.x : p.high)
         }
         const n = textSize(axis, size)
-        const fit = xyIntervals(ctx, axis, n, alongX ? width : height, alongX)
+        const fit = numericIntervals(ctx, axis, n, alongX ? width : height, alongX)
         const format = alongX ? undefined : valueFormat(axis, related)
-        domains.set(axis, scale(axis, values, { format, xy: { padding, fit } }))
+        domains.set(axis, scale(axis, values, { format, slide: { padding, fit } }))
       }
     }
     return { axes, refit, xDomain }
@@ -201,6 +201,23 @@ export function valueAxes(
     const percent = related.every((g) => g.percent)
     const format = valueFormat(group.axis, related)
     const zero = related.some((g) => ['bar', 'area'].includes(g.type) || g.stacked)
+    // Like XY charts, automatic category plots choose the major unit
+    // before allocating label margins. A percent stack already spans
+    // its full range. Other percentage formats keep their own fitting.
+    if (automatic && ctx.categoryPlot && (percent || !percentFormat(format))) {
+      const fit = numericIntervals(
+        ctx,
+        group.axis,
+        axisSize,
+        horizontal ? width : height,
+        horizontal,
+      )
+      axes.set(
+        group.axis,
+        scale(group.axis, values, { format, percent, slide: { fit, category: true } }),
+      )
+      continue
+    }
     if (automatic && (ctx.autoPlot || related.every((g) => g.type === 'scatter'))) {
       // Magnitude bars reserve headroom over the full span from zero.
       if (horizontal && ctx.autoPlot && !ctx.classic && zero && !percent && !percentFormat(format))

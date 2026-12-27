@@ -2,7 +2,7 @@ import type { Images } from '../drawing/images.js'
 import { geometry, fillPath } from '../drawing/presets.js'
 import { text } from '../drawing/text.js'
 import { children, get, num, px, rel, type Parts } from '../container/package.js'
-import { type PaintContext } from '../render/pages.js'
+import { layoutCanvas, type PaintContext } from '../render/pages.js'
 import { fillNode, paint, stroke, type Theme } from '../drawing/style.js'
 import { type RangeLookup } from './model.js'
 import { chartContext } from './tools.js'
@@ -31,6 +31,9 @@ export async function drawChart(
   const chart = get(space, 'chart')
   if (!chart || w < 1 || h < 1) return
   const c = page.canvas
+  const layout = layoutCanvas(page)
+  // The detached layout canvas is shared with later text on the page.
+  const kerning = layout.fontKerning
   c.save()
   c.beginPath()
   c.rect(0, 0, w, h)
@@ -89,6 +92,7 @@ export async function drawChart(
     for (const render of output.labels) render()
     frame(space, 0, 0, w, h, true)
   } finally {
+    layout.fontKerning = kerning
     c.restore()
   }
   chartOverlay(page, pkg, space, theme, w, h)

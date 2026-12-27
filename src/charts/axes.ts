@@ -92,7 +92,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       valueY = b - cross * height
     const categoryX = catPos === 'low' ? l : catPos === 'high' ? r : catX
     const categoryY = catPos === 'low' ? b : catPos === 'high' ? t : catY
-    const catSign = catPos === 'high' || (catPos === 'nextTo' && !ctx.xy && base === 1) ? -1 : 1
+    const catSign = plot.highCategory ? -1 : 1
     const labelY =
       categoryY +
       catSign *

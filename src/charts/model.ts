@@ -269,7 +269,7 @@ interface ScaleOptions {
   nearest?: boolean
   integerTicks?: boolean
   capacity?: number
-  xy?: { padding: number; fit: (digits: number) => number }
+  slide?: { padding?: number; category?: boolean; fit: (digits: number) => number }
 }
 
 // Pick the nearest 1/2/5 unit by geometric distance, or the next
@@ -279,15 +279,15 @@ function automaticUnit(
   min: number,
   max: number,
   span: number,
-  { intervals = 5, nearest, integerTicks, capacity, xy }: ScaleOptions,
+  { intervals = 5, nearest, integerTicks, capacity, slide }: ScaleOptions,
 ) {
   const whole = integerTicks && span >= 2
-  if (xy) {
+  if (slide) {
     // The nominal label box allows at least six digits per interval.
     const digits = 1 + Math.floor(Math.log10(Math.max(1, Math.abs(max))))
-    intervals = xy.fit(Math.max(6, digits))
+    intervals = slide.fit(Math.max(6, digits))
   }
-  const target = Math.max(xy ? 1 : 2, Math.min(maxAutoIntervals, intervals))
+  const target = Math.max(slide ? 1 : 2, Math.min(maxAutoIntervals, intervals))
   const rough = Math.max(whole ? 1 : 0, (max - min) / target) || 1
   const power = 10 ** Math.floor(Math.log10(rough)) || 1
   const limit = Math.min(capacity ?? Infinity, Math.max(4, intervals * 1.5))
@@ -357,16 +357,19 @@ export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {
   // large relative to its distance from zero. Reserve headroom before rounding
   // outwards. Percent stacks already have meaningful bounds at +/-100%.
   const span = max - min
-  if (options.xy) {
+  if (options.slide) {
     // Include zero for constant data or when the spread exceeds one sixth
     // of the largest magnitude. Bubbles use the padded span on both ends.
-    const baseline = !span || 6 * span > Math.max(Math.abs(min), Math.abs(max))
+    const baseline = percent || !span || 6 * span > Math.max(Math.abs(min), Math.abs(max))
     const lo = baseline ? Math.min(min, 0) : min
     const hi = baseline ? Math.max(max, 0) : max
-    const room = (hi - lo) * 0.05
-    const margin = (hi - lo || 1) * 1.1 * options.xy.padding
-    min = margin ? Math.min(lo, min - margin) : lo ? lo - room : 0
-    max = margin ? Math.max(hi, max + margin) : hi ? hi + room : 0
+    const room = percent ? 0 : (hi - lo) * 0.05
+    const margin = (hi - lo || 1) * 1.1 * (options.slide.padding ?? 0)
+    // A narrow category range that omits zero extends half its data span
+    // towards zero, while the far end keeps the normal five percent.
+    const near = options.slide.category && !baseline ? span / 2 : room
+    min = margin ? Math.min(lo, min - margin) : lo ? lo - (lo > 0 ? near : room) : 0
+    max = margin ? Math.max(hi, max + margin) : hi ? hi + (hi < 0 ? near : room) : 0
     if (!lo && !hi) max = 1
   } else if (!percent) {
     const room = (span || (zero && nearest ? Math.abs(max) : 0)) * padding
@@ -375,7 +378,7 @@ export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {
     if (min !== 0 || padding > 0.2) min = nearest && min > 0 ? Math.max(0, min - room) : min - room
     if (max !== 0 || padding > 0.2) max = nearest && max < 0 ? Math.min(0, max + room) : max + room
   }
-  if (!options.xy && (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3)) {
+  if (!options.slide && (zero || percent || span >= Math.max(Math.abs(min), Math.abs(max)) * 0.3)) {
     min = Math.min(0, min)
     max = Math.max(0, max)
   }
