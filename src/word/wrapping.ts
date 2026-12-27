@@ -92,7 +92,7 @@ export function lineBuilder(
   const expandGaps = classicUncompressed && align === 'both'
   const adjustsGap = (font: Font) =>
     adjustJapanese
-      ? font.japanese || (classicJapanese && font.markScript)
+      ? font.japanese || (classicJapanese && font.markScript) || (balanceWidths && font.chinese)
       : expandGaps && font.chinese && font.markScript
   // In a classic East Asian face, Western words still use the
   // half-cell space even before the first ideograph on the line.
@@ -165,7 +165,8 @@ export function lineBuilder(
       (item.font.japanese ||
         previous.font.japanese ||
         item.font.markScript ||
-        previous.font.markScript)
+        previous.font.markScript ||
+        item.autoGap)
     ) {
       // Computed in CSS pixels. One ordinary gap contributes 1/64 em
       // of stretch, and automatic DE/DN gaps can double or halve.
@@ -553,9 +554,7 @@ export function lineBuilder(
       scriptBoundary(prior, text[0])
         ? measurement.scriptGap(
             prev.font,
-            balanceWidths &&
-              !!(font.japanese || (classicJapanese && font.chinese)) &&
-              !font.regional,
+            balanceWidths && !!(font.japanese || font.chinese) && !font.regional,
             font.regional,
           )
         : 0

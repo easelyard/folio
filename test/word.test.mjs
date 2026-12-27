@@ -413,6 +413,27 @@ test('Word wraps superscript digits and terminal punctuation in classic Chinese 
   )
 })
 
+test('Word can tighten balanced script gaps in modern Chinese text', async (t) => {
+  const page = await openPage(t)
+  const text = '漢22漢漢漢漢漢22漢漢漢'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+    <w:characterSpacingControl w:val="compressPunctuation"/><w:compat>
+    <w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+     <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun"/>
+     <w:lang w:eastAsia="zh-CN"/><w:sz w:val="21"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="3925" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(textLines(items).map(selected), [text])
+})
+
 test('Word hangs an uncompressed Chinese closing quote at the margin', async (t) => {
   const page = await openPage(t)
   const text = '漢'.repeat(33) + '。”'
