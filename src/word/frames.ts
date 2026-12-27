@@ -8,6 +8,7 @@ export interface TextFrame extends Box {
   turn: number
   vertical: boolean
   items: Item[]
+  clip: Box
 }
 
 interface Group {
@@ -52,21 +53,27 @@ function measureFrame({ frame, direction, paragraphs }: Group, layout: Layout, s
   const rule = value(frame, 'hRule')
   const h = rule === 'auto' ? 0 : Math.min(6000, Math.max(0, twips(value(frame, 'h'))))
   const items: Item[] = []
+  let lastLine = 0
   function measure(length: number) {
     let block = 0,
       after = 0,
       used = 0,
       first = 0
     items.length = 0
-    for (const p of paragraphs) {
+    // A following paragraph can close the preceding border and
+    // change its line height. Resolve those joins before positioning.
+    const measured = paragraphs.map((p) => {
       // Sideways frames use the vertical pitch but retain the ordinary
       // baseline for exact line spacing. Only the V modes turn CJK upright.
       const exact = value(get(p, 'pPr', 'spacing'), 'lineRule') === 'exact'
-      const para = layout.paragraph(p, length, 0, [], undefined, {
+      return layout.paragraph(p, length, 0, [], undefined, {
         vertical: vertical || (!!turn && !exact),
       })
+    })
+    for (const para of measured) {
       block += Math.max(after, para.before)
       for (const line of para.lines) {
+        lastLine = items.length
         first ||= line.height
         const center = line.baseline ?? line.height / 2
         const y = direction === 'tbLrV' ? width - block - 2 * center : block
@@ -92,7 +99,21 @@ function measureFrame({ frame, direction, paragraphs }: Group, layout: Layout, s
   }
   height = Math.max(1, Math.min(6000, height))
   if (turn) measure(autoWidth ? width : height)
-  return { width, height, turn, vertical, items }
+
+  // Paragraph borders may project beyond both ends of the inline
+  // measure. Keep overflow clipped in the direction the lines stack.
+  const length = turn ? height : width
+  let start = 0,
+    end = 0
+  for (const item of items) {
+    if (item.kind !== 'rect' || !item.borders) continue
+    if (item.borders.left?.width) start = Math.max(start, -item.x)
+    if (item.borders.right?.width) end = Math.max(end, item.x + item.width - length)
+  }
+  // The last paragraph fills the remaining depth of the frame.
+  const last = items[lastLine]
+  if (last?.kind === 'rect') last.height = Math.max(last.height, (turn ? width : height) - last.y)
+  return { width, height, turn, vertical, items, start, end }
 }
 
 function align(side: string | undefined, room: number, even: boolean) {
@@ -109,8 +130,8 @@ export function placeFrame(
   page: PaperPage,
   cursor: number,
 ) {
-  const box = measureFrame(group, layout, sheet)
-  const { width, height } = box
+  const { start, end, ...box } = measureFrame(group, layout, sheet)
+  const { width, height, turn } = box
   const prop = (key: string) => value(group.frame, key)
   const horizontal = prop('hAnchor') ?? 'text'
   const vertical = prop('vAnchor')
@@ -138,17 +159,23 @@ export function placeFrame(
   const dy = vertical === 'text' ? 0 : edge + align(side, span - 2 * edge, page.even)
   const y = Math.max(0, Math.min(sheet.height - height, top + twips(prop('y'), dy)))
   x = Math.max(0, x)
-  ;(page.frames ??= []).push({ ...box, x, y })
-  page.size.top = Math.max(0, Math.min(page.size.top, y - 2))
-  page.size.bottom = Math.max(0, Math.min(page.size.bottom, sheet.height - y - height - 2))
+  const clip = turn
+    ? { x, y: y - (turn > 0 ? start : end), width, height: height + start + end }
+    : { x: x - start, y, width: width + start + end, height }
+  ;(page.frames ??= []).push({ ...box, x, y, clip })
+  page.size.top = Math.max(0, Math.min(page.size.top, clip.y - 2))
+  page.size.bottom = Math.max(
+    0,
+    Math.min(page.size.bottom, sheet.height - clip.y - clip.height - 2),
+  )
   const count = 1 + box.items.length
   if (prop('wrap') === 'none') return { count }
   const dx = twips(prop('hSpace')),
     gap = twips(prop('vSpace'))
   const full = prop('wrap') === 'notBeside'
   const area = {
-    left: full ? -Infinity : x - dx,
-    right: full ? Infinity : x + width + dx,
+    left: full ? -Infinity : x - start - dx,
+    right: full ? Infinity : x + width + end + dx,
     top: y - gap,
     bottom: y + height + gap,
   }

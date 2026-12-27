@@ -1353,7 +1353,7 @@ function paginateBody(
       const group = textFrames?.get(index)
       if (group) {
         flush(index - 1, 0)
-        const { count, area } = placeFrame(group, layout, sheet, page, y)
+        const { count, area } = placeFrame(group, layout, sheet, page, y + after)
         remaining -= count
         if (remaining < 0) throw Error('Document layout too large')
         if (area) {

@@ -423,6 +423,47 @@ test('Word groups adjacent frame paragraphs and rotates their own text direction
   assert.equal(Math.round(autumn.y + autumn.height), 168)
 })
 
+test('Word paints all four borders of a rotated frame after paragraph spacing', async (t) => {
+  const page = await openPage(t)
+  const rules = ['top', 'right', 'bottom', 'left']
+    .map((side) => `<w:${side} w:val="single" w:sz="6" w:space="1" w:color="FF0000"/>`)
+    .join('')
+  const p = (text, props) => `<w:p><w:pPr>${props}</w:pPr>
+   <w:r><w:rPr><w:rFonts w:eastAsia="SimSun"/><w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const intro = p('開場', '<w:spacing w:before="0" w:after="200" w:line="360" w:lineRule="exact"/>')
+  const frame = p(
+    '青山',
+    `<w:framePr w:w="2160" w:h="1800" w:hAnchor="margin" w:vAnchor="text"
+  w:x="1600" w:y="0" w:wrap="around"/><w:pBdr>${rules}</w:pBdr>
+  <w:spacing w:before="0" w:after="0" w:line="276" w:lineRule="auto"/><w:textDirection w:val="tbRl"/>`,
+  )
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${intro}${frame}
+   <w:sectPr><w:pgSz w:w="7200" w:h="5400"/>
+   <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = width * 3
+    canvas.height = height * 3
+    const items = await file.renderPage(0, canvas)
+    const c = canvas.getContext('2d')
+    const red = (x, y) => {
+      const [r, g, b] = c.getImageData(x, y, 1, 1).data
+      return r > 225 && g < 50 && b < 50
+    }
+    // Four pixels per point. The lines span 116..224 pt horizontally,
+    // projecting 3.25 pt beyond each end of the 64..154 pt text area.
+    const ink = [red(465, 436), red(894, 436), red(680, 244), red(680, 627), red(680, 240)]
+    return { items, ink }
+  })
+  assert.equal(selected(items), '開場青山')
+  assert.equal(Math.round(items.find((item) => item.text.includes('青')).y * 3), 256)
+  assert.deepEqual(ink, [true, true, true, true, false])
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

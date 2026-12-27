@@ -302,11 +302,11 @@ async function draw(
     }
     if (physical.length) await paintItems(physical.filter((item) => !behind(item)))
   } else await paintItems(page.items)
-  for (const { turn, vertical, x, y, width, height, items } of page.frames ?? []) {
+  for (const { turn, vertical, x, y, width, height, items, clip } of page.frames ?? []) {
     c.save()
     try {
       c.beginPath()
-      c.rect(x, y, width, height)
+      c.rect(clip.x, clip.y, clip.width, clip.height)
       c.clip()
       c.translate(x + (turn > 0 ? width : 0), y + (turn < 0 ? height : 0))
       if (turn) c.rotate((turn * Math.PI) / 2)
