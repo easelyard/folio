@@ -1,43 +1,5 @@
 import type { Picture, SheetTarget } from '../../api.js'
-
-interface Viewport {
-  dx: number
-  dy: number
-  width: number
-  height: number
-  gutter: number
-  top: number
-  frozenWidth: number
-  frozenHeight: number
-}
-
-interface Span {
-  offset: number
-  size: number
-  shift: number
-  clip: number
-}
-
-// The frozen part moves with the viewport. A scroll hides the leading
-// strip of the other part behind it. Keep one span until they diverge.
-function spans(
-  start: number,
-  size: number,
-  fixed: number,
-  scroll: number,
-  extent: number,
-): Span[] | undefined {
-  const end = start + size
-  const pinned = fixed > 0 && start < fixed
-  if (extent <= 0 || start >= scroll + extent || end <= (pinned ? 0 : fixed + scroll)) return
-  if (!fixed || !scroll) return [{ offset: 0, size, shift: 0, clip: 0 }]
-  if (!pinned) return [{ offset: 0, size, shift: 0, clip: Math.max(0, fixed + scroll - start) }]
-  const cut = Math.min(size, fixed - start)
-  const result = [{ offset: 0, size: cut, shift: scroll, clip: 0 }]
-  if (end > fixed + Math.max(0, scroll))
-    result.push({ offset: cut, size: size - cut, shift: 0, clip: Math.max(0, scroll) })
-  return result
-}
+import { paneBox, spans, type Span, type Viewport } from './panes.js'
 
 interface Piece {
   canvas: HTMLCanvasElement
@@ -178,10 +140,7 @@ export function pictureLayer(
           // Keep a single unwrapped canvas for uncropped pictures.
           let element: HTMLElement = canvas
           if (split || x.clip || y.clip) {
-            element = document.createElement('div')
-            element.className = 'picture-clip'
-            element.style.width = x.size - x.clip + 'px'
-            element.style.height = y.size - y.clip + 'px'
+            element = paneBox('picture-clip', x, y)
             canvas.style.left = piece.left - x.clip + 'px'
             canvas.style.top = piece.top - y.clip + 'px'
             element.append(canvas)

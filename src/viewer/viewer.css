@@ -521,12 +521,18 @@ nav {
     sans-serif;
   color: black;
 }
-.grid > * {
+.grid > *,
+.merge-clip > .cell {
   position: absolute;
   overflow: hidden;
   white-space: pre;
   background: white;
   box-shadow: inset -1px -1px #dce1eb;
+}
+.grid .merge-clip {
+  overflow: clip;
+  background: transparent;
+  box-shadow: none;
 }
 .cell {
   display: grid;

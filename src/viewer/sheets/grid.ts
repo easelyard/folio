@@ -6,6 +6,7 @@ import { findCells } from './search.js'
 import { t } from '../app/labels.js'
 import { autoFit, paintCellText, sheetLayout, visibleValue, type Axis } from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
+import { clipMerge } from './panes.js'
 import { pictureLayer } from './pictures.js'
 import { separator } from './resize.js'
 
@@ -83,6 +84,16 @@ export function sheetReader(
     const fy = frozenRows()
     const x = range(cols, fx, dx, width)
     const y = range(rows, fy, dy, height)
+    const viewport = {
+      dx,
+      dy,
+      width,
+      height,
+      gutter,
+      top,
+      frozenWidth: cols[fx],
+      frozenHeight: rows[fy],
+    }
     const nodes = document.createDocumentFragment()
     const cell = (
       kind: string,
@@ -122,16 +133,19 @@ export function sheetReader(
         const address = columnName(col) + (row + 1)
         if (used.has(address)) continue
         used.add(address)
-        const w = cols[col + (data?.colSpan ?? 1)] - cols[col]
-        const h = rows[row + (data?.rowSpan ?? 1)] - rows[row]
+        const right = cols[col + (data?.colSpan ?? 1)],
+          bottom = rows[row + (data?.rowSpan ?? 1)]
+        const w = right - cols[col],
+          h = bottom - rows[row]
         const spill = textOverflow(sheet, row, col, cols, fx, occupied, data)
         if (spill) occupied = cols[col + 1] + spill.right
         if (
           col >= fx &&
           (cols[col] - (spill?.left ?? 0) >= dx + width ||
-            cols[col] + w + (spill?.right ?? 0) <= dx + cols[fx])
+            right + (spill?.right ?? 0) <= dx + cols[fx])
         )
           continue
+        const wrapped = data?.style?.whiteSpace === 'pre-wrap'
         const el = cell(
           'cell',
           gutter + cols[col] + (col < fx ? dx : 0),
@@ -139,7 +153,7 @@ export function sheetReader(
           w,
           h,
           '',
-          data?.style?.whiteSpace === 'pre-wrap',
+          wrapped,
         )
         Object.assign(el.style, data?.style)
         const alignment = data?.style?.verticalAlign
@@ -157,30 +171,33 @@ export function sheetReader(
         paintCellText(label, data, visibleValue(data, w, label))
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
+        el.title = data?.text ?? ''
+        const isSelected = selected?.row === row && selected.col === col
+        if (isSelected) el.classList.add('selected')
+        if (found?.index === active && found.row === row && found.col === col)
+          el.classList.add('hit')
+        if (
+          (dx && col < fx && right > viewport.frozenWidth) ||
+          (dy && row < fy && bottom > viewport.frozenHeight)
+        )
+          clipMerge(
+            nodes,
+            el,
+            { row, col, left: cols[col], upper: rows[row], w, h },
+            viewport,
+            wrapped ? scale : 1,
+          )
         el.dataset.row = String(row)
         el.dataset.col = String(col)
         el.setAttribute('role', 'gridcell')
         el.setAttribute('aria-label', address + (data?.text ? ' ' + data.text : ''))
         el.setAttribute('aria-rowindex', String(row + 1))
         el.setAttribute('aria-colindex', String(col + 1))
-        el.title = data?.text ?? ''
-        if (selected?.row === row && selected.col === col) {
-          el.classList.add('selected')
-          el.setAttribute('aria-selected', 'true')
-        }
-        if (found?.index === active && found.row === row && found.col === col)
-          el.classList.add('hit')
+        if (isSelected) el.setAttribute('aria-selected', 'true')
       }
     }
     let focused = sameSheet && grid.contains(document.activeElement) ? document.activeElement : null
-    pictures.draw(
-      nodes,
-      sheet.pictures,
-      cols,
-      rows,
-      { dx, dy, width, height, gutter, top, frozenWidth: cols[fx], frozenHeight: rows[fy] },
-      found?.picture,
-    )
+    pictures.draw(nodes, sheet.pictures, cols, rows, viewport, found?.picture)
     for (const r of y)
       cell(
         'axis' + (r < fy ? ' pinned' : ''),
@@ -277,7 +294,8 @@ export function sheetReader(
     draw()
   }
   grid.onclick = (e) => {
-    const el = e.target instanceof Element ? e.target.closest<HTMLElement>('.cell') : null
+    const el =
+      e.target instanceof Element ? e.target.closest<HTMLElement>('[data-row][data-col]') : null
     if (!el || !getSelection()?.isCollapsed) return
     stage.focus({ preventScroll: true })
     select(Number(el.dataset.row), Number(el.dataset.col), false)
