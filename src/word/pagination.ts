@@ -1048,6 +1048,15 @@ function paginateBody(
         columnWidths(set, index, room, height, full()),
       )
     }
+    // A manual page break directly before a bare section mark uses the
+    // mark's line spacing on its last line, keeping its own alignment.
+    if (!layout.styles.legacy && !splitMark)
+      layout.sectionSpacing = (block) => {
+        if (section.content.at(-2) !== block || section.content.at(-1)?.localName !== 'p') return
+        const i = section.content.length - 1,
+          mark = at(i)
+        if (sectionMark(i, mark)) return mark.markSpacing
+      }
     if (columns?.variable) layout.columnStyles = new WeakMap()
     if (
       columns &&
@@ -1133,6 +1142,7 @@ function paginateBody(
     }
     flush(lastIndex, 0)
     layout.columnStyles = undefined
+    layout.sectionSpacing = undefined
     if (columns) {
       bottom = Math.max(bottom, y + after)
       if (value(get(next?.props, 'type')) === 'nextColumn' && column + 1 < columns.frames.length)

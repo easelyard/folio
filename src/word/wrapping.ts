@@ -22,7 +22,7 @@ import {
   wholeWordStart,
   wordStart,
 } from './lines.js'
-import type { Item, Line, Note } from './model.js'
+import type { Item, Line, Note, Paragraph } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import { number, twips, value, type Font } from './styles.js'
 import { balancedAdvance, east, wordUnits, type WordMeasure } from './typography.js'
@@ -206,7 +206,7 @@ export function lineBuilder(
   }
 
   let markerFont: Font | undefined
-  const finish = (last = false, breakFont?: Font) => {
+  const finish = (last = false, breakFont?: Font, closing?: Paragraph['markSpacing']) => {
     const anchored = !!tabField
     alignTab()
 
@@ -324,7 +324,7 @@ export function lineBuilder(
       cursor.x,
       last,
       breakHint,
-      layout,
+      closing ? { ...layout, ...closing } : layout,
       markerFont,
       anchored,
       breakFont,

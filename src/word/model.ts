@@ -87,6 +87,7 @@ export interface Line {
 
 export interface Paragraph {
   lines: Line[]
+  markSpacing?: { rule: string; spacing: string | undefined; grid: number }
   fallbackReserve?: number
   before: number
   after: number

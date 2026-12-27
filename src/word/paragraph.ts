@@ -85,6 +85,7 @@ export class Layout {
 
   // Rewrapping a paragraph in another column must not advance list numbers.
   columnStyles?: WeakMap<Element, ReturnType<typeof paragraphStyle>>
+  sectionSpacing?: (block: Element) => Paragraph['markSpacing']
 
   paragraph(
     p: Element,
@@ -286,19 +287,43 @@ export class Layout {
         case 'tab':
           tab(run.font, false, run.pageRef, run.position)
           break
-        case 'break':
+        case 'break': {
+          let saved = false
+          let closing: Paragraph['markSpacing']
+          if (run.page && this.sectionSpacing && !table.length && !this.decoration) {
+            // An immediately following soft break replaces a page break.
+            // Saved boundaries and empty runs do not separate them.
+            while (
+              !next.done &&
+              (next.value.kind === 'hint' || (next.value.kind === 'content' && !next.value.text))
+            ) {
+              saved ||= next.value.kind === 'hint'
+              next = stream.next()
+            }
+            if (next.done) {
+              // Before Word 2013 the section break replaces a page
+              // break on its own paragraph, leaving the line intact.
+              if (this.styles.compatibilityMode < 15 && get(p, 'pPr', 'sectPr')) {
+                finish(true, run.font)
+                break
+              }
+              if (cursor.items.length) closing = this.sectionSpacing(p)
+            } else if (next.value.kind === 'break' && !next.value.page && !next.value.column) break
+          }
           if (run.page || (run.column && !table.length && !this.decoration)) {
             // The paragraph mark following a column break belongs in
             // the new column. Legacy page markers already end the line.
             if (!run.page) trailingBreak = 'line'
             else if (!run.column) trailingBreak = 'page'
-            if (cursor.items.length) finish(true, run.font)
+            if (cursor.items.length) finish(true, run.font, closing)
             builder.push({ items: [], height: 0, pageBreak: run.page ? true : 'column' })
+            if (saved) hint()
           } else {
             if (!run.column) trailingBreak = 'line'
             finish(true, run.font)
           }
           break
+        }
         case 'drawing': {
           const { node: n, font: asian } = run
           const sheet = this.decoration?.sheet ?? this.sheet
@@ -343,7 +368,7 @@ export class Layout {
       cursor.items.length ||
       !lines.length ||
       trailingBreak === 'line' ||
-      (this.splitMark && trailingBreak === 'page' && !get(p, 'pPr', 'sectPr'))
+      (this.splitMark && trailingBreak === 'page')
     )
       finish(true)
     if (fit) {
@@ -373,6 +398,10 @@ export class Layout {
             ? Math.max(0, line.height - cellHeight(base))
             : gridTail(line)
     }
-    return { lines, floats, ...style.pagination, fallbackReserve }
+    const markSpacing =
+      lines.length === 1 && !lines[0].items.length && get(p, 'pPr', 'sectPr')
+        ? { rule: metrics.rule, spacing: metrics.spacing, grid: metrics.grid }
+        : undefined
+    return { lines, floats, ...style.pagination, fallbackReserve, markSpacing }
   }
 }

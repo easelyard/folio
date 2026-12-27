@@ -89,7 +89,8 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ${p('F', '', 'w:after="160"')}
       <w:p><w:pPr><w:spacing w:after="40"/>${section('<w:type w:val="continuous"/>')}</w:pPr></w:p>
       ${p('</w:t><w:lastRenderedPageBreak/><w:t>X', '', 'w:before="120" w:after="0"')}
-      ${p('Y</w:t><w:br w:type="page"/><w:t>', section('<w:type w:val="continuous"/>'))}
+      ${p('Y</w:t><w:br w:type="page"/><w:br/><w:t>Z</w:t><w:br w:type="page"/><w:t>')}
+      <w:p><w:pPr><w:spacing w:line="540" w:lineRule="exact"/>${section('<w:type w:val="continuous"/>')}</w:pPr></w:p>
       ${p('G</w:t><w:br w:type="column"/><w:t>H</w:t><w:br w:type="page"/><w:t>I')}
       ${section('<w:cols w:num="2" w:equalWidth="0"><w:col w:w="3120" w:space="600"/><w:col w:w="7080"/></w:cols>')}
     </w:body></w:document>`),
@@ -123,7 +124,11 @@ test('Word balances newspaper columns before a continuous section and honors exp
       ['F', 48, 72],
       ['X', 48, 112],
     ],
-    [['Y', 48, 0]],
+    // Z takes the 27 pt line spacing of the section mark after its page break.
+    [
+      ['Y', 48, 0],
+      ['Z', 48, 34],
+    ],
     [
       ['G', 48, 0],
       ['H', 296, 0],
