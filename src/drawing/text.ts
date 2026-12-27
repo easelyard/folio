@@ -366,6 +366,8 @@ export function text(
       if (row.bullet) {
         const bx = x + (row.bullet.rtl ? row.width : 0) + row.bullet.offset
         pad = Math.max(pad, -bx, bx + row.bullet.width - w)
+        if (row.bullet.picture && row.bullet.symbolHeight)
+          pad = Math.max(pad, row.bullet.symbolHeight - top - offset - row.top)
       }
     }
     defer.pad = pad
@@ -423,7 +425,18 @@ export function text(
       if (row.bullet) {
         const bullet = row.bullet
         const bx = x + (bullet.rtl ? row.width : 0) + bullet.offset
-        if (bullet.symbolHeight) {
+        if (bullet.picture && bullet.symbolHeight) {
+          const h = bullet.symbolHeight
+          // The marker advances by its full aspect ratio. PowerPoint
+          // paints its width from a whole-point height at either scale.
+          const w =
+            Math.round(Math.floor(h * 0.75 + 1e-8) * bullet.picture.ratio) / 0.75 || bullet.width
+          c.save()
+          c.translate(bx, baseline - h)
+          bullet.picture.paint(c, w, h)
+          c.restore()
+          record(page, bullet.text, bx, baseline - h, bullet.width, h)
+        } else if (bullet.symbolHeight) {
           const d = bullet.width,
             h = bullet.symbolHeight
           const cy = baseline - (row.inkCenter ?? row.height * 0.36)

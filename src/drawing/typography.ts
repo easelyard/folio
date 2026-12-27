@@ -1,3 +1,4 @@
+import type { PictureBullet } from './images.js'
 import { readyFont } from '../fonts/ready.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { documentCells } from '../fonts/fallback.js'
@@ -79,7 +80,7 @@ export type Row = {
   height: number
   width: number
   left: number
-  bullet?: Run & { offset: number; rtl: boolean; symbolHeight?: number }
+  bullet?: Run & { offset: number; rtl: boolean; symbolHeight?: number; picture?: PictureBullet }
   inkCenter?: number
   columnCenter?: number
   trailing?: string
@@ -509,21 +510,28 @@ function listNumber(format: string, order: number) {
   return String(order)
 }
 
+export function paragraphProperties(para: Element, lists: NodeRef[], presentation: boolean) {
+  const pp = get(para, 'pPr'),
+    level = num(pp, 'lvl')
+  const key = 'lvl' + (level + 1) + 'pPr'
+  const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
+  // MS-OI29500 §2.1.1383. PowerPoint uses the matching list level
+  // for paragraph properties. Preserve defRPr in the run cascade.
+  const markerProps = presentation ? ps.filter((n) => n?.localName !== 'defPPr') : ps
+  const bullet = markerProps
+    .flatMap((n) => children(n))
+    .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
+  return { pp, level, key, ps, markerProps, bullet }
+}
+
 // Resolve the marker together with the first line's available width.
 // A zero authored position is distinct from an absent list position.
 export function listLayout(
   frame: TextFrame,
-  ps: NodeRef[],
-  level: number,
+  { markerProps: ps, level, bullet }: ReturnType<typeof paragraphProperties>,
   counters: Map<number, number>,
   presentation: boolean,
 ) {
-  // MS-OI29500 §2.1.1383. PowerPoint uses the matching list level
-  // for paragraph properties. Preserve defRPr in the run cascade.
-  if (presentation) ps = ps.filter((n) => n?.localName !== 'defPPr')
-  const bullet = ps
-    .flatMap((n) => children(n))
-    .find((n) => ['buNone', 'buChar', 'buAutoNum', 'buBlip'].includes(n.localName))
   for (const k of counters.keys()) if (k > level) counters.delete(k)
   const marker = !!bullet && bullet.localName !== 'buNone'
   if (!marker) counters.delete(level)
@@ -553,7 +561,7 @@ export function listLayout(
       const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
       row.width += span - overhang
       offset = overhang - b.width
-    } else if (character || reverse) {
+    } else if (character || b.picture || reverse) {
       // A hanging indent makes room for the marker. A wider glyph
       // pushes only the first line forward, never the continuation.
       const hanging = Math.max(0, -indent)
@@ -610,14 +618,24 @@ function measureBullet(
   // Resolve it before symbol-font mapping, leaving paragraph text intact.
   if (bullet.localName === 'buChar' && isDiagramText(frame))
     label = label.replace(/^(.)\1+$/u, '$1')
-  const bulletFont = ps
-    .flatMap((n) => children(n))
-    .find((n) => ['buFont', 'buFontTx'].includes(n.localName))
+  // Each bullet property is a choice at its own level. Following
+  // the run explicitly cancels an inherited font, size or color.
+  const properties = ps.flatMap((n) => children(n))
+  const bulletFont = properties.find((n) => n.localName === 'buFont' || n.localName === 'buFontTx')
+  const bulletSize = properties.find((n) => ['buSzPts', 'buSzPct', 'buSzTx'].includes(n.localName))
+  const bulletColor = properties.find((n) => n.localName === 'buClr' || n.localName === 'buClrTx')
   const typeface = attr(bulletFont, 'typeface')
   const glyph = auto ? label : bulletGlyph(label, typeface)
-  const size = pt(
-    num(child(ps, 'buSzPts'), 'val', 75 * base.size * percentage(child(ps, 'buSzPct'), 'val', 1)),
-  )
+  const size =
+    bulletSize?.localName === 'buSzPts'
+      ? pt(num(bulletSize, 'val', 75 * base.size))
+      : base.size * percentage(bulletSize, 'val', 1)
+  const picture = bullet.localName === 'buBlip' ? frame.theme.bullets?.get(bullet) : undefined
+  if (picture) {
+    // A picture bullet stands on the baseline at 70% of the marker em.
+    const symbolHeight = size * 0.7
+    return { ...base, picture, text: '•', size, symbolHeight, width: symbolHeight * picture.ratio }
+  }
   // Keep the searchable Unicode equivalent. A real symbol face can
   // paint and measure the original code, including private-use glyphs.
   const family = typeface ? bulletFamily(theme, typeface, script) : undefined
@@ -637,7 +655,7 @@ function measureBullet(
   // decorations belong to that run, not to the paragraph marker.
   const defaults = ps.map((n) => get(n, 'defRPr'))
   const effects = child(defaults, 'effectLst')
-  const b: Run & { symbolHeight?: number } = {
+  const b: Run & { symbolHeight?: number; picture?: PictureBullet } = {
     ...base,
     // A marker has its own font, size and whole-label measurement.
     // It cannot use glyph positions cached for the following text.
@@ -656,7 +674,7 @@ function measureBullet(
         ? size + 'px ' + aptosPrefix(theme.fonts, marker.identity) + marker.face
         : base.font.face.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px'),
     },
-    ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
+    ink: color(bulletColor, theme, base.markerInk ?? base.ink),
     outline: outlineStyle(frame, defaults),
     highlight: undefined,
     shadow: textShadow(get(effects, 'outerShdw'), theme),

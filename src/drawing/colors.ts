@@ -1,6 +1,12 @@
+import type { PictureBullet } from './images.js'
 import { attr, children, get, num, type NodeRef } from '../container/package.js'
 
-export type Theme = { root: NodeRef; map: NodeRef; fonts?: ReadonlyMap<string, string> }
+export type Theme = {
+  root: NodeRef
+  map: NodeRef
+  fonts?: ReadonlyMap<string, string>
+  bullets?: ReadonlyMap<Element, PictureBullet | undefined>
+}
 export const clamp = (v: number) => Math.min(1, Math.max(0, v))
 const defaults: Record<string, string> = {
   dk1: '000000',

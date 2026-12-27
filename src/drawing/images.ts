@@ -191,6 +191,16 @@ async function packageImage(data: Uint8Array, path: string, svg: boolean) {
   return bitmap ?? vectorPreview(data)
 }
 
+const maxImages = 64,
+  maxVectors = 8
+type Source = { img: HTMLImageElement | ImageBitmap; data: Uint8Array }
+type RetainedImages = { sources: Map<string, Source | undefined>; pixels: number; vectors: number }
+
+export interface PictureBullet {
+  ratio: number
+  paint: (c: Context, w: number, h: number) => void
+}
+
 export class Images {
   private effects = new BitmapEffects()
   private cache = new Map<string, ReturnType<typeof packageImage>>()
@@ -205,44 +215,90 @@ export class Images {
     shadowMask = false,
     onOpaque?: () => void,
   ) {
+    const pattern = this.pkg instanceof LegacyParts ? { c, w, h } : undefined
+    const picture = await this.prepare(fill, theme, undefined, pattern)
+    picture?.paint(c, w, h, shadowMask, onOpaque)
+  }
+
+  // Text measurement needs the decoded aspect ratio and a synchronous
+  // painter. Ordinary images use the same effects, filters and cropping.
+  bulletLoader(theme: Theme) {
+    const retained: RetainedImages = { sources: new Map(), pixels: 0, vectors: 0 }
+    return (fill: Element) => this.prepare(fill, theme, retained)
+  }
+
+  private async prepare(
+    fill: Element,
+    theme: Theme,
+    retained?: RetainedImages,
+    pattern?: { c: Context; w: number; h: number },
+  ) {
     const blip = fill.localName === 'imagedata' ? fill : get(fill, 'blip')
     if (!blip) return
-    const base = this.pkg.paths.get(fill.ownerDocument)!
+    const base = this.pkg.paths.get(fill.ownerDocument)
+    if (base === undefined) return
+    let resolved: Source | undefined
     const vector = blip.getElementsByTagNameNS('*', 'svgBlip')[0]
     for (const node of [vector, blip]) {
       const id = rel(node, 'embed') ?? rel(node)
       if (!id) continue
       const path = this.pkg.link(base, undefined, id)
+      const metafile = /\.(emf|wmf)$/i.test(path)
+      if (retained) {
+        resolved = retained.sources.get(path)
+        if (resolved) break
+        if (
+          retained.sources.has(path) ||
+          retained.sources.size >= maxImages ||
+          retained.pixels >= maxPixels ||
+          (metafile && retained.vectors >= maxVectors)
+        )
+          continue
+      }
       const data = this.pkg.bytes(path)
       if (!data) continue
       const fallback = this.pkg instanceof LegacyParts && this.pkg.patternFallbacks.get(fill)
-      if (!this.cache.has(path)) {
-        if (this.cache.size >= 64) {
-          const oldest = this.cache.keys().next().value!
-          this.cache.delete(oldest)
-          this.vectors.delete(oldest)
-        }
-        if (/\.(emf|wmf)$/i.test(path)) {
-          if (this.vectors.size >= 8) {
-            const oldest = this.vectors.values().next().value!
+      let source = this.cache.get(path)
+      if (!source) {
+        const request = fallback
+          ? decode(data, false, true)
+          : packageImage(data, path, /\.svg$/i.test(path) || node === vector)
+        source = request.catch(() => undefined)
+        // A slide can reuse existing images. Keep marker-only decodes
+        // under the slide's own budget, out of the document cache.
+        if (!retained) {
+          if (this.cache.size >= maxImages) {
+            const oldest = this.cache.keys().next().value!
             this.cache.delete(oldest)
             this.vectors.delete(oldest)
           }
-          this.vectors.add(path)
+          if (metafile) {
+            if (this.vectors.size >= maxVectors) {
+              const oldest = this.vectors.values().next().value!
+              this.cache.delete(oldest)
+              this.vectors.delete(oldest)
+            }
+            this.vectors.add(path)
+          }
+          this.cache.set(path, source)
         }
-        const source = fallback
-          ? decode(data, false, true)
-          : packageImage(data, path, /\.svg$/i.test(path) || node === vector)
-        this.cache.set(
-          path,
-          source.catch(() => undefined),
-        )
       }
-      const img = await this.cache.get(path)
+      const img = await source
+      if (retained) {
+        const pixels = img && img.width * img.height
+        if (!img || !pixels || retained.pixels + pixels > maxPixels) {
+          retained.sources.set(path, undefined)
+          continue
+        }
+        retained.sources.set(path, { img, data })
+        retained.pixels += pixels
+        if (metafile) retained.vectors++
+      }
       if (!img) {
         if (fallback) {
           fallback.report()
-          if (fallback.foreground) {
+          if (fallback.foreground && pattern) {
+            const { c, w, h } = pattern
             c.save()
             c.fillStyle = colorValue(fallback.foreground, theme)
             c.fillRect(0, 0, w, h)
@@ -251,6 +307,12 @@ export class Images {
         }
         continue
       }
+      resolved = { img, data }
+      break
+    }
+    if (!resolved) return
+    const { img, data } = resolved
+    const paint = (c: Context, w: number, h: number, shadowMask = false, onOpaque?: () => void) => {
       const src = get(fill, 'srcRect'),
         dst = get(fill, 'stretch', 'fillRect')
       const rect = (
@@ -312,8 +374,8 @@ export class Images {
           onOpaque()
       }
       c.restore()
-      break
     }
+    return { ratio: img.width / img.height, paint }
   }
 }
 

@@ -1,3 +1,4 @@
+import type { pictureBullets } from './bullets.js'
 import { outerShadow } from '../drawing/effects.js'
 import { outlineSegment } from '../drawing/compound.js'
 import { type PaintContext } from '../render/pages.js'
@@ -41,6 +42,7 @@ export async function table(
   styles: NodeRef,
   scaleX = 1,
   scaleY = scaleX,
+  bullets?: ReturnType<typeof pictureBullets>,
 ) {
   const options = get(tbl, 'tblPr')
   const { style, builtIn, lastTop, cellTheme, textStyle } = resolveTableStyle(tbl, styles, theme)
@@ -100,6 +102,7 @@ export async function table(
         const ref = cells.map((n) => get(n, 'fillRef')).find(Boolean)
         const left = x
         const body = get(tc, 'txBody')
+        if (bullets && body) await bullets([body], [], false)
         const natural =
           text(page, target, theme, [body], [], tx, a, cellHeight(), false, props, true) ?? 0
         if (last === i + 1) heights[i] = Math.max(heights[i], natural)

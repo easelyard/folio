@@ -27,6 +27,7 @@ import {
   spacing,
   runFormat,
   listLayout,
+  paragraphProperties,
 } from './typography.js'
 
 function paragraphContent(
@@ -413,13 +414,11 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
   c.direction = 'ltr'
+  const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
   for (const [paragraph, para] of children(body, 'p').entries()) {
-    const pp = get(para, 'pPr'),
-      level = num(pp, 'lvl')
-    const key = 'lvl' + (level + 1) + 'pPr'
-    const lists = [...bodies.map((b) => get(b, 'lstStyle')), ...styles]
-    const ps = [pp, ...lists.flatMap((l) => [get(l, key), get(l, 'defPPr')])]
-    const list = listLayout(frame, ps, level, counters, presentation)
+    const properties = paragraphProperties(para, lists, presentation)
+    const { pp, key, level, ps } = properties
+    const list = listLayout(frame, properties, counters, presentation)
     const { lines, base, right, equationAlign } = wrapParagraph(
       frame,
       para,

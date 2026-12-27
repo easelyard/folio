@@ -24,6 +24,7 @@ import {
 } from '../container/package.js'
 import { color, fillNode, matrix, paint, type Context, type Theme } from '../drawing/style.js'
 import type { TextRect } from '../drawing/geometry.js'
+import { pictureBullets } from './bullets.js'
 import { Images } from '../drawing/images.js'
 import { text, type TextLayout } from '../drawing/text.js'
 
@@ -95,6 +96,10 @@ async function render(
       get(layout, 'clrMapOvr', 'overrideClrMapping') ??
       get(master, 'clrMap'),
   }
+  const bullets =
+    pkg instanceof LegacyParts
+      ? undefined
+      : pictureBullets(images, theme, [slide, layout, master, get(pres, 'defaultTextStyle')])
   const layoutShapes = new Map<number, Element>(),
     masterShapes = new Map<string, Element>()
   for (const shape of children(tree(layout))) {
@@ -219,6 +224,17 @@ async function render(
       let textBounds: TextRect = [0, 0, w, h]
       let textLayout: TextLayout | undefined
       const hasText = get(shape, 'txBody')
+      // Slide-authored shapes, including group children, use presentation
+      // defaults. Keep the master cascade for placeholders and template art.
+      const ordinary =
+        !inherited && !ph && shape.localName === 'sp' && !(pkg instanceof LegacyParts)
+      const key = title ? 'titleStyle' : ph && masterType === 'body' ? 'bodyStyle' : 'otherStyle'
+      const bodies = hasText && chain.map((n) => get(n, 'txBody'))
+      const styles = hasText && [
+        ordinary ? undefined : get(master, 'txStyles', key),
+        get(pres, 'defaultTextStyle'),
+      ]
+      if (bullets && bodies && styles) await bullets(bodies, styles, true)
       const shear = skew * flipX * flipY
       if (shape.localName === 'grpSp') {
         const size = get(xf, 'chExt'),
@@ -265,6 +281,7 @@ async function render(
             pkg.xml(pkg.link(pkg.paths.get(pres.ownerDocument)!, 'tableStyles')),
             x,
             y,
+            bullets,
           )
         }
       } else {
@@ -301,21 +318,17 @@ async function render(
       c.restore()
       if (hasText) paintText(c, textBounds)
       function paintText(c: Context, [dx, dy, tw, th]: TextRect, defer?: TextLayout) {
+        if (!bodies || !styles) return
         // Map the centre of a custom text rectangle, keeping the text
         // upright under the shape's own flips and free of inherited shear.
         if (!defer) c.translate(dx - w / 2 + ((dy + (th - h) / 2) * skew) / y, dy - h / 2)
         if (textLayout?.paint) return textLayout.paint(c)
-        // Slide-authored shapes, including group children, use presentation
-        // defaults. Keep the master cascade for placeholders and template art.
-        const ordinary =
-          !inherited && !ph && shape.localName === 'sp' && !(pkg instanceof LegacyParts)
-        const key = title ? 'titleStyle' : ph && masterType === 'body' ? 'bodyStyle' : 'otherStyle'
         text(
           page,
           c,
           theme,
-          chain.map((n) => get(n, 'txBody')),
-          [ordinary ? undefined : get(master, 'txStyles', key), get(pres, 'defaultTextStyle')],
+          bodies,
+          styles,
           chain.map((n) => get(n, 'style', 'fontRef')).find(Boolean),
           tw,
           th,
