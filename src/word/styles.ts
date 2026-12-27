@@ -312,6 +312,7 @@ export class WordStyles {
   private normal?: Element
   private defaultTable?: Element
   private defaults: NodeRef
+  private readonly defaultParagraph: NodeRef
   private lists = new Map<string, Element>()
   private abstracts = new Map<string, Element>()
   private counts = new Map<string, number[]>()
@@ -415,22 +416,23 @@ export class WordStyles {
     this.numberingIndent =
       modern || !enabled(get(settings, 'compat', 'doNotUseIndentAsNumberingTabStop'))
     this.defaultKerning = this.legacy ? 'none' : this.compatibilityMode >= 14 ? 'normal' : 'auto'
-    // ECMA-376 docDefaults leaves missing defaults to the host. Use the
-    // modern Word Normal profile only without a styles part or legacy mode.
-    if (
-      !this.legacy &&
-      !stylePart &&
-      !styles &&
-      (mode === undefined || this.compatibilityMode >= 15)
-    ) {
-      this.defaults = new DOMParser().parseFromString(
+    // ECMA-376 leaves missing defaults to the host. Word supplies Normal
+    // spacing across DOCX compatibility modes when pPrDefault is missing.
+    // An empty pPrDefault cancels it independently of the run defaults.
+    const paragraph = get(this.defaults, 'pPrDefault')
+    if (!this.legacy && !paragraph) {
+      const implicit = new DOMParser().parseFromString(
         '<docDefaults><rPrDefault><rPr><rFonts ascii="Aptos" hAnsi="Aptos" ' +
           'asciiTheme="minorAscii" hAnsiTheme="minorHAnsi"/><sz val="24"/></rPr></rPrDefault>' +
           '<pPrDefault><pPr><spacing line="278" lineRule="auto" after="160"/></pPr></pPrDefault></docDefaults>',
         'application/xml',
       ).documentElement
-      this.generated = get(this.defaults, 'rPrDefault', 'rPr')
-    }
+      this.defaultParagraph = get(implicit, 'pPrDefault', 'pPr')
+      if (!stylePart && !styles && (mode === undefined || modern)) {
+        this.defaults = implicit
+        this.generated = get(implicit, 'rPrDefault', 'rPr')
+      }
+    } else this.defaultParagraph = get(paragraph, 'pPr')
     const normal = this.chain(undefined, this.normal).map((style) => get(style, 'rPr'))
     this.normalSize = runSize([...normal, get(this.defaults, 'rPrDefault', 'rPr')]).em
   }
@@ -732,7 +734,7 @@ export class WordStyles {
       direct,
       ...styles.map((n) => get(n, 'pPr')),
       ...table.map((n) => get(n, 'pPr')),
-      get(this.defaults, 'pPrDefault', 'pPr'),
+      this.defaultParagraph,
     ]
     const runs = [
       ...styles.map((n) => get(n, 'rPr')),
