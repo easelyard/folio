@@ -192,8 +192,8 @@ export function binaryWord(
     if (dop.length >= 544 && !(compatFlags & (1 << 3))) add(compat, 'adjustLineHeightInTable')
     if (compatFlags & (1 << 14)) add(compat, 'doNotWrapTextWithPunct')
     if (compatFlags & (1 << 15)) add(compat, 'doNotUseEastAsianBreakRules')
-    // MS-DOC §2.7.13 T (bit 19) MAY be ignored. Do not synthesize
-    // a DOCX numbering override from this optional binary flag.
+    // MS-DOC §2.7.13 T controls the tab suffix after a list marker.
+    if (compatFlags & (1 << 19)) add(compat, 'doNotUseIndentAsNumberingTabStop')
     if (compatFlags & (1 << 27)) add(compat, 'splitPgBreakAndParaMark')
   }
   const floating = floatingPictures(parts, doc, range(40), range(50))
