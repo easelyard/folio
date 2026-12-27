@@ -17,6 +17,14 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 export const tokens = /[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef\-/]+[-/]?|./gu
 const fullEm = { fullEm: true }
+// Bold design average and the four verification advances (W, i, m, 0)
+// in the same 2048-unit em as Word's automatic DE/DN spacing.
+const boldSamples = new Map([
+  ['Times New Roman', [874, 2048, 569, 1706, 1024]],
+  ['Cambria', [1228, 1969, 644, 1823, 1213]],
+  ['Arial', [980, 1933, 569, 1821, 1139]],
+  ['Calibri', [1098, 1856, 503, 1666, 1038]],
+])
 
 // Word's Latin fit decisions use 4096 subdivisions of a point.
 const unitsPerPixel = (4096 * 3) / 4
@@ -47,6 +55,10 @@ type CellProfile = {
   ligatures?: ReadonlyMap<string, number>
   latin?: Font['latinWidths']
   em: number
+}
+// Simulated weight also advances the full-width punctuation cells.
+function fullCell(text: string, font: Font) {
+  return cellText.test(text) || ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text))
 }
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
 
@@ -129,7 +141,7 @@ export class WordMeasure {
   private readonly kernPairs = new Map<string, number>()
   private readonly cells = new WeakMap<Font, CellProfile | null>()
   private readonly present = new Map<string, boolean>()
-  private readonly compatibleCalibri = new Map<string, boolean>()
+  private readonly compatibleAverage = new Map<string, boolean>()
   private readonly synthesized = new Map<string, boolean>()
   private readonly pairFonts = new WeakMap<Font, Font>()
   private readonly classicScale = new WeakMap<Font, number>()
@@ -329,18 +341,24 @@ export class WordMeasure {
         (family === 'MS UI Gothic' && this.installed(family))) &&
       (((font.japanese || font.legacyLid === 0x0411) && east.test(text)) ||
         (japaneseRun && /^[\x21-\x7e\u00a1-\u00ff\u2010-\u27ff]+$/u.test(text)))
-    if (japanese || (cellText.test(text) && this.installed(family)))
+    if (japanese || (fullCell(text, font) && this.installed(family)))
       return (font.size * font.widthScale) / 256
     return 0
   }
 
-  // Carlito can preserve Calibri's average at a script boundary. Verify
-  // digit advances in the active stack without tracking or kerning.
-  private substitutedAverage(font: Font) {
-    const { name, alias, embedded, bold, italic } = font.identity
-    if (alias || embedded || bold || italic || name.trim().toLowerCase() !== 'calibri') return
-    const face = font.face.replace(/[\d.]+px/, '512px')
-    let matches = this.compatibleCalibri.get(face)
+  // A measured substitute can preserve the exact design average
+  // used at a script boundary. Keep unknown cuts on the browser path.
+  private substitutedAverage(font: Font, regional: boolean) {
+    const { name, alias, embedded, bold, italic, family } = font.identity
+    if (alias || embedded || italic || (bold && !regional)) return
+    if (!family || name.trim().toLowerCase() !== family.toLowerCase()) return
+    if (family === 'Cambria' && font.latinWidths)
+      return font.latinWidths.average / font.latinWidths.em
+    const expected = bold ? boldSamples.get(family) : undefined
+    if (!expected && (bold || family !== 'Calibri')) return
+    const face = font.face.replace(/[\d.]+px/, '2048px')
+    const key = name + '|' + face
+    let matches = this.compatibleAverage.get(key)
     if (matches === undefined) {
       const c = this.standard
       c.save()
@@ -348,13 +366,15 @@ export class WordMeasure {
         c.font = readyFont(face, c.canvas)
         c.letterSpacing = '0px'
         c.fontKerning = 'none'
-        matches = c.measureText('0123456789').width === 5120 * sourceMetrics.Calibri.digit
-        if (this.compatibleCalibri.size < 16) this.compatibleCalibri.set(face, matches)
+        matches = expected
+          ? expected.slice(1).every((n, i) => c.measureText('Wim0'[i]).width === n)
+          : c.measureText('0123456789').width === 20480 * sourceMetrics.Calibri.digit
+        if (this.compatibleAverage.size < 32) this.compatibleAverage.set(key, matches)
       } finally {
         c.restore()
       }
     }
-    if (matches) return sourceMetrics.Calibri.averageWidth
+    if (matches) return expected ? expected[0] / 2048 : sourceMetrics.Calibri.averageWidth
   }
 
   // Balanced Japanese spaces use the Asian half cell, including
@@ -374,15 +394,19 @@ export class WordMeasure {
     return Math.max(0, font.size * scale + font.spacing * font.widthScale)
   }
 
+  scriptAverage(font: Font, regional = false) {
+    return this.averageWidth(font) ?? this.substitutedAverage(font, regional)
+  }
+
   // Automatic DE/DN spacing uses a quarter of the preceding
   // run's full Asian cell or two average Latin advances.
-  readonly scriptGap = (font: Font, balanced = false) => {
+  readonly scriptGap = (font: Font, balanced = false, regional = false) => {
     font = this.authoredFont(font)
     const { size, spacing, widthScale, identity } = font
     // A balanced Latin-to-Japanese boundary uses a full scaled em
     // with the tracking of a double-byte cell.
     if (balanced && !font.japanese) return Math.max(0, (size + 2 * spacing) * widthScale) / 4
-    const average = this.averageWidth(font) ?? this.substitutedAverage(font)
+    const average = this.scriptAverage(font, regional)
     let cell = widthScale
     if (average && !identity.embedded?.eastAsianUnits) {
       const em = textCell(identity)?.unitsPerEm ?? 2048
@@ -502,7 +526,7 @@ export class WordMeasure {
         return
       if (profile.table) {
         for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
-      } else if (!korean && !cellText.test(text)) return
+      } else if (!korean && !fullCell(text, font)) return
     }
     return profile
   }

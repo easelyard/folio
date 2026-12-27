@@ -30,17 +30,49 @@ function koreanHan(ch: string) {
   return hanja?.has(ch) ?? true
 }
 
+// In the absence of a local face, keep the Windows Shift JIS
+// repertoire on its Japanese stack. A local glyph probe takes priority.
+let kanji: Set<string> | null | undefined
+export function japaneseHan(ch: string) {
+  if (kanji === undefined) {
+    try {
+      // WHATWG Shift_JIS lead ranges 81–9F and E0–FC each have
+      // 188 trails, skipping 7F. Only unified ideographs are queried.
+      const bytes = new Uint8Array((31 + 29) * 188 * 2)
+      for (let i = 0; i < bytes.length / 2; i++) {
+        const lead = Math.floor(i / 188)
+        const trail = i % 188
+        bytes[2 * i] = (lead < 31 ? 0x81 : 0xe0 - 31) + lead
+        bytes[2 * i + 1] = (trail < 63 ? 0x40 : 0x41) + trail
+      }
+      kanji = new Set(new TextDecoder('shift_jis').decode(bytes))
+    } catch {
+      kanji = null
+    }
+  }
+  return kanji?.has(ch) ?? true
+}
+
 const hangul = /[\uac00-\ud7a3]/u
 const sans = (ch: string) => (hangul.test(ch) ? 'Malgun Gothic' : undefined)
 const serif = (ch: string) => (hangul.test(ch) ? 'Batang' : undefined)
 const korean = (ch: string) =>
   /[\u4e00-\u9fff]/u.test(ch) && !koreanHan(ch) ? 'Microsoft YaHei' : undefined
-const western = (ch: string) => (/[\u3041-\u30ff\u3400-\u9fff]/u.test(ch) ? 'SimSun' : serif(ch))
+const ideograph =
+  /[\u3001-\u301f\u3041-\u30ff\u3400-\u9fff\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff5e]/u
+const western = (ch: string) => (ideograph.test(ch) ? 'SimSun' : serif(ch))
+const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))
 
-export function regionalFace(family: string) {
+export function regionalFace(family: string, latinOnly = false) {
+  if (latinOnly) {
+    if (family === 'Arial' || family === 'Calibri') return westernSans
+    if (family === 'Times New Roman' || family === 'Cambria') return western
+    if (/^(?:MS Mincho|Yu Gothic(?: Bold)?)$/.test(family)) return sans
+    return
+  }
   if (family === 'Malgun Gothic') return korean
-  if (family === 'SimSun' || family === 'Calibri' || family === 'Century') return serif
-  if (family === 'Arial') return western
+  if (family === 'SimSun' || family === 'Century') return serif
+  if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return western
   if (/^(?:MS Gothic|Yu Gothic(?: Bold)?|Microsoft YaHei|Microsoft JhengHei)$/.test(family))
     return sans
 }

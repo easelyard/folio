@@ -67,7 +67,10 @@ export function fitsGroup(
 // is insufficient. A centered mark has only a quarter em at the edge.
 function terminalSpacing(tail: Item, excess: number, capacity: number, hang: boolean) {
   if (excess <= 0.01 || tail.kind !== 'text') return { trim: 0, overhang: 0 }
-  const closing = tail.font.japanese ? japaneseHang.test(tail.text) : /^[.,]$/.test(tail.text)
+  const closing =
+    tail.font.japanese || tail.font.chinese
+      ? japaneseHang.test(tail.text)
+      : /^[.,]$/.test(tail.text)
   const overhang = hang && closing && excess > capacity + 0.01
   if (!tail.shrink) return { trim: 0, overhang: overhang ? tail.width : 0 }
   const bearing = tail.shrink

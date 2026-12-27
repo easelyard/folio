@@ -116,7 +116,8 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
   function reserve(item: Item, previous?: Item) {
     if (item.kind !== 'text') return
     if (item.text === '\t') return resetSpacing()
-    if ((punctuationSpacing || adjustJapanese) && item.font.japanese) japanese = true
+    if ((punctuationSpacing || adjustJapanese) && (item.font.japanese || item.font.chinese))
+      japanese = true
     // A break after spaces leaves them on the line, but their advances
     // and stretch disappear from the measure of the shorter alternative.
     if (
@@ -204,6 +205,45 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       tail.naturalWidth = undefined
       cursor.x = tail.x + tail.width
     }
+    // A balanced space after a Western word takes the Latin average
+    // once it trails a wrapped line. Keep the space separate from
+    // the preceding ink, outside the measure used for alignment.
+    if (
+      !last &&
+      balanceWidths &&
+      !anchored &&
+      tail?.kind === 'text' &&
+      tail.text === ' ' &&
+      !tail.fitted &&
+      !tail.field
+    ) {
+      const prior = cursor.items.at(-2)
+      const { font } = tail
+      if (
+        prior?.kind === 'text' &&
+        /[\x21-\x7e]$/.test(prior.text) &&
+        !font.spacing &&
+        font.widthScale === 1 &&
+        !font.vertical &&
+        !font.border &&
+        !font.shift &&
+        !font.identity.alias &&
+        !font.identity.embedded &&
+        cursor.items.some(
+          (item) =>
+            item.kind === 'text' &&
+            (item.font.regional || item.font.latinOnly) &&
+            east.test(item.text),
+        )
+      ) {
+        const average = font.eastAsianCell ? 0.5 : measurement.scriptAverage(font, true)
+        if (average) {
+          tail.naturalWidth = tail.width
+          tail.width = font.size * average
+          cursor.x = tail.x + tail.width
+        }
+      }
+    }
     // A hanging Japanese mark in binary Word starts at the margin,
     // even on a left-aligned line. Distribute the remaining space.
     let layout = metrics
@@ -225,7 +265,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       hangJapanese &&
       cursor.items.length > 1 &&
       tail?.kind === 'text' &&
-      tail.font.japanese &&
+      (tail.font.japanese || tail.font.chinese) &&
       japaneseHang.test(tail.text) &&
       cursor.x - end > capacity + middleSpace + scripts / 2 + 0.01
     ) {
@@ -235,6 +275,22 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
+    // Justified Chinese distributes even a final compressed line.
+    // Modern Latin-only text can hang a final full cell without
+    // enabling East Asian compression inside the word.
+    if (
+      last &&
+      cursor.x > end + 0.01 &&
+      tail?.kind === 'text' &&
+      align === 'both' &&
+      (hangClosing || hangJapanese)
+    ) {
+      if (tail.font.latinOnly && !classicJapanese && hangable.test(tail.text)) {
+        tail.overhang = tail.width
+        layout = { ...metrics, align: 'distribute' }
+      } else if (tail.font.chinese && tail.shrink && japaneseHang.test(tail.text))
+        layout = { ...metrics, align: 'distribute' }
+    }
     // Even a ragged or final classic line distributes the spaces
     // before a hanging Western mark. Exclude the trailing word space.
     if (style.wrapping.hangWestern && classicJapanese && tail?.kind === 'text') {
@@ -401,8 +457,13 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       !font.shift &&
       prev?.kind === 'text' &&
       prev.font !== label?.font &&
+      !(prev.font.latinOnly && font.latinOnly) &&
       scriptBoundary(prior, text[0])
-        ? measurement.scriptGap(prev.font, balanceWidths && !!font.japanese)
+        ? measurement.scriptGap(
+            prev.font,
+            balanceWidths && !!font.japanese && !font.regional,
+            font.regional,
+          )
         : 0
     const horizontal = !field && !note && !vertical && !pad && !font.shift
     const unspaced = horizontal && !font.spacing && !style.bidi
@@ -410,8 +471,12 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     // bearings available. A proportional substitute already spent them.
     // Kerning between adjacent marks is independent of justification.
     const japaneseText =
-      horizontal && !style.bidi && font.japanese && (!legacy || (punctuationSpacing && unspaced))
+      horizontal &&
+      !style.bidi &&
+      (font.japanese || font.chinese) &&
+      (!legacy || (punctuationSpacing && unspaced))
     const fullMark =
+      !font.latinOnly &&
       (compress || japaneseText) &&
       (!legacy || font.japanese) &&
       length > 0 &&
@@ -431,7 +496,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
     const bearing = fullMark ? length / 2 : 0
     let shrink = japaneseText ? bearing : Math.min(bearing, (font.size * font.widthScale) / 2)
     if (!punctuationSpacing) shrink = 0
-    const japaneseClosing = font.japanese && japaneseHang.test(text)
+    const japaneseClosing = (font.japanese || font.chinese) && japaneseHang.test(text)
     const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     // Both marks must meet their own w:kern threshold (§17.3.2.19).
     // A disabled pair can still tighten when justifying the line.
@@ -704,12 +769,17 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       return need > capacity + adjust + (compress ? shrink : 0) + hang + 0.01
     }
     const hanging =
-      !compress &&
-      overflow &&
+      (font.latinOnly
+        ? !next &&
+          ((classicJapanese && hangJapanese && !punctuationSpacing) ||
+            (!classicJapanese && (hangClosing || hangJapanese)))
+        : !compress && overflow) &&
       cursor.items.length > 0 &&
       cursor.x <= end + 0.01 &&
       (!legacy || font.legacyLid === 0x0411) &&
-      (!legacy && font.japanese ? hangJapanese && japaneseClosing : hangable.test(text))
+      (!legacy && (font.japanese || font.chinese)
+        ? hangJapanese && japaneseClosing
+        : hangable.test(text))
     // Outside a Korean language run, disabling whole-word wrapping
     // also allows Latin fragments and spaces to start the next line.
     const byLetter =
@@ -839,7 +909,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       const { wholeWords, betweenLetters } = style.wrapping
       const start =
         plain && !japanese && (wholeWords || (font.koreanLanguage && betweenLetters))
-          ? wholeWordStart(cursor.items, text, end - left, wholeWords)
+          ? wholeWordStart(cursor.items, text, end - left, wholeWords, font.latinOnly)
           : -1
       if (start > 0) {
         wrapAt(start)

@@ -56,15 +56,31 @@ function startsWithNote(items: Item[]) {
 // slashes and formatting boundaries. Move it before splitting it.
 export const westernWord = /^[\x21-\x7e’”…]+$/u
 const mixedWord = /^[\x21-\x7e’”…\uac00-\ud7a3]+$/u
-export function wholeWordStart(items: Item[], text: string, room: number, hangul: boolean) {
-  const wordPart = hangul ? mixedWord : westernWord
+export function wholeWordStart(
+  items: Item[],
+  text: string,
+  room: number,
+  hangul: boolean,
+  latinOnly = false,
+) {
+  // In the Latin-only slot a fallback ideograph remains part of
+  // its space-delimited word, even across a change of typeface.
+  const wordPart = latinOnly
+    ? /^[\x21-\x7e’”…\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+$/u
+    : hangul
+      ? mixedWord
+      : westernWord
   if (!wordPart.test(text)) return -1
   let start = items.length
   while (start) {
     const item = items[start - 1]
     if (!plainText(item)) return -1
     if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
-    if (!wordPart.test(item.text)) return -1
+    if (
+      !wordPart.test(item.text) ||
+      (latinOnly && !item.font.latinOnly && !westernWord.test(item.text))
+    )
+      return -1
     if (item.text.endsWith('-')) break
     // A hanging indent can make the following line narrower.
     room -= item.width
@@ -444,7 +460,12 @@ export function finishLine(
   // Stretching a field after it was aligned would move its tab anchor.
   const justify =
     !alignedTab &&
-    (align === 'distribute' || (!last && align === 'both')) &&
+    (align === 'distribute' ||
+      (!last &&
+        align === 'both' &&
+        !items.every(
+          (item) => item.kind === 'text' && item.font.latinOnly && item.text !== ' ',
+        ))) &&
     !items.some((item) => item.kind === 'text' && item.fitted)
   // Leading balanced spaces are indentation. A space following a
   // reference, like an interword space, stays in the justified field.
@@ -452,7 +473,13 @@ export function finishLine(
   const japanese =
     metrics.compress &&
     visible > start &&
-    items.some((item, i) => i >= start && i < visible && item.kind === 'text' && item.font.japanese)
+    items.some(
+      (item, i) =>
+        i >= start &&
+        i < visible &&
+        item.kind === 'text' &&
+        (item.font.japanese || item.font.chinese),
+    )
   let extra = Math.max(0, end - used)
   if (japanese && (used > end || (extra && justify))) {
     extra = adjustJapaneseLine(items, start, visible, used - end, metrics.hangClosing, justify)

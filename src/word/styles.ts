@@ -18,7 +18,7 @@ import {
   officeStyle,
   type LatinWidths,
 } from '../fonts/latinWidths.js'
-import { fontSelector, regionalFace } from './fontSlots.js'
+import { japaneseHan, fontSelector, regionalFace } from './fontSlots.js'
 import { sequence } from './sequence.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import { browserTextCell, documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
@@ -128,6 +128,9 @@ export interface Font extends MeasuredFont, LineFont {
   japanese?: boolean
   japaneseLanguage?: boolean
   koreanLanguage?: boolean
+  chinese?: boolean
+  latinOnly?: boolean
+  regional?: boolean
   yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
@@ -846,7 +849,7 @@ export class WordStyles {
     const ascii = this.fontName(props, 'ascii', script)!
     const east = this.fontName(props, 'eastAsia', script)!
     const latin = make(ascii)
-    const asian = make(east, true)
+    let asian = make(east, true)
     if (this.legacy) {
       const latinOnly =
         this.balanceWidths &&
@@ -857,8 +860,26 @@ export class WordStyles {
     }
     const high = this.fontName(props, 'hAnsi', script)!
     const same = high.name.toLowerCase() === ascii.name.toLowerCase()
-    if (same && /^Times New Roman$/i.test(east.name))
-      return { latin, asian: latin, latinOnly: true }
+    // MS-OI29500 §2.1.88. An East Asian Times New Roman request
+    // with equal ASCII and high ANSI uses only the Latin slot.
+    // It can still need fallback ink, without automatic DE/DN gaps.
+    const latinOnly = same && /^Times New Roman$/i.test(east.name)
+    if (latinOnly) {
+      const id = latin.identity
+      const cells = this.fonts && documentCells(this.fonts)
+      if (
+        !cells ||
+        rotate ||
+        id.alias ||
+        id.embedded ||
+        !id.family ||
+        !regionalFace(id.family, true) ||
+        cells.declaredCss(id.name)
+      )
+        return { latin, asian: latin, latinOnly: true }
+      latin.latinOnly = true
+      asian = latin
+    }
 
     // Construct a distinct high ANSI face only if a character uses it.
     // Decorations applied to the run after resolution carry over too.
@@ -894,7 +915,7 @@ export class WordStyles {
     let symbols: Map<string, Font> | undefined
     const ansiGlyph = (ch: string) => {
       const font = highAnsi()
-      if (!this.fonts || this.compatibilityMode < 12 || !'·▪○◦■●▶‣'.includes(ch)) return font
+      if (!this.fonts || this.compatibilityMode < 12 || !'·▪○◦■●▶‣‧◆✓★'.includes(ch)) return font
       const prior = symbols?.get(ch)
       if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
@@ -913,24 +934,43 @@ export class WordStyles {
         declaredPreset: highPreset === undefined ? declaredPreset : highPreset,
       })
       if (ch !== '·' && slot.identity.name === name && !slot.latinWidths)
-        slot.latinWidths = wordSymbolWidths(slot.identity, this.fonts)
+        slot.latinWidths = wordSymbolWidths(slot.identity, this.fonts, ch)
       cache.set(ch, slot)
       return slot
     }
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
-    const slot = fontSelector(
-      latin,
-      asian,
-      ansiGlyph,
-      hint,
-      /^zh(?:-|$)/i.test(language ?? ''),
-      charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
-    )
+    const chinese = /^zh(?:-|$)/i.test(language ?? '')
+    // A Latin-only run can still need an individual symbol fallback.
+    const slot = latinOnly
+      ? (text: string) =>
+          latin.identity.family === 'Times New Roman' && text.charCodeAt(0) >= 128
+            ? ansiGlyph(text[0])
+            : latin
+      : fontSelector(
+          latin,
+          asian,
+          ansiGlyph,
+          hint,
+          chinese,
+          charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
+        )
     const { family, alias } = asian.identity
     if (alias || !family || asian.identity.embedded) return { latin, asian, slot }
-    const fallback = regionalFace(family)
+    if (
+      chinese &&
+      !latinOnly &&
+      this.fonts &&
+      !documentCells(this.fonts).declaredCss(asian.identity.name)
+    )
+      asian.chinese = true
+    const fallback = regionalFace(family, latinOnly)
     if (!fallback) return { latin, asian, slot }
+    const westernSlot = /^(?:Calibri|Century|Cambria|Arial|Times New Roman)$/.test(family)
+    const japaneseSource =
+      latinOnly && chinese && /^(?:MS Mincho|Yu Gothic(?: Bold)?)$/.test(family) && this.fonts
+        ? documentCells(this.fonts)
+        : undefined
 
     // Resolve only an East Asian grapheme that needs another face.
     // Preserve the original request and any decorations applied later.
@@ -939,14 +979,20 @@ export class WordStyles {
     let keepAsian: boolean | undefined
     const select = (segment: string) => {
       const chosen = slot(segment)
-      if (chosen !== asian) return chosen
-      const name = fallback(segment[0])
+      if (chosen !== asian || (latinOnly && segment.charCodeAt(0) < 128)) return chosen
+      const name =
+        japaneseSource &&
+        /^[\u3400-\u9fff]$/u.test(segment) &&
+        (japaneseSource.missingIdeograph(asian.identity, segment) ??
+          (japaneseSource.missingCjk(asian.identity) && !japaneseHan(segment)))
+          ? 'Microsoft YaHei'
+          : fallback(segment[0])
       if (!name) return asian
       if (first?.identity.name === name) return first
       if (second?.identity.name === name) return second
-      // Calibri and Century use Batang for uncovered Hangul. Probe
-      // only at the first such syllable and preserve any CSS subset.
-      if (family === 'Calibri' || family === 'Century') {
+      // The Western cuts can have independent CJK registrations.
+      // Check coverage once, preserving every CSS subset.
+      if (westernSlot) {
         if (keepAsian === undefined) {
           const cells = this.fonts && documentCells(this.fonts)
           const face = asian.identity
@@ -958,18 +1004,23 @@ export class WordStyles {
         }
         if (keepAsian) return asian
       }
-      const { ink, underline, underlineColor, declaredPreset } = asian
+      const { ink, underline, underlineColor, border, declaredPreset } = asian
       const face = Object.assign(make({ name, declared: false }, true), {
+        latinOnly,
+        regional: westernSlot,
+        chinese: asian.chinese,
+        ...(latinOnly ? { japanese: false } : {}),
         ink,
         underline,
         underlineColor,
+        border,
         declaredPreset,
       })
       if (first) second = face
       else first = face
       return face
     }
-    return { latin, asian, slot: select }
+    return { latin, asian, slot: select, latinOnly }
   }
 
   font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {

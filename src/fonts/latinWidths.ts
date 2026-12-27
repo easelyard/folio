@@ -600,7 +600,9 @@ function measuredOffice(name: string, cut: number, modern = true) {
   })
 }
 
-// Only use a measured style on a matching, fully loaded registration.
+const threeCuts = new Set([0, 1, 2])
+
+// Only use a measured style on a matching, fully loaded family.
 // A missing italic can slant the upright cut, or embolden a lighter
 // italic. Keep explicit aliases, embedded faces and missing weights intact.
 export function registeredLatin(
@@ -614,7 +616,21 @@ export function registeredLatin(
   const cells = documentCells(fonts)
   const family = identity.alias ?? identity.name.trim()
   if (identity.alias && (!identity.embedded || !cells.supplied.has(family))) return
-  const cuts = cells.registeredCuts(family)
+  let cuts = cells.registeredCuts(family)
+  // An installed three-cut family can also synthesize bold italic
+  // from italic. Verify that choice and all three source cuts below.
+  if (
+    !cuts &&
+    !identity.alias &&
+    identity.bold &&
+    identity.italic &&
+    profile &&
+    profile.cuts[1] !== profile.cuts[2] &&
+    profile.cuts[2] === profile.cuts[3] &&
+    cells.localFamily(family) &&
+    cells.matchesAscii(family, 3, measuredOffice(name, 1, modern)!)
+  )
+    cuts = threeCuts
   if (!cuts?.has(0)) return
   // Three supplied Aptos cuts identify both weights and both styles.
   // Only fill the remaining cut after checking all three pair tables.
@@ -664,6 +680,19 @@ export function wordSymbolFace(
   if (!registered && (alias || embedded)) return
   const name = identity.name.trim()
   const source = name.toLowerCase()
+  if (source === 'times new roman') {
+    if (!'‧‣◆✓★'.includes(ch)) return
+    const cells = documentCells(fonts)
+    if (
+      !cells.missingLatin(identity) &&
+      !(cells.localFamily(name) && cells.missingSymbol(identity, ch))
+    )
+      return
+    if (ch === '◆') return 'Cambria Math'
+    if (ch === '✓' || ch === '★') return 'Segoe UI Symbol'
+    return 'Times New Roman'
+  }
+  if ('‧◆✓★'.includes(ch)) return
   if (
     ch === '·'
       ? source !== 'bell mt'
@@ -695,16 +724,20 @@ export function wordSymbolFace(
 
 // Only symbol slots use these advances. Word retains the ordinary
 // Cambria Math symbol width even when GDI compresses simulated bold.
-const romanSymbols = { '▪': 726, '○': 1237, '◦': 726, '■': 1237, '●': 1237, '‣': 717 }
+const romanSymbols = { '‧': 512, '▪': 726, '○': 1237, '◦': 726, '■': 1237, '●': 1237, '‣': 717 }
 export function wordSymbolWidths(
   identity: FontIdentity,
   fonts: ReadonlyMap<string, string>,
+  ch: string,
 ): LatinWidths | undefined {
   const { alias, embedded, bold, italic, name } = identity
   if (alias || embedded) return
   const cells = documentCells(fonts)
   if (
     !cells.missingLatin(identity) &&
+    // A local substitute can cover the Latin alphabet while relying
+    // on a different font for individual marks.
+    !(name === 'Times New Roman' && cells.localFamily(name) && cells.missingSymbol(identity, ch)) &&
     !(
       bold &&
       name === 'Cambria Math' &&
@@ -717,9 +750,14 @@ export function wordSymbolWidths(
   if (name === 'Times New Roman')
     return { ...base, average: [821, 823, 874, 844][cut], symbols: romanSymbols }
   if (name === 'Cambria Math')
-    return { ...base, average: 1260, simulatedBold: true, symbols: { '▶': 1711 } }
+    return { ...base, average: 1260, simulatedBold: true, symbols: { '▶': 1711, '◆': 1711 } }
   if (name === 'Segoe UI Symbol')
-    return { ...base, average: 1444, simulatedBold: true, symbols: { '‣': 832 } }
+    return {
+      ...base,
+      average: 1444,
+      simulatedBold: true,
+      symbols: { '‣': 832, '✓': 1534, '★': 1706 },
+    }
 }
 
 // A partial installation may resolve an italic request to its upright

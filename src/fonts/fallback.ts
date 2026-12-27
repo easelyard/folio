@@ -192,7 +192,7 @@ export function narrowFace(c: CanvasRenderingContext2D, bold: boolean, italic: b
 // CJK fallback glyphs often have identical advances. Require two glyphs
 // whose ink is independent of the fallback, and check that the fallback
 // stacks actually produce different glyphs without the selected face.
-function coversCjk(c: CanvasRenderingContext2D, primary: string) {
+function coversCjk(c: CanvasRenderingContext2D, primary: string, single?: string) {
   if (readyFont(primary) !== primary) return
   const style = primary.slice(0, primary.indexOf('"'))
   function same(prefix: string, glyph: string) {
@@ -202,6 +202,20 @@ function coversCjk(c: CanvasRenderingContext2D, primary: string) {
     const a = measureBounds(c, glyph)
     c.font = readyFont(prefix + '"MS Mincho", "SimSun", "Batang", "Noto Serif CJK JP", serif')
     const b = measureBounds(c, glyph)
+    // Missing ink metrics or a non-finite advance cannot prove fallback.
+    if (
+      single &&
+      ![a, b].every(
+        (m) =>
+          m.advance > 0 &&
+          Number.isFinite(m.advance) &&
+          m.inkLeft !== undefined &&
+          m.inkRight !== undefined &&
+          m.inkAscent !== undefined &&
+          m.inkDescent !== undefined,
+      )
+    )
+      return true
     return (
       a.advance === b.advance &&
       a.inkLeft === b.inkLeft &&
@@ -210,6 +224,7 @@ function coversCjk(c: CanvasRenderingContext2D, primary: string) {
       a.inkDescent === b.inkDescent
     )
   }
+  if (single) return same(primary, single)
   // A subset may only include one script. Stop at two independent
   // matches, without depending on the text in the current paragraph.
   let matches = 0,
@@ -246,14 +261,19 @@ class PresenceProbe {
 
 // The browser cannot enumerate installed faces. A loaded CSS subset can
 // cover the document's text while lacking the Latin sample entirely.
-function availability(c: CanvasRenderingContext2D, primary: string, sample = 'Wim03') {
+function availability(
+  c: CanvasRenderingContext2D,
+  primary: string,
+  sample = 'Wim03',
+  alternate = 'serif',
+) {
   if (readyFont(primary) !== primary) return
   const width = (tail: string) => {
     c.font = primary + tail
     return c.measureText(sample).width
   }
   const a = width('monospace')
-  const b = width('serif')
+  const b = width(alternate)
   // Zero or non-finite widths cannot establish presence or absence.
   if (a > 0 && b > 0 && Number.isFinite(a + b)) return a === b
 }
@@ -327,6 +347,14 @@ class DocumentCells {
 
   // A loaded CSS subset can cover the text but omit the Latin probe.
   // Keep its paint stack without treating it as a verified local face.
+  declaredCss(name: string) {
+    try {
+      return this.cssFamily(name.trim())
+    } catch {
+      return true
+    }
+  }
+
   loadedCss(name: string) {
     try {
       return this.cssFamily(name.trim(), true)
@@ -647,7 +675,15 @@ class DocumentCells {
     c.save()
     try {
       c.letterSpacing = '0px'
-      const present = availability(c, font + ', ', symbol)
+      // Generic families often share a fallback for stars and check
+      // marks. A symbol-only face may not cover the Latin probe.
+      const alternate =
+        '◆✓★'.includes(symbol) &&
+        !this.cssFamily('Segoe UI Symbol') &&
+        !this.cssFamily('Noto Sans Symbols 2')
+          ? '"Segoe UI Symbol", "Noto Sans Symbols 2", serif'
+          : undefined
+      const present = availability(c, font + ', ', symbol, alternate)
       let fallback = present === false
       // Both generic stacks can reach the same Windows symbol face.
       // Test these triangles again with two distinct local fonts.
@@ -778,6 +814,24 @@ class DocumentCells {
   // An absent Latin sample alone cannot establish missing East Asian coverage.
   missingCjk(identity: FontIdentity) {
     return this.missingLatin(identity) && this.coversCjk(identity) === false
+  }
+
+  // A full-width advance does not establish that a Japanese face
+  // covers a Chinese ideograph. Require distinct ink from fallback.
+  private readonly glyphs = new Map<string, boolean>()
+  missingIdeograph(identity: FontIdentity, ch: string) {
+    const { name, bold, italic } = identity
+    const font = primaryFont(name, bold, italic) + ', '
+    const key = font + ch
+    if (this.glyphs.has(key)) return this.glyphs.get(key)
+    if (this.glyphs.size >= limit || !this.localFamily(name) || !this.layout.context) return
+    try {
+      const missing = coversCjk(this.layout.context, font, ch) === false
+      this.glyphs.set(key, missing)
+      return missing
+    } catch {
+      // Leave uncertain coverage to the browser.
+    }
   }
 
   // Verify actual coverage independently of the Latin face probe.

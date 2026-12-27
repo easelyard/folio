@@ -46,7 +46,13 @@ function balancedSpace(
     return measurement.balancedSpace(asian)
   if (custom) return
   const ideograph = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u
-  if (ideograph.test(previous.text) && ideograph.test(next)) return latin.size / 2
+  if (ideograph.test(previous.text) && ideograph.test(next)) {
+    if (latin.koreanLanguage && previous.font.regional) {
+      const average = measurement.scriptAverage(latin, true)
+      if (average) return latin.size * average
+    }
+    return latin.size / 2
+  }
 }
 
 export class Layout {
