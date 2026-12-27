@@ -1,8 +1,10 @@
 import type { Edge } from './model.js'
+import { measuredAsianWidths, type MeasuredAsian } from '../fonts/wordAsianWidths.js'
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
   missingBatangChe,
+  missingKoreanWidths,
   nirmalaWidths,
   officeStyle,
   type LatinWidths,
@@ -119,6 +121,7 @@ export interface Font extends MeasuredFont, LineFont {
   yenSign?: boolean
   latinWidths?: LatinWidths
   localLatin?: LatinWidths
+  measuredAsian?: MeasuredAsian
   partialLatin?: { symbols: string[]; widths: LatinWidths }
   legacyLid?: number
   legacyCell?: ReturnType<typeof eastAsianCell>
@@ -222,6 +225,12 @@ function asianMetrics(identity: FontIdentity) {
     return fullEm
   return asianCells.get(family) ?? familyCell(identity)
 }
+
+const romanCharsets = new Map([
+  ['Malgun Gothic', 'Batang'],
+  ['Microsoft YaHei', 'SimSun'],
+  ['Microsoft JhengHei', 'PMingLiU'],
+])
 
 function paintFamily(face: string) {
   return '"' + face.replace(/["\\\r\n]/g, '') + '", ' + localCjkFallback(face)
@@ -399,6 +408,29 @@ export class WordStyles {
       if (alt && (altPresent || secondary)) stack.push(alt)
       if (fallback && !altPresent) stack.push(fallback)
       return { name: stack[0], stack }
+    }
+    // A roman declaration selects a regional serif for a
+    // missing CJK declaration. A Western-only local alternate cannot
+    // cover that charset. Keep supplied and CSS alternates authoritative.
+    if (
+      fallback &&
+      present === false &&
+      this.alternates.roman.has(name.trim().toLowerCase()) &&
+      cells?.missingCjk(fontIdentity(name)) &&
+      !asianMetrics(fontIdentity(name))
+    ) {
+      const western =
+        alt &&
+        altPresent &&
+        !substitute(this.fonts, alt) &&
+        cells.localFamily(alt) &&
+        cells.coversCjk(fontIdentity(alt)) === false
+      if (!altPresent || western) {
+        const serif =
+          romanCharsets.get(fallback) ??
+          (western && fallback === 'Yu Gothic' ? 'BIZ UDMincho Medium' : fallback)
+        return { name: serif, charset: serif }
+      }
     }
     if (alt && altPresent) return { name: alt }
     // The charset suggests a script. A known East Asian face still
@@ -876,10 +908,15 @@ export class WordStyles {
     const resolved = this.resolveFace(authored)
     let name = resolved.name
     const requested = fontIdentity(name, this.pkg.fonts, bold, italic)
-    const inferred = name === authored && this.missingFace(requested, east)
-    let identity = requested
     const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
+    const measuredAsian =
+      this.fonts && !rotate && !resolved.stack && (this.legacy || this.compatibilityMode >= 12)
+        ? measuredAsianWidths(requested, this.fonts, widthScale !== 1)
+        : undefined
+    const missingCell = measuredAsian?.cell && eastAsianCell(measuredAsian.cell)
+    const inferred = name === authored && (missingCell ?? this.missingFace(requested, east))
+    let identity = requested
     const bare = this.noLeading || (!this.legacy && widthScale !== 1)
     let fixedWidths: LatinWidths | undefined
     let retained: LatinWidths | undefined
@@ -979,7 +1016,7 @@ export class WordStyles {
         ? asianCells.get('Batang')
         : typeof inferred === 'object'
           ? (wordPitch(selected, authored, inferred, bare) ?? inferred)
-          : (missingPitch ?? this.cellMetrics(selected, east, authored, bare))
+          : (missingCell ?? missingPitch ?? this.cellMetrics(selected, east, authored, bare))
     const vertical = reference ? 'superscript' : setting(props, 'vertAlign')
     const lifted = vertical === 'superscript' || vertical === 'subscript'
     const subscript = vertical === 'subscript'
@@ -1002,9 +1039,9 @@ export class WordStyles {
         : ''
     let widths: LatinWidths | undefined
     if (shapeLatin && this.fonts) {
-      // Binary FFNs share the unkerned Nirmala cuts. Retained
-      // advances and inferred pitch substitutions are DOCX-only.
-      if (this.legacy) widths = nirmalaWidths(identity)
+      // Binary FFNs share unkerned Nirmala and Korean advances.
+      // Retained and inferred pitch substitutions remain DOCX-only.
+      if (this.legacy) widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
       else if (this.compatibilityMode >= 12)
         widths =
           retained ?? fixedWidths ?? latinWidths(identity, this.fonts, kerning === 'normal', modern)
@@ -1023,7 +1060,9 @@ export class WordStyles {
       (stack?.slice(0, -1).map(paintFamily).join('') ?? '') +
       (paintAlias ? '"' + paintAlias + '", ' : '') +
       (!east && !stack && name === authored ? aptosPrefix(this.fonts, identity) : '') +
-      family(target, east, japanese, this.pkg.fonts, alternates, office)
+      (measuredAsian?.fallback
+        ? paintFamily(target) + measuredAsian.fallback
+        : family(target, east, japanese, this.pkg.fonts, alternates, office))
     const underline = property(props, 'u')
     const shd = property(props, 'shd')
     const background =
@@ -1039,6 +1078,7 @@ export class WordStyles {
       noLigatures,
       features,
       openTypePairs,
+      measuredAsian,
       // Local BatangChe bitmap strikes round half-width letters up at odd
       // pixel sizes. Use the same design scale for layout and painting.
       forceLargeEm:

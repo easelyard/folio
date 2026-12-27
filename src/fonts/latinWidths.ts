@@ -1,6 +1,7 @@
 import { clusters, joinedClusters, officeCuts, officeRows, officePairs } from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
+import { missingAsian } from './wordAsianWidths.js'
 import { aptosWidths, aptosStyle, pairTable, romanMetrics, slant } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 
@@ -428,21 +429,12 @@ const batangChe: LatinWidths = {
   },
 }
 
-// The localized name can have an independent registration. Preserve
-// caller-supplied faces and CSS subsets under either spelling.
-function missingKorean(
-  identity: FontIdentity,
-  fonts: ReadonlyMap<string, string>,
-  english: string,
-  localized: string,
-) {
-  const name = identity.name.trim() === localized ? english : localized
-  const cells = documentCells(fonts)
-  return (
-    !fonts.has(name.toLowerCase()) &&
-    cells.missingCjk(identity) &&
-    cells.missingCjk({ ...identity, name })
-  )
+export function missingKoreanWidths(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  const { family, bold, italic, alias, embedded } = identity
+  if (alias || embedded || italic || (family !== 'Malgun Gothic' && family !== 'Batang')) return
+  const localized = family === 'Batang' ? '바탕' : '맑은 고딕'
+  if (!missingAsian(identity, fonts, family, localized)) return
+  return family === 'Batang' ? batang : malgunWidths[Number(bold)]
 }
 
 export function missingBatangChe(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
@@ -451,7 +443,7 @@ export function missingBatangChe(identity: FontIdentity, fonts: ReadonlyMap<stri
     !identity.embedded &&
     !identity.italic &&
     /^(BatangChe|바탕체)$/i.test(identity.name.trim()) &&
-    missingKorean(identity, fonts, 'BatangChe', '바탕체')
+    missingAsian(identity, fonts, 'BatangChe', '바탕체')
   )
     return batangChe
 }
@@ -680,11 +672,7 @@ export function latinWidths(
   const { family, alias, embedded, bold, italic } = identity
   if (alias || embedded) return
   if (family === 'Century') return century
-  if ((family === 'Malgun Gothic' || family === 'Batang') && !italic) {
-    const localized = family === 'Batang' ? '바탕' : '맑은 고딕'
-    if (!missingKorean(identity, fonts, family, localized)) return
-    return family === 'Batang' ? batang : malgunWidths[Number(bold)]
-  }
+  if (family === 'Malgun Gothic' || family === 'Batang') return missingKoreanWidths(identity, fonts)
   const cut = Number(bold) * 2 + Number(italic)
   if (family === 'Cambria') return cambriaWidths[cut]
   const aptos = aptosWidths(identity, modern)

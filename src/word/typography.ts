@@ -422,7 +422,8 @@ export class WordMeasure {
       }
       return profile
     }
-    const { family, name, alias, embedded } = font.identity
+    const { name, alias, embedded } = font.identity
+    const family = font.identity.family ?? (font.measuredAsian && name.trim())
     if (!family || alias || embedded) return
     const korean = family === 'Batang' || family === 'Malgun Gothic'
     if (korean && (!text || !/^[\uac00-\ud7a3]+$/u.test(text))) return
@@ -434,7 +435,7 @@ export class WordMeasure {
         family === 'Yu Gothic Bold' || family === 'Yu Mincho Demibold'
           ? (japaneseFamily(name)?.[0] ?? family)
           : family
-      const regular = japaneseWidths.get(base)
+      const regular = font.measuredAsian ?? japaneseWidths.get(base)
       if (!regular && !korean && !singleWeight.test(family)) return
       const bold = font.identity.bold ? regular?.bold : undefined
       const widths = bold ?? regular
@@ -448,7 +449,12 @@ export class WordMeasure {
       // An installed single-weight face still needs the simulated
       // weight's extra design unit before scaling.
       profile = null
-      if (!local || em === 256 || (!korean && !widths?.fractional && font.identity.bold)) {
+      if (
+        font.measuredAsian ||
+        !local ||
+        em === 256 ||
+        (!korean && !widths?.fractional && font.identity.bold)
+      ) {
         // Separate calibrated runs from complex scripts and punctuation
         // when the line coalesces adjacent searchable fragments.
         const ink = local
@@ -460,7 +466,12 @@ export class WordMeasure {
           scale: widths?.fractional
             ? font.widthScale
             : scaledAverage(average, font.widthScale) / average,
-          extra: Number(font.identity.bold && !bold && family !== 'Malgun Gothic'),
+          extra: Number(
+            font.identity.bold &&
+              (font.measuredAsian
+                ? !!font.measuredAsian.simulatedBold
+                : !bold && family !== 'Malgun Gothic'),
+          ),
           ligatures: !local && !font.noLigatures && !font.spacing ? widths?.ligatures : undefined,
           ink,
           substitute: !local,
