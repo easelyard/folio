@@ -377,6 +377,12 @@ export async function fillOverlay(
   return pattern ?? undefined
 }
 
+// Mask, effect and camera rasters share the same allocation limits.
+export function rasterSize(w: number, h: number) {
+  const ratio = Math.min(1, 2048 / Math.max(w, h), Math.sqrt(2_000_000 / (w * h)))
+  return [Math.max(1, Math.floor(w * ratio)), Math.max(1, Math.floor(h * ratio))]
+}
+
 function effectLayer(c: Context, w: number, h: number) {
   if (!(w > 0 && h > 0)) return
   const m = c.getTransform()
@@ -384,20 +390,16 @@ function effectLayer(c: Context, w: number, h: number) {
     sy = Math.hypot(m.c, m.d)
   if (!Number.isFinite(w * sx + h * sy) || !sx || !sy) return
   const tile = document.createElement('canvas')
-  const ratio = Math.min(
-    1,
-    2048 / Math.max(w * sx, h * sy),
-    Math.sqrt(2_000_000 / (w * sx * h * sy)),
-  )
-  tile.width = Math.max(1, Math.floor(w * sx * ratio))
-  tile.height = Math.max(1, Math.floor(h * sy * ratio))
+  const [width, height] = rasterSize(w * sx, h * sy)
+  tile.width = width
+  tile.height = height
   const ctx = tile.getContext('2d')
   if (!ctx) return
   ctx.scale(tile.width / w, tile.height / h)
   return { tile, ctx }
 }
 
-function copyPen(ctx: Context, c: Context) {
+export function copyPen(ctx: Context, c: Context) {
   ctx.lineWidth = c.lineWidth
   ctx.lineJoin = c.lineJoin
   ctx.lineCap = c.lineCap

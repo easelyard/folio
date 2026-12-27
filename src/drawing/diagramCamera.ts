@@ -10,6 +10,38 @@ import {
 } from '../container/package.js'
 import { percentage } from './typography.js'
 
+// Explicit spherical angles override the preset, including zeroes.
+// The observed OffAxis2Left basis has no roll.
+export function cameraView(camera: NodeRef, w: number, h: number) {
+  const preset = attr(camera, 'prst')
+  const rot = get(camera, 'rot')
+  const iso = preset === 'isometricOffAxis2Left'
+  if (!camera || !preset || (!iso && !(rot && preset.startsWith('perspective')))) return
+  const zoom = percentage(camera, 'zoom', 1)
+  const lat = rot ? num(rot, 'lat', NaN) / 60000 : 18
+  const lon = rot ? num(rot, 'lon', NaN) / 60000 : 26
+  const rev = rot ? num(rot, 'rev', NaN) / 60000 : 0
+  const explicit = attr(camera, 'fov') !== undefined
+  const fov = iso || !explicit ? 0 : num(camera, 'fov', NaN) / 60000
+  if (
+    !(zoom > 0 && zoom <= 8 && fov >= 0 && fov < 180) ||
+    ![lat, lon, rev].every((angle) => angle >= 0 && angle < 360)
+  )
+    return
+  // The observed perspective presets keep approximately the same
+  // focal distance in CSS pixels across frame and slide sizes. An
+  // authored field of view uses the frame's diagonal instead.
+  const factor =
+    iso || explicit
+      ? (2 * Math.tan((fov * Math.PI) / 360)) / Math.hypot(w, h)
+      : 1 / (preset.includes('Extreme') ? 720 : 1440)
+  const axes = new DOMMatrix()
+    .rotate(-rev)
+    .rotateAxisAngle(1, 0, 0, -lat)
+    .rotateAxisAngle(0, 1, 0, -lon)
+  return { axes, zoom, factor }
+}
+
 // Only the quick style's direct scene projects the complete diagram.
 // A manual drawing, a local camera or a disabled coherent view retains
 // the persisted node transforms.
@@ -40,34 +72,9 @@ export function diagramCamera(
     if (yes(attr(props, 'coherent3DOff')) || (name && name !== attr(style, 'uniqueId'))) return
   }
   const camera = get(style, 'scene3d', 'camera')
-  const preset = attr(camera, 'prst')
-  const rot = get(camera, 'rot')
-  const iso = preset === 'isometricOffAxis2Left'
-  if (!camera || !preset || (!iso && !(rot && preset.startsWith('perspective')))) return
-  // The observed OffAxis2Left basis has no roll. Explicit spherical
-  // angles override the preset, including an explicit zero.
-  const zoom = percentage(camera, 'zoom', 1)
-  const lat = rot ? num(rot, 'lat', NaN) / 60000 : 18
-  const lon = rot ? num(rot, 'lon', NaN) / 60000 : 26
-  const rev = rot ? num(rot, 'rev', NaN) / 60000 : 0
-  const explicit = attr(camera, 'fov') !== undefined
-  const fov = iso || !explicit ? 0 : num(camera, 'fov', NaN) / 60000
-  if (
-    !(zoom > 0 && zoom <= 8 && fov >= 0 && fov < 180) ||
-    ![lat, lon, rev].every((angle) => angle >= 0 && angle < 360)
-  )
-    return
-  // The observed perspective presets keep approximately the same
-  // focal distance in CSS pixels across frame and slide sizes. An
-  // authored field of view uses the frame's diagonal instead.
-  const factor =
-    iso || explicit
-      ? (2 * Math.tan((fov * Math.PI) / 360)) / Math.hypot(w, h)
-      : 1 / (preset.includes('Extreme') ? 720 : 1440)
-  const axes = new DOMMatrix()
-    .rotate(-rev)
-    .rotateAxisAngle(1, 0, 0, -lat)
-    .rotateAxisAngle(0, 1, 0, -lon)
+  const view = cameraView(camera, w, h)
+  if (!view) return
+  const { axes, zoom, factor } = view
   function point(x: number, y: number, z: number) {
     const p = axes.transformPoint({ x: x - w / 2, y: y - h / 2, z })
     const scale = zoom / Math.max(0.25, 1 - p.z * factor)

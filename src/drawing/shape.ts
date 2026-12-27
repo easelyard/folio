@@ -1,3 +1,4 @@
+import { pictureCamera } from './pictureCamera.js'
 import { connectorEnds } from './markers.js'
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
@@ -341,6 +342,30 @@ export async function paintShape(
     for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
     ctx.restore()
   }
+  // The local surface includes the image, mask, inner shadow and
+  // pen. Keep text and external effects on the ordinary path.
+  const projected =
+    slidePicture &&
+    frame.plane &&
+    bitmap &&
+    !shadow &&
+    !reflection &&
+    !glow &&
+    !heads &&
+    !get(shape, 'txBody') &&
+    !get(pr, 'custGeom') &&
+    ['', 'rect', 'roundRect', 'ellipse'].includes(kind) &&
+    pictureCamera(
+      c,
+      frame.plane,
+      get(scene, 'camera'),
+      props.map((n) => get(n, 'xfrm')).find(Boolean),
+      w,
+      h,
+      outline ? d : 0,
+    )
+  // A valid projection entirely outside the destination has no ink.
+  if (projected === null) return rect
   let bleed = Math.abs(shift)
   if (maskShadow || capture) {
     const reach = c.lineJoin === 'miter' ? c.miterLimit : 1
@@ -410,7 +435,8 @@ export async function paintShape(
         )
     }
   }
-  await ink(c)
+  await ink(projected ? projected.ctx : c)
+  if (projected) projected.draw()
   return rect
 
   async function ink(out: Context, maskOnly = false) {
