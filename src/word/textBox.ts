@@ -27,8 +27,16 @@ export function pageTextBoxes(page: PaperPage) {
         if (align === (horizontal ? 'right' : 'bottom')) return room
         return px(number(get(pos, 'posOffset')?.textContent ?? ''))
       }
-      item.x = axis(true, item.x, size.width - item.width)
-      const y = axis(false, item.y, size.height - item.height)
+      // At a quarter turn a fitted shape grows along the opposite page axis.
+      const extent = get(anchor, 'extent')
+      const turn =
+        item.fill.localName === 'wsp' && pictureTurn(num(get(item.fill, 'spPr', 'xfrm'), 'rot'))
+      const shift =
+        turn && extent
+          ? (item.height - px(num(extent, 'cy')) - (item.width - px(num(extent, 'cx')))) / 2
+          : 0
+      item.x = axis(true, item.x, size.width - item.width) + shift
+      const y = axis(false, item.y, size.height - item.height) - shift
       if (y !== item.y && story === page.items) {
         size.top = Math.max(0, Math.min(size.top, y - 2))
         size.bottom = Math.max(0, Math.min(size.bottom, size.height - y - item.height - 2))
@@ -68,10 +76,15 @@ function layoutGroup(
   const sx = image.width / num(space, 'cx'),
     sy = image.height / num(space, 'cy')
   if (!(sx > 0 && sy > 0 && Number.isFinite(sx + sy))) return
-  const axes = parent
+  const local = new DOMMatrix()
     .rotate(num(xf, 'rot') / 60000)
     .scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+  const axes = parent.multiply(local)
   let fitted = false
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
   for (const fill of members(image.fill)) {
     const group = fill.localName === 'grpSp' || fill.localName === 'wgp'
     if (yes(attr(get(fill, 'cNvPr') ?? get(fill, 'nvPicPr', 'cNvPr'), 'hidden'))) continue
@@ -98,34 +111,48 @@ function layoutGroup(
       const story = get(fill, 'txbx', 'txbxContent')
       if (story) layoutTextBox(layout, child, story, grid)
     }
-    if (Math.abs(child.width - width) > 0.01 || Math.abs(child.height - height) > 0.01) {
-      fitted = true
-      const dx = (child.width - width) / 2,
-        dy = (child.height - height) / 2
-      // A fitted text box grows from its page-space top left. Move the
-      // new centre back into its parent's rotated local coordinates.
-      const delta = axes.inverse().transformPoint({ x: dx, y: dy })
-      child.x += delta.x - dx
-      child.y += delta.y - dy
-      // A box fitting its height retains the line starts it measured
-      // before its centre moved along the parent's horizontal axis.
-      if (!group && child.width === width && delta.x && child.textBox) {
-        for (const item of child.textBox) item.x -= delta.x
+    if (
+      Math.abs(child.width - width) > 0.01 ||
+      Math.abs(child.height - height) > 0.01 ||
+      Math.abs(child.x - x) > 0.01 ||
+      Math.abs(child.y - y) > 0.01
+    ) {
+      if (!group) {
+        const dx = (child.width - width) / 2,
+          dy = (child.height - height) / 2
+        // A fitted text box grows from its page-space top left. Move the
+        // new centre back into its parent's rotated local coordinates.
+        const delta = axes.inverse().transformPoint({ x: dx, y: dy })
+        child.x += delta.x - dx
+        child.y += delta.y - dy
+        // After a sibling has resized the group, Word retains the
+        // measured story origin on the axis that did not change size.
+        if (fitted && child.textBox) {
+          const x = child.width === width ? -delta.x : 0
+          const y = child.height === height ? -delta.y : 0
+          if (x || y) child.textOffset = { x, y }
+        }
       }
+      fitted = true
     }
     items.push(child)
+    // Bounds use the nearest quarter turn, just like the scale axes.
+    const shift = turn ? (child.width - child.height) / 2 : 0
+    left = Math.min(left, child.x + shift)
+    top = Math.min(top, child.y - shift)
+    right = Math.max(right, child.x + child.width - shift)
+    bottom = Math.max(bottom, child.y + child.height + shift)
   }
   if (fitted) {
-    // The page anchor follows the new bounds of the group.
-    let left = Infinity,
-      top = Infinity,
-      right = -Infinity,
-      bottom = -Infinity
-    for (const child of items) {
-      left = Math.min(left, child.x)
-      top = Math.min(top, child.y)
-      right = Math.max(right, child.x + child.width)
-      bottom = Math.max(bottom, child.y + child.height)
+    // Preserve the page-space centre of each descendant when a nested
+    // group takes its children's bounds. Only the root retains its anchor.
+    if (depth) {
+      const delta = local.transformPoint({
+        x: (left + right - image.width) / 2,
+        y: (top + bottom - image.height) / 2,
+      })
+      image.x += delta.x + (image.width - right + left) / 2
+      image.y += delta.y + (image.height - bottom + top) / 2
     }
     image.width = right - left
     image.height = bottom - top

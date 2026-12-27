@@ -184,6 +184,7 @@ async function draw(
           // flip then reads as a half turn.
           c.translate(x + (direction < 0 ? textWidth : 0), y)
           c.scale(direction, 1)
+          if (item.textOffset) c.translate(item.textOffset.x, item.textOffset.y)
           c.beginPath()
           c.rect(0, 0, textWidth, item.textBottom ?? height + 2 * inset)
           c.clip()

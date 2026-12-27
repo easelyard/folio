@@ -67,6 +67,8 @@ export type Item = Box &
         textBox?: Item[]
         /** Clip at the text inset inside the shape. */
         textBottom?: number
+        /** Origin shared by the fitted story and its clip. */
+        textOffset?: { x: number; y: number }
         penInset?: number
         clipTop?: number
         /** Original picture and center offset inside its inline advance. */

@@ -389,11 +389,11 @@ test('Word wraps a text box inside its outline and sizes unwrapped paragraphs to
     align = 'left',
   ) => `<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="${align}"/></w:pPr>
     <w:r><w:rPr><w:rFonts w:ascii="Aptos" w:hAnsi="Aptos"/><w:lang w:val="en-US"/><w:sz w:val="22"/></w:rPr><w:t>${s}</w:t></w:r></w:p>`
-  const shape = (x, story, pen = '', wrap = 'square') => `<w:r><w:drawing><wp:anchor>
+  const shape = (x, story, pen = '', wrap = 'square', rot = 0) => `<w:r><w:drawing><wp:anchor>
     <wp:positionH relativeFrom="page"><wp:posOffset>${x * 12700}</wp:posOffset></wp:positionH>
     <wp:positionV relativeFrom="page"><wp:posOffset>1905000</wp:posOffset></wp:positionV>
     <wp:extent cx="1524000" cy="1270000"/><wp:wrapNone/><a:graphic><a:graphicData>
-      <wps:wsp><wps:spPr><a:prstGeom prst="rect"/>${pen}</wps:spPr>
+      <wps:wsp><wps:spPr><a:xfrm rot="${rot}"/><a:prstGeom prst="rect"/>${pen}</wps:spPr>
       <wps:txbx><w:txbxContent>${story}</w:txbxContent></wps:txbx>
       <wps:bodyPr wrap="${wrap}"><a:noAutofit/></wps:bodyPr></wps:wsp>
     </a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`
@@ -408,6 +408,8 @@ test('Word wraps a text box inside its outline and sizes unwrapped paragraphs to
         ${shape(35, phrase)}
         ${shape(170, phrase, '<a:ln w="254000"><a:solidFill><a:srgbClr val="408080"/></a:solidFill></a:ln>')}
         ${shape(310, text('oak', 'right') + text('green willows and tall pines'), '', 'none')}
+        ${shape(440, text('elm'), '', 'none', 5400000)}
+        ${shape(480, text('elm'), '', 'square', 5400000)}
       </w:p></w:body></w:document>`),
   })
   const items = await page.evaluate(
@@ -424,11 +426,22 @@ test('Word wraps a text box inside its outline and sizes unwrapped paragraphs to
   )
   assert.deepEqual(
     items.map((i) => i.text.trim()),
-    ['bright hold next swift', 'bright hold next', 'swift', 'oak', 'green willows and tall pines'],
+    [
+      'bright hold next swift',
+      'bright hold next',
+      'swift',
+      'oak',
+      'green willows and tall pines',
+      'elm',
+      'elm',
+    ],
   )
-  const [plain, outlined, wrap, oak, pines] = items
+  const [plain, outlined, wrap, oak, pines, fitted, fixed] = items
   assert.ok(Math.abs(outlined.y - plain.y - 40 / 3) < 0.05)
   assert.ok(wrap.y > outlined.y)
   assert.ok(Math.abs(oak.x + oak.width - pines.x - pines.width) < 0.05)
   assert.ok(pines.width > (120 * 4) / 3)
+  // A fitted quarter-turned box keeps the top of its vertical line.
+  assert.ok(Math.abs(fitted.y - fixed.y) < 0.05)
+  assert.ok(Math.abs(fixed.x - fitted.x - 160 / 3) < 0.05)
 })
