@@ -329,6 +329,38 @@ test('Word wraps both sides of an anchored shape across paragraphs', async (t) =
   )
 })
 
+test('Word resolves list number width from the level, paragraph mark and style', async (t) => {
+  const page = await openPage(t)
+  const width = (scale) => (scale ? `<w:rPr><w:w w:val="${scale}"/></w:rPr>` : '')
+  const p = (id, mark, run) => `<w:p><w:pPr><w:pStyle w:val="Heading"/>
+    <w:numPr><w:numId w:val="${id}"/></w:numPr>${width(mark)}</w:pPr>
+    <w:r>${width(run)}<w:t>青山</w:t></w:r></w:p>`
+  const list = (id, scale) => `<w:abstractNum w:abstractNumId="${id}">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>
+    <w:pPr><w:ind w:left="720" w:hanging="720"/></w:pPr>${width(scale)}</w:lvl></w:abstractNum>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles', 'numbering'),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
+      <w:style w:type="paragraph" w:styleId="Heading"><w:rPr><w:rFonts w:ascii="MS Mincho" w:eastAsia="MS Mincho"/>
+        <w:w w:val="95"/><w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:style>
+    </w:styles>`),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">${list(0)}${list(1, 80)}
+      ${[1, 2, 3, 4, 5].map((id) => `<w:num w:numId="${id}"><w:abstractNumId w:val="${id === 4 ? 1 : 0}"/></w:num>`).join('')}
+    </w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p(1, 100, 100)}${p(2)}${p(3, undefined, 100)}${p(4, 100, 75)}${p(5, 100)}
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const labels = items.filter((item) => item.text === '1.').map((item) => item.width)
+  assert.equal(labels.length, 5)
+  const [full, inherited, body, level, mark] = labels
+  assert.equal(mark, full)
+  assert.equal(body, inherited)
+  assert.ok(Math.abs(inherited / full - 0.95) < 0.01)
+  assert.ok(Math.abs(level / full - 0.8) < 0.01)
+})
+
 test('Word keeps a negative anchor fixed when preceding list text wraps', async (t) => {
   const page = await openPage(t)
   const p = (s, shape = '') => `<w:p><w:pPr>

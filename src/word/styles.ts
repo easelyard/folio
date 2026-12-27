@@ -1169,7 +1169,7 @@ export class WordStyles {
       this.fonts && !rotate && !this.legacy && this.compatibilityMode >= 12 && !resolved.stack
         ? localizedAsian(primary, this.fonts)
         : primary
-    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
+    const percent = number(setting(sizeProps, 'w')?.replace(/%$/, ''), 100)
     const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const measuredAsian =
       this.fonts && !rotate && !resolved.stack && (this.legacy || this.compatibilityMode >= 12)

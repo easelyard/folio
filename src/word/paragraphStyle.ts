@@ -189,8 +189,8 @@ export function paragraphStyle(
         suffix,
         justification,
         numberingIndent: styles.numberingIndent,
-        // The paragraph mark supplies a missing numbering size without
-        // carrying its other direct formatting into the label (§17.3.1.29).
+        // The paragraph mark supplies size and width when the numbering
+        // level omits them. Other formatting uses the label's own cascade.
         font: styles.font(
           [markerStyle, ...inherited],
           east.test(marker),
