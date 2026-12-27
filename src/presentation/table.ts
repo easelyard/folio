@@ -16,6 +16,37 @@ import {
 import { text } from '../drawing/text.js'
 import { resolveTableStyle } from './tableStyle.js'
 
+type Rule = { ink: string; width: number; direct: boolean; start: number; end: number }
+type Junction = { left?: Rule; right?: Rule; up?: Rule; down?: Rule; skip?: boolean }
+
+function joinRules({ left, right, up, down, skip }: Junction) {
+  if (skip || !(left?.direct || right?.direct || up?.direct || down?.direct)) return
+  // At a T, stop the perpendicular rule at the near edge of the
+  // continuous one. Overlap its two halves across the seam.
+  function through(a?: Rule, b?: Rule, c?: Rule, d?: Rule) {
+    if (!a || !b || a.ink !== b.ink || a.width !== b.width) return
+    if (c && d && c.width === d.width) return
+    const crossing = Math.min(c?.width ?? Infinity, d?.width ?? Infinity)
+    if (a.width <= crossing) return
+    if (c) c.end = -a.width / 2
+    if (d) d.start = -a.width / 2
+    a.end = crossing / 2
+    b.start = crossing / 2
+    return true
+  }
+  if (through(left, right, up, down) || through(up, down, left, right)) return
+  // Matching sides form a square corner over thinner grid lines.
+  const h = (left?.width ?? 0) > (right?.width ?? 0) ? left : right
+  const v = (up?.width ?? 0) > (down?.width ?? 0) ? up : down
+  if (!h?.direct || !v?.direct || h.ink !== v.ink) return
+  const x = h === left ? right : left
+  const y = v === up ? down : up
+  if ((x && x.width >= h.width) || (y && y.width >= v.width)) return
+  h[h === left ? 'end' : 'start'] = v.width / 2
+  if (x) x[x === left ? 'end' : 'start'] = -v.width / 2
+  if (y) y[y === up ? 'end' : 'start'] = -h.width / 2
+}
+
 function fillMissing(dimensions: number[], extent: number, allowZero = false) {
   const valid = (length: number) => length > 0 || (allowZero && length === 0)
   let known = 0,
@@ -70,10 +101,14 @@ export async function table(
   // Find each merge anchor in the occupied grid, regardless of the
   // declared span on malformed input.
   const anchors: Element[][] = []
+  let joins = false
   for (const [i, row] of grid.entries()) {
     const current: Element[] = []
     anchors.push(current)
     for (const [j, tc] of row.entries()) {
+      joins ||= children(get(tc, 'tcPr') ?? tc).some(
+        (n) => n.localName.startsWith('ln') && get(n, 'solidFill'),
+      )
       const anchor = yes(attr(tc, 'hMerge'))
         ? current[j - 1]
         : yes(attr(tc, 'vMerge'))
@@ -98,8 +133,10 @@ export async function table(
   }
   const lines = rows.map(() => Array<(ctx: Context) => void>())
   const content = rows.map(() => Array<(ctx: Context) => void>())
+  let top: Junction[] = []
   for (const [i, row] of grid.entries()) {
     let x = 0
+    const bottom: Junction[] = []
     for (const [j, tc] of row.entries()) {
       const props = get(tc, 'tcPr') ?? tc
       const merged = yes(attr(tc, 'hMerge')) || yes(attr(tc, 'vMerge'))
@@ -153,20 +190,45 @@ export async function table(
         const ref = direct ? undefined : get(selected, 'lnRef')
         if (!line && !ref) return
         if (shadow) pen = Math.max(pen, resolveStroke(theme, line, ref)?.width ?? 0)
+        let rule: Rule | undefined
+        if (joins) {
+          const axisRow = horizontal && !start ? bottom : top
+          const col = j + Number(!horizontal && !start)
+          const from = (axisRow[col] ??= {})
+          const to = horizontal ? (axisRow[col + 1] ??= {}) : (bottom[col] ??= {})
+          const fill = get(line, 'solidFill')
+          const ink = fill && color(fill, theme, '')
+          const width = px(num(line, 'w'))
+          if (
+            !ref &&
+            width > 0 &&
+            ink?.endsWith('ff') &&
+            (attr(line, 'cap') ?? 'flat') === 'flat' &&
+            (attr(line, 'cmpd') ?? 'sng') === 'sng' &&
+            (attr(get(line, 'prstDash'), 'val') ?? 'solid') === 'solid' &&
+            !get(line, 'custDash')
+          ) {
+            rule = { ink, width, direct: !!direct, start: 0, end: 0 }
+            from[horizontal ? 'right' : 'down'] = to[horizontal ? 'left' : 'up'] = rule
+          } else if (!get(line, 'noFill')) from.skip = to.skip = true
+        }
         lines[i].push((c) => {
           const a = cols[j],
             b = heights[i]
           const x1 = left + (!horizontal && !start ? a : 0),
             y1 = horizontal && !start ? b : 0
+          const before = rule?.start ?? 0,
+            after = rule?.end ?? 0
+          if (rule && (horizontal ? a : b) + before + after <= 0) return
           const outline = stroke(c, theme, a, b, line, ref)
           if (outline)
             outlineSegment(
               c,
               outline,
-              x1,
-              y1,
-              x1 + (horizontal ? a : 0),
-              y1 + (horizontal ? 0 : b),
+              x1 - (horizontal ? before : 0),
+              y1 - (horizontal ? 0 : before),
+              x1 + (horizontal ? a + after : 0),
+              y1 + (horizontal ? 0 : b + after),
               horizontal === start ? 1 : -1,
             )
         })
@@ -214,7 +276,10 @@ export async function table(
     // Apply a merged cell's deficit only after all rows it spans have
     // their own content minima, regardless of the order of columns.
     for (const grow of spans[i]) grow()
+    top.forEach(joinRules)
+    top = bottom
   }
+  top.forEach(joinRules)
   function render(c: Context) {
     for (const layer of c === target ? [fills, lines, content] : [fills, lines]) {
       c.save()

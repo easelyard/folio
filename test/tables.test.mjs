@@ -33,7 +33,10 @@ function deck(id, stored, merge = false) {
  </a:tblStyle>`
         : ''
   const line = `<a:lnB w="25400">${solid('D13366')}</a:lnB>`
-  const side = `<a:lnR w="25400">${solid('3366DD')}</a:lnR>`
+  const side =
+    merge === 'across' && id
+      ? `<a:lnR w="76200">${solid('D13366')}</a:lnR>`
+      : `<a:lnR w="25400">${solid('3366DD')}</a:lnR>`
   const adjacent = merge ? `<a:lnL w="6350">${solid('3366DD')}<a:prstDash val="dash"/></a:lnL>` : ''
   const paired = side.replaceAll('lnR', 'lnL')
   const top = line.replaceAll('lnB', 'lnT')
@@ -69,7 +72,9 @@ function deck(id, stored, merge = false) {
  </a:tblPr><a:tblGrid>${'<a:gridCol w="1016000"/>'.repeat(3)}</a:tblGrid>
  ${
    merge === 'across'
-     ? row(cell('A'), cell('B', top, 'gridSpan="2"'), cell('', top + side, 'hMerge="1"'))
+     ? id
+       ? row(cell('A'), cell('B'), cell('C'))
+       : row(cell('A'), cell('B', top, 'gridSpan="2"'), cell('', top + side, 'hMerge="1"'))
      : row(
          cell('A', adjacent.replaceAll('lnL', 'lnR')),
          cell('B', adjacent + line + solid('F3AD26')),
@@ -146,6 +151,7 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
         bottom: [rgb(165, 220), rgb(325, 220)],
         left: [rgb(60, 180), rgb(60, 260)],
         corner: [rgb(325, 60), rgb(485, 60), rgb(540, 96)],
+        joins: [rgb(380, 141), rgb(220, 221), rgb(384, 221)],
       }
     }, bytes)
   const white = [255, 255, 255],
@@ -184,6 +190,10 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     const sparse = await render(deck(light, stored))
     assert.deepEqual(sparse.colors, [[79, 129, 189], [243, 173, 38], white, white])
   }
+  // The header runs through, the narrow divider stops below the
+  // merged cell, and the bottom border reaches the outer corner.
+  const joined = await render(deck(medium, false, 'across'))
+  assert.deepEqual(joined.joins, [white, [209, 51, 102], [209, 51, 102]])
   const regional = await render(deck(custom, true))
   assert.deepEqual(regional.colors, [
     [192, 80, 77],
