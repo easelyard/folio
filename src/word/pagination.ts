@@ -809,7 +809,9 @@ function paginateBody(
         // A paragraph-relative frame can slide upward by its
         // positive offset before the paragraph must move.
         const bottom = item.wrap
-          ? Math.min(item.height + Math.min(0, item.y), full())
+          ? item.height > full()
+            ? full()
+            : item.height + Math.min(0, item.y)
           : item.y + item.height
         if (bottom <= need || bottom > full()) continue
         const anchor = item.fill.closest('*|anchor')
@@ -856,6 +858,7 @@ function paginateBody(
         lines = p.lines
         if (breakAtBoundary && lines.at(-1)?.pageBreak === true) lines.pop()
       }
+      let oversized = false
       for (const floating of p.floats) {
         const image = vmlFrame(floating, page.even)
         if (image.kind !== 'image') continue
@@ -887,8 +890,19 @@ function paginateBody(
             const extent = (basis === 'page' ? height : page.end - sheet.top) - image.height
             if (align === 'center') image.y = extent / 2
             if (align === 'bottom') image.y = extent
-          } else if (basis === 'paragraph' && image.y > 0)
-            image.y = Math.min(image.y, Math.max(0, available() - image.height))
+          } else if (basis === 'paragraph') {
+            const first = lines[0]?.height ?? 0
+            const offset = Math.min(first, Math.max(0, image.y))
+            if (image.height + offset > full() + 0.01) {
+              // An oversized drawing keeps one full-width line with its
+              // anchor. A positive offset places the picture below that line.
+              oversized = true
+              image.y = offset
+              place(page, [image], ox, oy)
+              continue
+            }
+            image.y = Math.max(page.start - y, Math.min(image.y, available() - image.height))
+          }
           // Bound the exclusion work on pages with many overlapping shapes.
           const areas = (page.drawings ??= [])
           if (areas.length < 96) {
@@ -930,6 +944,7 @@ function paginateBody(
           if (pair > available() && pair <= full()) advance()
         }
         print(lines[i], 0, true)
+        if (oversized && !i && page === firstPage) y = columnEnd()
       }
       // A new page starts its own measurement. The provisional
       // descender only affects flow after an uninterrupted paragraph.
