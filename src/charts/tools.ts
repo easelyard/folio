@@ -20,7 +20,7 @@ import {
 } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
-import { slideColor } from '../drawing/colors.js'
+import { slideColor, tint } from '../drawing/colors.js'
 import { accent, color, fillNode, paint, stroke, type Theme } from '../drawing/style.js'
 import {
   chartColor,
@@ -294,7 +294,15 @@ export function chartContext(
   const pointColor = (g: Group, s: Series, i: number) => {
     const point = s.points[i]
     const byPoint = g.type === 'bar' ? vary : flag(g.node, 'varyColors', circular(g))
-    const base = byPoint ? accent(theme, i) : s.color
+    let base = byPoint ? accent(theme, i) : s.color
+    if (byPoint && roundPlot && flatPie && (classic || !styleId) && s.points.length >= 6) {
+      // Each cycle of six theme accents uses a different tone.
+      // A complete cycle reserves another level in the scale.
+      const levels = 1 + Math.floor(s.points.length / 6)
+      const level = Math.floor(i / 6)
+      const tone = Math.floor((70 * (2 * level + 1 - levels)) / (levels + 1)) / 100
+      if (tone) base = tint(base, 1 - Math.abs(tone), tone < 0 ? 0 : 1) + base.slice(7)
+    }
     const inverted = point && invertNegative(g, s, point)
     const invert = inverted
       ? s.node.getElementsByTagNameNS('*', 'invertSolidFillFmt')[0]

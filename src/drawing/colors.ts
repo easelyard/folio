@@ -26,9 +26,9 @@ function encoded(x: number) {
 function linearMix(channel: number, weight: number, target: number) {
   return encoded(clamp(linear(channel) * weight + target * (1 - weight)))
 }
-export function tint(value: string, weight: number) {
+export function tint(value: string, weight: number, target: 0 | 1 = 1) {
   return value.slice(0, 7).replace(/[a-f0-9]{2}/gi, (hex) =>
-    Math.round(255 * linearMix(parseInt(hex, 16) / 255, weight, 1))
+    Math.round(255 * linearMix(parseInt(hex, 16) / 255, weight, target))
       .toString(16)
       .padStart(2, '0'),
   )

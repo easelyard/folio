@@ -149,7 +149,8 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     let frame: PieFrame | undefined
     if (slice) {
       const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
-      const span = Math.min(maxWidth, Math.max(...lines.map(measure)))
+      const widths = lines.map((line) => Math.min(maxWidth, measure(line)))
+      const span = Math.max(...widths)
       // The slide label frame adds three points on each horizontal
       // side and three points to the full line block.
       const w = flat ? Math.min(ctx.w, span + 6 * pt) : span
@@ -166,10 +167,16 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
           g.node.localName === 'pieChart' &&
           pos === 'bestFit' &&
           labels.length < 256 &&
-          half <= ctx.h / 2 &&
-          show('showLeaderLines')
+          half <= ctx.h / 2
         ) {
-          frame = { at: [x, y], size: [w, h], anchor: slice.outer }
+          frame = {
+            at: [x, y],
+            size: [w, h],
+            anchor: slice.outer,
+            portion: slice.portion,
+            widths,
+            pitch,
+          }
           frames.push(frame)
         }
       }
@@ -179,11 +186,10 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const center = !slice && lines.length === 1 ? cy : Math.max(half, Math.min(ctx.h - half, cy))
     const cx = slice ? x : Math.max(l, Math.min(r, x))
     const first = frame && labels.length === 0
-    const leader = first ? get(pick('leaderLines'), 'spPr', 'ln') : undefined
+    const leader = first && show('showLeaderLines') ? get(pick('leaderLines'), 'spPr', 'ln') : false
     labels.push(() => {
       // Leave mixed or manually positioned rings intact.
-      if (first && frames.length === labels.length && !get(leader, 'noFill'))
-        pieLeaders(ctx, disk, frames, leader)
+      if (first && frames.length === labels.length) pieLeaders(ctx, disk, frames, leader)
       const middleX = frame?.at[0] ?? cx,
         middleY = frame?.at[1] ?? center
       for (const [i, line] of lines.entries()) {

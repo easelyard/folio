@@ -1,7 +1,7 @@
 import { get } from '../container/package.js'
 import { stroke } from '../drawing/style.js'
 import type { Point, Series } from './model.js'
-import type { ChartContext } from './tools.js'
+import { pt, type ChartContext } from './tools.js'
 
 export type Position = [number, number]
 
@@ -99,6 +99,49 @@ export interface PieFrame {
   at: Position
   size: Position
   anchor: Position
+  portion: number
+  widths: number[]
+  pitch: number
+}
+
+// Balance the laid-out text between the radial sides of a sector.
+// Project each line separately so a short second line contributes
+// only its own width.
+function insideSlice(
+  { anchor, portion, widths, pitch }: PieFrame,
+  center: Position,
+  radius: number,
+): Position | undefined {
+  const ux = (anchor[0] - center[0]) / radius,
+    uy = (anchor[1] - center[1]) / radius
+  const angle = Math.PI * Math.min(0.5, portion)
+  const sin = Math.sin(angle),
+    cos = Math.cos(angle)
+  const y = (i: number) => pitch * (i - (widths.length - 1) / 2)
+  function reach(side: number) {
+    const nx = -ux * sin - side * uy * cos,
+      ny = -uy * sin + side * ux * cos
+    return Math.max(
+      ...widths.map((w, i) => (Math.abs(nx) * w) / 2 + (Math.abs(ny) * pitch) / 2 + ny * y(i)),
+    )
+  }
+  const before = reach(-1),
+    after = reach(1)
+  const offset = cos > 1e-6 ? (before - after) / (2 * cos) : 0
+  // The farthest text corner sets the available radial distance.
+  // Keep the same inset from the arc as an explicit inside-end label.
+  const edge = 0.963 * radius
+  let distance = edge
+  for (const [i, width] of widths.entries()) {
+    for (const dx of [-width / 2, width / 2])
+      for (const dy of [y(i) - pitch / 2, y(i) + pitch / 2]) {
+        const side = offset - uy * dx + ux * dy
+        if (Math.abs(side) > edge) return
+        distance = Math.min(distance, Math.sqrt(edge ** 2 - side ** 2) - ux * dx - uy * dy)
+      }
+  }
+  if (before + after > 2 * distance * sin) return
+  return [center[0] + distance * ux - uy * offset, center[1] + distance * uy + ux * offset]
 }
 
 // Keep consecutive colliding labels in slice order. Pack along the
@@ -108,77 +151,101 @@ export function pieLeaders(
   ctx: ChartContext,
   center: Position,
   frames: PieFrame[],
-  line?: Element,
+  line?: Element | false,
 ) {
   const { c, w, h, theme } = ctx
   const count = frames.length
   const touching = (a: PieFrame, b: PieFrame) =>
     Math.abs(a.at[0] - b.at[0]) < (a.size[0] + b.size[0]) / 2 &&
     Math.abs(a.at[1] - b.at[1]) < (a.size[1] + b.size[1]) / 2
-  const start = frames.findIndex((item, i) => !touching(item, frames.at(i - 1)!))
-  if (start < 0) return
-  const order = frames.slice(start).concat(frames.slice(0, start))
   const radius = Math.hypot(frames[0].anchor[0] - center[0], frames[0].anchor[1] - center[1])
-  const leaders: [Position, Position][] = []
+  if (!radius) return
+  const leaders = new Map<Position, Position>()
   const bounded = get(ctx.chart, 'title') || get(ctx.chart, 'legend')
-  for (let i = 0; i < count; ) {
-    const begin = i++
-    while (i < count && touching(order[i - 1], order[i])) i++
-    if (i === begin + 1) continue
-    const group = order.slice(begin, i)
-    const radial = (axis: number) =>
-      group.reduce((sum, f) => sum + f.anchor[axis] - center[axis], 0)
-    const along = Math.abs(radial(0)) > Math.abs(radial(1)) ? 1 : 0
-    const across = 1 - along
-    const side = group[0].anchor[across] - center[across]
-    if (group.some((f) => (f.anchor[across] - center[across]) * side <= 0)) continue
-    group.sort((a, b) => a.anchor[along] - b.anchor[along])
-    const members = new Set(group)
-    const limit = bounded ? center[along] + radius : along ? h : w
-    // Keep tangential movement within the plot when a title or
-    // legend may already occupy the chart margin.
-    let low = bounded ? center[along] - radius : 0,
-      high = limit,
-      sum = 0,
-      used = 0
-    const offsets = group.map(({ at, size }) => {
-      const half = size[along] / 2
-      const offset = used + half
-      used += size[along]
-      sum += at[along] - offset
-      function avoid(position: number, distance: number) {
-        if (at[along] < position) high = Math.min(high, position - distance - offset)
-        else low = Math.max(low, position + distance - offset)
+  function pack(retry = false) {
+    const start = frames.findIndex((item, i) => !touching(item, frames.at(i - 1)!))
+    if (start < 0) return
+    const order = frames.slice(start).concat(frames.slice(0, start))
+    for (let i = 0; i < count; ) {
+      const begin = i++
+      while (i < count && touching(order[i - 1], order[i])) i++
+      if (i === begin + 1) continue
+      const group = order.slice(begin, i)
+      const radial = (axis: number) =>
+        group.reduce((sum, f) => sum + f.anchor[axis] - center[axis], 0)
+      const along = Math.abs(radial(0)) > Math.abs(radial(1)) ? 1 : 0
+      const across = 1 - along
+      const side = group[0].anchor[across] - center[across]
+      if (group.some((f) => (f.anchor[across] - center[across]) * side <= 0)) continue
+      group.sort((a, b) => a.anchor[along] - b.anchor[along])
+      const members = new Set(group)
+      const limit = bounded ? center[along] + radius : along ? h : w
+      // Keep tangential movement within the plot when a title or
+      // legend may already occupy the chart margin.
+      let low = bounded ? center[along] - radius : 0,
+        high = limit,
+        sum = 0,
+        used = 0
+      const offsets = group.map(({ at, size }) => {
+        const half = size[along] / 2
+        const offset = used + half
+        used += size[along]
+        sum += at[along] - offset
+        function avoid(position: number, distance: number) {
+          if (at[along] < position) high = Math.min(high, position - distance - offset)
+          else low = Math.max(low, position + distance - offset)
+        }
+        // Keep a clamped frame from cutting farther into the disk.
+        const gap = Math.max(0, Math.abs(at[across] - center[across]) - size[across] / 2)
+        const distance = Math.abs(at[along] - center[along])
+        // On retry a frame spanning the center can move either way.
+        if (gap < radius && (!retry || distance > half))
+          avoid(center[along], Math.min(distance, half + Math.sqrt(radius ** 2 - gap ** 2)))
+        for (const other of frames)
+          if (
+            !members.has(other) &&
+            Math.abs(at[across] - other.at[across]) < (size[across] + other.size[across]) / 2
+          )
+            avoid(other.at[along], half + other.size[along] / 2)
+        return offset
+      })
+      high = Math.min(high, limit - used)
+      if (low > high) continue
+      const origin = Math.min(high, Math.max(low, sum / group.length))
+      for (const [j, f] of group.entries()) {
+        const target = origin + offsets[j]
+        if (Math.abs(target - f.at[along]) < 0.001) continue
+        f.at[along] = target
+        const end: Position = [...f.at]
+        // Stop at the facing edge. If the arc reaches the frame,
+        // continue parallel to the packed row to avoid crossing lines.
+        const sign = Math.sign(side)
+        const reach = sign * (end[across] - f.anchor[across])
+        end[across] -= sign * Math.min(f.size[across] / 2, Math.max(0, reach))
+        leaders.set(f.anchor, end)
       }
-      // Keep a clamped frame already touching the disk from cutting
-      // any farther into it.
-      const gap = Math.max(0, Math.abs(at[across] - center[across]) - size[across] / 2)
-      if (gap < radius)
-        avoid(
-          center[along],
-          Math.min(Math.abs(at[along] - center[along]), half + Math.sqrt(radius ** 2 - gap ** 2)),
-        )
-      for (const other of frames)
-        if (
-          !members.has(other) &&
-          Math.abs(at[across] - other.at[across]) < (size[across] + other.size[across]) / 2
-        )
-          avoid(other.at[along], half + other.size[along] / 2)
-      return offset
-    })
-    high = Math.min(high, limit - used)
-    if (low > high) continue
-    const origin = Math.min(high, Math.max(low, sum / group.length))
-    for (const [j, f] of group.entries()) {
-      const target = origin + offsets[j]
-      if (Math.abs(target - f.at[along]) < 0.001) continue
-      f.at[along] = target
-      const end: Position = [...f.at]
-      end[across] -= (Math.sign(side) * f.size[across]) / 2
-      leaders.push([f.anchor, end])
     }
   }
-  if (!leaders.length) return
+  pack()
+  // Preserve separated exterior groups while moving any labels
+  // that fit wholly inside their own sector.
+  let moved = false
+  for (const frame of frames) {
+    const at = insideSlice(frame, center, radius)
+    if (!at) continue
+    // Neighboring inset labels can share a single padding strip.
+    const size: Position = [frame.size[0] - 3 * pt, frame.size[1] - 1.5 * pt]
+    const candidate = { ...frame, at, size }
+    if (!frames.some((other) => other !== frame && touching(other, candidate))) {
+      moved = true
+      leaders.delete(frame.anchor)
+      frame.at = at
+      frame.size = size
+    }
+  }
+  // A free gap can make a previously crowded group feasible.
+  if (moved) pack(true)
+  if (!leaders.size || line === false || get(line, 'noFill')) return
   c.save()
   c.strokeStyle = ctx.ink
   c.lineWidth = 1
