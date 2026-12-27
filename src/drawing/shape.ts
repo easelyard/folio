@@ -1,6 +1,6 @@
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
-import { fillOverlay, relief, reflect, pictureShadow } from './effects.js'
+import { fillOverlay, relief, reflect, pictureShadow, sides } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow } from './presets.js'
@@ -37,8 +37,8 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
-  // A front-facing orthographic view hides the extruded side faces.
-  extrude?: boolean
+  // Diagrams supply a projected depth vector or hide the side faces.
+  extrude?: false | DOMPoint
   // Word and Excel place picture borders outside the bitmap.
   // Slides also offset polygon edges and mask shadows with image alpha.
   pictureMode?: 'document' | 'slide'
@@ -245,12 +245,26 @@ export async function paintShape(
       for (const part of paths) await fillPart(ctx, part)
     })
   for (const part of paths) {
-    if (part.fill && brush && frame.extrude !== false) relief(c, props[0], part.path, false)
+    const depth = frame.extrude && (connector ? outline : part.fill) ? frame.extrude : undefined
+    if (depth && brush) sides(c, part.path, depth, w, h, brush)
+    else if (part.fill && brush && frame.extrude === undefined)
+      relief(c, props[0], part.path, false)
     const pending = fillPart(c, part)
     if (pending) await pending
     // Zero-area shapes can carry a fill but only their stroke casts a shadow.
     if (part.fill && brush && w && h) c.shadowColor = 'transparent'
     if (part.fill && (brush || bitmap)) relief(c, props[0], part.path, true)
+    if (depth && brush) {
+      const model = get(pr, 'sp3d')
+      const contour = px(num(model, 'contourW'))
+      if (contour > 0) {
+        c.save()
+        c.lineWidth = contour
+        c.strokeStyle = color(get(model, 'contourClr'), theme)
+        c.stroke(part.path)
+        c.restore()
+      }
+    }
     if (part.stroke && outline && !frame.pictureMode) outlinePath(c, part, outline)
   }
   border(c)

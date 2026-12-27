@@ -1,4 +1,5 @@
 import { paintShape } from './shape.js'
+import { diagramCamera } from './diagramCamera.js'
 import { hierarchy } from './hierarchy.js'
 import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
 import { color, fillNode, type Theme } from './style.js'
@@ -42,6 +43,9 @@ export async function diagram(
   if (!nodes.length) clip()
   if (nodes.length) {
     const group = get(root, 'grpSpPr')
+    const camera = get(group, 'scene3d')
+      ? undefined
+      : diagramCamera(pkg, base, ref, data, nodes, w, h)
     const groupFill = fillNode(group)
     const xf = get(group, 'xfrm')
     const size = get(xf, 'chExt') ?? get(xf, 'ext')
@@ -61,11 +65,22 @@ export async function diagram(
         y = px(num(off, 'y'))
       if (width < 0 || height < 0) continue
       c.save()
+      const props = get(pr, 'sp3d')
+      const depth = camera ? px(num(props, 'extrusionH')) : 0
+      const extrusion = camera?.(
+        c,
+        (x - left) * sx,
+        (y - top) * sy,
+        width * sx,
+        height * sy,
+        px(num(props, 'z')),
+        depth,
+      )
       // Shadows may extend past the diagram. Allow their reach only on
       // the node casting them, keeping adjacent pictures clipped.
       const shadow = get(pr, 'effectLst', 'outerShdw')
       const reach = px(num(shadow, 'blurRad') + num(shadow, 'dist')) * Math.max(sx, sy)
-      clip(Math.min(Math.max(w, h), Math.max(0, reach)))
+      clip(Math.min(Math.max(w, h), Math.max(0, reach + depth)))
       c.scale(sx, sy)
       c.translate(-left, -top)
       c.translate(x + width / 2, y + height / 2)
@@ -82,7 +97,7 @@ export async function diagram(
         props: [pr],
         pr,
         groupFill,
-        extrude: false,
+        extrude: extrusion?.() ?? false,
         w: width,
         h: height,
       })

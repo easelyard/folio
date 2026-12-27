@@ -2,6 +2,41 @@ import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { percentage } from './typography.js'
 import { clamp, fillNode, paint, type Theme, type Context } from './style.js'
 
+// Sweep the silhouette to its rear plane, excluding the front face so
+// translucent fills are painted once. A line sweeps a quadrilateral.
+export function sides(
+  c: Context,
+  path: Path2D,
+  { x, y }: DOMPoint,
+  w: number,
+  h: number,
+  brush: Context['fillStyle'],
+) {
+  if (!Number.isFinite(x + y)) return
+  const steps = Math.min(48, Math.ceil(Math.hypot(x, y)))
+  if (!steps) return
+  const side = new Path2D()
+  c.save()
+  if (!w || !h) {
+    side.moveTo(0, 0)
+    side.lineTo(w, h)
+    side.lineTo(w + x, h + y)
+    side.lineTo(x, y)
+    side.closePath()
+  } else {
+    const mask = new Path2D(path)
+    mask.rect(Math.min(0, x), Math.min(0, y), w + Math.abs(x), h + Math.abs(y))
+    c.clip(mask, 'evenodd')
+    for (let i = 1; i <= steps; i++)
+      side.addPath(path, new DOMMatrix().translate((x * i) / steps, (y * i) / steps))
+  }
+  c.fillStyle = brush
+  c.fill(side)
+  c.fillStyle = 'rgba(0,0,0,.18)'
+  c.fill(side)
+  c.restore()
+}
+
 // Project the shape's local plane. Keep the camera model affine and cap depth
 // and blur work independently of the backing-store size.
 export function project(c: Context, pr: NodeRef) {
