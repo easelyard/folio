@@ -684,8 +684,12 @@ export function formula(
           // Control-size limits use optical forms, with a taller
           // x-height and slightly shorter ascenders and descenders.
           if (!wordPreset || n !== size || !/^[A-Za-z0-9=]+$/.test(atControlSize(key))) return part
+          // Center a stacked italic limit including its terminal bearing.
+          const bearing =
+            location === 'undOvr' && /^[A-Za-z]+$/.test(atControlSize(key, true)) ? small / 40 : 0
           return {
             ...part,
+            width: part.width + bearing,
             above: part.above * (part.above > small * 0.6 ? 0.958 : 1.05),
             below: part.below * 0.89,
           }

@@ -124,7 +124,9 @@ for (const [chars, top, bottom] of [
   ['y', 973, 435], ['β', 1430, 430], ['γχ', 973, 398], ['μ', 956, 398],
   ['ζ', 1382, 422], ['ξ', 1430, 422], ['θ', 1402, 16], ['ψ', 1400, 430],
   ['\u00a0\u2003', 1365, 0], ['.', 240, 0], [',', 232, 280], [':', 912, 0], [';', 912, 280],
-  ['/', 1432, 440], ['()', 1448, 447], ['≠', 1184, 48], ['≤≥', 1288, 112], ['<>', 1216, 40],
+  ['/|', 1432, 440], ['()[]{}', 1448, 447], ['ς', 973, 422], ['!', 1368, 0],
+  ['∑', 1432, 432], ['±', 1352, 208], ['×', 1144, 0], ['÷', 1056, 0], ['−', 656, 0],
+  ['∞', 1000, 0], ['∈', 1184, 0], ['≠', 1184, 48], ['≤≥', 1288, 112], ['<>', 1216, 40],
   ['4', 1372, 0], ['5', 1431, 16], ['7', 1367, 5], ['+', 1229, 56], ['=', 861, 0],
 ] as const) {
   for (const ch of chars) displayInk.set(variant(ch, 'roman', false, true, true), [top, bottom])
@@ -208,6 +210,29 @@ const nestedVariables: typeof alphabets = [
     585, 630, 710, 705, 524, 699, 540, 630, 813, 735, 855, 874,
   ]],
 ]
+
+// Upright punctuation keeps its display advance in Word scripts. Figures
+// and infinity use optical forms even in mixed tokens such as "(12)".
+const scriptSigns = new Map<string, number>()
+// prettier-ignore
+for (const [chars, units] of [
+  ['±÷', 1530], ['×', 1463], ['∑', 1451], ['∈', 1276], ['{}', 793], ['()', 850],
+  ['[]', 717], ['|', 648], [',.', 420], [';:', 540], ['!', 585], ['/', 1004],
+] as const) {
+  for (const ch of chars) scriptSigns.set(ch, units / 2048)
+}
+
+function signWidth(display: string, deep: boolean) {
+  let width = 0
+  for (const ch of display) {
+    let advance = scriptSigns.get(ch)
+    if (ch === '∞') advance = deep ? 1.018 : 0.923
+    else if (/\d/.test(ch)) advance = deep ? 0.595 : 0.579
+    if (!advance) return 0
+    width += advance
+  }
+  return width
+}
 
 function variableWidth(display: string, table = alphabets) {
   let total = 0
@@ -398,7 +423,7 @@ export function symbols(
     // The script forms of the inequality signs use narrower advances.
     // Canvas does not expose the optical ssty substitution.
     const comparison = wordPreset && math?.optical && /^[≥≤]$/.test(display)
-    const deep = math?.nested
+    const deep = math?.nested ?? false
     if (comparison) width = (deep ? 0.675 : 0.625) * n
     // Keep the authored origin when a substitute is wider than
     // the equation slot. Fit its ink after adding the script bearings.
@@ -406,9 +431,11 @@ export function symbols(
     const overhang = math?.blank || fit ? 0 : Math.max(0, advance - width)
     if (math?.optical) {
       // The printed script forms share one optical design per level.
-      const optical = wordPreset && variableWidth(display, deep ? nestedVariables : scriptVariables)
+      const optical =
+        wordPreset &&
+        (variableWidth(display, deep ? nestedVariables : scriptVariables) ||
+          (!math.bold && signWidth(figures ? text : display, deep)))
       if (optical) width = n * optical
-      else if (wordPreset && figures && !math.bold) width = text.length * n * (deep ? 0.595 : 0.579)
       else if (wordPreset && /^[+=−≠]$/.test(display)) width = n * (deep ? 0.744 : 0.73)
       else if (slidePreset && display === '𝑗') width = Math.max(width, n * 0.5)
       else if (figures || (wordPreset && math.grouped && /^[A-Z]+$/.test(text)))
@@ -435,12 +462,22 @@ export function symbols(
       above = nominal.above
       below = nominal.below
       if (math?.grouped && math.optical && /^[0-9A-Za-z]+$/.test(text)) {
-        const ink = scriptInk(text, n, above, below, slidePreset && n < size * 0.7, slidePreset)
-        above = /^[A-Z]+$/.test(text) ? n * 0.635 : ink.above
-        // In script annotations a short ascender (italic t) still
-        // rises above the optical x-height.
-        if (wordPreset && nominal.above > n * 0.55) above = Math.max(above, n * 0.61)
-        below = ink.below
+        // An array uses the optical bounds of its own script level. Small
+        // differences in ascenders and descenders add up over successive rows.
+        const nested = wordPreset ? math.nested : n < size * 0.7
+        const ink = scriptInk(text, n, above, below, nested, slidePreset)
+        const caps = /^[A-Z]+$/.test(text)
+        above = caps ? n * (wordPreset && nested ? 0.677 : 0.635) : ink.above
+        if (wordPreset) {
+          if (figures && text.includes('5')) above = n * (nested ? 0.622 : 0.652)
+          else if (nested && /[ij]/.test(text)) above = Math.max(above, n * 0.709)
+          else if (nominal.above > n * 0.55) above = Math.max(above, n * (nested ? 0.63 : 0.61))
+        }
+        // J and Q retain their shallower tails in the smaller cut.
+        below = wordPreset && caps && nominal.below > n * 0.1 ? n * 0.191 : ink.below
+      } else if (wordPreset && math?.grouped && math.optical && /^[α-ω]+$/.test(text)) {
+        if (above > n * 0.65) above = n * (math.nested ? 0.725 : 0.714)
+        if (below > n * 0.15) below = n * (math.nested ? 0.224 : 0.217)
       }
     } else if (control && /^[A-Z]+$/.test(text)) above = Math.max(top, n * 0.67)
     else if (control && figures) {
@@ -566,8 +603,10 @@ export function symbols(
     // A Word function name follows its own math style. Authored
     // upright names use m:sty="p", including the built-in functions.
     const name = !wordPreset && e.parentElement?.localName === 'fName'
+    // Word's second optical cut already includes the terminal bearing.
     const correctItalic =
       (punctuate || grouped) &&
+      !(wordPreset && nested) &&
       !name &&
       italic &&
       !bold &&
