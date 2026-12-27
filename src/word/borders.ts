@@ -78,6 +78,9 @@ function matches(a: ParagraphBorders, b: ParagraphBorders) {
   return true
 }
 
+// Paragraph ink projects 1.5 pt beyond each end of the text area.
+export const paragraphOverhang = 2
+
 export function paragraphBox(
   styles: WordStyles,
   p: Element,
@@ -104,9 +107,8 @@ export function paragraphBox(
   const bordered =
     !styles.legacy && (sides.some((side) => rules[side]?.width) || !!rules.between?.width)
   const padding = (rule?: Edge) => (rule ? extent(rule) + rule.space : 0)
-  // Word extends a paragraph border 1.5 pt beyond the text area at
-  // both ends. A hanging first line can widen that area.
-  const overhang = bordered ? 2 : 0
+  // A hanging first line can widen the area enclosed by the border.
+  const overhang = bordered ? paragraphOverhang : 0
   const x =
     bounds.left + (bordered ? Math.min(0, bounds.first) : 0) - padding(rules.left) - overhang
   const span = Math.max(0, bounds.right + padding(rules.right) + overhang - x)
@@ -186,6 +188,7 @@ const dashes = new Map([
 export function drawBorders(
   c: CanvasRenderingContext2D,
   box: Box & { borders?: Borders; omitTop?: boolean; omitBottom?: boolean },
+  order: readonly Side[] = sides,
 ) {
   if (!box.borders) return
   const { x, y, width, height } = box
@@ -198,7 +201,7 @@ export function drawBorders(
     if (!rule?.width || rule.shared) return 0
     return Math.min(extent(rule), side === 'top' || side === 'bottom' ? height : width)
   }
-  for (const side of sides) {
+  for (const side of order) {
     const rule = active(side)
     if (!rule?.width) continue
     const horizontal = side === 'top' || side === 'bottom'

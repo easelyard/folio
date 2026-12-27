@@ -667,6 +667,66 @@ test('Word anchors sibling tables to intervening paragraphs inside a cell', asyn
   }
 })
 
+test('Word extends frame shading into indents and paints horizontal rules over corners', async (t) => {
+  const page = await openPage(t)
+  const border = ['top', 'right', 'bottom', 'left']
+    .map(
+      (side, i) =>
+        `<w:${side} w:val="single" w:sz="32" w:space="0" w:color="${['FF0000', '00FF00', '0000FF', 'FF00FF'][i]}"/>`,
+    )
+    .join('')
+  const frame = (x, y, turn, shade) => `<w:p><w:pPr>
+    <w:framePr w:w="1920" w:h="1440" w:hRule="exact" w:hAnchor="page" w:vAnchor="page"
+      w:x="${20 * x}" w:y="${20 * y}" w:wrap="none"/>
+    ${shade ? '<w:shd w:fill="00FFFF"/><w:ind w:left="100" w:right="150"/>' : `<w:pBdr>${border}</w:pBdr>`}
+    <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>
+    <w:textDirection w:val="${turn ? 'tbRl' : 'lrTb'}"/>
+    </w:pPr><w:r><w:t>X</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body><w:p/>
+    ${frame(24, 24, true, false)}${frame(145, 24, false, false)}
+    ${frame(24, 136, false, true)}${frame(145, 136, true, true)}
+    <w:sectPr><w:pgSz w:w="5400" w:h="4560"/>
+      <w:pgMar w:top="240" w:left="240" w:right="240" w:bottom="240"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const ink = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const { width, height } = file.pageSize(0)
+    canvas.width = 3 * width
+    canvas.height = 3 * height
+    await file.renderPage(0, canvas)
+    const c = canvas.getContext('2d')
+    const color = (x, y) => {
+      const [r, g, b] = c.getImageData(4 * x, 4 * y, 1, 1).data
+      return (r << 16) | (g << 8) | b
+    }
+    // Frame one turns the logical right rule into the lower edge.
+    // The shaded frames extend 1.5 pt past each 5 pt and 7.5 pt indent.
+    return [
+      color(25, 100),
+      color(118, 100),
+      color(141, 25),
+      color(245, 25),
+      color(27, 180),
+      color(28, 180),
+      color(113, 180),
+      color(115, 180),
+      color(170, 139),
+      color(170, 140),
+      color(170, 201),
+      color(170, 203),
+    ]
+  })
+  assert.deepEqual(
+    ink,
+    [
+      0x00ff00, 0x00ff00, 0xff0000, 0xff0000, 0xffffff, 0x00ffff, 0x00ffff, 0xffffff, 0xffffff,
+      0x00ffff, 0x00ffff, 0xffffff,
+    ],
+  )
+})
+
 test('Word keeps anchored brackets, fitted runs and equation groups together', async (t) => {
   const page = await openPage(t)
   const rows = ['p+q=1', 'r+s=2', 'x=3,&y=5', 'z+1=0']

@@ -7,7 +7,7 @@ import { applyFont, paintAdvance, paintText } from '../render/advances.js'
 import { floatingLayers, paintLayers } from './legacy/pictures.js'
 import { ascent, cellHeight, runCell, selectionBaseline, type TextItem } from './characters.js'
 import type { Font } from './styles.js'
-import type { Item } from './model.js'
+import type { Item, Side } from './model.js'
 import { drawBorders } from './borders.js'
 import { diagram } from '../drawing/diagram.js'
 import { drawFormula } from '../drawing/math.js'
@@ -256,7 +256,7 @@ async function draw(
     else await images.draw(c, item.fill, w, h, theme)
     c.restore()
   }
-  async function paintItems(items: Item[], vertical = false) {
+  async function paintItems(items: Item[], vertical = false, borderOrder?: readonly Side[]) {
     const layers = items.filter(
       (item): item is ImageItem => item.kind === 'image' && floating(item),
     )
@@ -290,7 +290,7 @@ async function draw(
             c.fillStyle = item.fill
             c.fillRect(x, y, width, height)
           }
-          drawBorders(c, item)
+          drawBorders(c, item, borderOrder)
         } else {
           drawRun(paint, item, host, vertical)
           if (report) reportSlots(item.font, item.text, report)
@@ -328,7 +328,13 @@ async function draw(
       c.clip()
       c.translate(x + (turn > 0 ? width : 0), y + (turn < 0 ? height : 0))
       if (turn) c.rotate((turn * Math.PI) / 2)
-      await paintItems(items, vertical)
+      // At frame corners the physically horizontal rule covers
+      // the vertical one, including when the paragraph is turned.
+      await paintItems(
+        items,
+        vertical,
+        turn ? ['top', 'bottom', 'left', 'right'] : ['left', 'right', 'top', 'bottom'],
+      )
     } finally {
       c.restore()
     }

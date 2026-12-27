@@ -1,4 +1,5 @@
 import { get } from '../container/package.js'
+import { paragraphOverhang } from './borders.js'
 import type { Box, Item } from './model.js'
 import type { Layout } from './paragraph.js'
 import type { PaperPage, Sheet } from './pagination.js'
@@ -107,6 +108,16 @@ function measureFrame({ frame, direction, paragraphs }: Group, layout: Layout, s
     end = 0
   for (const item of items) {
     if (item.kind !== 'rect' || !item.borders) continue
+    // Unbordered shading also extends into the indents. Apply it
+    // after measurement so it cannot widen an auto-sized frame.
+    if (
+      !layout.styles.legacy &&
+      item.fill &&
+      !Object.values(item.borders).some((rule) => rule?.width)
+    ) {
+      item.x -= paragraphOverhang
+      item.width += 2 * paragraphOverhang
+    }
     if (item.borders.left?.width) start = Math.max(start, -item.x)
     if (item.borders.right?.width) end = Math.max(end, item.x + item.width - length)
   }
