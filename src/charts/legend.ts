@@ -16,10 +16,10 @@ export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
   // Respect the existing margin limits on compact charts.
   const classic =
-    (ctx.classic || ctx.standard || ctx.categoryPlot || ctx.xy) &&
+    (ctx.classic || ctx.standard || ctx.measuredLayout || ctx.xy) &&
     ctx.autoPlot &&
     inset <= Math.min(w, h) / (ctx.pieInset || ctx.xy ? 4 : 12) &&
-    !groups.some((g) => g.node.localName.endsWith('3DChart')) &&
+    (ctx.measuredLayout || !groups.some((g) => g.node.localName.endsWith('3DChart'))) &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
   return arrange(ctx, classic)
@@ -68,7 +68,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       h / 4,
       Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
     )
-    const bold = yes(attr(source('b'), 'b') ?? (plain && !(ctx.categoryPlot && rp) ? '0' : '1'))
+    const bold = yes(attr(source('b'), 'b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
     const body = get(heading, 'tx', 'rich', 'bodyPr')
     const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
     const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
@@ -78,7 +78,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     // A slide title leaves a tenth of the width on each side, then
     // reserves its horizontal text padding even at an authored size.
     const fitted =
-      classic && ctx.categoryPlot
+      classic && ctx.measuredLayout
         ? Math.max(n, w * 0.8 - 2 * padding)
         : automatic
           ? Math.min(width, w * 0.85)
@@ -93,7 +93,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
     // The classic title has one padded block, irrespective of line count.
     let pitch = n * (classic && !family ? classicLine : 1.15)
-    if (classic && ctx.categoryPlot && !family) {
+    if (classic && ctx.measuredLayout && !family) {
       const { leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp)
       pitch = n * (leading + externalLeading)
     }
@@ -187,7 +187,7 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   // sample reserves 24 pt independent of the label font. Horizontal rows
   // distribute another 20% of their total measured width between entries.
   const cell =
-    classic && ctx.categoryPlot ? ctx.lineCell(requested, bold, rp).leading * requested : 0
+    classic && ctx.measuredLayout ? ctx.lineCell(requested, bold, rp).leading * requested : 0
   const inline = !!cell && !vertical
   function pack(n: number) {
     const gap = cell ? 0 : n * 0.9

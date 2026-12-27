@@ -122,19 +122,27 @@ export function pie3D(ctx: ChartContext, plot: Plot, output: DataLabels, g: Grou
 function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
   const { c, chart } = ctx
   const view = get(chart, 'view3D')
-  const angle = (Math.min(90, Math.max(-90, num(get(view, 'rotX'), 'val', 30))) * tau) / 360
+  const slide = plot.classic && ctx.measuredLayout
+  const angle =
+    (Math.min(90, Math.max(-90, num(get(view, 'rotX'), 'val', slide ? 0 : 30))) * tau) / 360
   const rotation = ((num(get(view, 'rotY'), 'val') % 360) * tau) / 360
   // MS-OI29500 §2.1.1516: perspective stores twice the vertical
-  // field of view. Zero means 0.1 degree; only rAngAx is orthographic.
+  // field of view. Zero means 0.1 degree. Slide pies keep perspective
+  // even when the chart requests right-angle axes.
   const fov = Math.min(120, Math.max(0, num(get(view, 'perspective'), 'val', 30)) / 2) || 0.1
-  const focal = flag(view, 'rAngAx') ? Infinity : plot.height / (2 * Math.tan((fov * tau) / 720))
+  const tangent = !slide && flag(view, 'rAngAx') ? 0 : Math.tan((fov * tau) / 720)
+  const focal = tangent ? plot.height / (2 * tangent) : Infinity
   const sin = Math.sin(angle),
     cos = Math.cos(angle)
   // MS-OI29500 §2.1.1481: pie hPercent multiplies the default thickness.
-  const depth = 0.25 * Math.min(5, Math.max(0.05, num(get(view, 'hPercent'), 'val', 100) / 100))
-  // Aim at the bottom center of the disk. In orthographic views keep
-  // the silhouette centered instead. Model units are disk radii.
-  const origin = focal === Infinity ? depth / 2 : depth
+  const thickness = Math.min(5, Math.max(0.05, num(get(view, 'hPercent'), 'val', 100) / 100))
+  const depth = (slide ? 0.24 : 0.25) * thickness
+  // For a slide, aim so the upper and lower rims impose the same
+  // vertical fit. The limiting edge switches faces when the view
+  // direction crosses either end of the field of view.
+  const slope = Math.abs(Math.tan(angle))
+  const shift = extent * Math.min(slope, tangent) - (depth / 2) * Math.min(1, tangent * slope)
+  const origin = slide ? depth / 2 + Math.sign(sin) * shift : focal === Infinity ? depth / 2 : depth
   const fit = ctx.autoPlot ? 1 : 0.88
   const w = (fit * plot.width) / 2,
     h = (fit * plot.height) / 2
@@ -152,6 +160,9 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
       if (limit > 0) radius = Math.min(radius, h / limit)
     }
   }
+  // The slide rim has a small model-space inset. Apply it before
+  // the perspective divide so it scales with distance to the camera.
+  if (slide) radius *= 0.973
   const k = radius / focal
   const cx = (plot.l + plot.r) / 2,
     cy = (plot.t + plot.b) / 2
@@ -198,7 +209,10 @@ function diskProjection(ctx: ChartContext, plot: Plot, extent: number) {
       lateral = -k * dx
     return { point, arc, forward, lateral }
   }
-  return { sector, depth, rotation, k, cap, visible: sin < 0 || !k || sin > k * origin }
+  const visible = slide
+    ? Math.abs(sin) > k * (depth / 2 + shift)
+    : sin < 0 || !k || sin > k * origin
+  return { sector, depth, rotation, k, cap, visible }
 }
 
 // Retain the alpha channel of each point's authored paint.

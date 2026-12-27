@@ -18,9 +18,12 @@ function pie(ctx: ChartContext, plot: Plot, { ringLabels }: DataLabels, g: Group
   const { l, r, t, b, width, height } = plot
   const hole = g.type === 'doughnut' ? clamp(num(get(g.node, 'holeSize'), 'val', 50) / 100) : 0
   const rings = g.type === 'doughnut' ? g.series : g.series.slice(0, 1)
+  // Inner rings in a slide doughnut stay concentric. Only the
+  // outermost series can displace slices beyond the chart radius.
+  const firstMovable = ctx.measuredLayout ? rings.length - 1 : 0
   let extra = 0
   if (ctx.autoPlot)
-    for (const s of rings) {
+    for (const s of rings.slice(firstMovable)) {
       for (const p of s.points) if (p?.raw) extra = Math.max(extra, explosion(s.node, p.node))
     }
   const radius = Math.min(width, height) * (ctx.autoPlot ? 0.5 / (1 + extra) : 0.44)
@@ -38,7 +41,7 @@ function pie(ctx: ChartContext, plot: Plot, { ringLabels }: DataLabels, g: Group
       const portion = Math.abs(p.raw) / total
       const end = a + portion * tau,
         mid = (a + end) / 2
-      const explode = radius * explosion(s.node, p.node)
+      const explode = j < firstMovable ? 0 : radius * explosion(s.node, p.node)
       const x = (l + r) / 2 + explode * Math.cos(mid),
         y = (t + b) / 2 + explode * Math.sin(mid)
       c.beginPath()

@@ -1,4 +1,4 @@
-import { attr, get, num } from '../container/package.js'
+import { attr, get, num, yes } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import {
   flag,
@@ -10,7 +10,7 @@ import {
   type Point,
 } from './model.js'
 import { piePosition, roundedShares, type Position } from './pieLabels.js'
-import { type ChartContext } from './tools.js'
+import { pt, type ChartContext } from './tools.js'
 import type { Plot } from './layout.js'
 
 function properties(g: Group, s: Series, p: Point) {
@@ -23,6 +23,31 @@ function properties(g: Group, s: Series, p: Point) {
       name,
     )
   return { point, settings, show, pick }
+}
+
+// A visible best-fit or outside label reserves a band around the
+// entire circle. Respect inherited settings and point-level deletions.
+export function outsidePieLabels(g: Group) {
+  const defaults = get(g.node, 'dLbls')
+  return g.series.some((s, i) => {
+    if (i && g.type !== 'doughnut') return false
+    if (!defaults && !get(s.node, 'dLbls')) return false
+    return s.points.some((p) => {
+      if (!p?.raw) return false
+      const { point, pick, show } = properties(g, s, p)
+      const position = attr(pick('dLblPos'), 'val') ?? 'bestFit'
+      if (
+        (position !== 'bestFit' && position !== 'outEnd') ||
+        show('delete') ||
+        get(point, 'layout', 'manualLayout')
+      )
+        return false
+      return (
+        !!title(point) ||
+        ['showSerName', 'showCatName', 'showVal', 'showPercent', 'showBubbleSize'].some(show)
+      )
+    })
+  })
 }
 
 export type DataLabels = ReturnType<typeof dataLabels>
@@ -80,13 +105,32 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const n = num(rp, 'sz', Math.min(12, size) * 75) / 75
     const foreground = color(get(rp, 'solidFill'), theme, ink)
     const lines = text.split(/\r\n?|\n/, 64)
-    const pitch = n * 1.2
+    const flat =
+      !!slice &&
+      !!ctx.pieInset &&
+      ctx.measuredLayout &&
+      plot.classic &&
+      !get(point, 'layout', 'manualLayout')
+    const bold = !!flat && yes(attr(rp, 'b'))
+    const style = flat ? rp : undefined
+    const pitch = n * (flat ? ctx.lineCell(n, bold, style).leading : 1.2)
     const half = ((lines.length - 1) * pitch + n) / 2
     const maxWidth = slice ? ctx.w : width * 0.6
     if (slice) {
       const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
-      const span = Math.min(maxWidth, Math.max(...lines.map((line) => ctx.measure(line, n))))
-      ;[x, y] = piePosition(pos, [x, y], slice.outer, slice.portion, span, 2 * half, n / 4)
+      const span = Math.min(
+        maxWidth,
+        Math.max(...lines.map((line) => ctx.measure(line, n, bold, style))),
+      )
+      // The slide label frame adds three points on each horizontal
+      // side and three points to the full line block.
+      const w = flat ? Math.min(ctx.w, span + 6 * pt) : span
+      const h = flat ? Math.min(ctx.h, pitch * lines.length + 3 * pt) : 2 * half
+      ;[x, y] = piePosition(pos, [x, y], slice.outer, slice.portion, w, h, n / 4, flat)
+      if (flat) {
+        x = Math.max(w / 2, Math.min(ctx.w - w / 2, x))
+        y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
+      }
     }
     // Outside-end labels can use the chart margin beyond the plot.
     const cy = slice ? y : Math.max(t, Math.min(b, y))
@@ -95,7 +139,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     labels.push(() => {
       for (const [i, line] of lines.entries()) {
         const dy = (i - (lines.length - 1) / 2) * pitch
-        label(line, cx, center + dy, maxWidth, 'center', n, foreground)
+        label(line, cx, center + dy, maxWidth, 'center', n, foreground, bold, style)
       }
     })
   }

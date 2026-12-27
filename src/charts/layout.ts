@@ -4,6 +4,7 @@ import { get, px, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
 import { flag, formatted, scale, title, val } from './model.js'
 import { circular, pt, type ChartContext, type Bounds } from './tools.js'
+import { outsidePieLabels } from './labels.js'
 
 // A label next to an interior axis only reserves its overhang. The plot
 // extends six points past the opposite edge for this calculation.
@@ -238,7 +239,10 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   if (ctx.pieInset) {
     // Fit the plot itself, so its background and frame share the same
     // square as the pie. Keep the title and legend in chart coordinates.
-    const side = Math.min(r - l, b - t)
+    let side = Math.min(r - l, b - t)
+    // The label band spans one eighth of the available diameter,
+    // including the eleven-point margin at each end.
+    if (classic && ctx.measuredLayout && groups.some(outsidePieLabels)) side -= (side + 22 * pt) / 8
     l += (r - l - side) / 2
     t += (b - t - side) / 2
     r = l + side

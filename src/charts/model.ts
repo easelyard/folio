@@ -363,10 +363,10 @@ export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {
     const baseline = percent || !span || 6 * span > Math.max(Math.abs(min), Math.abs(max))
     const lo = baseline ? Math.min(min, 0) : min
     const hi = baseline ? Math.max(max, 0) : max
-    const room = percent ? 0 : (hi - lo) * 0.05
+    const room = percent ? 0 : (hi - lo) * (options.padding ?? 0.05)
     const margin = (hi - lo || 1) * 1.1 * (options.slide.padding ?? 0)
     // A narrow category range that omits zero extends half its data span
-    // towards zero, while the far end keeps the normal five percent.
+    // towards zero. Radar axes omit padding at the far end.
     const near = options.slide.category && !baseline ? span / 2 : room
     min = margin ? Math.min(lo, min - margin) : lo ? lo - (lo > 0 ? near : room) : 0
     max = margin ? Math.max(hi, max + margin) : hi ? hi + (hi < 0 ? near : room) : 0

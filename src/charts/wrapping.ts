@@ -55,7 +55,7 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
   const tick = outsideTick(ctx, axis)
   // Category offsets adjust either orientation by a quarter cell per
   // hundred percent. Preserve the axis-specific default clearance.
-  const category = ctx.categoryPlot && axis?.localName === 'catAx'
+  const category = ctx.measuredLayout && axis?.localName === 'catAx'
   const shift = ((offset - 1) * cell) / 4
   const gap = Math.max(tick, category ? clearance + shift : offset * clearance)
   const half = (cell + clearance) / 2

@@ -87,14 +87,24 @@ export function chartContext(
   const slide = presentation && groups.length > 0
   const automatic = slide && !manual
   const xy = automatic && groups.every((g) => g.numeric)
-  // Detached legacy chart parts lack an OOXML namespace.
-  const categoryChart =
+  // Detached legacy chart parts lack an OOXML namespace. Preserve
+  // authored title and legend positions.
+  const slideLayout =
     slide &&
     !!space.namespaceURI &&
-    groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName)) &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
+  const categoryChart =
+    slideLayout &&
+    groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName))
   const categoryPlot = automatic && categoryChart
+  const radarPlot = automatic && slideLayout && groups.every((g) => g.type === 'radar')
+  const roundPlot =
+    automatic &&
+    slideLayout &&
+    groups.every((g) => g.node.localName === 'pieChart' || g.node.localName === 'doughnutChart')
+  const disk = automatic && slideLayout && groups.every((g) => g.node.localName === 'pie3DChart')
+  const measuredLayout = categoryPlot || radarPlot || roundPlot || disk
   // Only complete, valid inner rectangles can set the numeric width
   // before laying out labels. Partial ones inherit the measured bounds.
   function plotBox(bounds?: Bounds) {
@@ -153,7 +163,7 @@ export function chartContext(
       'Arial, "Microsoft YaHei", sans-serif'
     // Titles keep their normal pair kerning. Category, legend and axis
     // labels use individual glyph advances for both layout and painting.
-    const kerning = categoryPlot ? (title ? 'auto' : 'none') : undefined
+    const kerning = measuredLayout ? (title ? 'auto' : 'none') : undefined
     return { requested: resolved, identity, face: css, size: n, spacing: 0, widthScale: 1, kerning }
   }
   // Share the requested face's measured cell with label(), which reports
@@ -385,17 +395,22 @@ export function chartContext(
     classic,
     standard,
     categoryPlot,
+    measuredLayout,
     fixedCategory,
     innerPlot,
     xy,
     themeInk,
     // Keep flat auto pies square. The compact layout uses the unscaled
     // chart type size even when the legend has to shrink to fit.
-    pieInset: automatic && flatPie ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4) : 0,
+    pieInset:
+      roundPlot || (automatic && flatPie)
+        ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4)
+        : 0,
     // Slide plots share a text-relative heading and margin. Preserve
-    // authored rectangles and the separate radar layout.
+    // authored rectangles and compact views.
     autoPlot:
       xy ||
+      radarPlot ||
       (automatic &&
         groups.every((g) =>
           ['line', 'area', 'bar', 'scatter', 'pie', 'doughnut'].includes(g.type),
