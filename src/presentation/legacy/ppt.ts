@@ -132,6 +132,13 @@ export function binarySlides(
     const scheme =
       !isMaster && !(slideFlags & 2) ? colors(recordsOnSlide, master.scheme) : master.scheme
     const styles = isMaster ? master.styles : masterStyles(recordsOnSlide, master.styles)
+    // Ordinary slide shapes take the type 4 text style from the
+    // Environment. Master art and placeholders keep the master cascade.
+    const other = defaults.get(4)
+    const ordinaryStyles =
+      !isMaster && other
+        ? masterStyles(recordsOnSlide, new Map(master.styles).set(4, other))
+        : styles
     const page = parts.create(path, isMaster ? 'sldMaster' : 'sld')
     if (!isMaster && !(slideFlags & 1)) page.setAttribute('showMasterSp', '0')
     const common = add(page, 'cSld')
@@ -232,6 +239,7 @@ export function binarySlides(
       const plain = kind === 202 || !!phId || kind === 75 || kind === 0
       fill(pr, opts, !line && !plain, group, kind === 75)
       drawOutline(pr, opts, line || !plain)
+      const ordinary = !phId && !numberField && !local.has(769) && index === undefined
       if (
         addText(
           parts,
@@ -240,7 +248,7 @@ export function binarySlides(
           opts,
           fonts,
           scheme,
-          styles,
+          ordinary ? ordinaryStyles : styles,
           textType,
           master.kerning,
           slideNumber,
