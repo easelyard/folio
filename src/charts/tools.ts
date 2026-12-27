@@ -1,4 +1,5 @@
-import { measureAdvance, paintAdvance } from '../render/advances.js'
+import { layoutAdvance, measureAdvance, paintAdvance } from '../render/advances.js'
+import { missingLatinWidths } from '../fonts/latinWidths.js'
 import { browserTextCell, documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import {
   digitEm,
@@ -168,6 +169,29 @@ export function chartContext(
     }
     return browserTextCell(cell, 'chart')
   }
+  // Resolve a missing cut once per chart. Keep a whole run on the
+  // browser shaping path when its script or any glyph is unknown.
+  const advances = new Map<string, ReturnType<typeof missingLatinWidths>>()
+  function nominal(font: MeasuredFont) {
+    if (!theme.fonts || font.kerning === undefined) return
+    const { name, bold, italic } = font.identity
+    const key = font.kerning + (Number(bold) * 2 + Number(italic)) + ':' + name
+    if (!advances.has(key))
+      advances.set(key, missingLatinWidths(font.identity, theme.fonts, font.kerning !== 'none'))
+    return advances.get(key)
+  }
+  function designWidth(text: string, selected: MeasuredFont) {
+    const widths = nominal(selected)
+    if (!widths || /[^\x20-\x7e]/.test(text)) return
+    let em = 0
+    for (let i = 0; i < text.length; i++) {
+      const units = widths.units(text[i])
+      if (!units) return
+      em += units / widths.em
+      if (i && widths.pair) em += widths.pair(text.charCodeAt(i - 1), text.charCodeAt(i))
+    }
+    return em * selected.size
+  }
   function measure(
     text: string,
     n: number,
@@ -175,13 +199,16 @@ export function chartContext(
     style?: NodeRef,
     title?: { family?: string },
   ) {
-    return measureAdvance(layout, text, font(n, bold, style, title)).advance
+    const selected = font(n, bold, style, title)
+    return designWidth(text, selected) ?? measureAdvance(layout, text, selected).advance
   }
   // A missing face can make measured fallback digits wider than the
   // numeric cells used to choose the major unit. Keep caller overrides.
   function tickDigit(n: number, bold: boolean, style?: NodeRef) {
     if ((!categoryPlot && !fixedCategory) || !theme.fonts) return
-    const { identity } = font(n, bold, style)
+    const selected = font(n, bold, style)
+    if (nominal(selected)) return
+    const { identity } = selected
     const em = !identity.alias && digitEm(identity)
     if (em && documentCells(theme.fonts).missingLatin(identity)) return em * n
   }
@@ -200,7 +227,14 @@ export function chartContext(
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
     const selected = font(n, bold, style, title)
-    const measured = measureAdvance(layout, text, selected, { maxWidth: limit })
+    const target = designWidth(text, selected)
+    const natural = measureAdvance(layout, text, selected, target ? undefined : { maxWidth: limit })
+    const measured =
+      target && natural.advance
+        ? layoutAdvance(text, { ...selected, widthScale: target / natural.advance }, target, {
+            maxWidth: limit,
+          })
+        : natural
     const width = measured.advance
     const origin = x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
     const left = x === 0 && y === 0 ? origin : Math.max(0, Math.min(w - width, origin))

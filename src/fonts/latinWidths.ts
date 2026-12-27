@@ -9,6 +9,7 @@ import {
 } from './officeAdvances.js'
 import * as data from './latinWidthData.js'
 import { documentCells } from './fallback.js'
+import { bundledFamilies } from './family.js'
 import { missingAsian } from './wordAsianWidths.js'
 import { aptosWidths, aptosStyle, pairTable, romanMetrics, slant } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
@@ -1086,6 +1087,64 @@ export function deviceLatinWidths(
     pair: adjustment,
     positioned: table.probePair,
   }
+}
+
+const calibriAscii = data.calibriBases.map((letters, cut) => {
+  const marks = data.calibriPunctuation[cut >> 1]
+  const ascii = [
+    ...marks.slice(0, 16),
+    ...Array<number>(10).fill(sourceMetrics.Calibri.digit * 2048),
+    ...marks.slice(16, 23),
+    ...letters.slice(0, 26),
+    ...marks.slice(23, 29),
+    ...letters.slice(26),
+    ...marks.slice(29),
+  ]
+  if (cut % 2) {
+    // Forward and backward slashes are the only slanted exceptions.
+    ascii[47 - 32] = cut === 1 ? 794 : 889
+    ascii[92 - 32] = cut === 1 ? 787 : 870
+  }
+  return ascii
+})
+
+// Use the known pair adjustments where available, otherwise nominal
+// advances. The substitute's kerning belongs to its own outlines.
+// A registered fallback or a caller-provided CSS subset has priority.
+export function missingLatinWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  kern: boolean,
+) {
+  const { name, bold, italic, alias, embedded } = identity
+  if (alias || embedded) return
+  const cells = documentCells(fonts)
+  const cut = Number(bold) * 2 + Number(italic)
+  let row: readonly number[]
+  switch (name.trim().toLowerCase()) {
+    case 'calibri':
+      if (
+        bundledFamilies.has(fonts) ||
+        fonts.has('carlito') ||
+        !cells.missingLatin({ ...identity, name: 'Carlito' })
+      )
+        return
+      row = calibriAscii[cut]
+      break
+    case 'arial':
+      row = data.arialAscii[Number(bold)]
+      break
+    case 'times new roman':
+      row = data.timesAscii[cut]
+      break
+    default: {
+      const metrics = deviceLatinWidths(identity, fonts, kern)
+      if (!metrics || metrics.compressed || metrics.simulatedBold) return
+      return metrics
+    }
+  }
+  if (cells.missingLatin(identity))
+    return { em: 2048, units: (ch: string) => row[ch.charCodeAt(0) - 32] ?? 0, pair: undefined }
 }
 
 export function latinWidths(
