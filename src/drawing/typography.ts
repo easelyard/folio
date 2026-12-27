@@ -1,7 +1,12 @@
 import { readyFont } from '../fonts/ready.js'
 import { applyFont, fontAvailable, measureAdvance, type TextAdvance } from '../render/advances.js'
 import { documentCells } from '../fonts/fallback.js'
-import { fontIdentity, type MeasuredFont, type FontIdentity } from '../fonts/metrics.js'
+import {
+  fontIdentity,
+  windowsCell,
+  type MeasuredFont,
+  type FontIdentity,
+} from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import {
@@ -36,6 +41,7 @@ export type Run = {
   markerInk?: string
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
+  verticalOrigin?: { across: number; baseline: number }
   eastScript?: string
   kernFace?: string
   stopFace?: string
@@ -72,6 +78,7 @@ export type Row = {
   left: number
   bullet?: Run & { offset: number; rtl: boolean; symbolHeight?: number }
   inkCenter?: number
+  columnCenter?: number
   trailing?: string
   manualBreak?: boolean
   endRatio?: number
@@ -337,6 +344,26 @@ function textShadow(rs: NodeRef[], theme: Theme): Run['shadow'] {
   }
 }
 
+// Vertical Japanese glyphs use the ideographic origin, capped at the
+// ascent for traditional one-em cells. Canvas paints the horizontal
+// forms, so transfer the difference between the two cell centers.
+function verticalOrigin(identity: FontIdentity, size: number) {
+  const { family } = identity
+  if (
+    identity.alias ||
+    !family ||
+    !/^(Meiryo|Yu Gothic|Yu Mincho|UD Digi Kyokasho|BIZ UD|MS (UI )?P?(Gothic|Mincho))/.test(family)
+  )
+    return
+  const cell = windowsCell(identity)
+  if (!cell) return
+  const baseline = Math.min(cell.ascent, 0.88) - 0.5
+  // Yu Gothic UI uses its own vertical origin, independent of the
+  // shared UI line metrics. Measured with regular and semilight faces.
+  const horizontal = family.startsWith('Yu Gothic UI') ? 0.5 : cell.ascent - cell.leading / 2
+  return { across: (baseline - horizontal) * size, baseline: baseline * size }
+}
+
 export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, presentation: boolean) {
   const { cell, ref, title, theme, output, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
@@ -451,6 +478,10 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       meiryoLatin: meiryoLatin && !shift,
       meiryoDigits: meiryoLatin && !shift && !link,
       upright: upright && (ea || vertical === 'wordArtVert' || shift !== 0),
+      verticalOrigin:
+        presentation && vertical === 'eaVert' && !shift
+          ? verticalOrigin(identity, size)
+          : undefined,
       shift,
       underline: underlineStyle(frame, rs, !!link),
       strike: !['noStrike', undefined].includes(prop(rs, 'strike')),

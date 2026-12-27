@@ -456,6 +456,10 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
             above = Math.max(above, r.box.above * factor)
             below = Math.max(below, r.box.below * factor)
           }
+      } else if (presentation && frame.vertical === 'eaVert') {
+        // Upright runs share the column axis. Expanded pitch precedes
+        // the column. Compression removes one quarter at its far side.
+        line.columnCenter = natural / 2 - below + Math.min(0, advance - natural) / 4
       } else if (!frame.vertical || frame.vertical === 'horz') {
         const ratio = baselineRatio(frame, line, metrics, presentation)
         if (ratio !== undefined) {

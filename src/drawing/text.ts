@@ -1,4 +1,4 @@
-import { paintAdvance } from '../render/advances.js'
+import { measureBounds, paintAdvance } from '../render/advances.js'
 import { drawFormula } from './math.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
@@ -60,7 +60,56 @@ function applyShadow(c: Context, shadow: NonNullable<Run['shadow']>, size: numbe
   c.shadowBlur = Math.min(256, Math.max(0, shadow.blur * scale * 0.6 * Math.sqrt(sx * sy)))
 }
 
-function draw(c: Context, r: Run, x: number, y: number) {
+// The canvas has no vertical shaping mode. Keep the original characters
+// and position their horizontal forms in the vertical cell (UAX #50).
+function verticalPlacement(
+  c: Context,
+  r: Run,
+  glyphs: string,
+  columnCenter: number | undefined,
+  factor: number,
+) {
+  const width = r.measured?.inkAdvance ?? r.width
+  const origin = r.verticalOrigin
+  let left = -width / 2,
+    angle = -Math.PI / 2,
+    center = r.size * 0.36,
+    baseline = r.font.size * 0.36
+  if (origin && columnCenter !== undefined) {
+    center = columnCenter + origin.across
+    baseline = origin.baseline
+    if (/^[、。，．]$/u.test(glyphs)) {
+      // Stops occupy the upper right. The regular Meiryo western
+      // forms are centered on the right edge.
+      const { family, bold } = r.font.identity
+      const middle = !bold && family?.startsWith('Meiryo') && /^[，．]$/u.test(glyphs)
+      const { inkLeft, inkRight, inkAscent, inkDescent } = measureBounds(c, glyphs, 1 / factor)
+      if (
+        inkLeft !== undefined &&
+        inkRight !== undefined &&
+        inkAscent !== undefined &&
+        inkDescent !== undefined
+      ) {
+        left = r.width / 2 - (inkRight - inkLeft)
+        const offset = inkAscent - inkDescent
+        baseline = middle ? offset / 2 : offset - baseline
+      }
+    } else if (/^[「」『』（）［］｛｝【】〈〉《》〔〕：ー～〜…―]$/u.test(glyphs)) {
+      angle = 0
+      // A proportional opening mark ends the cell, a closer starts it.
+      if (/^\p{Ps}$/u.test(glyphs)) left = r.width / 2 - width
+      else if (/^\p{Pe}$/u.test(glyphs)) left = -r.width / 2
+      if (glyphs === '：') {
+        const { inkAscent, inkDescent } = measureBounds(c, glyphs, 1 / factor)
+        if (inkAscent !== undefined && inkDescent !== undefined)
+          baseline = (inkAscent - inkDescent) / 2
+      }
+    }
+  }
+  return { left, angle, center, baseline }
+}
+
+function draw(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
   if (r.shadow || r.font.kerning) c.save()
   if (r.shadow) applyShadow(c, r.shadow, r.size)
   if (r.font.kerning) {
@@ -98,19 +147,15 @@ function draw(c: Context, r: Run, x: number, y: number) {
       paintAdvance(c, ch, r.font, cursor, y, r.substituteWidths?.steps.get(ch), factor)
       cursor += steps.get(ch)!.advance + (r.slideWidths ? r.font.spacing : 0)
     }
-  } else if (r.upright) {
+  } else if (
+    r.upright ||
+    (columnCenter !== undefined && r.verticalOrigin && /^[…―]$/u.test(glyphs))
+  ) {
     c.save()
-    c.translate(x + r.width / 2, y - r.size * 0.36)
-    c.rotate(-Math.PI / 2)
-    paintAdvance(
-      c,
-      glyphs,
-      r.font,
-      -(r.measured?.inkAdvance ?? r.width) / 2,
-      r.font.size * 0.36,
-      r.measured,
-      factor,
-    )
+    const { left, angle, center, baseline } = verticalPlacement(c, r, glyphs, columnCenter, factor)
+    c.translate(x + r.width / 2, y - center)
+    c.rotate(angle)
+    paintAdvance(c, glyphs, r.font, left, baseline, r.measured, factor)
     c.restore()
   } else if (r.text !== '\t') paintAdvance(c, glyphs, r.font, x, y, r.measured, factor)
   if (r.underline) {
@@ -313,7 +358,7 @@ export function text(
         start = x + run.width
       } else {
         fragment += run.text
-        draw(c, run, x, baseline)
+        draw(c, run, x, baseline, row.columnCenter)
       }
       x += run.width
     }
