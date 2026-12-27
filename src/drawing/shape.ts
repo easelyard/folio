@@ -243,18 +243,21 @@ export async function paintShape(
   const markers = trace
     ? paths.flatMap((part) => connectorEnds(part, head, tail, d) ?? [])
     : undefined
-  // ECMA-376 Annex D roundRect. Recover the adjusted radius from
-  // the text inset. A nonuniformly stretched arc is elliptical.
-  const compound =
-    typeof outline === 'string' &&
+  // Round joins follow the same outer arc as mitered joins
+  // where the corner is tangent to both sides.
+  const rim =
+    (typeof outline === 'string' ||
+      (outline === true && kind === 'roundRect' && c.lineJoin === 'round')) &&
     !frame.pictureMode &&
     !bitmap &&
     !frame.extrude &&
     !num(surface, 'extrusionH') &&
     !!get(surface, 'bevelT')
+  const compound = rim && typeof outline === 'string'
+  // ECMA-376 Annex D roundRect. Recover the adjusted radius from the text inset.
   // Factoring a pure rotation can leave a rounding error in the
   // shear and radii. A genuinely elliptical corner cannot use this rig.
-  const tolerance = compound ? Number.EPSILON : 0
+  const tolerance = rim ? Number.EPSILON : 0
   const rounded =
     kind === 'roundRect' && Math.abs(rect[0] - rect[1]) <= tolerance * (rect[0] + rect[1])
   const panel =
@@ -283,7 +286,7 @@ export async function paintShape(
       ((outline === true || compound) &&
         !c.getLineDash().length &&
         ((c.lineJoin === 'miter' && c.miterLimit >= Math.SQRT2) ||
-          (compound && rounded && rect[0] > 0)) &&
+          (rim && rounded && rect[0] > 0)) &&
         typeof c.strokeStyle === 'string' &&
         c.strokeStyle.startsWith('#'))) &&
     (bitmap || opaqueBrush(theme, fill, brush)) &&
