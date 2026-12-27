@@ -1,11 +1,53 @@
 import { measureBounds, paintAdvance } from '../render/advances.js'
+import { metricFace, textCell, type DesignCell } from '../fonts/metrics.js'
+import { fallbackCell } from '../fonts/fallback.js'
 import { drawFormula } from './math.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { children, get, px, yes, type NodeRef } from '../container/package.js'
 import { dashPattern, type Context, type Theme } from './style.js'
-import { type TextFrame, type Run, prop, number, percentage, apply } from './typography.js'
-import { isSlideShape, layoutText } from './lines.js'
+import {
+  type TextFrame,
+  type Run,
+  type Row,
+  prop,
+  number,
+  percentage,
+  apply,
+} from './typography.js'
+import { isSlideShape, layoutText, singleSpacing } from './lines.js'
 import { effectMask } from './effects.js'
+
+// A horizontal highlight covers the union of the bare font cells.
+// Each cell ends at its single-spaced descent, before baseline shifts.
+function highlightBox(row: Row, theme: Theme, baseline: number, center: number) {
+  let above = 0,
+    below = 0,
+    size = 0
+  function include(em: number, cell: DesignCell) {
+    const descent = em * singleSpacing * (1 - cell.ascent / cell.leading)
+    above = Math.max(above, em * cell.leading - descent)
+    below = Math.max(below, descent)
+    size = Math.max(size, em)
+  }
+  if (row.endCell) include(row.height, row.endCell)
+  let previous: Run['font'] | undefined
+  for (const { font, box } of row.runs) {
+    if (box) return
+    if (font === previous) continue
+    previous = font
+    const cell =
+      textCell(metricFace(font.identity)) ??
+      fallbackCell(theme.fonts, font.identity, font.face, null)
+    if (!cell) return
+    include(font.size, cell)
+  }
+  // An entirely shifted table line may have no baseline face.
+  const bottom =
+    row.inkCenter === undefined ? center + (singleSpacing * size) / 2 : baseline + below
+  const height = above + below
+  return { height, top: bottom - height }
+}
+
 function underline(c: Context, r: Run, x: number, y: number) {
   const style = r.underline
   if (!style || !(r.width > 0) || (style.kind === 'words' && /^\s+$/u.test(r.text))) return
@@ -349,14 +391,34 @@ export function text(
       const selectionTop = (size: number) =>
         row.inkCenter === undefined ? baseline - size * 0.88 : baseline - row.inkCenter - size / 2
       // Paint the line backgrounds first so italic overhangs stay visible.
-      let cursor = x
-      for (const run of row.runs) {
-        if (run.highlight && !run.box && run.text !== '\t') {
+      if (row.runs.some((run) => run.highlight)) {
+        let cursor = x
+        const band =
+          !vertical || vertical === 'horz'
+            ? highlightBox(row, theme, baseline, selectionTop(row.height) + row.height / 2)
+            : undefined
+        for (let i = 0; i < row.runs.length; i++) {
+          const run = row.runs[i]
+          const start = cursor
+          cursor += run.width
+          if (!run.highlight || run.box || run.text === '\t') continue
+          // Join adjacent tokens before rasterization to avoid hairline gaps.
+          if (band)
+            while (i + 1 < row.runs.length) {
+              const next = row.runs[i + 1]
+              if (next.highlight !== run.highlight || next.box || next.text === '\t') break
+              cursor += next.width
+              i++
+            }
           const size = run.font.size
           c.fillStyle = run.highlight
-          c.fillRect(cursor, selectionTop(size) - run.shift, run.width, size)
+          c.fillRect(
+            start,
+            band?.top ?? selectionTop(size) - run.shift,
+            band ? cursor - start : run.width,
+            band?.height ?? size,
+          )
         }
-        cursor += run.width
       }
       if (row.bullet) {
         const bullet = row.bullet

@@ -1,3 +1,4 @@
+import { connectorEnds } from './markers.js'
 import { outlinePath } from './compound.js'
 import { slideColor } from './colors.js'
 import {
@@ -12,7 +13,7 @@ import {
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { color, fillNode, matrix, paint, stroke, type Context, type Theme } from './style.js'
 import { geometry, fillPath, arrow, arrowRadius } from './presets.js'
-import { outsidePolygon, type ShapePath, type TextRect } from './geometry.js'
+import { outsidePolygon, type GeometryOptions, type ShapePath, type TextRect } from './geometry.js'
 import { Images } from './images.js'
 
 // DrawingML angles use 60,000 units per degree. Frames closer to a
@@ -60,23 +61,29 @@ interface ShapeFrame {
 
 // Evaluate guides and absolute path coordinates in their authored units,
 // then transform the path itself so pen widths and dashes stay in points.
-function shapeGeometry(frame: ShapeFrame, connector: boolean, compound: boolean, dashed: boolean) {
+function shapeGeometry(frame: ShapeFrame, options: GeometryOptions) {
   const { pr, w, h, units } = frame
-  if (!units) return geometry(pr, w, h, connector, compound, frame.pictureMode === 'slide', dashed)
+  if (!units) return geometry(pr, w, h, options)
   const { x, y, shear } = units
   const sourceHeight = h / y
-  const result = geometry(pr, w / x, sourceHeight, connector, compound, false, dashed)
+  const result = geometry(pr, w / x, sourceHeight, options)
   const shift = (v: number) => (v - sourceHeight / 2) * shear
   const map = new DOMMatrix([x, 0, shear, y, shift(0), 0])
   for (const part of result.paths) {
     const path = new Path2D()
     path.addPath(part.path, map)
     part.path = path
-    if (part.dashed) {
+    if (part.strokePath) {
       const stroke = new Path2D()
-      stroke.addPath(part.dashed, map)
-      part.dashed = stroke
+      stroke.addPath(part.strokePath, map)
+      part.strokePath = stroke
     }
+    if (part.trace)
+      for (const curve of part.trace)
+        for (const pt of curve) {
+          pt[0] = pt[0] * x + shift(pt[1])
+          pt[1] *= y
+        }
     if (part.segment) {
       const [a, b, c, d] = part.segment
       part.segment = [x * a + shift(b), y * b, x * c + shift(d), y * d]
@@ -201,12 +208,17 @@ export async function paintShape(
   const inner = scene && get(props[0], 'sp3d', 'bevelT') ? undefined : get(effectList, 'innerShdw')
   const capture = !!reflection || !!inner || radius > 0
   const dashed = !!(outline && frame.presentation && !frame.pictureMode && c.getLineDash().length)
-  const { paths, rect } = shapeGeometry(
-    frame,
+  const head = get(line, 'headEnd')
+  const tail = get(line, 'tailEnd')
+  const heads = [head, tail].some((n) => (attr(n, 'type') ?? 'none') !== 'none')
+  const trace = !!(heads && connector && outline && frame.presentation && !frame.pictureMode)
+  const { paths, rect } = shapeGeometry(frame, {
     connector,
-    capture || combined || typeof outline === 'string',
+    compound: capture || combined || typeof outline === 'string',
+    polygon: slidePicture && !frame.units,
     dashed,
-  )
+    trace,
+  })
   const slope = frame.units ? frame.units.shear / frame.units.y : 0
   const shift = (slope * h) / 2
   const d = c.lineWidth
@@ -215,8 +227,12 @@ export async function paintShape(
   if (dashed && c.lineCap === 'square') c.lineCap = 'butt'
   if (dashed && c.lineCap === 'round') {
     c.setLineDash(c.getLineDash().map((v, i) => (i % 2 ? v + d : Math.max(0, v - d))))
-    if (paths.some((part) => part.dashed)) c.lineDashOffset = -d
+    if (paths.some((part) => part.strokePath)) c.lineDashOffset = -d
   }
+  const markers =
+    trace && paths.length === 1 && paths[0].stroke
+      ? connectorEnds(paths[0], head, tail, d)
+      : undefined
   // Brushes are lit directly on the page. Only opaque ones can
   // receive light without tinting the background.
   function opaqueBrush() {
@@ -301,7 +317,10 @@ export async function paintShape(
     if (polygon) return outlinePath(ctx, polygon, outline)
     // Picture borders sit outside the bitmap. Keep the original mask
     // and expand only the path followed by the center of the pen.
-    const extended = geometry(pr, w + d, h + d, connector, typeof outline === 'string')
+    const extended = geometry(pr, w + d, h + d, {
+      connector,
+      compound: typeof outline === 'string',
+    })
     ctx.save()
     ctx.translate(-d / 2, -d / 2)
     // A horizontal rectangle starts its dashes along the bottom edge.
@@ -329,9 +348,6 @@ export async function paintShape(
         : 0
     const pad = outline ? extra + (d * reach) / 2 : 0
     // A large arrowhead spans five pen widths plus its own stroke.
-    const heads = ['headEnd', 'tailEnd'].some(
-      (key) => (attr(get(line, key), 'type') ?? 'none') !== 'none',
-    )
     const arrows = outline && heads ? 3 * Math.max(2, d) : 0
     // Guides can move handles, tails and curved paths beyond the
     // declared frame. The control hull only sizes the capture.
@@ -382,9 +398,7 @@ export async function paintShape(
           w,
           h,
           margin,
-          arrows
-            ? [arrowRadius(get(line, 'headEnd'), d), arrowRadius(get(line, 'tailEnd'), d)]
-            : undefined,
+          arrows ? [arrowRadius(head, d), arrowRadius(tail, d)] : undefined,
           async (ctx) => {
             await ink(ctx)
             text?.paint(ctx)
@@ -446,11 +460,12 @@ export async function paintShape(
     border(c)
     if (light && (!picture || layer)) light(c, !!layer)
     if (layer) layer.draw()
-    if (outline && paths.some((p) => p.stroke)) {
+    if (markers) markers(out)
+    else if (heads && outline && paths.some((p) => p.stroke)) {
       const angle = /^(bent|curved)Connector/.test(kind) ? 0 : Math.atan2(h, w + 2 * shift)
-      const tail = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
-      arrow(out, get(line, 'headEnd'), -shift, 0, angle + Math.PI)
-      arrow(out, get(line, 'tailEnd'), w + shift, h, tail)
+      const tailAngle = /Connector[24]$/.test(kind) ? Math.atan2(1, slope) : angle
+      arrow(out, head, -shift, 0, angle + Math.PI)
+      arrow(out, tail, w + shift, h, tailAngle)
     }
   }
 }

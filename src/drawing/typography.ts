@@ -4,6 +4,7 @@ import { documentCells } from '../fonts/fallback.js'
 import {
   fontIdentity,
   windowsCell,
+  type DesignCell,
   type MeasuredFont,
   type FontIdentity,
 } from '../fonts/metrics.js'
@@ -83,7 +84,7 @@ export type Row = {
   columnCenter?: number
   trailing?: string
   manualBreak?: boolean
-  endRatio?: number
+  endCell?: DesignCell
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
 export const prop = (nodes: NodeRef[], key: string) => attr(first(nodes, key), key)

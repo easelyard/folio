@@ -50,7 +50,7 @@ const surfaces = new WeakMap<Context, HTMLCanvasElement>()
 // A local mask preserves the original canvas transform, clip and shadow.
 export function outlinePath(c: Context, part: ShapePath, kind: Outline) {
   const { segment, bounds } = part
-  const path = part.dashed ?? part.path
+  const path = part.strokePath ?? part.path
   if (kind === true) return c.stroke(path)
   if (segment) return outlineSegment(c, kind, ...segment)
   // A centered gap also works on open curves. A sided gap needs an interior.

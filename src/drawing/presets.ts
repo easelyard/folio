@@ -1,29 +1,24 @@
 import { attr, get, type NodeRef } from '../container/package.js'
 import { presetDefinition } from '../container/presets.js'
-import { evaluate, type Geometry, type ShapePath } from './geometry.js'
+import { evaluate, type Geometry, type GeometryOptions, type ShapePath } from './geometry.js'
 import type { Context } from './style.js'
 
 export function geometry(
   pr: NodeRef,
   w: number,
   h: number,
-  connector = false,
-  compound = false,
-  polygon = false,
-  dashed = false,
+  options: GeometryOptions = {},
 ): Geometry {
   const custom = get(pr, 'custGeom')
-  if (custom) return evaluate(custom, w, h, undefined, compound, polygon, dashed)
+  if (custom) return evaluate(custom, w, h, undefined, options)
   const preset = get(pr, 'prstGeom')
-  const name = attr(preset, 'prst') ?? (connector ? 'line' : 'rect')
+  const name = attr(preset, 'prst') ?? (options.connector ? 'line' : 'rect')
   return evaluate(
     presetDefinition(name),
     w,
     h,
     get(preset, 'avLst'),
-    compound,
-    polygon && name !== 'rect',
-    dashed,
+    options.polygon && name === 'rect' ? { ...options, polygon: false } : options,
   )
 }
 

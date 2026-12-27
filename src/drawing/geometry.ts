@@ -1,8 +1,17 @@
 import { attr, children, get, num, px, type NodeRef } from '../container/package.js'
 
+export interface GeometryOptions {
+  connector?: boolean
+  compound?: boolean
+  polygon?: boolean
+  dashed?: boolean
+  trace?: boolean
+}
+export type Point = [number, number]
 export type ShapePath = {
+  trace?: Point[][]
   path: Path2D
-  dashed?: Path2D
+  strokePath?: Path2D
   fill: boolean
   stroke: boolean
   mode?: string
@@ -213,14 +222,14 @@ function arc(
   return end
 }
 
+const controls: Record<string, number> = { lnTo: 1, quadBezTo: 2, cubicBezTo: 3 }
+
 export function evaluate(
   geom: Element,
   width: number,
   height: number,
   overrides?: NodeRef,
-  compound = false,
-  polygon = false,
-  dashed = false,
+  { compound, polygon, dashed, trace }: GeometryOptions = {},
 ): Geometry {
   const value = guides(geom, width, height, overrides)
   const paths = children(get(geom, 'pathLst'), 'path').map((n): ShapePath => {
@@ -232,6 +241,9 @@ export function evaluate(
       startX = 0,
       startY = 0
     const commands = children(n)
+    // Only a single open contour of lines and Béziers supports marker cuts.
+    let segments: Point[][] | undefined =
+      trace && commands.length > 1 && commands[0].localName === 'moveTo' ? [] : undefined
     // PowerPoint starts each closed contour on its closing edge. Keep
     // the fill path and the geometry used for bounds in authored order.
     const strokes =
@@ -263,12 +275,16 @@ export function evaluate(
         ? []
         : undefined
     for (const cmd of commands) {
-      const points = children(cmd, 'pt').map((pt) => [
-        value(attr(pt, 'x')) * sx,
-        value(attr(pt, 'y')) * sy,
-      ])
+      const points = children(cmd, 'pt').map(
+        (pt): Point => [value(attr(pt, 'x')) * sx, value(attr(pt, 'y')) * sy],
+      )
+      if (segments) {
+        if (points.length !== (cmd === commands[0] ? 1 : controls[cmd.localName]))
+          segments = undefined
+        else if (cmd !== commands[0]) segments.push([[x, y], ...points])
+      }
       if (bounds) for (const [x, y] of points) bounds.include(x, y)
-      const [[a, b] = [], [d, e] = [], [f, g] = []] = points
+      const [[a, b] = [], [d, e] = [], [f, g] = []]: number[][] = points
       if (vertices && points.length && (!vertices.length || a !== x || b !== y))
         vertices.push([a, b])
       switch (cmd.localName) {
@@ -317,7 +333,8 @@ export function evaluate(
     const mode = attr(n, 'fill')
     return {
       path,
-      dashed: strokes,
+      strokePath: strokes,
+      trace: segments,
       mode,
       vertices,
       bounds,

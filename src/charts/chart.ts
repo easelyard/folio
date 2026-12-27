@@ -133,7 +133,7 @@ function chartOverlay(
     c.translate(x, y)
     const brush = paint(c, theme, fillNode(pr), width, height)
     const outline = stroke(c, theme, width, height, get(pr, 'ln'))
-    const { paths, rect } = geometry(pr, width, height, node.localName === 'cxnSp')
+    const { paths, rect } = geometry(pr, width, height, { connector: node.localName === 'cxnSp' })
     for (const part of paths) {
       if (brush) fillPath(c, part, brush)
       if (part.stroke && outline) c.stroke(part.path)

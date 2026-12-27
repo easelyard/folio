@@ -108,8 +108,7 @@ function wrapParagraph(
     const size = last.shift ? (last.size * 3) / 2 : last.size
     if (size < row.height) return
     row.height = size
-    const face = textCell(metricFace(mark.font.identity))
-    if (face) row.endRatio = face.ascent / face.leading
+    row.endCell = textCell(metricFace(mark.font.identity))
   }
 
   const { runs, runText, lastRun, mathOnly } = paragraphContent(
@@ -284,7 +283,7 @@ function baselineRatio(
     : fallbackCell(frame.theme.fonts, identity, primary.font.face)
   if (face) {
     const ratio = face.ascent / face.leading
-    const mark = line.endRatio
+    const mark = line.endCell && line.endCell.ascent / line.endCell.leading
     if (mark === undefined || mark === ratio) return ratio
     // Normalize the greater ascent and descent to a single line cell.
     const above = Math.max(ratio * primary.size, mark * line.height)
@@ -389,7 +388,7 @@ function diagramLine(frame: TextFrame, line: Row, base: Run) {
   return { leading: above + below, descent: below }
 }
 
-const singleSpacing = 1.2
+export const singleSpacing = 1.2
 
 export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const { bodies, styles, c, width, fit } = frame
