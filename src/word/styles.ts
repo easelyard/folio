@@ -1091,7 +1091,7 @@ export class WordStyles {
     if (widths && cells && this.fonts) {
       const local =
         !missingLatin &&
-        name === authored &&
+        (name === authored || (key === 'Cambria' && !retained)) &&
         officeStyle(identity, this.fonts, widths, kerning === 'normal', modern, widthScale !== 1)
       if (
         missingLatin ||
@@ -1100,9 +1100,14 @@ export class WordStyles {
       ) {
         if (local === 'verified') font.localLatin = widths
         else font.latinWidths = widths
-        // Modern Word scales the named face's OpenType pairs with
-        // its glyphs. Keep classic and inferred faces on the base em.
-        if (modern && name === authored && widths.substitutePair && widthScale !== 1)
+        // Tracked runs using an inferred face keep classic pair sizes.
+        // Otherwise Cambria's pairs scale with the glyphs in modern Word.
+        if (
+          modern &&
+          (name === authored || (key === 'Cambria' && !spacing)) &&
+          widths.substitutePair &&
+          widthScale !== 1
+        )
           font.pairSize = size * widthScale
       } else if (local === 'exact') {
         // Modern runs with standard ligatures ignore classic-only pairs.

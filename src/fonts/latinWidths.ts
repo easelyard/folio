@@ -294,8 +294,11 @@ const adjustments = [cambriaKerning(1), italic, cambriaKerning(3), italic]
 const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   ascii,
   em: 2048,
-  average: sourceMetrics.Cambria.averageWidth * 2048,
+  // The GDI average used to scale glyphs differs for each cut.
+  average: [sourceMetrics.Cambria.averageWidth * 2048, 1111, 1228, 1198][cut],
   substitutePair: adjustments[cut],
+  classicPair: adjustments[cut],
+  symbols: { '–': 1024, '—': 2048 },
   yen: [1248, 1227, 1313, 1251][cut],
 }))
 
@@ -521,7 +524,20 @@ export function officeStyle(
     )
   )
     return 'fallback'
+  // Bold synthesis on some hosts widens every visible glyph.
+  // Match the actual fixed-pitch cut before using Word's simulation.
+  if (
+    widths === lucidaConsole &&
+    (identity.bold || scaled) &&
+    documentCells(fonts).matchesOffice({ ...identity, bold: false }, widths)
+  )
+    return 'fallback'
   if ((!identity.italic && !kern && !scaled) || widths.office === 'mono') return
+  if (identity.family === 'Cambria' && modern && scaled) {
+    const cells = documentCells(fonts)
+    if (kern ? cells.matchesClassic(identity, widths) : cells.matchesOffice(identity, widths))
+      return 'verified'
+  }
   if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
   const cells = documentCells(fonts)
   if (cells.matchesOffice(identity, widths)) return 'exact'
@@ -572,7 +588,9 @@ function fixedLatin(advance: number, dot = advance) {
   return { ...officeWidths({ widths, average: advance }), office: 'mono' as const }
 }
 const cascadia = fixedLatin(1200)
-const typewriter = [fixedLatin(1234, 517), fixedLatin(1234), fixedLatin(1234, 548)]
+const lucida = fixedLatin(1234)
+const lucidaConsole = { ...lucida, simulatedBold: true }
+const typewriter = [fixedLatin(1234, 517), lucida, fixedLatin(1234, 548)]
 let consolas: LatinWidths | undefined
 
 const verdanaWidths: LatinWidths[] = []
@@ -602,6 +620,8 @@ export function latinWidths(
     case 'cascadia code':
     case 'cascadia mono':
       return cascadia
+    case 'lucida console':
+      return lucidaConsole
     case 'lucida sans typewriter':
       return typewriter[bold ? 2 : Number(italic)]
     case 'segoe ui variable':

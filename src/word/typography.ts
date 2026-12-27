@@ -242,8 +242,7 @@ export class WordMeasure {
     const modernPairs = font.modernKerning && (!font.spacing || font.widthScale === 1)
     const classicPair =
       embedded?.classicPair ??
-      font.latinWidths?.substitutePair ??
-      (font.localLatin?.separateLigatures ? font.localLatin.substitutePair : undefined) ??
+      widths?.substitutePair ??
       (font.openTypePairs || (modernPairs && widths?.legacyPairsOnly)
         ? undefined
         : widths?.classicPair)
