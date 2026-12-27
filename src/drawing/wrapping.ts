@@ -229,12 +229,12 @@ export function lineBuilder(
   )
   const eastBreaks = yes(prop(ps, 'eaLnBrk') ?? '1')
   const room = width - right - margin
-  // Compare horizontal diagram text in PowerPoint master units (1/576 inch,
-  // MS-PPT §1.1). Keep shaped advances and the text rectangle for alignment.
+  // Diagram labels with design advances fit against the authored width.
+  // Keep comparing other diagram text in PowerPoint master units.
   const diagram = horizontal && isDiagramText(frame)
-  const wrapUnits = (length: number) => (diagram ? Math.round(length * 6) : length)
-  const edge = wrapUnits(width - right)
-  const lineLimit = wrapUnits(room)
+  const fit = (span: number) => Math.ceil(span * 6 - 1e-9) / 6
+  const exceeds = (length: number, limit: number, precise?: boolean) =>
+    diagram && !precise ? Math.round(length * 6) > Math.round(limit * 6) : length > limit + 1e-9
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
   const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
@@ -389,9 +389,11 @@ export function lineBuilder(
       // Fit the complete Latin span in whole PowerPoint master units.
       // Keep fractional pair spacing for layout and ink after the break.
       const span = row.width + len + delta
-      const next = row.left + (widths ? Math.ceil(span * 6 - 1e-9) / 6 : span)
-      if (wrap && wrapUnits(next) > edge + 1e-9 && !/^\s+$/.test(token)) {
-        if (split && token.length > 1 && (splitLatin || wrapUnits(len) > lineLimit)) {
+      const precise = style.latinLayout === 'diagram'
+      const next = row.left + (widths && !precise ? fit(span) : span)
+      if (wrap && exceeds(next, width - right, precise) && !/^\s+$/.test(token)) {
+        const word = style.latinLayout === 'shape' ? fit(len) : len
+        if (split && token.length > 1 && (splitLatin || exceeds(word, room, precise))) {
           if (path) splitPath(token)
           else if (slideHorizontal && kinsoku) {
             for (const { segment } of graphemes.segment(token)) add(segment, style, false)

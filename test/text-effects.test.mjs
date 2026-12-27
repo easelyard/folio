@@ -14,12 +14,12 @@ test('persisted diagrams honor label kerning thresholds and cast one shadow per 
     strToU8(`<Relationships>
    <Relationship Id="a" Type="${type}" Target="${target}"/></Relationships>`)
   // At 10.5 pt the pair adjustments let both words fit within 70 pt.
-  const label = (x, vert, props) => `<dsp:sp><dsp:spPr>
-   <a:xfrm><a:off x="${x * 12700}" y="0"/><a:ext cx="889000" cy="889000"/></a:xfrm>
+  const label = (x, vert, props, text = 'AVATAR AVATAR', width = 70, y = 0) => `<dsp:sp><dsp:spPr>
+   <a:xfrm><a:off x="${x * 12700}" y="${y * 12700}"/><a:ext cx="${width * 12700}" cy="${Math.min(70, 100 - y) * 12700}"/></a:xfrm>
    <a:prstGeom prst="rect"/></dsp:spPr><dsp:txBody>
    <a:bodyPr vert="${vert}" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0"/>
    <a:p><a:pPr><a:defRPr kern="1200"/></a:pPr>
-   <a:r><a:rPr sz="1050" ${props}><a:latin typeface="Calibri"/></a:rPr><a:t>AVATAR AVATAR</a:t></a:r>
+   <a:r><a:rPr sz="1050" ${props}><a:latin typeface="Calibri"/></a:rPr><a:t>${text}</a:t></a:r>
    </a:p></dsp:txBody></dsp:sp>`
   const data = zipSync({
     'ppt/presentation.xml': strToU8(`<p:presentation xmlns:p="${ns}" xmlns:r="${rel}">
@@ -40,6 +40,8 @@ test('persisted diagrams honor label kerning thresholds and cast one shadow per 
     'ppt/drawing.xml': strToU8(`<dsp:drawing xmlns:dsp="${dsp}" xmlns:a="${a}"><dsp:spTree>
       ${label(0, 'vert270', 'kern="1200"')}${label(80, 'vert270', 'kern="1050"')}
       ${label(160, 'horz', '')}${label(240, 'horz', 'kern="1050"')}
+      ${label(0, 'horz', 'kern="1050"', 'K- K- K- K-', 41.4, 70)}
+      ${label(80, 'horz', '', '88888 88888', 55.57, 70)}
       <dsp:sp><dsp:spPr><a:xfrm><a:off x="2222500" y="965200"/><a:ext cx="1016000" cy="127000"/></a:xfrm>
       <a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="3975AB"/></a:solidFill>
       <a:ln w="50800"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
@@ -73,7 +75,9 @@ test('persisted diagrams honor label kerning thresholds and cast one shadow per 
     { code, bytes: [...data] },
   )
   const expected = ['AVATAR', 'AVATAR', 'AVATAR AVATAR']
-  assert.deepEqual(lines, [...expected, ...expected])
+  // The hyphen stops pair positioning. Ten digits and a space use
+  // 55.575 pt, which exceeds 55.57 pt even though both round to 55.625 pt.
+  assert.deepEqual(lines, [...expected, ...expected, 'K- K- K-', 'K-', '88888', '88888'])
   for (const value of shadow) assert.ok(Math.abs(value - 128) <= 1, String(value))
 })
 

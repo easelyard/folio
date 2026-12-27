@@ -37,6 +37,8 @@ export type Run = {
   // Layout can add justification or pair spacing without stretching ink.
   measured?: TextAdvance & { fragments?: { text: string; x: number }[] }
   carlitoBold?: boolean
+  // Native Latin advances and hard-hyphen boundaries for plain labels.
+  latinLayout?: 'shape' | 'diagram'
   // Line em, independent of any rounding of a reduced glyph size.
   size: number
   width: number

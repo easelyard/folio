@@ -419,6 +419,15 @@ const carlitoPairs = new Set(
   ).split(' '),
 )
 
+// Hard hyphens interrupt positioning on both sides without creating
+// an extra line break opportunity before the punctuation.
+function separatePair(style: Run, a: string, b: string) {
+  return (
+    (style.latinLayout && (a === '-' || b === '-')) ||
+    (style.carlitoBold && carlitoPairs.has(a + b))
+  )
+}
+
 // Tokenization splits words, spaces, punctuation and formatted runs.
 // Keep pair positioning across those boundaries only on the same line.
 export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: GlyphWidths) {
@@ -443,7 +452,7 @@ export function tokenKerning(frame: TextFrame, left: Run, right: Run, widths?: G
     simulation(frame.c, left.font)
   )
     return 0
-  if (right.carlitoBold && carlitoPairs.has(a + b)) return 0
+  if (separatePair(right, a, b)) return 0
   if (right.substituteWidths) return pairOffset(right, a, b) * right.font.size
   const first = widths.get(a),
     second = widths.get(b)
@@ -539,8 +548,8 @@ export function notoGlyphs(frame: TextFrame, run: Run, text: string, widths: Gly
   return glyphs
 }
 
-// PowerPoint rounds each nominal advance to an eighth of a point,
-// then adds the unrounded pair adjustments.
+// PowerPoint rounds nominal advances to 1/8 pt in regular shapes and
+// 1/200 pt in horizontal diagram labels before adding pair adjustments.
 function roundedAdvance(
   c: TextFrame['c'],
   text: string,
@@ -557,9 +566,9 @@ function roundedAdvance(
   const scale = applyFont(c, probe)
   const measure = (s: string) => measureAdvance(c, s, probe, undefined, scale).advance
   const ratio = font.size / probe.size
-  // Multiply by eighths per design unit before rounding. Converting to
-  // fractional CSS pixels first can move an exact half step below the tie.
-  const toEighths = ratio * 6
+  // Scale before rounding to keep exact half steps from slipping below the tie.
+  const grid = style.latinLayout === 'diagram' ? 150 : 6
+  const toUnits = ratio * grid
   let units = 0,
     natural = 0,
     adjustment = 0,
@@ -569,7 +578,7 @@ function roundedAdvance(
     if (!glyph) {
       const raw = measure(ch)
       const nominal = mode === 'light' ? Math.round(raw * (2008 / 2048)) + 1 : mode ? raw + 8 : raw
-      const advance = masterUnits(nominal * toEighths) / 6
+      const advance = masterUnits(nominal * toUnits) / grid
       glyph = { raw, advance }
       if (widths.size < 256) widths.set(ch, glyph)
     }
@@ -577,7 +586,7 @@ function roundedAdvance(
       if (previous) adjustment += pairOffset(style, previous, ch)
       previous = ch
     }
-    units += Math.round(glyph.advance * 6)
+    units += Math.round(glyph.advance * grid)
     natural += glyph.raw
   }
   units = projected ?? units
@@ -589,7 +598,7 @@ function roundedAdvance(
       : measure(text)
   if (isolated && (shaped !== natural || units <= 0 || widths.size >= 256)) return
   const advance =
-    units / 6 + (shaped - natural) * ratio + font.spacing * text.length + adjustment * font.size
+    units / grid + (shaped - natural) * ratio + font.spacing * text.length + adjustment * font.size
   return layoutAdvance(text, font, advance, undefined, shaped * ratio + font.spacing * text.length)
 }
 
@@ -721,12 +730,15 @@ function advance(
   if (style.slideWidths && text.length === 1 && asian && !/\p{M}/u.test(text))
     widths ??= style.slideWidths
   // Split shaping only. The complete token still wraps and records as one.
-  if (style.carlitoBold && widths) {
+  if (
+    widths &&
+    (style.carlitoBold || (style.latinLayout && font.kerning === 'normal' && text.includes('-')))
+  ) {
     let start = 0,
       x = 0
     const fragments = []
     for (let i = 1; i < text.length; i++) {
-      if (!carlitoPairs.has(text.slice(i - 1, i + 1))) continue
+      if (!separatePair(style, text[i - 1], text[i])) continue
       const part = text.slice(start, i)
       fragments.push({ text: part, x })
       x += roundedAdvance(c, part, style, widths)!.advance

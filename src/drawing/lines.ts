@@ -332,8 +332,22 @@ function wrapParagraph(
           (latin.meiryoMarks || /^[ -~\u2e80-\u9fff\uff00-\uffef]+$/u.test(content))
       }
     }
-    // Persisted diagrams retain shaped advances. Apply their threshold
-    // to measurement and paint without rounding individual glyphs.
+    // Regular horizontal diagram labels use finer positions than ordinary
+    // shapes. Keep vertical text and unstyled labels on the shaping path.
+    const label = diagram && threshold >= 0 && (!frame.vertical || frame.vertical === 'horz')
+    if (
+      (label || (presentation && widths && kern)) &&
+      ascii &&
+      plainLatin &&
+      plainFace &&
+      !latin.font.identity.bold &&
+      !latin.font.identity.italic &&
+      /^(Calibri|Arial)$/i.test(name.trim()) &&
+      (!presentation || (frame.theme.fonts && !documentCells(frame.theme.fonts).declaredCss(name)))
+    ) {
+      latin.latinLayout = label ? 'diagram' : 'shape'
+      if (label) widths = new Map()
+    }
     const setKerning = widths || (diagram && plainLatin && threshold >= 0)
     if (setKerning) {
       latin.font = { ...latin.font, kerning: kern ? 'normal' : 'none' }
