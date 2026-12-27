@@ -1,6 +1,7 @@
 import type { OpenOptions } from '../api.js'
 import { attr, children, get, rel, yes, type NodeRef, type Package } from '../container/package.js'
 import {
+  aptosInk,
   bundledFamilies,
   bundledMath,
   embeddedFaces,
@@ -11,8 +12,9 @@ import {
   type FaceMetrics,
   type WordAlternates,
 } from './family.js'
+import { aptosRows } from './aptosAdvances.js'
 import { previewFace } from './preview.js'
-import { clearCells, documentCells } from './fallback.js'
+import { clearCells, documentCells, localAptosProbe } from './fallback.js'
 
 const wordAttr = (node: Element, key: string) =>
   Array.from(node.attributes).find((a) => a.localName === key)?.value
@@ -138,10 +140,51 @@ async function bundled(
   }
 }
 
+// Some local installations group Aptos Display under the body name.
+// Only try fixed full names for positively identified Display cuts.
+// Validate each cut independently before adding it to the paint stack.
+async function localAptos(aliases: Map<string, string>, fonts: FontFaceSet, loaded: FontFace[]) {
+  if (substitute(aliases, 'Aptos')) return
+  const cells = localAptosProbe()
+  if (!cells) return
+  const names = ['Aptos', 'Aptos Italic', 'Aptos Bold', 'Aptos Bold Italic']
+  let family = ''
+  const cuts = new Set<number>()
+  await Promise.all(
+    names.map(async (name, cut) => {
+      const bold = cut >= 2,
+        italic = !!(cut % 2)
+      if (!cells.missingLatin({ name: 'Aptos', family: 'Aptos', bold, italic })) return
+      let face: FontFace | undefined
+      try {
+        family ||= 'FolioAptos' + ++serial
+        face = new FontFace(family, 'local("' + name + '")', {
+          weight: bold ? '700' : '400',
+          style: italic ? 'italic' : 'normal',
+        })
+        await face.load()
+        fonts.add(face)
+        // Check the digit one as well, at offset 17 from the ASCII space.
+        const ascii = aptosRows[cut][1]
+        if (cells.matchesAdvances(family, bold, italic, { ascii, em: 2048 }, ascii[17])) {
+          cuts.add(cut)
+          loaded.push(face)
+          return
+        }
+      } catch {
+        // Missing or restricted local faces leave the original stack intact.
+      }
+      if (face) fonts.delete(face)
+    }),
+  )
+  if (cuts.size) aptosInk.set(aliases, { prefix: '"' + family + '", ', cuts })
+}
+
 function cleanup(fonts: FontFaceSet | undefined, loaded: FontFace[], aliases: Map<string, string>) {
   return () => {
     for (const face of loaded) fonts?.delete(face)
     loaded.length = 0
+    aptosInk.delete(aliases)
     bundledFamilies.delete(aliases)
     bundledMath.delete(aliases)
     wordAlternates.delete(aliases)
@@ -274,6 +317,7 @@ export async function prepareFonts(
           : undefined
       await supplied(aliases, fonts, loaded, options.fontFaces, mode)
     }
+    await localAptos(aliases, fonts, loaded)
     if (metadata?.declared.size) {
       // Register alternate names only after all primary faces are known.
       for (const name of embeddedFaces.get(aliases)?.keys() ?? []) {

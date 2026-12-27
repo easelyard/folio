@@ -14,6 +14,7 @@ import { officeCell, substitutePitch, wordPitch } from '../fonts/wordMetrics.js'
 import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
+  aptosPrefix,
   latinFallback,
   localCjkFallback,
   scriptFor,
@@ -1016,6 +1017,7 @@ export class WordStyles {
       'px ' +
       (stack?.slice(0, -1).map(paintFamily).join('') ?? '') +
       (paintAlias ? '"' + paintAlias + '", ' : '') +
+      (!east && !stack && name === authored ? aptosPrefix(this.fonts, identity) : '') +
       family(target, east, japanese, this.pkg.fonts, alternates, office)
     const underline = property(props, 'u')
     const shd = property(props, 'shd')

@@ -1,4 +1,5 @@
 import {
+  aptosInk,
   calibriStack,
   japaneseFamily,
   localCjkFallback,
@@ -27,8 +28,12 @@ export function cellFamily(
     return (alias ? '"' + alias + '", ' : '') + calibriStack(aliases) + tail
   const valid = (face: string) => /^[\p{L}\p{N} ._-]{1,100}$/u.test(face)
   if (!pair) {
-    if (valid(face)) return '"' + face + '", ' + (tail ? localCjkFallback(name, face) : '') + tail
-    return
+    if (!valid(face)) return
+    // A table or conditional style can change the weight or slant later.
+    // Use a private family only when all four of its cuts were verified.
+    const ink = !alias && aliases && /^Aptos$/i.test(name) ? aptosInk.get(aliases) : undefined
+    const prefix = ink?.cuts.size === 4 ? ink.prefix : ''
+    return prefix + '"' + face + '", ' + (tail ? localCjkFallback(name, face) : '') + tail
   }
   const faces = new Set([alias, name, ...pair])
   // Only the requested face and its equivalent names participate in MDW.

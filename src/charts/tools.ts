@@ -8,6 +8,7 @@ import {
   type MeasuredFont,
 } from '../fonts/metrics.js'
 import {
+  aptosPrefix,
   calibriStack,
   drawingFace,
   eastLanguage,
@@ -114,6 +115,7 @@ export function chartContext(
       (bold ? 'bold ' : '') +
       n +
       'px ' +
+      aptosPrefix(theme.fonts, identity) +
       family +
       localCjkFallback(resolved, face) +
       calibriStack(theme.fonts, resolved) +

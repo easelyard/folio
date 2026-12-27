@@ -194,7 +194,9 @@ function fontSize(style?: Style) {
 // Resolve the final weight and slant after table and conditional overrides.
 export function cellFont(style?: Style) {
   const family = style?.fontFamily ?? defaultFamily
+  // The private paint prefix always retains the authored family next.
   const name = family
+    .replace(/^"FolioAptos\d+", (?="Aptos", )/i, '')
     .split(',', 1)[0]
     .trim()
     .replace(/^["']|["']$/g, '')

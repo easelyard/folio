@@ -1,3 +1,4 @@
+import type { FontIdentity } from './metrics.js'
 import { attr, children, get, type NodeRef } from '../container/package.js'
 
 export function scriptFor(language?: string) {
@@ -168,6 +169,21 @@ export function latinFallback(
     return 'Arial, "Liberation Sans", ' + (generic === 'sans' ? calibriStack(fonts, name) : '')
   if (generic === 'sans') return calibriStack(fonts, name) + 'Arial, '
   return key === 'calibri' ? calibriStack(fonts) : ''
+}
+
+// A verified local cut affects paint only. Never turn it into an
+// alias, which would also change the source of the document's metrics.
+export const aptosInk = new WeakMap<
+  ReadonlyMap<string, string>,
+  { prefix: string; cuts: Set<number> }
+>()
+export function aptosPrefix(
+  fonts: ReadonlyMap<string, string> | undefined,
+  identity: FontIdentity,
+) {
+  if (!fonts || identity.family !== 'Aptos' || identity.alias || identity.embedded) return ''
+  const ink = aptosInk.get(fonts)
+  return ink?.cuts.has(2 * Number(identity.bold) + Number(identity.italic)) ? ink.prefix : ''
 }
 
 export const bundledMath = new WeakMap<ReadonlyMap<string, string>, string>()

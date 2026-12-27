@@ -3,6 +3,7 @@ import { fontIdentity, type MeasuredFont } from '../fonts/metrics.js'
 import { hyperlinkColor, slideColor } from './colors.js'
 import { bulletGlyph } from '../fonts/symbols.js'
 import {
+  aptosPrefix,
   drawingFace,
   eastLanguage,
   latinFallback,
@@ -157,7 +158,10 @@ function family(styles: NodeRef[], theme: Theme, ea: boolean, major: boolean, ru
   const meiryoLatin = !ea && !alias && (meiryoUI || identity.family === 'Meiryo')
   return {
     identity,
-    face: prefix + fallbackFamily(name, ea, script, theme.fonts),
+    face:
+      prefix +
+      (ea ? '' : aptosPrefix(theme.fonts, identity)) +
+      fallbackFamily(name, ea, script, theme.fonts),
     // Only the requested face, its local equivalents, or a document alias
     // may supply pair metrics. The rest of the CSS stack is for display.
     kernFace:
@@ -577,7 +581,7 @@ function measureBullet(
       identity: marker?.identity ?? base.font.identity,
       size,
       face: marker
-        ? size + 'px ' + marker.face
+        ? size + 'px ' + aptosPrefix(theme.fonts, marker.identity) + marker.face
         : base.font.face.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px'),
     },
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),

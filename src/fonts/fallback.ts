@@ -335,7 +335,8 @@ class DocumentCells {
 
   localFamily(name: string) {
     try {
-      return !!this.available(name) && !this.cssFamily(name.trim())
+      // Check declarations before measuring: a canvas probe can start a CSS download.
+      return !this.cssFamily(name.trim()) && !!this.available(name)
     } catch {
       return false
     }
@@ -482,9 +483,20 @@ class DocumentCells {
 
   matchesOffice(identity: FontIdentity, widths: LatinWidths, one?: number) {
     const name = identity.name.trim()
-    if (identity.alias || identity.embedded || !this.localFamily(name) || !this.layout.context)
-      return false
-    const font = primaryFont(name, identity.bold, identity.italic)
+    if (identity.alias || identity.embedded || !this.localFamily(name)) return false
+    return this.matchesAdvances(name, identity.bold, identity.italic, widths, one)
+  }
+
+  // Also verify a privately named local() face just installed by this document.
+  matchesAdvances(
+    name: string,
+    bold: boolean,
+    italic: boolean,
+    widths: Pick<LatinWidths, 'ascii' | 'em'>,
+    one?: number,
+  ) {
+    if (!this.layout.context) return false
+    const font = primaryFont(name, bold, italic)
     const chars = one === undefined ? 'Wim03AVTo' : 'Wim03AVTo1'
     const key = font + chars
     let sample = this.office.get(key)
@@ -656,6 +668,13 @@ class DocumentCells {
     if (authored !== null) this.report(authored.trim(), present, cell ? 'browser' : 'estimate')
     return cell
   }
+}
+
+// A failed registration probe must not disable layout measurements
+// for unrelated families or snapshot the document's CSS ahead of layout.
+export function localAptosProbe() {
+  const cells = new DocumentCells()
+  if (cells.localFamily('Aptos')) return cells
 }
 
 export function documentCells(fonts: Fonts) {
