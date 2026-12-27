@@ -109,6 +109,9 @@ function wrapParagraph(
       row.runs.some((run) => run.box)
     )
       return
+    // An unshifted mark keeps the line at full size even if its
+    // face has no known metrics or the closing run is smaller.
+    if (frame.cell && last.shift) row.fullSizeMark = true
     const size = presentation && last.shift ? (last.size * 3) / 2 : last.size
     if (size < row.height) return
     row.height = size
@@ -313,6 +316,18 @@ function wrapParagraph(
   if (!row.runs.length)
     row.height = !endMark && breakSize && (presentation || frame.cell) ? breakSize : endStyle.size
   else if (endMark) closeLine(row, endStyle)
+  // As in slide shapes, a line of raised or lowered text uses two
+  // thirds of the authored em. Preserve cell shaping and advances.
+  if (slideMetrics && frame.cell)
+    for (const line of lines) {
+      if (!line.runs[0]?.shift || line.fullSizeMark) continue
+      if (
+        line.runs.every(
+          (r) => r.shift && !r.box && !r.font.identity.alias && !r.font.identity.embedded,
+        )
+      )
+        line.height = (line.height * 2) / 3
+    }
   const base = lines[0].runs[0] ?? endStyle
   return { lines, base, right, equationAlign }
 }

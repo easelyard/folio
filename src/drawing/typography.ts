@@ -90,6 +90,7 @@ export type Row = {
   highlightRuns?: Run[]
   highlightExtra?: number
   manualBreak?: boolean
+  fullSizeMark?: boolean
   endCell?: DesignCell
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
