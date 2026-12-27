@@ -1339,10 +1339,19 @@ export class WordStyles {
         : ''
     let widths: LatinWidths | undefined = noto
     if (!widths && shapeLatin && this.fonts) {
-      // Binary FFNs share unkerned Nirmala and Korean advances.
-      // Retained and inferred pitch substitutions remain DOCX-only.
-      if (this.legacy) widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
-      else if (classic || this.compatibilityMode >= 12)
+      if (this.legacy) {
+        // Use classic metrics for a missing Western face only if the
+        // FFN did not resolve to another family or a CSS subset.
+        if (
+          (key === 'Cambria' || key === 'Century') &&
+          local &&
+          name === request.name &&
+          !resolved.stack &&
+          documentCells(this.fonts).missingLatin(identity)
+        )
+          widths = latinWidths(identity, this.fonts, kerning === 'normal', false)
+        else widths = nirmalaWidths(identity) ?? missingKoreanWidths(identity, this.fonts)
+      } else if (classic || this.compatibilityMode >= 12)
         widths =
           registered?.widths ??
           retained ??

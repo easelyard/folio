@@ -9,6 +9,7 @@ async function loadFonts() {
       resolveDir: fileURLToPath(new URL('../src/fonts/', import.meta.url)),
       contents: `export const host = document
                  export { WordStyles } from '../word/styles.ts'
+                 export { LegacyParts } from '../container/legacy.ts'
                  export { runFormat } from '../drawing/typography.ts'
                  export { documentCells, fontWarnings } from './fallback.ts'
                  export { prepareRomanWidths } from '../drawing/tokenMetrics.ts'
@@ -212,6 +213,7 @@ test('Word and slides substitute missing faces and report the requested family',
     host,
     runFormat,
     WordStyles,
+    LegacyParts,
     documentCells,
     fontWarnings,
     deviceLatinWidths,
@@ -259,6 +261,14 @@ test('Word and slides substitute missing faces and report the requested family',
   const styles = { firstElementChild: { localName: 'docDefaults', firstElementChild } }
   const word = new WordStyles({ fonts, link() {}, xml: () => styles }, '')
   const run = (name) => word.font([{ firstElementChild: node('rFonts', 'w:ascii', name) }], false)
+  const binary = (name, map = new Map()) =>
+    new WordStyles(new LegacyParts(map), '').font(
+      [{ firstElementChild: node('rFonts', 'w:ascii', name) }],
+      false,
+    ).latinWidths
+  assert.equal(binary('Cambria')?.ascii[0], 451)
+  assert.equal(binary('Century')?.classicPair(65, 86), -227 / 2048)
+  assert.equal(binary('Cambria', new Map([['cambria', 'Private']])), undefined)
   const latin = run('Palatino')
   assert.equal(latin.identity.name, 'Palatino Linotype')
   assert.equal(latin.face, run('Palatino Linotype').face)
@@ -331,6 +341,8 @@ test('Word and slides substitute missing faces and report the requested family',
   assert.equal(select(family).identity.name, family)
   host.fonts.delete(css)
   present = true
+  assert.equal(binary('Cambria'), undefined)
+  assert.equal(binary('Century'), undefined)
   assert.equal(profile('Tahoma'), undefined)
   assert.equal(select(family).identity.name, family)
 })
