@@ -1,4 +1,4 @@
-// node scripts/device.mjs Extended.tsv Measure.tsv ExtraGrid.tsv Sheet.tsv
+// node scripts/device.mjs <metrics.tsv>...
 //
 // Capture on Windows with CreateCompatibleDC(NULL). For every family, style
 // and integer ppem 8..255, SelectObject the result of
@@ -60,18 +60,21 @@ const sheetFamilies = [
   'Arial Narrow',
   'Bodoni MT',
   'Book Antiqua',
+  'Bookman Old Style',
   'Cascadia Code',
   'Cascadia Mono',
   'Century Gothic',
   'Century Schoolbook',
   'Freestyle Script',
   'Gill Sans MT',
+  'Haettenschweiler',
   'Juice ITC',
   'Kristen ITC',
   'Lucida Bright',
   'Lucida Handwriting',
   'Lucida Sans Typewriter',
   'MS Reference Sans Serif',
+  'Microsoft Uighur',
   'Mistral',
   'Monotype Corsiva',
   'Papyrus',
@@ -172,14 +175,15 @@ for (const [name, variants] of grid) {
 const digits =
   '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.~!#$%()*+,/:;=?@[]^{}|'
 const deltas = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || a - b)
-if (deltas.length > digits.length) throw Error('Too many distinct device deltas')
+if (deltas.length > 2 * digits.length) throw Error('Too many distinct device deltas')
 const packed = profiles.map((steps) => {
   let pairs = '',
     suffix = ''
   function code(step) {
     const index = deltas.indexOf(step)
     if (index < 7) return index
-    suffix += digits[index]
+    // Indices 0..6 are inline. In the suffix, 0 introduces a second page.
+    suffix += index < digits.length ? digits[index] : digits[0] + digits[index - digits.length]
     return 7
   }
   for (let i = 0; i < steps.length; i += 2) pairs += digits[code(steps[i]) * 8 + code(steps[i + 1])]

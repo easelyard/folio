@@ -12,7 +12,11 @@ function unpack(profile: string) {
   for (let i = 0; i < cells.length; i++) {
     const pair = digits.indexOf(profile[i >> 1])
     const code = i & 1 ? pair & 7 : pair >> 3
-    const index = code === 7 ? digits.indexOf(profile[extra++]) : code
+    let index = code
+    if (code === 7) {
+      index = digits.indexOf(profile[extra++])
+      if (!index) index = digits.length + digits.indexOf(profile[extra++])
+    }
     value += deltas[index]
     cells[i] = value
   }
