@@ -245,11 +245,22 @@ export async function paintShape(
     : undefined
   // ECMA-376 Annex D roundRect. Recover the adjusted radius from
   // the text inset. A nonuniformly stretched arc is elliptical.
-  const rounded = kind === 'roundRect' && rect[0] === rect[1]
+  const compound =
+    typeof outline === 'string' &&
+    !frame.pictureMode &&
+    !bitmap &&
+    !frame.extrude &&
+    !num(surface, 'extrusionH') &&
+    !!get(surface, 'bevelT')
+  // Factoring a pure rotation can leave a rounding error in the
+  // shear and radii. A genuinely elliptical corner cannot use this rig.
+  const tolerance = compound ? Number.EPSILON : 0
+  const rounded =
+    kind === 'roundRect' && Math.abs(rect[0] - rect[1]) <= tolerance * (rect[0] + rect[1])
   const panel =
     scene &&
     (kind === 'rect' || rounded) &&
-    !slope &&
+    Math.abs(slope) <= tolerance &&
     !get(pr, 'custGeom') &&
     w > 0 &&
     h > 0 &&
@@ -269,10 +280,10 @@ export async function paintShape(
     panel &&
     !cold &&
     (!outline ||
-      (outline === true &&
+      ((outline === true || compound) &&
         !c.getLineDash().length &&
-        c.lineJoin === 'miter' &&
-        c.miterLimit >= Math.SQRT2 &&
+        ((c.lineJoin === 'miter' && c.miterLimit >= Math.SQRT2) ||
+          (compound && rounded && rect[0] > 0)) &&
         typeof c.strokeStyle === 'string' &&
         c.strokeStyle.startsWith('#'))) &&
     (bitmap || opaqueBrush(theme, fill, brush)) &&
@@ -286,6 +297,7 @@ export async function paintShape(
       rounded ? rect[0] / 0.29289 : 0,
     )
   const picture = slidePicture && bitmap && raised
+  const isolate = picture || (compound && raised)
   let light = picture || (brush && raised)
   const covered =
     raised && !picture
@@ -447,10 +459,10 @@ export async function paintShape(
   return rect
 
   async function ink(out: Context, maskOnly = false) {
-    // Isolate the picture and its centered pen before lighting, preserving
-    // transparent pixels, partial coverage and gaps in the stretched image.
+    // Isolate picture transparency and compound line gaps before
+    // lighting. Shadow masks need only the original coverage.
     const pad = outline ? d / 2 : 0
-    const layer = picture && !maskOnly && effectMask(out, -pad, -pad, w + 2 * pad, h + 2 * pad)
+    const layer = isolate && !maskOnly && effectMask(out, -pad, -pad, w + 2 * pad, h + 2 * pad)
     const c = layer ? layer.ctx : out
     // All filled parts cast a single interior shadow beneath the pen.
     const inset =
@@ -495,7 +507,10 @@ export async function paintShape(
         for (const part of paths) if (part.stroke) outlinePath(c, part, outline)
     }
     border(c)
-    if (light && (!picture || layer)) light(c, !!layer)
+    if (light) {
+      if (layer && compound) layer.shade(light)
+      else if (!isolate || layer) light(c, !!layer)
+    }
     if (layer) layer.draw()
     if (markers) {
       for (const draw of markers) draw(out)

@@ -449,6 +449,21 @@ export function effectMask(c: Context, x: number, y: number, w: number, h: numbe
     draw() {
       c.drawImage(tile, x, y, w, h)
     },
+    // Keep the pen's coverage even where lighting adds brightness.
+    // A source-atop composite leaves grooves and antialiasing intact.
+    shade(light: (ctx: Context) => void) {
+      const copy = effectLayer(c, w, h)
+      if (!copy) return
+      copy.ctx.resetTransform()
+      copy.ctx.drawImage(tile, 0, 0)
+      copy.ctx.setTransform(ctx.getTransform())
+      light(copy.ctx)
+      ctx.save()
+      ctx.resetTransform()
+      ctx.globalCompositeOperation = 'source-atop'
+      ctx.drawImage(copy.tile, 0, 0)
+      ctx.restore()
+    },
     glow(ink: string, radius: number) {
       // Sweep along four axes to form an octagon. Start with one-pixel
       // steps to keep thin strokes connected. Add alpha so translucent
