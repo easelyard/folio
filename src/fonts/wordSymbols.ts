@@ -428,19 +428,19 @@ function mathText(): LatinWidths {
 }
 
 export function wordSymbolSlot(identity: FontIdentity, fonts: Fonts, ch: string, authored: string) {
-  const { alias, embedded, bold, name } = identity
+  const { alias, embedded, name } = identity
   if (alias || embedded) return
   const cells = documentCells(fonts)
   if (cells.declaredCss(name) || (name === 'Calibri' && cells.declaredCss('Carlito'))) return
   const widths = symbolWidths(identity)
   if (!widths) return
   // The host normally measures a present substitute. Matching Cambria
-  // cuts can use different advances for carried glyphs and small strikes.
+  // cuts and Segoe UI Symbol use design advances for carried glyphs,
+  // including fractional sizes that round differently on the canvas.
   const use =
     cells.missingLatin(identity) ||
     (name === 'Cambria' && ch !== '·' && cells.matchesOffice(identity, widths)) ||
-    (bold &&
-      name === 'Segoe UI Symbol' &&
+    (name === 'Segoe UI Symbol' &&
       cells.matchesSymbolFace(name, 'Wim0★→', [1913, 496, 1764, 1104, 1706, 1767])) ||
     (name === 'Times New Roman' && cells.localFamily(name) && cells.missingSymbol(identity, ch)) ||
     (name === 'Cambria Math' &&
