@@ -77,9 +77,11 @@ test('offline reader preserves document order, page breaks and stored cell value
       'xl/styles.xml': strToU8(`<styleSheet>
       <numFmts><numFmt numFmtId="170" formatCode="[&gt;=1000]0.0,&quot;k&quot;;0"/>
       <numFmt numFmtId="171" formatCode="ddd yyyy-mm-dd"/><numFmt numFmtId="172" formatCode="[m]"/>
-      <numFmt numFmtId="173" formatCode="[&lt;0][m];[m]"/><numFmt numFmtId="174" formatCode="[&lt;0]&quot;-&quot;0.0;0.0"/></numFmts>
+      <numFmt numFmtId="173" formatCode="[&lt;0][m];[m]"/><numFmt numFmtId="174" formatCode="[&lt;0]&quot;-&quot;0.0;0.0"/>
+      <numFmt numFmtId="175" formatCode="[&lt;0]&quot;-&quot;# ?/?;# ?/?"/></numFmts>
       <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/>
-      <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/></cellXfs>
+      <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/>
+      <xf numFmtId="12"/><xf numFmtId="175"/></cellXfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
         strToU8(`<worksheet><cols><col min="4" max="4" width="5"/></cols><sheetData><row r="1"><c r="A1"><f>2+3</f><v>5</v></c>
@@ -96,7 +98,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="E4" s="5"><v>0.00465</v></c><c r="F4" s="6"><v>-1.125</v></c>
       <c r="G4" s="7"><v>-1.125</v></c></row>
       <row r="5"><c r="A5" s="8"><v>-1.5</v></c><c r="B5" s="1"><v>-2</v></c>
-      <c r="C5" s="1"><v>-0.01</v></c><c r="D5" s="8"><v>-0.01</v></c></row></sheetData>
+      <c r="C5" s="1"><v>-0.01</v></c><c r="D5" s="8"><v>-0.01</v></c>
+      <c r="E5" s="9"><v>-0.056</v></c><c r="F5" s="10"><v>-1.5</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
       <hyperlinks><hyperlink ref="C2" location="'Bay'!$D$1"/>
         <hyperlink ref="D1" location="[other.xlsx]Bay!A1"/></hyperlinks></worksheet>`),
@@ -170,7 +173,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         text: text.map((item) => item.text).join(''),
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
         dates: [dates(sheet), dates(other)],
-        signs: Array.from({ length: 4 }, (_, i) => sheet.cell(4, i).text),
+        signs: Array.from({ length: 6 }, (_, i) => sheet.cell(4, i).text),
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
         legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
         second: pixel(50),
@@ -196,7 +199,7 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.equal(result.text, 'Harbor')
   assert.deepEqual(result.cell, ['5', 2, '分類'])
   assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
-  assert.deepEqual(result.signs, ['-1.5', '-2', '0', '-0.0'])
+  assert.deepEqual(result.signs, ['-1.5', '-2', '0', '-0.0', '-0    ', '-1 1/2'])
   assert.deepEqual(result.dates, [
     ['Sun 1900-01-01', 'Wed 1900-02-29', 'invalid-date', '48:00:00', '06:41.8', '-1620', '1620'],
     ['Sat 1904-01-02', 'Tue 1904-03-01', '-27:00:00', '48:00:00', '06:41.8', '-1620', '1620'],

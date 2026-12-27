@@ -283,6 +283,34 @@ export function formatCellNumber(
   return { text: numericMask(raw, value, pattern, mask, sign), numberKind: 'number' }
 }
 
+// A variable denominator uses the last continued-fraction convergent
+// that fits its slots. Question marks keep the slash and digits aligned.
+function fractionText(n: number, top: number, bottom: number, whole?: string) {
+  const limit = 10 ** Math.min(bottom, 6) - 1
+  let previous = 0,
+    denominator = 1
+  for (let f = n % 1; f > 0; ) {
+    const inverse = 1 / f
+    const term = Math.floor(inverse)
+    const next = term * denominator + previous
+    if (next > limit) break
+    previous = denominator
+    denominator = next
+    f = inverse - term
+  }
+  const numerator = Math.round(n * denominator)
+  const units = whole ? Math.floor(numerator / denominator) : 0
+  let prefix = ''
+  if (whole && (units || denominator === 1 || whole.includes('0'))) {
+    prefix = String(units).padStart(whole.replace(/[^0]/g, '').length, '0')
+    if (whole.includes(',')) prefix = prefix.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+    if (denominator === 1) return prefix + ' '.repeat(top + bottom + 2)
+    prefix += ' '
+  }
+  const digits = String(numerator - units * denominator).padStart(top, ' ')
+  return prefix + digits + '/' + String(denominator).padEnd(bottom, ' ')
+}
+
 function numericMask(raw: string, value: number, pattern: string, mask: string, sign: string) {
   const literal = (v: string) => v.trim().replace(/"/g, '')
   const match = /[0#?][0#?,]*(?:\.[0#?]+)?(?:E[+-]0+)?,*/i.exec(mask)
@@ -292,6 +320,11 @@ function numericMask(raw: string, value: number, pattern: string, mask: string, 
   const suffix = literal(pattern.slice(match.index + match[0].length))
   const n =
     (Math.abs(value) * (mask.includes('%') ? 100 : 1)) / 1000 ** (match[0].length - code.length)
+  const ratio = /^(?:([0#,]+) +)?(\?+)\/(\?+)/.exec(mask.slice(match.index))
+  if (ratio) {
+    const after = literal(pattern.slice(match.index + ratio[0].length))
+    return sign + prefix + fractionText(n, ratio[2].length, ratio[3].length, ratio[1]) + after
+  }
   const [whole, fraction = ''] = code.split(/[Ee]/)[0].split('.')
   const precision = Math.min(20, fraction.length)
   let body: string
@@ -302,18 +335,6 @@ function numericMask(raw: string, value: number, pattern: string, mask: string, 
         /e([+-])(\d+)/,
         (_, sign, exp) => 'E' + sign + exp.padStart(code.split(/[+-]/)[1].length, '0'),
       )
-  } else if (/\?+\/\?+/.test(mask)) {
-    let best = 1
-    for (let i = 2; i <= (mask.includes('??') ? 99 : 9); i++) {
-      if (Math.abs(n - Math.round(n * i) / i) < Math.abs(n - Math.round(n * best) / best)) best = i
-    }
-    const num = Math.round(n * best)
-    return (
-      sign +
-      (num % best
-        ? (num >= best ? Math.floor(num / best) + ' ' : '') + (num % best) + '/' + best
-        : String(num / best))
-    )
   } else {
     // Decimal rounding avoids binary ties such as 1.005 rounding down to 1.00.
     let formatter = decimalFormats.get(precision)
