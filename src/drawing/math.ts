@@ -52,6 +52,8 @@ const radicalAdvances = [1.188, 1.855, 2.371, 2.892]
 // Office display math has two short surds, followed by large variants
 // spaced one extender apart. Approximate their heights in control ems.
 const displaySurds = [0.9625, 1.242, 2.23, 3.334, 4.46]
+// Word uses one further precomposed size before assembling a surd.
+const wordSurds = [...displaySurds, 5.58]
 
 function ruleWeight(em: number, controlled: boolean) {
   return em * (controlled ? ruleThickness : 0.068)
@@ -79,7 +81,7 @@ function radical(
   const target = above + body.below
   // The variant includes the rule. Center its stem around the operand
   // while preserving the minimum gap. Extra ascender belongs outside.
-  const variants = controlled ? displaySurds : radicalAdvances
+  const variants = presentation ? displaySurds : controlled ? wordSurds : radicalAdvances
   // Allow for rounding of the substitute face near a variant boundary.
   const tolerance = presentation ? em * 0.015 : 0
   const advance = variants.find((h) => h * em + tolerance >= target)

@@ -1,8 +1,9 @@
 import { attr, children, get, yes, type NodeRef } from '../../container/package.js'
 import type { PaintContext } from '../../render/pages.js'
 
-// Word display defaults in control ems. Single-spaced arrays use the
-// same clearance as two operands facing a fraction rule.
+// Word display defaults in control ems. Row spacing sets a minimum
+// baseline distance. Even exact spacing preserves the fraction-rule
+// clearance between adjacent rows of a matrix or equation array.
 export const ruleThickness = 0.065
 export const displayFractionGap = 0.127
 
@@ -155,12 +156,11 @@ export function stackRows(
       below = Math.max(below, cell.below)
     }
     const tall = above + below > n
-    const clearance =
-      wordDisplay && rule === 0
-        ? n * (2 * displayFractionGap + ruleThickness)
-        : !isMatrix && rule === 0 && (tall || previousTall)
-          ? n / 3
-          : n * 0.1
+    const clearance = wordDisplay
+      ? n * (2 * displayFractionGap + ruleThickness)
+      : !isMatrix && rule === 0 && (tall || previousTall)
+        ? n / 3
+        : n * 0.1
     const baseline = index === 0 ? above : Math.max(previous + step, height + above + clearance)
     previousTall = tall
     previous = baseline

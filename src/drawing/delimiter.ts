@@ -16,16 +16,28 @@ export function delimiter(
   const extent = above + below
   // Center scalable fences on the math axis. A matching fence instead
   // follows the argument's asymmetric ascent and descent (§22.1.2.97).
-  if (axis !== undefined && !match && (angle || paren)) {
-    const reach = Math.max(above + axis, below - axis)
-    // Approximate the discrete display variants in control ems. Allow
-    // for leading on each side, then use extenders beyond the last size.
-    const sizes = angle ? [1.92, 2.9, 4.2] : [1.7, 2.05, 2.5, 2.9, 3.717]
-    const target = Math.max(extent - 0.3 * em, 2 * reach - em / 2)
-    const variant = sizes.find((k) => k * em >= target)
-    const half = variant ? (variant * em) / 2 : reach + em / 6
-    above = half - axis
-    below = half + axis
+  if (axis !== undefined && symbol !== '√') {
+    const brace = '{}'.includes(symbol)
+    const small = '|‖'.includes(symbol) || angle ? 0.91 : 0.925
+    const span = match ? extent : 2 * Math.max(above + axis, below - axis)
+    // Approximate Word's display variants and shortfall in control ems.
+    // Beyond the largest variant, the first stem must still fit between
+    // the two ends (and, on braces, around the center).
+    const sizes = angle
+      ? [small, 1.193, 1.932, 2.904, 4.209]
+      : paren
+        ? [small, 1.21, 1.65, 1.967, 2.548, 2.957, 3.717, 4.337]
+        : brace
+          ? [small, 1.205, 1.643, 2, 2.533, 2.957, 3.684, 4.297]
+          : [small, 1.208, 1.643, 2, 2.526, 2.961, 3.666, 4.275]
+    const requested = span / em
+    const target = requested - Math.min(requested * 0.18, 5 / 12)
+    const stem = target > 4.54 ? (paren ? 5.55 : brace ? 5.26 : 0) : 0
+    // Allow one probe pixel when the operand sits on a size boundary.
+    const size = (sizes.find((k) => k + 1 / 256 >= target) ?? Math.max(target, stem)) * em
+    const upper = match ? (above + axis) / extent : 0.5
+    above = size * upper - axis
+    below = size * (1 - upper) + axis
   }
   const height = above + below
   const weight = Math.min(em * (symbol === '√' ? 0.068 : 0.055), height / 12)
