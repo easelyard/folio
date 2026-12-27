@@ -710,12 +710,13 @@ function bluePhoto(page) {
   })
 }
 
-test('Word reserves a descender for an underlined picture on the line grid', async (t) => {
+test('Word reserves a descender for underlined pictures on and off the line grid', async (t) => {
   const page = await openPage(t)
   const png = await bluePhoto(page)
   const image = (
     kind,
-  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+    grid = true,
+  ) => `<w:p><w:pPr>${grid ? '' : '<w:snapToGrid w:val="0"/>'}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
     <w:r><w:rPr>
     <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
     <w:sz w:val="24"/><w:u w:val="${kind}" w:color="FF0000"/><w:lang w:eastAsia="ja-JP"/>
@@ -731,7 +732,7 @@ test('Word reserves a descender for an underlined picture on the line grid', asy
     xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-    <w:body>${image('none')}${image('single')}
+    <w:body>${image('none')}${image('single')}${image('double')}${image('words', false)}${image('none', false)}
     <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
       <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/>
       <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
@@ -748,11 +749,11 @@ test('Word reserves a descender for an underlined picture on the line grid', asy
   const pixels = await render(page, doc, async (file) => {
     const canvas = document.createElement('canvas')
     const { width, height } = file.pageSize(0)
-    canvas.width = 2 * width
-    canvas.height = 2 * height
+    canvas.width = 4 * width
+    canvas.height = 4 * height
     const c = canvas.getContext('2d', { willReadFrequently: true })
     await file.renderPage(0, canvas)
-    const pixel = (x, y) => Array.from(c.getImageData(x * 2, y * 2, 1, 1).data.slice(0, 3))
+    const pixel = (x, y) => Array.from(c.getImageData(x * 4, y * 4, 1, 1).data.slice(0, 3))
     // Each 58px picture occupies three 24px grid rows. The underline
     // lifts the second picture and extends into its 3px right effect.
     return [
@@ -763,12 +764,21 @@ test('Word reserves a descender for an underlined picture on the line grid', asy
       pixel(50, 185),
       pixel(146, 185),
       pixel(148, 185),
+      // The double rule has two full strokes one stroke apart.
+      pixel(50, 257),
+      pixel(50, 258),
+      pixel(50, 259),
+      // Off the grid the words underline also reserves a descender.
+      pixel(50, 324.5),
+      pixel(50, 325.75),
+      pixel(50, 329),
     ]
   })
   const white = [255, 255, 255],
     blue = [0, 136, 204],
     red = [255, 0, 0]
-  assert.deepEqual(pixels, [white, blue, white, blue, red, red, white])
+  assert.deepEqual(pixels.slice(0, 7), [white, blue, white, blue, red, red, white])
+  assert.deepEqual(pixels.slice(7), [red, white, red, red, white, blue])
 })
 
 test('Word fits the picture inside its wrapping extent before rotation', async (t) => {
@@ -800,6 +810,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     <w:body>${paragraph('inline', 228600, 0, true)}${paragraph('anchor', 228600, 5400000)}
     ${paragraph('inline', 0)}${paragraph('inline', 914400, 1800000)}
     ${paragraph('inline', 4572000, 0, false, 4572000)}${paragraph('inline', 4762500, 0, false, 4762500)}
+    ${paragraph('inline', 5715000, 0, false, 5715000)}
     <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
       <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/></w:sectPr>
     </w:body></w:document>`),
@@ -819,8 +830,8 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
       const items = await file.renderPage(i, canvas)
       const blue = (x, y) => c.getImageData(x, y, 1, 1).data[2] === 204
       if (i >= 4) {
-        // Same height and next-line position at the text margin and
-        // 20px beyond it. Both pictures start at x=48.
+        // Same height and next-line position at the margin, within
+        // the margin and beyond the page. All start at x=48.
         result.push([items[0].y, blue(50, 95), blue(540, 60), blue(550, 60)])
         continue
       }
@@ -856,6 +867,7 @@ test('Word fits the picture inside its wrapping extent before rotation', async (
     [144, false, true, true],
     [results[4][0], true, false, false],
     [results[4][0], true, true, false],
+    [results[4][0], true, true, true],
   ])
 })
 

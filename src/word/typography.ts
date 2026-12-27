@@ -581,6 +581,9 @@ export class WordMeasure {
         for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
       } else if (!korean && !fullCell(text, font)) {
         if (!profile.substitute || !font.fixedJapanese) return
+        // The nonbreaking space also occupies a half cell in fixed
+        // Japanese faces. Keep the source character for wrapping.
+        if (text === '\u00a0') return { ...profile, bases: ' ' }
         // Count an accented Latin base once in a fixed face. Preserve
         // the full grapheme when wrapping and fitting the ink.
         const bases = text.replace(/([A-Za-z])[\u0300-\u036f]+/gu, '$1')

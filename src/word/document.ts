@@ -50,12 +50,18 @@ function underline(
 ) {
   const kind = font.underline
   if (!kind || kind === 'none' || !(w > 0)) return
-  const base = Math.max(0.8, font.size * 0.05)
+  const picture = anchor === 'top'
+  const base = picture ? font.size * 0.05 : Math.max(0.8, font.size * 0.05)
   const wave = kind === 'wave' || kind === 'wavyDouble' || kind === 'wavyHeavy'
   const double = kind === 'double' || kind === 'wavyDouble'
   const heavy = kind.endsWith('Heavy') || kind === 'thick'
-  const weight = wave ? ((heavy ? 4 : 1) * base) / 3 : double ? base / 2 : heavy ? 1.8 * base : base
-  if (anchor === 'top') y += weight / 2
+  let weight = base
+  if (wave) weight = ((heavy ? 4 : 1) * base) / 3
+  else if (double && !picture) weight /= 2
+  else if (heavy) weight *= picture ? 2 : 1.8
+  const amplitude = kind === 'wavyDouble' ? weight : base
+  // The first rule below a picture starts at the supplied top edge.
+  if (picture) y += weight / 2 + (double ? amplitude : 0)
   c.save()
   c.strokeStyle = font.underlineColor ?? font.ink
   c.lineWidth = weight
@@ -63,7 +69,6 @@ function underline(
   c.lineDashOffset = 0
   c.setLineDash(underlineDash(kind))
   c.beginPath()
-  const amplitude = kind === 'wavyDouble' ? weight : base
   for (const offset of double ? [-amplitude, amplitude] : [0]) {
     const center = y + offset
     c.moveTo(x, center)

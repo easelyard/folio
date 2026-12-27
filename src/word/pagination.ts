@@ -252,9 +252,8 @@ function paginateBody(
       !layout.styles.legacy && !columns && value(get(section.props, 'textDirection')) === 'tbRl'
     const textFrames = hasFrames && !columns ? paragraphFrames(section.content) : undefined
     const wrapBody = !columns && (!!wrapped || vertical || !!hasFrames)
-    // A single horizontal body column has a free outer margin.
-    const pictureEdge = !columns && !vertical && !layout.styles.legacy ? width - left : undefined
-    const flow = { wrapBody, vertical, pictureEdge }
+    const preservePictureSize = !columns && !vertical && !layout.styles.legacy
+    const flow = { wrapBody, vertical, preservePictureSize }
     let frames = columns?.frames
     const incoming = type === 'nextColumn' ? previousColumn : undefined
     const nextColumn = incoming && frames && frames[incoming.index + 1] ? incoming : undefined

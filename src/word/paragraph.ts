@@ -210,7 +210,7 @@ export class Layout {
     flow?: {
       nextWidth?: (line: Line, tail?: number) => number
       wrapBody?: boolean
-      pictureEdge?: number
+      preservePictureSize?: boolean
       vertical?: boolean
       bands?: DrawingBands
     },
@@ -499,9 +499,7 @@ export class Layout {
             cursor.top,
             flow?.wrapBody,
             metrics.vertical,
-            flow?.pictureEdge === undefined
-              ? width
-              : flow.pictureEdge - (cursor.items.length ? left : cursor.x),
+            flow?.preservePictureSize,
           )
           if (!drawing) {
             const box = descendant(n, 'txbxContent')
@@ -522,7 +520,7 @@ export class Layout {
             if (image.picture && this.styles.compatibilityMode >= 15 && metrics.rule === 'auto') {
               const font = run.latin
               if (!metrics.grid) image.picture.cell = cellHeight(font)
-              else if (!metrics.vertical && font.underline === 'single')
+              if (!metrics.vertical && font.underline)
                 image.picture.underline = { font, descent: cellHeight(font) - ascent(font) }
             }
             const excess = cursor.x + image.width - metrics.end
