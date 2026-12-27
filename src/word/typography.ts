@@ -65,7 +65,8 @@ function fullCell(text: string, font: Font) {
   return (
     cellText.test(text) ||
     ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text)) ||
-    (font.fullWidthQuotes && /^[\x20-\x7e“”‘’]+$/u.test(text))
+    (font.fullWidthSymbols &&
+      (font.chinese || font.japanese ? /^[“”‘’—]+$/u.test(text) : /^[\x20-\x7e“”‘’]+$/u.test(text)))
   )
 }
 

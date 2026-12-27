@@ -87,18 +87,22 @@ export function paragraphStyle(
   const align = setting(props, 'jc')
   const defaultOn = (key: string) => !property(props, key) || enabled(property(props, key))
   const bidi = enabled(property(props, 'bidi'))
-  const kinsoku = defaultOn('kinsoku')
+  // With a Western document default and no FE layout, an explicit
+  // compression request still leaves Asian text on Western word rules.
+  const westernLayout = !styles.legacy && styles.compressPunctuation && !styles.useFELayout
+  const kinsoku = !westernLayout && defaultOn('kinsoku')
   const letters = defaultOn('autoSpaceDE'),
     digits = defaultOn('autoSpaceDN')
   const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
   const scriptBoundary = (prior: string, next: string) =>
-    (ideograph.test(prior) && autoSpace(next)) || (ideograph.test(next) && autoSpace(prior))
+    !westernLayout &&
+    ((ideograph.test(prior) && autoSpace(next)) || (ideograph.test(next) && autoSpace(prior)))
   const { left, right, first } = paragraphIndents(styles, p, props, runs, base, legacyIndents)
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
   const gridEnabled = grid && defaultOn('snapToGrid')
-  const punctuationSpacing =
-    styles.compressPunctuation && !(gridEnabled && styles.noGridCompression)
+  const compression = styles.compressPunctuation && !(gridEnabled && styles.noGridCompression)
+  const punctuationSpacing = compression && !westernLayout
   const justified = align === 'both' || align === 'distribute'
   const compress = punctuationSpacing && justified
   // Word 97–2010 can tighten Japanese text even on ragged lines.
@@ -108,11 +112,11 @@ export function paragraphStyle(
   // punctuation follows the classic rules even on ragged lines.
   const classicJapanese =
     styles.legacy ||
-    (styles.compatibilityMode >= 11 && styles.compatibilityMode < 15) ||
+    (!westernLayout && styles.compatibilityMode >= 11 && styles.compatibilityMode < 15) ||
     (!styles.compatibilityMode && styles.useFELayout && punctuationSpacing)
   const adjustJapanese = classicJapanese
     ? punctuationSpacing
-    : justified && (punctuationSpacing || styles.compatibilityMode >= 15)
+    : !westernLayout && justified && (punctuationSpacing || styles.compatibilityMode >= 15)
   // A table cell keeps punctuation inside its text area even when the
   // paragraph requests hanging punctuation (w:overflowPunct).
   const allowHang = !(gridEnabled && styles.noGridHanging) && !p.closest('*|tc')
@@ -135,7 +139,7 @@ export function paragraphStyle(
     body &&
     styles.compatibilityMode >= 11 &&
     styles.compatibilityMode < 15 &&
-    punctuationSpacing &&
+    compression &&
     (!align || align === 'left' || align === 'start' || align === 'both')
   const canHang = allowHang && (!punct || enabled(punct))
   const hangClosing = compress && canHang
@@ -158,6 +162,7 @@ export function paragraphStyle(
   const metrics = {
     base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,
+    westernLayout,
     legacy: styles.legacy,
     balanceWidths: styles.balanceWidths && !bidi,
     rule,
@@ -218,6 +223,7 @@ export function paragraphStyle(
     gridFit: gridEnabled && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {
       compress,
+      classicWestern: westernLayout && styles.compatibilityMode < 15,
       punctuationSpacing,
       noPunctuationKerning: styles.noPunctuationKerning,
       compressKana: !styles.legacy && styles.compressKana,

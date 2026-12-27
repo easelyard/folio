@@ -17,6 +17,7 @@ import { wordUnits } from './typography.js'
 interface LineMetrics {
   base: Font
   footnote?: boolean
+  westernLayout?: boolean
   legacy?: boolean
   balanceWidths?: boolean
   rule: string
@@ -601,13 +602,18 @@ export function finishLine(
       ? Math.max(0, item.width / 2 - item.font.size / 64)
       : 0
   if (justify && !japanese) {
+    let asian = false
     for (let i = start; i < visible; i++) {
       const item = items[i]
-      if (item.kind === 'text' && /^\s+$/.test(item.text)) {
+      if (item.kind !== 'text') continue
+      if (/^\s+$/.test(item.text)) {
         gaps++
         preferred += stretch(i, item)
-      }
+      } else if (metrics.westernLayout && (item.font.chinese || item.font.japanese)) asian = true
     }
+    // Western justification stretches spaces. Unspaced ideographs
+    // keep their natural advances unless distribution was requested.
+    if (asian && !gaps && align === 'both') extra = 0
   }
   const fraction = preferred ? Math.min(1, extra / preferred) : 0
   const share = gaps ? Math.max(0, extra - preferred) / gaps : 0

@@ -117,7 +117,14 @@ export function lineBuilder(
   let japanese = false
   let trailing: { x: number; stretch: number } | undefined
   let group:
-    | { index: number; room: number; stretch: number; tracking?: boolean; wordBoundary?: boolean }
+    | {
+        index: number
+        room: number
+        stretch: number
+        tracking?: boolean
+        wordBoundary?: boolean
+        afterDash?: boolean
+      }
     | undefined
 
   function resetSpacing() {
@@ -750,6 +757,9 @@ export function lineBuilder(
     } else if (
       !group ||
       (!continuation &&
+        // Before Word 2013, a run of ideographs after an em dash
+        // moves as a word when the document uses Western breaks.
+        !(group.afterDash && /^\p{Script=Han}$/u.test(text)) &&
         !linked &&
         !noBreak(prior, text, !!japaneseClosing, font) &&
         !hangingBeforeOpen)
@@ -757,6 +767,7 @@ export function lineBuilder(
       group = {
         index: cursor.items.length,
         wordBoundary: !!spaces || !!afterBracket,
+        afterDash: style.wrapping.classicWestern && prior === '—' && /^\p{Script=Han}$/u.test(text),
         room:
           end -
           (spaces?.x ?? cursor.x - space) +

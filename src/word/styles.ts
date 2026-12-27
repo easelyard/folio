@@ -147,7 +147,7 @@ export interface Font extends MeasuredFont, LineFont {
   koreanLanguage?: boolean
   chineseLanguage?: 'Hans' | 'Hant'
   chinese?: boolean
-  fullWidthQuotes?: boolean
+  fullWidthSymbols?: boolean
   markScript?: string
   keepMarkOrigin?: boolean
   latinOnly?: boolean
@@ -981,13 +981,16 @@ export class WordStyles {
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
-    if (chinese && !latinOnly) {
-      latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
-      // Without an East Asian hint, quotes and numbers can share
-      // a high ANSI token. SimSun still advances each quote by an em.
-      const id = latin.identity
-      if (same && !hint && id.family === 'SimSun' && !id.alias && !id.embedded && this.fonts)
-        latin.fullWidthQuotes = missingAsian(id, this.fonts, 'SimSun', '宋体')
+    if (chinese && !latinOnly) latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
+    // A hinted quote or em dash selects the East Asian slot. Without
+    // the hint a Chinese quote and number can share a high ANSI token.
+    const symbolFont = hint
+      ? this.compressPunctuation && (chinese || asian.japanese) && asian
+      : same && chinese && latin
+    if (symbolFont && !latinOnly && this.fonts) {
+      const id = symbolFont.identity
+      if (id.family === 'SimSun' && !id.alias && !id.embedded)
+        symbolFont.fullWidthSymbols = missingAsian(id, this.fonts, 'SimSun', '宋体')
     }
     // A Latin-only run can still need an individual symbol fallback.
     const slot = latinOnly

@@ -490,6 +490,46 @@ test('Word uses the document East Asian default for punctuation spacing', async 
   ])
 })
 
+test('Word applies Western line breaks in classic and modern documents', async (t) => {
+  const page = await openPage(t)
+  const quote = '“222漢漢”漢“222漢漢”'
+  const dash = '文字測量木—春秋山水田園三甲乙丙'
+  const p = (
+    text,
+    language,
+    right = 0,
+  ) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="${right}"/></w:pPr><w:r><w:rPr>
+    <w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+    <w:lang w:eastAsia="${language}"/><w:sz w:val="20"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  for (const mode of [11, 15]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+        <w:characterSpacingControl w:val="compressPunctuation"/>
+        <w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>
+      </w:settings>`),
+      'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault>
+        <w:rPr><w:rFonts w:eastAsia="Arial"/></w:rPr>
+      </w:rPrDefault></w:docDefaults></w:styles>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        ${p(quote, 'zh-CN')}${p(dash, 'ja-JP', 27)}
+        <w:sectPr><w:pgSz w:w="3807" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const cut = mode === 11 ? 6 : 11
+    assert.deepEqual(textLines(items).map(selected), [
+      quote.slice(0, -1),
+      '”',
+      dash.slice(0, cut),
+      dash.slice(cut),
+    ])
+    // A full quote and three half-width digits occupy exactly 2.5 em.
+    const han = items.find((item) => item.text.startsWith('漢'))
+    assert.ok(Math.abs(han.x - items[0].x - (2.5 * 40) / 3) < 0.1)
+  }
+})
+
 test('Word can tighten balanced script gaps in modern Chinese text', async (t) => {
   const page = await openPage(t)
   const text = '漢22漢漢漢漢漢22漢漢漢'
