@@ -4,7 +4,7 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 
-test('persisted diagram labels honor kerning thresholds before wrapping', async (t) => {
+test('persisted diagrams honor label kerning thresholds and cast one shadow per shape', async (t) => {
   const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const ns = 'http://schemas.openxmlformats.org/presentationml/2006/main'
   const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -40,6 +40,11 @@ test('persisted diagram labels honor kerning thresholds before wrapping', async 
     'ppt/drawing.xml': strToU8(`<dsp:drawing xmlns:dsp="${dsp}" xmlns:a="${a}"><dsp:spTree>
       ${label(0, 'vert270', 'kern="1200"')}${label(80, 'vert270', 'kern="1050"')}
       ${label(160, 'horz', '')}${label(240, 'horz', 'kern="1050"')}
+      <dsp:sp><dsp:spPr><a:xfrm><a:off x="2222500" y="965200"/><a:ext cx="1016000" cy="127000"/></a:xfrm>
+      <a:prstGeom prst="roundRect"/><a:solidFill><a:srgbClr val="3975AB"/></a:solidFill>
+      <a:ln w="50800"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>
+      <a:effectLst><a:outerShdw dist="76200" dir="5400000"><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr>
+      </a:outerShdw></a:effectLst></dsp:spPr></dsp:sp>
       </dsp:spTree></dsp:drawing>`),
   })
   const browser = await chromium.launch(
@@ -48,20 +53,28 @@ test('persisted diagram labels honor kerning thresholds before wrapping', async 
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
-  const lines = await page.evaluate(
+  const { lines, shadow } = await page.evaluate(
     async ({ code, bytes }) => {
       const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
       const api = await import(url)
       URL.revokeObjectURL(url)
       const doc = await api.openDocument(new Uint8Array(bytes))
-      const items = await doc.renderPage(0, document.createElement('canvas'))
+      const canvas = document.createElement('canvas')
+      canvas.width = 640
+      canvas.height = 200
+      const items = await doc.renderPage(0, canvas)
       doc.dispose?.()
-      return items.map((item) => item.text.trim())
+      // The fill ends at 86 pt, the pen at 88 pt. With a 6 pt offset both
+      // the overlap at 91 pt and the pen alone at 93 pt cast 50% black.
+      const ctx = canvas.getContext('2d')
+      const shadow = [91, 93].map((y) => ctx.getImageData(430, y * 2, 1, 1).data[0])
+      return { lines: items.map((item) => item.text.trim()), shadow }
     },
     { code, bytes: [...data] },
   )
   const expected = ['AVATAR', 'AVATAR', 'AVATAR AVATAR']
   assert.deepEqual(lines, [...expected, ...expected])
+  for (const value of shadow) assert.ok(Math.abs(value - 128) <= 1, String(value))
 })
 
 test('PowerPoint reflections and outlined gradients preserve text and ink', async (t) => {

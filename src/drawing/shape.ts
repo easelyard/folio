@@ -189,10 +189,15 @@ export async function paintShape(
   // also replaces the interior shadow with lighting on its curved rim.
   const external = get(scene, 'backdrop') ? undefined : effectList
   const shadow = get(external, 'outerShdw')
-  // A slide shape casts one shadow from both the brush and the pen.
-  // Reuse the bounded mask that also handles scaled and skewed shadows.
+  // The fill and outline cast one shadow. Keep the existing paths for
+  // extrusions whose sides can extend past the front face mask.
   const shapeShadow = shadow && !frame.pictureMode && !connector && w > 0 && h > 0
-  const combined = !!(shapeShadow && frame.presentation && (brush || bitmap) && outline)
+  const combined = !!(
+    shapeShadow &&
+    (brush || bitmap) &&
+    outline &&
+    (frame.presentation || !num(get(props[0], 'sp3d'), 'extrusionH'))
+  )
   const shapeMask =
     shapeShadow &&
     (combined || ['sx', 'sy', 'kx', 'ky'].some((key) => attr(shadow, key) !== undefined))
