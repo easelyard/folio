@@ -6,6 +6,7 @@
 // 1x and 4x ppem. Fields are family, cut (2*bold + italic), ppem,
 // GetTextFaceW, height, weight, tmItalic, count, followed by decimal
 // first:second:amount triples for pairs in the measured alphabet.
+// Include U+2011 for Palatino Linotype to retain its hyphen pairs.
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { format, resolveConfig } from 'prettier'
@@ -44,9 +45,25 @@ const families = new Map([
   ['Juice ITC', 'sans'],
   ['Mistral', 'script'],
   ['Tempus Sans ITC', 'sans'],
+  ['Trebuchet MS', 'sans'],
+  ['Franklin Gothic Medium', 'sans'],
+  ['Corbel', 'sans'],
+  ['Palatino Linotype', 'serif'],
+  ['Sylfaen', 'serif'],
+  ['Comic Sans MS', 'sans'],
+  ['Bahnschrift', 'sans'],
+  ['Sitka Text', 'serif'],
+  ['MV Boli', 'script'],
+  ['Segoe Print', 'script'],
+  ['Segoe Script', 'script'],
 ])
-const emSize = (name) =>
-  name === 'Lato' ? 2000 : name === 'Elephant' || name === 'Dubai' ? 1000 : 2048
+const designSizes = new Map([
+  ['Sitka Text', 2250],
+  ['Lato', 2000],
+  ['Elephant', 1000],
+  ['Dubai', 1000],
+])
+const emSize = (name) => designSizes.get(name) ?? 2048
 const alphabet =
   Array.from({ length: 95 }, (_, i) => String.fromCharCode(i + 32)).join('') + '¥·‘’“”–—…'
 async function tsv(path) {
@@ -84,9 +101,24 @@ for (const fields of await tsv(process.argv[2])) {
   if (cuts[cut]) throw Error('Duplicate cut for ' + name)
   cuts[cut] = { height, average, widths, weight, slant, pairs: new Map() }
 }
-const extended = new Set(['Candara', 'Constantia'])
+const extended = new Set(['Candara', 'Constantia', 'Corbel'])
 // Retain full pair sets for cuts with space, initial and punctuation pairs.
-const full = new Set([...extended, 'French Script MT', 'Juice ITC'])
+// The positioned cuts have independent OpenType and Windows pairs.
+const positioned = new Set([
+  'Trebuchet MS',
+  'Palatino Linotype',
+  'Bahnschrift',
+  'Sitka Text',
+  'Segoe Print',
+  'Segoe Script',
+])
+const full = new Set([
+  ...extended,
+  ...positioned,
+  'French Script MT',
+  'Juice ITC',
+  'Franklin Gothic Medium',
+])
 const kerned = new Set([
   'Rockwell',
   'Gill Sans MT',
@@ -119,7 +151,8 @@ for (const [name, index, size, actual, height, weight, italic, count, ...values]
   for (const value of values) {
     if (!/^\d+:\d+:-?\d+$/.test(value)) throw Error('Invalid pair in ' + name)
     const [a, b, amount] = value.split(':').map(Number)
-    const key = String.fromCodePoint(a, b)
+    // Some GDI pair lists identify the hyphen by its nonbreaking alias.
+    const key = String.fromCodePoint(a, b).replaceAll('\u2011', '-')
     if (!alphabet.includes(key[0]) || !alphabet.includes(key[1]))
       throw Error('Unknown character in ' + name)
     const units = amount / scale
@@ -142,7 +175,11 @@ for (const [name, index, size, actual, height, weight, italic, count, ...values]
 // where glyphs is an array and liga and pairs map strings to measurements.
 // Supply all Lato, Candara and Constantia cuts, regular/italic/bold Bell MT,
 // and regular/bold Dubai. For Candara and Constantia include allClusters
-// and the normal-minus-none kerning changes for each style.
+// and the normal-minus-none kerning changes for each style. Do the
+// same for Corbel. For positioned faces supply all cuts, measuring
+// pairs with ligatures off. For those faces and Sylfaen supply the
+// standard ligatures in modernClusters with contextual alternates off.
+// For MV Boli include the uncompressed canvas bold widths.
 // Use the same regular, italic, bold, bold italic indices as the TSV.
 const survey = JSON.parse(await readFile(process.argv[4], 'utf8'))
 if (survey.alphabet !== alphabet) throw Error('Unexpected character order')
@@ -151,16 +188,82 @@ const allClusters = [...clusters, 'fb', 'fh', 'fk', 'ffb', 'ffh', 'ffj', 'ffk']
 // The extended faces join more f sequences but leave ft, ti and tt
 // as separate glyphs. Keep the survey order for pair validation.
 const joinedClusters = allClusters.filter((s) => !['ft', 'ti', 'tt'].includes(s))
+const modernClusters = [...joinedClusters, 'tt']
 const groups = []
 const cache = new Map()
+const unique = new Map()
+function groupPairs(name, measured, shared = false) {
+  const grouped = new Map()
+  for (const [word, change] of measured.sort()) {
+    if (
+      word.length !== 2 ||
+      !alphabet.includes(word[0]) ||
+      !alphabet.includes(word[1]) ||
+      !Number.isInteger(change) ||
+      Math.abs(change) >= emSize(name) / 2
+    )
+      throw Error('Invalid pair for ' + name)
+    // Keep running text and the AV/To probes used to verify local
+    // classic faces. Include all initials for cuts with their own pair
+    // measurements. Limit the remaining capitals to larger adjustments.
+    const common = /^(?:AV|To|[a-z][ a-z.,]| [A-Za-z]|[.,:;] |[0-9/.,-][0-9/.,-])$/.test(word)
+    const initial = !shared && /^[A-Z][a-z]$/.test(word)
+    const large = /^[A-Z][ A-Za-z.,]$/.test(word) && Math.abs(change) * 25 >= emSize(name)
+    if (!full.has(name) && !common && !initial && !large) continue
+    if (change) grouped.set(change, (grouped.get(change) ?? '') + word)
+  }
+  if (!grouped.size) throw Error('Missing pairs for ' + name)
+
+  const table = [...grouped].sort(([a], [b]) => a - b)
+  // Newer faces can reuse a whole OpenType table across cuts.
+  if (!positioned.has(name)) return groups.push(table) - 1
+  const key = JSON.stringify([emSize(name), table])
+  if (!unique.has(key)) {
+    unique.set(key, groups.length)
+    groups.push(table)
+  }
+  return unique.get(key)
+}
+
 function verifyPairs(name, { pairs }) {
   if (!kerned.has(name)) return
   const one = pairs.get(1),
     four = pairs.get(4)
-  if (!one?.size || one.size !== four?.size || [...one].some(([s, v]) => four.get(s) !== v))
+  if (
+    !one ||
+    (!one.size && !positioned.has(name)) ||
+    one.size !== four?.size ||
+    [...one].some(([s, v]) => four.get(s) !== v)
+  )
     throw Error('Unverified pairs for ' + name)
 }
 function shaping(name, cut, { widths }) {
+  const sample = survey.all[name]?.[cut]
+  if (positioned.has(name) || name === 'Sylfaen') {
+    if (!widths.every((v, i) => v === sample?.glyphs[i])) throw Error('Unexpected cut for ' + name)
+    // A longer sequence can remain nominal while blocking a shorter
+    // ligature, such as fl inside Segoe Script's ffl.
+    const advances = modernClusters.map((s) => sample.liga[s])
+    if (!advances.every((v) => Number.isInteger(v) && v > 0 && v < emSize(name) * 3))
+      throw Error('Invalid clusters for ' + name)
+    const joined = modernClusters.some(
+      (s, i) => advances[i] !== [...s].reduce((sum, c) => sum + widths[alphabet.indexOf(c)], 0),
+    )
+    if (name === 'Sylfaen') return [null, advances]
+    const classic = new Map(runs.get(name)[cut].pairs.get(1))
+    // Trebuchet's pairs match in both modes, including the hyphens
+    // omitted by the alphabet-only GDI survey.
+    if (name === 'Trebuchet MS') {
+      for (const [s, v] of classic)
+        if (sample.pairs[s] !== v) throw Error('Missing pair for ' + name)
+      for (const [s, v] of Object.entries(sample.pairs)) if (s.includes('-')) classic.set(s, v)
+    }
+    return [
+      classic.size ? groupPairs(name, [...classic]) : null,
+      joined ? advances : null,
+      groupPairs(name, Object.entries(sample.pairs)),
+    ]
+  }
   const lato = name === 'Lato'
   if (!lato && !kerned.has(name)) return []
   const shared = lato || name === 'Dubai'
@@ -197,22 +300,7 @@ function shaping(name, cut, { widths }) {
         if (!Object.hasOwn(css, word) && !allClusters.includes(word))
           throw Error('Missing canvas pair for ' + name)
     }
-    const grouped = new Map()
-    for (const [word, change] of measured.sort()) {
-      if (!Number.isInteger(change) || Math.abs(change) >= emSize(name) / 2)
-        throw Error('Invalid pair for ' + name)
-      // Keep running text and the AV/To probes used to verify local
-      // classic faces. Include all initials for cuts with their own pair
-      // measurements. Limit the remaining capitals to larger adjustments.
-      const common = /^(?:AV|To|[a-z][ a-z.,]| [A-Za-z]|[.,:;] |[0-9/.,-][0-9/.,-])$/.test(word)
-      const initial = !shared && /^[A-Z][a-z]$/.test(word)
-      const large = /^[A-Z][ A-Za-z.,]$/.test(word) && Math.abs(change) * 25 >= emSize(name)
-      if (!full.has(name) && !common && !initial && !large) continue
-      if (change) grouped.set(change, (grouped.get(change) ?? '') + word)
-    }
-    if (!grouped.size) throw Error('Missing pairs for ' + name)
-    cache.set(id, [groups.length, modern])
-    groups.push([...grouped].sort(([a], [b]) => a - b))
+    cache.set(id, [groupPairs(name, measured, shared), modern])
   }
   const [group, modern] = cache.get(id)
   if (!shared && !extended.has(name) && name !== 'Bell MT') return [group]
@@ -222,7 +310,7 @@ function shaping(name, cut, { widths }) {
   // Subtract # and the separate leading f in the longer clusters.
   const italicDubai = name === 'Dubai' && cut % 2
   const f = widths[alphabet.indexOf('f')]
-  const sample = survey.all[name]?.[cut]
+
   if (!italicDubai && !widths.slice(0, 95).every((v, i) => sample?.glyphs[i] === v))
     throw Error('Unexpected cut for ' + name)
   const [fi, fl] = cut === 1 ? [525, 532] : [570, 574]
@@ -243,9 +331,18 @@ const rows = []
 const index = []
 for (const [name, cuts] of runs) {
   if (![0, 1, 2, 3].every((i) => cuts[i])) throw Error('Missing cut for ' + name)
-  const simulated = cuts
-    .slice(2)
-    .every(({ widths }, i) => widths.every((v, j) => v === cuts[i].widths[j] + 1))
+  // GDI compresses MV Boli's simulated bold cut. Word keeps the
+  // original outlines and increases each advance by one design unit.
+  const simulated = cuts.slice(2).every(({ average, widths }, i) => {
+    const base = cuts[i]
+    if (name === 'MV Boli') {
+      const glyphs = survey.all[name][i + 2].glyphs
+      if (average !== base.average + 1 || !base.widths.every((v, j) => glyphs[j] === v))
+        throw Error('Unexpected simulated bold cut for ' + name)
+      return true
+    }
+    return widths.every((v, j) => v === base.widths[j] + 1)
+  })
   const indices = []
   for (const [cut, data] of cuts.entries()) {
     const same =
@@ -261,7 +358,14 @@ for (const [name, cuts] of runs) {
   }
   index.push([
     name.toLowerCase(),
-    { style: families.get(name), cuts: indices, joined: extended.has(name) || undefined },
+    {
+      style: families.get(name),
+      cuts: indices,
+      joined:
+        extended.has(name) ||
+        ((positioned.has(name) || name === 'Sylfaen') && indices.some((i) => rows[i][5])) ||
+        undefined,
+    },
   ])
 }
 
@@ -271,11 +375,11 @@ const text = [
   '// Cuts in regular, italic, bold, bold italic order. Widths begin at U+0020',
   '// and end with ' + alphabet.slice(95) + '. Ligatures follow the order below.',
   'export const clusters=' + JSON.stringify(clusters),
-  'export const joinedClusters=' + JSON.stringify(joinedClusters),
+  'export const joinedClusters=' + JSON.stringify(modernClusters),
   'export const officeCuts=new Map<string,{style:"serif"|"sans"|"script",cuts:number[],joined?:boolean}>(' +
     JSON.stringify(index) +
     ')',
-  'export const officeRows:[em:number,average:number,simulatedBold:boolean,widths:number[],pairs?:number,ligatures?:number[],modern?:[number,string][]][]=' +
+  'export const officeRows:[em:number,average:number,simulatedBold:boolean,widths:number[],pairs?:number|null,ligatures?:number[]|null,modern?:number|[number,string][]][]=' +
     JSON.stringify(rows),
   'export const officePairs:[number,string][][]=' + JSON.stringify(groups),
 ].join('\n')

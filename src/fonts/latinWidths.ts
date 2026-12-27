@@ -20,6 +20,8 @@ export interface LatinWidths {
   readonly legacyPairsOnly?: boolean
   readonly substitutePair?: DesignCell['classicPair']
   readonly classicPair?: DesignCell['classicPair']
+  // Browser pair validation always uses the modern positioning data.
+  readonly probePair?: DesignCell['classicPair']
 }
 
 // CSS advances with kerning off at 2048 px, checked in Word with repeated
@@ -481,17 +483,20 @@ function measuredOffice(name: string, cut: number, modern = true) {
   if (!face) return
   const index = face.cuts[cut]
   const [em, average, simulated, widths, group, liga, changes] = officeRows[index]
-  const extra = modern && changes
-  const slot = extra ? index + officeRows.length : index
+
+  const slot = modern && changes !== undefined ? index + officeRows.length : index
   if (officeCache[slot]) return officeCache[slot]
+  const pairs = (id: number) => (officeKerning[id] ??= pair(pairTable(officePairs[id]), 2048 / em))
+  const probePair = typeof changes === 'number' ? pairs(changes) : undefined
+  const classic = group == null ? undefined : pairs(group)
+  // A numeric reference selects a complete OpenType table. Otherwise
+  // the newer adjustments extend the existing Windows pairs.
   const kern =
-    group === undefined
-      ? undefined
-      : extra
-        ? pair(pairTable([...officePairs[group], ...extra]), 2048 / em)
-        : (officeKerning[group] ??= pair(pairTable(officePairs[group]), 2048 / em))
+    modern && Array.isArray(changes) && group != null
+      ? pair(pairTable([...officePairs[group], ...changes]), 2048 / em)
+      : ((modern ? probePair : undefined) ?? classic)
   const keys = face.joined ? joinedClusters : clusters
-  const ligatures = liga && new Map(liga.map((v, i) => [keys[i], v]))
+  const ligatures = liga ? new Map(liga.map((v, i) => [keys[i], v])) : undefined
   // In Candara and Constantia a joined glyph retains its outside
   // pair adjustments. Only suppress pairs inside the ligature.
   const shaped: Pair | undefined =
@@ -499,11 +504,12 @@ function measuredOffice(name: string, cut: number, modern = true) {
       ? (a, b) => (a === 0x66 && ligatures.has(String.fromCharCode(a, b)) ? 0 : kern(a, b))
       : kern
   return (officeCache[slot] = {
-    ...officeWidths({ widths, average }, liga ? shaped : undefined, simulated, em),
+    ...officeWidths({ widths, average }, liga || probePair ? shaped : undefined, simulated, em),
     office: face.style,
     classicPair: liga && !face.joined ? undefined : kern,
-    // Regular Candara drops the trailing f adjustment on its ff glyph.
-    separateLigatures: name === 'candara' && cut === 0,
+    probePair,
+    // Palatino and regular Candara drop the trailing f adjustment on ff.
+    separateLigatures: name === 'palatino linotype' || (name === 'candara' && cut === 0),
     ligatures,
   })
 }
@@ -564,7 +570,11 @@ export function officeStyle(
   }
   if (!widths.office) return aptosStyle(identity, fonts, kern, modern)
   const cells = documentCells(fonts)
-  if (widths.classicPair && widths.substitutePair && kern && cells.matchesClassic(identity, widths))
+  if (
+    (widths.probePair || (widths.classicPair && widths.substitutePair)) &&
+    kern &&
+    cells.matchesClassic(identity, widths)
+  )
     return 'verified'
   if (cells.matchesOffice(identity, widths)) return 'exact'
   if (!identity.italic) return
@@ -661,7 +671,7 @@ const typewriter = [
 ]
 let consolas: LatinWidths | undefined
 
-const verdanaWidths: LatinWidths[] = []
+const romanWidths: LatinWidths[] = []
 
 export function latinWidths(
   identity: FontIdentity,
@@ -702,7 +712,8 @@ export function latinWidths(
     }
   }
   if (nirmalaCuts.has(name)) return nirmalaWidths(identity, modern)
-  if (family !== 'Verdana') {
+  const unicode = name === 'lucida sans unicode'
+  if (!unicode && family !== 'Verdana') {
     const widths = measuredOffice(name, cut, modern)
     // Lato positions pairs only in the modern shaping path.
     if (widths && !modern && name === 'lato') return { ...widths, substitutePair: undefined }
@@ -710,14 +721,16 @@ export function latinWidths(
   }
   const metrics = romanMetrics(fonts, identity, kern)
   if (!metrics) return
-  if (verdanaWidths[cut]) return verdanaWidths[cut]
-  // The slanted cuts share their weight's GDI average. Yen and
-  // middle dot match the zero and period for all four Verdana cuts.
-  const average = bold ? 1163 : sourceMetrics.Verdana.averageWidth * metrics.em
+  const index = unicode ? 4 : cut
+  if (romanWidths[index]) return romanWidths[index]
+  // The slanted cuts share their weight's GDI average. Lucida Sans
+  // Unicode uses the digit width for both yen and middle dot.
+  const average = unicode ? 1003 : bold ? 1163 : sourceMetrics.Verdana.averageWidth * metrics.em
   const ascii = Array.from({ length: 95 }, (_, i) => metrics.units(String.fromCharCode(i + 32)))
-  const symbols = Array.from('0.‘’“”–—…', (ch) => metrics.units(ch))
-  return (verdanaWidths[cut] = officeWidths(
+  const symbols = Array.from(unicode ? '00‘’“”–—…' : '0.‘’“”–—…', (ch) => metrics.units(ch))
+  return (romanWidths[index] = officeWidths(
     { average, widths: [...ascii, ...symbols] },
     metrics.adjustments && pair(metrics.adjustments),
+    metrics.simulatedBold,
   ))
 }

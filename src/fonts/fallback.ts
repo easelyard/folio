@@ -549,7 +549,9 @@ class DocumentCells {
   // classic pairs. Keep CSS overrides and uncertain probes on browser shaping.
   matchesClassic(identity: FontIdentity, widths: LatinWidths) {
     const name = identity.name.trim()
-    const pair = widths.classicPair
+    const probe = widths.probePair
+    const pair = probe ?? widths.classicPair
+    const words = probe ? ['AV', 'AT'] : ['AV', 'To']
     if (!pair || !this.available(name) || !this.layout.context) return false
     const font = primaryFont(name, identity.bold, identity.italic)
     const key = font.toLowerCase()
@@ -573,13 +575,24 @@ class DocumentCells {
           return units / widths.em
         }
         // Also check unkerned pairs in case the host ignores fontKerning.
-        const plain = ['Wim03', ...' Wim03AVTo', 'AV', 'To'].every((s) => measure(s) === advance(s))
+        // A non-binary em such as Sitka's 2250 can incur fractional
+        // rounding. Compare OpenType measurements in native units.
+        // Default contextual alternates can change lower-case forms.
+        // Check unambiguous capitals and digits on OpenType faces.
+        const same = (s: string, w: number) =>
+          probe
+            ? Math.round(measure(s) * widths.em) === Math.round(w * widths.em)
+            : measure(s) === w
+        const chars = probe ? ' WDM034AVTY' : ' Wim03AVTo'
+        const plain = [probe ? 'A034' : 'Wim03', ...chars, ...words].every((s) =>
+          same(s, advance(s)),
+        )
         c.fontKerning = 'normal'
         result =
           plain &&
-          ['AV', 'To'].every((s) => {
+          words.every((s) => {
             const delta = pair(s.charCodeAt(0), s.charCodeAt(1))
-            return delta !== 0 && measure(s) === advance(s) + delta
+            return delta !== 0 && same(s, advance(s) + delta)
           })
       } finally {
         c.restore()
