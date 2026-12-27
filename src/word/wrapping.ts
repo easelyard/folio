@@ -221,17 +221,19 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       layout = { ...metrics, align: 'distribute' }
     }
     // A hanging mark starts at the margin, even on the last line.
-    // A ragged classic line can do this with a comma or period.
     if (
       hangJapanese &&
       cursor.items.length > 1 &&
       tail?.kind === 'text' &&
       tail.font.japanese &&
-      (classicJapanese ? hangable : japaneseHang).test(tail.text) &&
+      japaneseHang.test(tail.text) &&
       cursor.x - end > capacity + middleSpace + scripts / 2 + 0.01
-    )
+    ) {
+      // Without a Japanese spacing pass, reserve the hanging cell
+      // here so that line alignment distributes only the interior.
+      if (!adjustJapanese) tail.overhang = tail.width
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
-    else if (hangJapanese && !punctuationSpacing && japanese)
+    } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
     // Even a ragged or final classic line distributes the spaces
     // before a hanging Western mark. Exclude the trailing word space.
@@ -633,11 +635,9 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
         return wordUnits(position) > wordUnits(end)
       if (need <= 0.01) return false
       if (plainJapanese) {
-        // Older DOCX also permits a terminal closing mark to hang before
-        // trailing spaces. Binary Word only hangs commas and periods.
+        // Binary Word only hangs commas and periods.
         const canHang =
-          (japaneseClosing &&
-            (!classicJapanese || hangable.test(text) || (!legacy && /^[ \u3000]$/.test(next)))) ||
+          (japaneseClosing && (!legacy || hangable.test(text))) ||
           (continuation && /^[.,]$/.test(text))
         const hang =
           canHang && (hangClosing || (hangJapanese && japaneseClosing)) && cursor.items.length
@@ -709,7 +709,7 @@ export function lineBuilder(style: ReturnType<typeof paragraphStyle>, measuremen
       cursor.items.length > 0 &&
       cursor.x <= end + 0.01 &&
       (!legacy || font.legacyLid === 0x0411) &&
-      (!legacy && font.japanese ? japaneseClosing : hangable.test(text))
+      (!legacy && font.japanese ? hangJapanese && japaneseClosing : hangable.test(text))
     // Outside a Korean language run, disabling whole-word wrapping
     // also allows Latin fragments and spaces to start the next line.
     const byLetter =

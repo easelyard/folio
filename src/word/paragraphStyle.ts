@@ -135,7 +135,9 @@ export function paragraphStyle(
     (!align || align === 'left' || align === 'start' || align === 'both')
   const canHang = allowHang && (!punct || enabled(punct))
   const hangClosing = compress && canHang
-  const hangJapanese = !styles.legacy && !compress && adjustJapanese && canHang
+  // Before Word 2013 a Japanese mark can hang on a ragged line even
+  // without compression. Newer Word requires justification.
+  const hangJapanese = !styles.legacy && !compress && (classicJapanese || adjustJapanese) && canHang
 
   const end = width - right
   // A lone binary picture still has a character run. Use its font for

@@ -296,6 +296,8 @@ class DocumentCells {
     const checked = (this.checked ??= new Set())
     if (checked.size >= limit || checked.has(key) || typeof document === 'undefined') return
     checked.add(key)
+    if (!alias && this.menus.get(primaryFont(face, bold, italic).toLowerCase()) === 'grouped')
+      return this.warn(family, 'font-unavailable', 'preset')
     const font =
       primaryFont(face, bold, italic) + ', ' + (japaneseFamily(face) ? '' : localCjkFallback(face))
     const probe = (this.diagnostics ??= new PresenceProbe())
@@ -576,6 +578,62 @@ class DocumentCells {
     }
     this.missing.set(key, missing)
     return missing
+  }
+
+  private readonly menus = new Map<string, 'grouped' | 'exact' | false>()
+
+  // Browser family grouping can select a different Word menu face.
+  // Confirm both the design and matching Latin and Japanese outlines.
+  // A CSS declaration, partial coverage or inconclusive bounds must
+  // leave the browser's own choice intact.
+  matchesMenu(
+    identity: FontIdentity,
+    menu: string,
+    widths: Pick<LatinWidths, 'ascii' | 'em'>,
+    cell: LineMetrics,
+    grouped = false,
+  ) {
+    const { bold, italic } = identity
+    const name = identity.name.trim()
+    if (!this.localFamily(name) || !this.localFamily(menu)) return false
+    const font = primaryFont(name, bold, italic)
+    const other = primaryFont(menu, bold, italic)
+    if (readyFont(font) !== font || readyFont(other) !== other) return false
+    const key = font.toLowerCase()
+    const known = this.menus.get(key)
+    if (known !== undefined) return !!known
+    const c = this.layout.context
+    if (!c || this.menus.size >= limit) return false
+    let same = false
+    c.save()
+    try {
+      c.letterSpacing = '0px'
+      c.fontKerning = 'none'
+      same =
+        this.matchesAscii(name, 2 * Number(bold) + Number(italic), widths) &&
+        this.coversCjk(identity) === true &&
+        this.coversCjk({ ...identity, name: menu }) === true &&
+        Array.from('W田あア。').every((ch) => {
+          c.font = font
+          const a = measureBounds(c, ch, 1 / em)
+          c.font = other
+          const b = measureBounds(c, ch, 1 / em)
+          return (
+            a.fontAscent === cell.ascent &&
+            a.fontDescent === cell.leading - cell.ascent &&
+            a.advance > 0 &&
+            (Object.keys(a) as (keyof typeof a)[]).every(
+              (k) => Number.isFinite(a[k]) && a[k] === b[k],
+            )
+          )
+        })
+    } catch {
+      // Preserve an independently registered face.
+    } finally {
+      c.restore()
+    }
+    this.menus.set(key, same && (grouped ? 'grouped' : 'exact'))
+    return same
   }
 
   // A verified local cut may still rely on fallback for a symbol.

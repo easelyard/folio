@@ -7,7 +7,7 @@ import {
   japaneseAdvance,
   type JapaneseWidths,
 } from './japaneseWidths.js'
-import type { DesignCell, FontIdentity } from './metrics.js'
+import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
 import { romanMetrics } from './romanAdvances.js'
 
 export interface MeasuredAsian extends JapaneseWidths {
@@ -160,17 +160,84 @@ const ming: MeasuredAsian = {
   ].map((v) => v / 4),
 }
 
+// Yu Gothic Medium has its own Latin advances. Synthetic bold in
+// Word uses the same widths plus one design unit per glyph.
+const yuMedium: MeasuredAsian = {
+  em: 2048,
+  fractional: true,
+  simulatedBold: true,
+  // prettier-ignore
+  ascii: [
+    /* U+0020 */  584,  688,  840, 1188, 1190, 1647, 1470,  455,  778,  778,  981, 1479,  530,  877,  530,  985,
+    /* U+0030 */ 1137, 1137, 1137, 1137, 1137, 1137, 1137, 1137, 1137, 1137,  580,  580, 1479, 1479, 1479, 1079,
+    /* U+0040 */ 1763, 1331, 1391, 1399, 1524, 1266, 1243, 1491, 1528,  608,  817, 1415, 1221, 1882, 1534, 1499,
+    /* U+0050 */ 1356, 1499, 1374, 1286, 1282, 1513, 1331, 1905, 1329, 1331, 1253,  778, 1184,  778, 1034, 1024,
+    /* U+0060 */ 1024, 1135, 1184, 1063, 1182, 1137,  702, 1120, 1188,  545,  606, 1087,  543, 1763, 1188, 1145,
+    /* U+0070 */ 1184, 1182,  750, 1038,  719, 1188, 1001, 1585, 1001, 1001,  932,  778,  776,  778, 1442,
+  ],
+}
+
 type Cuts = [localized: string, plain: MeasuredAsian, bold?: MeasuredAsian]
 const cuts = new Map<string, Cuts>([
   ['BIZ UDGothic', ['BIZ UDゴシック', bizMono]],
   ['BIZ UDPGothic', ['BIZ UDPゴシック', biz, bizBold]],
-  ['BIZ UDMincho Medium', ['BIZ UD明朝 Medium', bizMono]],
+  ['BIZ UDMincho Medium', ['BIZ UD明朝 Medium', { ...bizMono, simulatedBold: true }]],
+  [
+    'BIZ UDPMincho Medium',
+    [
+      'BIZ UDP明朝 Medium',
+      { ...deviceJapaneseWidths.get('BIZ UDPMincho Medium')![1], simulatedBold: true },
+    ],
+  ],
+  ['Yu Gothic UI Semibold', deviceJapaneseWidths.get('Yu Gothic UI Semibold')!],
+  ['UD Digi Kyokasho NK', deviceJapaneseWidths.get('UD Digi Kyokasho NK')!],
+  ['Yu Gothic Medium', ['游ゴシック Medium', yuMedium]],
   ['DengXian', ['等线', deng, dengBold]],
   ['Microsoft JhengHei', ['微軟正黑體', jheng, jhengBold]],
   ['Microsoft JhengHei UI', ['微軟正黑體 UI', jheng, jhengBold]],
   ['PMingLiU', ['新細明體', ming]],
 ])
 const yahei: MeasuredAsian[] = []
+
+const bizFamilies = ['BIZ UDMincho Medium', 'BIZ UDPMincho Medium', 'BIZ UDGothic'] as const
+const localized = new Map(bizFamilies.map((family) => [cuts.get(family)![0].toLowerCase(), family]))
+
+// These exact localized names identify the same Word menu cuts. Keep
+// the original spelling for document lookups, diagnostics and CSS.
+export function localizedAsian(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+): FontIdentity {
+  if (identity.alias || identity.embedded || identity.family) return identity
+  const family = localized.get(identity.name.trim().toLowerCase())
+  if (!family || fonts.has(family.toLowerCase())) return identity
+  const [name, cut] = cuts.get(family)!
+  if (
+    missingAsian(identity, fonts, family, name) ||
+    documentCells(fonts).matchesMenu(identity, family, cut, sourceMetrics[family])
+  )
+    return { ...identity, family }
+  return identity
+}
+
+// The typographic family without “Medium” is absent from Word's
+// menu. Treat it as unavailable only for a verified local grouping.
+export function groupedMincho(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  if (identity.alias || identity.embedded || identity.family) return false
+  const match = /^BIZ UD(P?)(?:Mincho|明朝)$/i.exec(identity.name.trim())
+  if (!match) return false
+  const family = match[1] ? 'BIZ UDPMincho Medium' : 'BIZ UDMincho Medium'
+  return (
+    !fonts.has(family.toLowerCase()) &&
+    documentCells(fonts).matchesMenu(
+      identity,
+      family,
+      cuts.get(family)![1],
+      sourceMetrics[family],
+      true,
+    )
+  )
+}
 
 export function measuredAsianWidths(
   identity: FontIdentity,
@@ -194,7 +261,17 @@ export function measuredAsianWidths(
   const entry = cuts.get(key)
   if (!entry || (italic && entry[1] !== ming)) return
   const [localized, plain, heavy] = entry
-  const cut = bold && heavy ? heavy : plain
+  const cut: MeasuredAsian = bold ? (heavy ?? plain.bold ?? plain) : plain
+  // Synthetic bold adds a design unit even when the original cut
+  // is installed. Keep other local releases on browser measurement.
+  if (
+    bold &&
+    (key === 'BIZ UDMincho Medium' ||
+      key === 'BIZ UDPMincho Medium' ||
+      key === 'Yu Gothic Medium') &&
+    documentCells(fonts).matchesMenu(identity, key, plain, sourceMetrics[key])
+  )
+    return plain
   if (missingAsian(identity, fonts, key, localized)) return cut
   if (scaled && cut.design) {
     const cells = documentCells(fonts)

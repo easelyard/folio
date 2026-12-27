@@ -1,5 +1,10 @@
 import type { Edge } from './model.js'
-import { measuredAsianWidths, type MeasuredAsian } from '../fonts/wordAsianWidths.js'
+import {
+  measuredAsianWidths,
+  localizedAsian,
+  groupedMincho,
+  type MeasuredAsian,
+} from '../fonts/wordAsianWidths.js'
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
@@ -22,6 +27,7 @@ import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   aptosPrefix,
+  japaneseFamily,
   latinFallback,
   localCjkFallback,
   scriptFor,
@@ -396,17 +402,24 @@ export class WordStyles {
     return this.fonts && documentCells(this.fonts).available(name.trim())
   }
 
-  private resolveFace(name: string): ResolvedFace {
+  private resolveFace(name: string, bold = false, italic = false): ResolvedFace {
     if (!this.alternates) return { name }
     const alt = substitute(this.alternates.names, name)
     const fallback = substitute(this.alternates.charsets, name)
     if ((!alt && !fallback) || substitute(this.fonts, name)) return { name }
-    const present = this.available(name)
+    const cells = this.fonts && documentCells(this.fonts)
+    const primaryFace = fontIdentity(name, this.fonts, bold, italic)
+    const menu = !this.legacy && this.compatibilityMode >= 12 && this.fonts
+    const grouped = menu && groupedMincho(primaryFace, menu)
+    const present = grouped ? false : this.available(name)
     if (present) return { name }
-    const altPresent = alt && (substitute(this.fonts, alt) || this.available(alt))
+    const alternate = alt && fontIdentity(alt, this.fonts, bold, italic)
+    const altPresent =
+      alternate &&
+      (alternate.alias ||
+        (!(menu && groupedMincho(alternate, menu)) && this.available(alternate.name)))
     // A CSS subset may cover the text but omit the Latin probe.
     // Keep each such face ahead of Word's ordinary fallback.
-    const cells = this.fonts && documentCells(this.fonts)
     const primary = present === undefined && cells?.loadedCss(name)
     const secondary = !altPresent && alt && cells?.loadedCss(alt)
     if (primary || secondary) {
@@ -414,6 +427,22 @@ export class WordStyles {
       if (alt && (altPresent || secondary)) stack.push(alt)
       if (fallback && !altPresent) stack.push(fallback)
       return { name: stack[0], stack }
+    }
+    // A Shift JIS alternate can supply a known Japanese menu face
+    // even when neither name is installed locally. Keep any supplied,
+    // CSS or available alternate ahead of that inference.
+    if (menu && present === false && !altPresent && fallback === 'Yu Gothic') {
+      const own = localizedAsian(primaryFace, menu)
+      if (own.family && !primaryFace.family) return { name, charset: fallback }
+      if (alternate && !asianMetrics(own) && (grouped || cells?.missingCjk(own))) {
+        const other = localizedAsian(alternate, menu)
+        if (
+          (japaneseFamily(other.name) || other.family?.startsWith('BIZ ')) &&
+          asianMetrics(other) &&
+          cells?.missingCjk(other)
+        )
+          return { name: other.name, charset: fallback }
+      }
     }
     // A roman declaration selects a regional serif for a
     // missing CJK declaration. A Western-only local alternate cannot
@@ -485,12 +514,22 @@ export class WordStyles {
     const asian =
       unlisted &&
       /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
+    const grouped =
+      !this.legacy &&
+      this.compatibilityMode >= 12 &&
+      this.fonts &&
+      groupedMincho(identity, this.fonts)
     if (east) {
       // A Latin width probe can miss a CJK-only local face.
-      if (this.legacy || !this.fonts || !documentCells(this.fonts).missingCjk(identity)) return
+      if (
+        this.legacy ||
+        !this.fonts ||
+        (!grouped && !documentCells(this.fonts).missingCjk(identity))
+      )
+        return
       return asian ? 'Yu Gothic' : 'SimSun'
     }
-    if (this.available(name) !== false) return
+    if (!grouped && this.available(name) !== false) return
     if (asian) return 'Yu Gothic'
     // A document's alternate may exist in Word alone. Keep a known
     // Latin cell and advances together when both names are absent.
@@ -825,6 +864,7 @@ export class WordStyles {
     // Decorations applied to the run after resolution carry over too.
     let ansi: Font | undefined = same ? latin : undefined
     const highAnsi = () => {
+      const { bold, italic } = latin.identity
       if (
         same &&
         high.declared !== ascii.declared &&
@@ -832,12 +872,12 @@ export class WordStyles {
         latin.highPreset === undefined
       )
         latin.highPreset = high.declared
-          ? (this.preset(high, this.resolveFace(high.name), latin.identity) ?? null)
+          ? (this.preset(high, this.resolveFace(high.name, bold, italic), latin.identity) ?? null)
           : null
       if (!ansi) {
         if (this.alternates) {
-          const first = this.resolveFace(ascii.name)
-          const next = this.resolveFace(high.name)
+          const first = this.resolveFace(ascii.name, bold, italic)
+          const next = this.resolveFace(high.name, bold, italic)
           // Equal CSS subsets can still have different charset fallbacks.
           if (first.name === next.name && !first.stack && !next.stack) {
             if (latin.declaredPreset !== undefined)
@@ -961,9 +1001,13 @@ export class WordStyles {
     const bold = enabled(property(props, 'b')),
       italic = enabled(property(props, 'i'))
     const authored = request.name
-    const resolved = this.resolveFace(authored)
+    const resolved = this.resolveFace(authored, bold, italic)
     let name = resolved.name
-    const requested = fontIdentity(name, this.pkg.fonts, bold, italic)
+    const primary = fontIdentity(name, this.pkg.fonts, bold, italic)
+    const requested =
+      this.fonts && !rotate && !this.legacy && this.compatibilityMode >= 12 && !resolved.stack
+        ? localizedAsian(primary, this.fonts)
+        : primary
     const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const measuredAsian =
