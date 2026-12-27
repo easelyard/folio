@@ -2089,6 +2089,7 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
   const text = '春夏秋冬（山水田）花木，'
   const closing = '山《青山水、林田春夏秋》'
   const opening = '（山水田）'
+  const plain = '春夏秋冬山水田花木林雨，'
   const p = (
     lang,
     right,
@@ -2103,12 +2104,30 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
       ${p('zh-CN', 188)}${p('zh-TW', 88)}${p('zh-TW', 35)}${p('zh-CN', 188, '<w:overflowPunct w:val="0"/>')}
       ${p('zh-TW', 35, '', closing + opening, 2)}
+      ${p('zh-TW', 55, '', plain)}
+      ${p('zh-TW', 55, '', plain + '木林山木')}
+      ${p('zh-TW', 88, '<w:jc w:val="left"/>')}
+      ${p('zh-TW', 88, '<w:jc w:val="both"/>', text + '花木林雨')}
       <w:sectPr><w:pgSz w:w="3840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
   const [items] = await render(page, doc)
   const lines = textLines(items)
-  assert.deepEqual(lines.map(selected), [text, text, text, text, closing, opening])
+  assert.deepEqual(lines.map(selected), [
+    text,
+    text,
+    text,
+    text,
+    closing,
+    opening,
+    plain.slice(0, -2),
+    '雨，',
+    plain,
+    '木林山木',
+    text,
+    text,
+    '花木林雨',
+  ])
   const point = (v) => v * 0.75
   const last = lines.map((l) => l.at(-1))
   const start = point(items[0].x)
@@ -2123,6 +2142,19 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
   // bracket keeps its position and loses its right bearing.
   assert.ok(Math.abs(point(last[4].x) - start - 110) < 0.05)
   assert.ok(Math.abs(point(last[4].width) - 5) < 0.05)
+  // A paragraph-final centered comma wraps with the preceding
+  // character. On a continuing line it can take the full 2.75 pt cut.
+  assert.ok(Math.abs(point(last[8].x) - start - 110) < 0.05)
+  assert.ok(Math.abs(point(last[8].width) - 7.25) < 0.05)
+  // Explicit left and wrapped justification can both tighten the
+  // brackets while keeping the terminal comma at full width.
+  for (const i of [10, 11]) {
+    for (const mark of ['（', '）']) {
+      const bracket = lines[i].find((item) => item.text === mark)
+      assert.ok(Math.abs(point(bracket.width) - 7.8) < 0.05)
+    }
+    assert.ok(Math.abs(point(last[i].x + last[i].width) - start - 115.6) < 0.05)
+  }
 })
 
 test('Word uses the document East Asian default for punctuation spacing', async (t) => {
@@ -2584,7 +2616,10 @@ test('Word compresses Western spaces in a classic East Asian text cell', async (
       quote + '」',
       '（漢',
       quote + '。（漢',
-      quote + '、AAA、',
+      // The final centered comma stays with the Western word.
+      // The earlier marks cannot give up enough space for both.
+      quote + '、',
+      'AAA、',
     ],
   )
 })

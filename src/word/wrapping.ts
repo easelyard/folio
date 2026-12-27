@@ -344,12 +344,11 @@ export function lineBuilder(
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
-    // Classic Chinese text can fill a line by shortening a closing
-    // mark even without an explicit paragraph alignment.
+    // Classic Chinese text can fill even a ragged line by shortening a
+    // closing mark. A centered stop has only a quarter em on the right.
     if (
-      !align &&
-      !layout.hangClosing &&
-      hangJapanese &&
+      classicXml &&
+      (hangClosing || (hangJapanese && !layout.hangClosing)) &&
       compressJapanese &&
       !metrics.vertical &&
       cursor.x > end + 0.01 &&
@@ -357,23 +356,41 @@ export function lineBuilder(
       tail.font.chinese &&
       tail.shrink &&
       hangingMark(tail.text, tail.font) &&
+      (!align ||
+        align === 'left' ||
+        (align === 'both' &&
+          !last &&
+          !scripts &&
+          !middleSpace &&
+          bearingSide(tail.text, tail.font) === 'center')) &&
       cursor.items.length > 1 &&
       !cursor.items.some((item) => item.kind === 'text' && (item.fitted || item.text === '\t'))
     ) {
       const excess = cursor.x - end
-      // A centered stop has only a quarter em on the right.
+      const total = capacity + middleSpace + scripts / 2
       const right = bearingSide(tail.text, tail.font) === 'center' ? tail.shrink / 2 : tail.shrink
       if (group?.trimClosing && group.index === cursor.items.length) {
         // A closing mark paired with a carried opening still loses its
         // trailing bearing. The shorter line stays ragged.
         cursor.x -= tail.shrink
         trimMark(tail, tail.shrink)
+      } else if (excess > right + 0.01 && excess <= total - right + 0.01) {
+        tail.shrink = 0
+        if (hangClosing) layout = { ...layout, hangClosing: false }
       } else if (
         excess > right + 0.01 &&
-        excess <= capacity + middleSpace + scripts / 2 - right + 0.01
-      )
-        tail.shrink = 0
-      else if (excess <= tail.shrink + 0.01) {
+        right < tail.shrink &&
+        !scripts &&
+        !middleSpace &&
+        excess <= total + 0.01
+      ) {
+        // When the stop also needs its left bearing, share the excess
+        // across all marks and use the right bearing first.
+        const cut = Math.min(tail.shrink, (excess * tail.shrink) / total)
+        trimMark(tail, cut, true)
+        if (!tail.font.keepMarkOrigin) tail.inkOffset = right - cut
+        cursor.x -= cut
+      } else if (excess <= tail.shrink + 0.01) {
         const anchored = excess <= right + 0.01
         const trim = anchored ? right : tail.shrink
         trimMark(tail, trim, anchored)
@@ -643,11 +660,16 @@ export function lineBuilder(
     if (!punctuationSpacing) shrink = 0
     const japaneseClosing =
       (font.japanese || font.chinese) && hangingMark(text, font, !next && !punctuationSpacing)
-    // Classic Chinese punctuation compression keeps a paragraph-final
-    // mark inside the margin when it has no compressible bearing.
-    const canHangJapanese =
-      japaneseClosing &&
-      !(classicJapanese && compressJapanese && !legacy && font.chinese && !next && !shrink)
+    // In classic Chinese text a paragraph-final centered stop must
+    // fit using only the interior bearings. Its own bearings remain
+    // available for spacing once that line has been chosen.
+    const finalChinese = classicXml && compressJapanese && font.chinese && !next
+    const centeredEnd =
+      finalChinese &&
+      (hangJapanese || hangClosing) &&
+      hangable.test(text) &&
+      bearingSide(text, font) === 'center'
+    const canHangJapanese = japaneseClosing && !(finalChinese && (!shrink || centeredEnd))
     const priorFont = prev?.kind === 'text' ? measurement.authoredFont(prev.font) : undefined
     // Both marks must meet their own w:kern threshold (§17.3.2.19).
     // A disabled pair can still tighten when justifying the line.
@@ -930,7 +952,8 @@ export function lineBuilder(
         const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
         // A centered mark in older Word versions only contributes compression once
         // another character follows it onto the same line.
-        const optional = classicJapanese && !japaneseClosing && middleDot.test(text) ? 0 : shrink
+        const optional =
+          centeredEnd || (classicJapanese && !japaneseClosing && middleDot.test(text)) ? 0 : shrink
         const allowance = compressJapanese
           ? capacity + middleSpace + optional + automatic / 2 + tracking
           : mandatory + (adjustJapanese ? automatic / 2 : 0)
