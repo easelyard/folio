@@ -58,6 +58,24 @@ function tokens(content: string, japanese: boolean) {
   return content.match(/\n|[^\s\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+|./gu) ?? []
 }
 
+type SymbolSlots = { raw: string; symbols: Map<string, Run> }
+
+// Each mapped slot occupies one UTF-16 code unit in both strings.
+function* separateSymbols(parts: string[], { raw, symbols }: SymbolSlots) {
+  let offset = 0
+  for (const token of parts) {
+    let start = 0
+    for (let i = 0; i < token.length; i++) {
+      if (!symbols.has(raw[offset + i])) continue
+      if (start < i) yield token.slice(start, i)
+      yield token[i]
+      start = i + 1
+    }
+    if (start < token.length) yield token.slice(start)
+    offset += token.length
+  }
+}
+
 // Walk back to the first legal boundary. Commit the move only if the
 // complete suffix fits beside the incoming token and leaves a line behind.
 function carryRuns(
@@ -275,6 +293,7 @@ export function lineBuilder(
     terminal: boolean,
     nextChar?: string,
     widths?: GlyphWidths,
+    slots?: SymbolSlots,
   ) {
     if (!row.runs.length) inAddress = false
     // A middle dot alone must not enable Japanese breaks in Chinese text.
@@ -322,12 +341,16 @@ export function lineBuilder(
     const add = (token: string, style: Run, split = true, path = false) => {
       const measured = measureToken(
         c,
-        token,
+        style.displayText ?? token,
         style,
         style === asian,
         !!approximate,
         style === latin ? widths : undefined,
       )
+      if (style.displayText) {
+        measured.displayText = style.displayText
+        measured.text = token
+      }
       const len = measured.width
       const previous = row.runs.at(-1)
       const delta =
@@ -445,12 +468,16 @@ export function lineBuilder(
         if (i < count) newline()
       }
     }
-    for (const token of tokens(content, (slideHorizontal || vertical === 'eaVert') && !!kinsoku)) {
+    const japaneseBreaks = (slideHorizontal || vertical === 'eaVert') && !!kinsoku
+    const segments = tokens(content, japaneseBreaks)
+    for (const token of slots ? separateSymbols(segments, slots) : segments) {
       offset += token.length
       // An internationalized URL may span East Asian tokens and styled runs.
       if (inAddress) inAddress = !/^\s/.test(token)
       else if (token.includes('://')) inAddress = true
-      if (token === '\n') newline()
+      const symbol = slots && token.length === 1 && slots.symbols.get(slots.raw[offset - 1])
+      if (symbol) add(token, symbol, false)
+      else if (token === '\n') newline()
       else if (token === '\t') {
         tabs.insert(row, latin)
         // PowerPoint uses the stop for width and the tab's run size

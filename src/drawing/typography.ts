@@ -32,6 +32,8 @@ export type Run = {
   caps?: string
   displayText?: string
   font: MeasuredFont
+  // Inline symbol slots retain the surrounding run's baseline.
+  cellFont?: MeasuredFont
   // Layout can add justification or pair spacing without stretching ink.
   measured?: TextAdvance
   // Line em, independent of any rounding of a reduced glyph size.

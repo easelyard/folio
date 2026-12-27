@@ -11,6 +11,7 @@ async function loadFonts() {
                  export { WordStyles } from '../word/styles.ts'
                  export { WordMeasure } from '../word/typography.ts'
                  export { LegacyParts } from '../container/legacy.ts'
+                 export { layoutText } from '../drawing/lines.ts'
                  export { runFormat } from '../drawing/typography.ts'
                  export { documentCells, fontWarnings } from './fallback.ts'
                  export { prepareRomanWidths } from '../drawing/tokenMetrics.ts'
@@ -508,4 +509,64 @@ test('slides fit missing or verified Cambria Math text and preserve supplied fac
   })
   assert.equal(profile(true, { bold: true }).nominal('+'), 1501 / 2048)
   for (altered of ['~', 'λ', 'AV']) assert.equal(profile(true, { bold: true }), undefined)
+})
+test('PowerPoint measures verified symbol slots and keeps the searchable run text', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  let installed = true
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const em = Number(/([\d.]+)px/.exec(this.font)[1])
+      const slot = installed && /"Symbol"/.test(this.font) && text === '\uf0de'
+      return { width: slot ? (em * 2021) / 2048 : (text.length * em) / 2 }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const node = (localName, props = {}, ...children) => {
+    for (let i = 1; i < children.length; i++) children[i - 1].nextElementSibling = children[i]
+    return {
+      localName,
+      children,
+      firstElementChild: children[0],
+      attributes: [],
+      getAttribute: (k) => props[k] ?? null,
+    }
+  }
+  const name = 'Lucida Sans Unicode'
+  const props = node(
+    'rPr',
+    { sz: '2700', i: '1' },
+    node('latin', { typeface: name }),
+    node('sym', { typeface: 'Symbol' }),
+  )
+  const content = { ...node('t'), textContent: 'n\uf0de l' }
+  const body = node('txBody', {}, node('p', {}, node('r', {}, props, content)))
+  body.namespaceURI = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+  const lines = (width, fonts = new Map()) =>
+    layoutText({ c, theme: { fonts }, bodies: [body], styles: [], width, wrap: true }, 1).rows
+  const { runs } = lines(300)[0]
+  assert.equal(runs.map((r) => r.text).join(''), 'n⇒ l')
+  assert.deepEqual(
+    runs.map((r) => r.font.identity.name),
+    [name, 'Symbol', name, name],
+  )
+  assert.equal(runs[1].displayText, '\uf0de')
+  assert.equal(runs[1].font.identity.italic, true)
+  assert.equal(runs[1].width, (36 * 2021) / 2048)
+  content.textContent = '\uf0de\uf0de'
+  assert.equal(lines(71).length, 2)
+  assert.equal(lines(72).length, 1)
+  const fallback = (fonts) => {
+    const { runs } = lines(300, fonts)[0]
+    assert.equal(runs[0].font.identity.name, name)
+    assert.equal(runs[0].text, '⇒⇒')
+    assert.equal(runs[0].displayText, undefined)
+  }
+  fallback(new Map([['symbol', 'Private']]))
+  installed = false
+  fallback()
 })

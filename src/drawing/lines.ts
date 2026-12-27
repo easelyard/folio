@@ -5,13 +5,15 @@ import { measureBounds } from '../render/advances.js'
 import {
   asianMetrics,
   eastAsianCell,
+  fontIdentity,
   metricFace,
   sourceCell,
   textCell,
   type DesignCell,
 } from '../fonts/metrics.js'
+import { substitute } from '../fonts/family.js'
 import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
-import { symbolText } from '../fonts/symbols.js'
+import { symbolSlot, symbolText } from '../fonts/symbols.js'
 import { formula, supportedMath } from './math.js'
 import { attr, children, get, num, type NodeRef } from '../container/package.js'
 import {
@@ -191,9 +193,10 @@ function wrapParagraph(
       asian = runStyle(rp, true)
     const raw = runText(r)
     if (raw.length > 100000) throw Error('Text run too large')
-    const content = /[\uf000-\uf0ff]/.test(raw)
-      ? symbolText(raw, attr(child([rp, ...defs], 'sym'), 'typeface'))
-      : raw
+    const typeface = /[\uf000-\uf0ff]/.test(raw)
+      ? attr(child([rp, ...defs], 'sym'), 'typeface')
+      : undefined
+    const content = typeface ? symbolText(raw, typeface) : raw
     // Only the final token needs a lookahead across formatting boundaries.
     let nextChar: string | undefined
     if (latin.meiryoDigits && /\d$/.test(content)) {
@@ -255,7 +258,50 @@ function wrapParagraph(
       c.save()
       c.textRendering = 'optimizeSpeed'
     }
-    addText(content, latin, asian, r === lastRun, nextChar, widths)
+    // Keep the searchable equivalent of a:sym. Only verified private-use
+    // slots change face, leaving adjacent text and the list marker alone.
+    let symbols: Map<string, Run> | undefined
+    const fonts = frame.theme.fonts
+    if (
+      typeface &&
+      advances &&
+      fonts &&
+      !alias &&
+      !embedded &&
+      !/[\p{Grapheme_Extend}\p{M}\u200d]/u.test(raw) &&
+      !documentCells(fonts).declaredCss(name)
+    ) {
+      const { bold, italic } = latin.font.identity
+      const cells = documentCells(fonts)
+      for (const glyph of new Set(raw.match(/[\uf000-\uf0ff]/g))) {
+        const slot = symbolSlot(glyph.charCodeAt(0), typeface)
+        if (
+          !slot ||
+          substitute(fonts, slot.name) ||
+          !cells.hasSymbol(slot.name, glyph, bold, italic)
+        )
+          continue
+        const style = (italic ? 'italic ' : '') + (bold ? 'bold ' : '')
+        const font = {
+          ...latin.font,
+          identity: fontIdentity(slot.name, fonts, bold, italic),
+          face: `${style}${latin.font.size}px "${slot.name}", sans-serif`,
+          forceLargeEm: true,
+        }
+        symbols ??= new Map()
+        symbols.set(glyph, {
+          ...latin,
+          font,
+          cellFont: latin.font,
+          displayText: glyph,
+          caps: undefined,
+          reduced: undefined,
+          substituteWidths: undefined,
+          meiryoLatin: false,
+        })
+      }
+    }
+    addText(content, latin, asian, r === lastRun, nextChar, widths, symbols && { raw, symbols })
     if (setKerning) c.restore()
   }
   const row = finish()
@@ -291,7 +337,8 @@ function baselineRatio(
   }
   primary ??= shifted
   if (!primary) return
-  const { identity } = primary.font
+  const basis = primary.cellFont ?? primary.font
+  const { identity } = basis
   const selected = metricFace(identity)
   const known = presentation ? textCell(selected) : sourceCell(selected)
   // The font cell sets the baseline fraction, never PowerPoint's pitch.
@@ -299,7 +346,7 @@ function baselineRatio(
     ? presentation
       ? known
       : undefined
-    : fallbackCell(frame.theme.fonts, identity, primary.font.face)
+    : fallbackCell(frame.theme.fonts, identity, basis.face)
   if (face) {
     const ratio = face.ascent / face.leading
     const mark = line.endCell && line.endCell.ascent / line.endCell.leading
@@ -312,7 +359,7 @@ function baselineRatio(
 
   // Unnamed or unavailable families retain the rendered stack's bounds.
   const { c } = frame
-  const font = primary.font.face.replace(/[\d.]+px/, '1024px')
+  const font = basis.face.replace(/[\d.]+px/, '1024px')
   const cached = cache.get(font)
   if (cached !== undefined) return cached
   c.save()
