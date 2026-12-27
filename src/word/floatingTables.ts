@@ -72,8 +72,9 @@ export function floatingStory(
   tables: FloatingTable[],
   sheet: Sheet,
   top?: number,
-  wrap = true,
+  mode = 15,
 ) {
+  const wrap = mode >= 15
   const starts = [0]
   for (const line of lines) starts.push(starts.at(-1)! + line.height)
   const positions = tables.map(({ props, rows, at }) => {
@@ -89,23 +90,27 @@ export function floatingStory(
       height += row.height
     }
     if (right < left) left = right = 0
-    // Word includes an outer pixel in the horizontal wrapping frame.
     const page = value(props, 'horzAnchor') === 'page'
-    const room = (page ? sheet.width : sheet.content) - (right - left + 1)
+    // Older decorations align their outside text margins, while the
+    // body still avoids the full table, including those margins.
+    const inset = wrap ? 0 : Math.max(0, -left)
+    const edge = left + inset
+    const room = (page ? sheet.width : sheet.content) - (right - left) + (wrap ? -1 : 2 * inset)
     const align = value(props, 'tblpXSpec')
     const x =
       (page ? -sheet.left : 0) -
-      left +
+      edge +
       (align === 'center'
         ? room / 2
         : align === 'right'
           ? room
           : align === 'left'
             ? 0
-            : twips(value(props, 'tblpX'), left))
+            : twips(value(props, 'tblpX'), edge))
     const anchor = value(props, 'vertAnchor')
     const offset = twips(value(props, 'tblpY'))
     const nominal = starts[at] + offset
+    // Word includes an outer pixel in the horizontal wrapping frame.
     const box = {
       left: left + x - twips(value(props, 'leftFromText')),
       right: right + x + 1 + twips(value(props, 'rightFromText')),
@@ -115,7 +120,8 @@ export function floatingStory(
     return { props, rows, x, height, box, anchor, nominal, offset, at, y: 0 }
   })
   // Before Word 2013 the decoration can overprint its surrounding text.
-  const areas = wrap ? positions.map((p) => p.box) : []
+  const areas = positions.map((p) => p.box)
+  const local = wrap ? areas : []
   function flow(origin?: number) {
     const items: Item[] = []
     for (const position of positions) {
@@ -128,8 +134,13 @@ export function floatingStory(
           : anchor === 'margin'
             ? sheet.top + offset - base
             : nominal
+      // A zero text offset stays at the old footer paragraph. For
+      // displaced tables Word 2003 reserves the in-flow footer too.
+      const reserve = top === undefined && mode === 11 ? starts.at(-1)! : 0
       position.y =
-        origin === undefined ? y : Math.max(-origin, Math.min(y, sheet.height - origin - height))
+        origin === undefined || (top === undefined && !wrap && !offset && anchor === 'text')
+          ? y
+          : Math.max(-origin, Math.min(y, sheet.height - origin - height - reserve))
       box.top = position.y - twips(value(props, 'topFromText'))
       box.bottom = position.y + height + twips(value(props, 'bottomFromText'))
     }
@@ -149,7 +160,7 @@ export function floatingStory(
       }
       const line = lines[i]
       if (!line) break
-      const { x, y } = besideTables(line, height, sheet.content, areas)
+      const { x, y } = besideTables(line, height, sheet.content, local)
       if (origin !== undefined)
         for (const item of line.items) items.push({ ...item, x: item.x + x, y: item.y + y })
       height = y + line.height

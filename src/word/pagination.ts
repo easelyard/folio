@@ -193,7 +193,7 @@ function decoration(
         tables,
         sheet,
         header ? sheet.header : undefined,
-        layout.styles.compatibilityMode >= 15,
+        layout.styles.compatibilityMode,
       )
     const items: Item[] = []
     let height = 0
