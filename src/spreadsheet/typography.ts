@@ -266,7 +266,12 @@ export const displayText = (text: string) =>
 
 // Store only parsed properties. Shared string runs can be reused by many
 // cells without retaining the worksheet DOM or changing the public Cell.
-export type CellRun = { text: string; style: Style; hyphen?: { advance: number; spacing: number } }
+export type CellRun = {
+  text: string
+  style: Style
+  join?: boolean
+  hyphen?: { advance: number; spacing: number }
+}
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
 
 // Keep only explicit font declarations on styles. A format can supply
@@ -309,23 +314,28 @@ export function sheetWarnings(aliases?: ReadonlyMap<string, string>) {
   return { faces, cell }
 }
 
-// Generated spaces can hang at line ends without affecting Find or copy.
+// Generated spaces and word joiners leave Find and copy untouched.
 // Scope the rule to one cell and share it between wrap measurements.
-let hyphenStyle: CSSStyleSheet | undefined
-export function hangHyphens(inline: HTMLElement) {
+let wrapStyle: CSSStyleSheet | undefined
+export function wrapRules(inline: HTMLElement) {
   try {
-    if (!hyphenStyle) {
+    if (!wrapStyle) {
       if (!CSS.supports('selector(::slotted([data-hyphen])::after)')) return false
       const sheet = new CSSStyleSheet()
       sheet.insertRule(
         '::slotted([data-hyphen])::after { content:" "; white-space:normal; letter-spacing:var(--folio-hyphen-spacing) }',
       )
-      hyphenStyle = sheet
+      // Keep internal punctuation in the same word until an emergency
+      // break. The generated joiners have no advance or copied text.
+      sheet.insertRule(
+        '::slotted([data-join])::before,::slotted([data-join])::after { content:"\u2060";letter-spacing:0 }',
+      )
+      wrapStyle = sheet
     }
     if (!('adoptedStyleSheets' in ShadowRoot.prototype)) return false
     const root = inline.attachShadow({ mode: 'closed' })
     root.append(document.createElement('slot'))
-    root.adoptedStyleSheets = [hyphenStyle]
+    root.adoptedStyleSheets = [wrapStyle]
     return true
   } catch {
     return false
@@ -444,7 +454,8 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string, inline?: HT
 export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: string) {
   // Keep the full punctuation advance at a boundary. A trailing
   // ideographic space can still hang outside the line in pre-wrap.
-  if (cell?.style?.lineBreak === 'anywhere') box.style.setProperty('text-spacing-trim', 'space-all')
+  if (cell?.style?.lineBreak === 'anywhere' || cell?.style?.wordBreak === 'keep-all')
+    box.style.setProperty('text-spacing-trim', 'space-all')
   const runs = cell && !cell.numberKind && richCells.get(cell)
   if (!runs || text !== displayText(cell.text)) {
     if (cell && !runs && box.style.height && paintSubstitute(box, cell, text)) return
@@ -452,7 +463,7 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
     return
   }
   const inline = document.createElement('span')
-  const hanging = runs.some((run) => run.hyphen) && hangHyphens(inline)
+  const rules = runs.some((run) => run.hyphen || run.join) && wrapRules(inline)
   inline.style.lineHeight = '0'
   // The containing block's font supplies the eight-space tab stops.
   if (!text.includes('\t')) inline.style.fontSize = '0'
@@ -475,7 +486,8 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
     }
     if (label) {
       span.textContent = label
-      if (hanging && run.hyphen) {
+      if (rules && run.join) span.dataset.join = ''
+      if (rules && run.hyphen) {
         span.dataset.hyphen = ''
         span.style.letterSpacing = -run.hyphen.advance + 'px'
         span.style.setProperty('--folio-hyphen-spacing', run.hyphen.spacing + 'px')
@@ -520,10 +532,19 @@ export function cellMetrics(cell: Cell) {
       // adjacent punctuation on canvas can silently compress its advance.
       const measure = (s: string) => {
         if (
-          runStyle?.lineBreak === 'anywhere' &&
-          (face.identity.family === 'MS Gothic' || face.identity.family === 'MS Mincho')
-        )
-          return measureAdvance(c, '一', face, undefined, scale).advance * s.length
+          (runStyle?.lineBreak === 'anywhere' || runStyle?.wordBreak === 'keep-all') &&
+          (face.identity.family === 'MS Gothic' ||
+            face.identity.family === 'MS Mincho' ||
+            face.identity.family === 'Noto Sans JP')
+        ) {
+          const wide = measureAdvance(c, '一', face, undefined, scale).advance
+          if (!/[ 0-9]/.test(s)) return wide * s.length
+          return (
+            measureAdvance(c, '一' + s.replace(/[^ 0-9]/g, '一') + '一', face, undefined, scale)
+              .advance -
+            2 * wide
+          )
+        }
         const width = measureAdvance(c, s, face, undefined, scale).advance
         // Layout rounds each generated span up to a subpixel. Canvas
         // retains the fractions, which add up across a long fitted line.
@@ -581,6 +602,7 @@ export function measureBox(
     'letterSpacing',
     'overflowWrap',
     'lineBreak',
+    'wordBreak',
     'textAlign',
     'gridTemplateColumns',
     'justifyContent',

@@ -11,7 +11,7 @@ import { fontAvailable } from '../render/advances.js'
 import {
   cellFont,
   displayText,
-  hangHyphens,
+  wrapRules,
   italicClearance,
   localSheetStyles,
   richCells,
@@ -91,7 +91,7 @@ function gridOffset(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
   advance: (ch: string) => number | undefined,
-  mode?: 'estimate' | 'substitute',
+  mode?: 'estimate' | 'substitute' | 'japanese',
   room?: Map<string, number>,
 ) {
   const offsets = new Map<string, number>()
@@ -102,7 +102,11 @@ function gridOffset(
     const width = advance(ch)
     if (!width || !Number.isFinite(width)) return
     c.font = font.face
-    const natural = c.measureText(ch).width
+    // In Japanese context the substitute may select proportional digits.
+    const natural =
+      mode === 'japanese' && ch >= '0' && ch <= '9'
+        ? c.measureText('一' + ch + '一').width - c.measureText('一一').width
+        : c.measureText(ch).width
     if (!(natural > 0 && Number.isFinite(natural))) return
     // Split the difference between a rounded display advance and the
     // design estimate. Supplied device advances need no approximation.
@@ -127,14 +131,26 @@ function gridRuns(
   precision?: number,
   options?: {
     room?: Map<string, number>
+    japanese?: 'words' | 'cells'
     hyphen?: { advance: number; blank: number; correction: number }
   },
 ) {
   const runs: CellRun[] = []
   const { room, hyphen } = options ?? {}
-  const labels = hyphen ? / +|\n|-|[^ \n-]+/g : / +|\n|[^ \n]+/g
+  // In a space-separated Japanese phrase, punctuation can still create
+  // a normal break in a keep-all word. Isolate only those marks.
+  const labels = hyphen
+    ? / +|\n|-|[^ \n-]+/g
+    : options?.japanese
+      ? / +|\n|[0-9ぁ-ゖァ-ヺー\u3400-\u9fff０-９]+|(\u3000+|.)/g
+      : / +|\n|[^ \n]+/g
   for (const match of text.matchAll(labels)) {
     const label = match[0]
+    // Only trailing ideographic spaces hang. Keep interior spaces
+    // separate for emergency breaks inside a long word.
+    const internal = match[1] && /[^ \n]/.test(text[match.index + label.length] ?? '')
+    const blank = internal && label.startsWith('\u3000')
+
     // A substitute may reach the negative spacing limit on a narrow
     // glyph. Share the excess across the same word in proportion to
     // each glyph's remaining room, preserving the original ink limit.
@@ -158,6 +174,7 @@ function gridRuns(
         max = Infinity
       let end = start
       for (; end < label.length; end++) {
+        if (blank && end > start) break
         let d = label === '\n' ? 0 : offset(label[end])
         if (d === undefined) return
         if (share && room) d -= share * Math.max(0, room.get(label[end]) ?? 0)
@@ -187,6 +204,8 @@ function gridRuns(
       ) {
         run.hyphen = { advance: hyphen.advance, spacing: hyphen.advance - hyphen.blank + spacing }
       }
+      if (internal && options?.japanese === 'words') run.join = true
+      if (blank) run.style.whiteSpace = 'pre'
       runs.push(run)
       start = end
     }
@@ -285,26 +304,43 @@ function designGrid(
   }
 }
 
-// Use design advances at a large em, independent of the display size.
-// Windows snaps each unkerned advance to the half-pixel worksheet grid.
-function gridFont(
+// Excel gives a full cell to Japanese punctuation and snaps digits
+// separately. Verify both spellings before assuming an unmodified face.
+function japaneseGrid(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
-  primary: string,
   mdw: number,
+  installed: boolean,
   aliases?: ReadonlyMap<string, string>,
 ) {
   const { name, family, bold } = font.identity
-  // A face can provide reliable advances without a Windows height profile.
-  // Probe the selected CSS face, including weight, without its fallback stack.
-  const large = primary.replace(/[\d.]+px/, '2048px')
-  const fixed = family === 'MS Gothic' || family === 'MS Mincho'
-  const installed = fontAvailable(c, large + ', ')
-  if (fixed) {
-    // Check both spellings for registered CSS subsets.
-    const fonts = unmodifiedFace(font, aliases)
-    const cells = fonts && documentCells(fonts)
-    const fullCells =
+  const fonts = unmodifiedFace(font, aliases)
+  const cells = fonts && documentCells(fonts)
+  let digit, blank, full, spaceCell, fullCells
+  const noto = family === 'Noto Sans JP'
+  if (noto) {
+    // A regional release and collection can supply the same design.
+    const alternate = 'Noto Sans CJK JP'
+    const em = Math.round(2 * font.size)
+    if (!cells || !fonts || em < 18 || em > 60 || substitute(fonts, alternate)) return
+    if (!cells.localFamily(name) && !cells.localFamily(alternate)) return
+    for (const target of fonts.values())
+      if (target.trim().toLowerCase() === alternate.toLowerCase()) return
+    for (const variant of [name, alternate]) {
+      if (!cells.localFamily(variant) && !cells.missingLatin({ ...font.identity, name: variant }))
+        return
+    }
+    c.font = font.face.replace(/[\d.]+px/, '1000px')
+    const units = (ch: string) => Math.round(c.measureText(ch).width)
+    const zero = bold ? 590 : 555,
+      space = bold ? 227 : 224
+    if (units('0') !== zero || units(' ') !== space || units('一') !== 1000) return
+    digit = Math.round((zero * em) / 1000)
+    blank = Math.round((space * em) / 1000)
+    full = spaceCell = em
+    fullCells = true
+  } else {
+    fullCells =
       cells &&
       (japaneseFamily(name) ?? [name]).every((variant) =>
         installed
@@ -312,16 +348,47 @@ function gridFont(
           : cells.missingCjk({ ...font.identity, name: variant }),
       )
     if (!installed && !fullCells) return
-    // Undo wrapCell's scale before rounding. These fixed-width faces
-    // round a half-em before doubling, then add one unit for bold.
+    // Undo wrapCell's scale before rounding. Fixed faces double a
+    // rounded half-em, then add one unit to both widths for bold.
     const em = Math.round((2 * font.size) / wrapScale(mdw))
     const half = Math.round(em / 2)
-    const extra = Number(bold)
+    digit = blank = half + Number(bold)
+    full = 2 * half + Number(bold)
+    spaceCell = em + Number(bold)
+  }
+  // Keep punctuation at a full cell even when canvas trims adjacent marks.
+  const advance = (ch: string) =>
+    ch === ' ' ? blank : ch <= '9' ? digit : ch === '\u3000' ? spaceCell : full
+  const measure = gridOffset(c, font, advance, 'japanese')
+  const offset = (ch: string) => measure(ch <= '9' || ch === '\u3000' ? ch : '一')
+  return { margin: Math.ceil(digit / 4), fullCells, full, offset }
+}
+
+// Use design advances at a large em, independent of the display size.
+// Windows snaps each unkerned advance to the half-pixel worksheet grid.
+function gridFont(
+  c: CanvasRenderingContext2D,
+  font: MeasuredFont,
+  primary: string,
+  japanese: boolean,
+  mdw: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  const { name, family, bold } = font.identity
+  // A face can provide reliable advances without a Windows height profile.
+  // Probe the selected CSS face, including weight, without its fallback stack.
+  const large = primary.replace(/[\d.]+px/, '2048px')
+  const installed = fontAvailable(c, large + ', ')
+  if (japanese) {
+    const grid = japaneseGrid(c, font, mdw, installed, aliases)
+    if (!grid) return
+    const { full, margin, offset, fullCells } = grid
     return {
-      margin: Math.ceil((half + extra) / 4),
-      advance: () => 2 * half + extra,
+      margin,
+      advance: () => full,
       fullCells,
       substitute: !installed,
+      japanese: { margin, offset },
     }
   }
 
@@ -388,6 +455,36 @@ function gridFont(
   }
 }
 
+// Choose one policy for the whole cell, including hard lines. Preserve
+// native shaping if any script needs the original mixed-text fallback.
+function wrapKind(cell: Cell, text: string, { family, italic }: FontIdentity) {
+  if (!text.trim()) return
+  const fixed = family === 'MS Gothic' || family === 'MS Mincho'
+  if (fixed) {
+    if (italic) return
+    if (/^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/.test(text))
+      return text.includes('\u3000') ? 'cells' : 'wide'
+    if (
+      cell.text.length <= 4096 &&
+      /[a-z\u00c0-\u00ff]/i.test(text) &&
+      /^[ -~\u00a0-\u00ff\u3000-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/.test(text)
+    )
+      return 'mixed'
+  } else if (/^[ -~\u00a0]+$/.test(text)) return 'latin'
+  if (fixed || family === 'Noto Sans JP') {
+    if (
+      italic ||
+      !/[ぁ-ゖァ-ヺ\u3400-\u9fff]/.test(text) ||
+      !/^[ 0-9０-９ぁ-ゖァ-ヺー・「」、。？：…\u3000\u3400-\u9fff]+$/.test(text)
+    )
+      return
+    if (text.includes(' ')) return 'words'
+    return /[0-9\u3000]/.test(text) ? 'cells' : 'wide'
+  }
+  if (/[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text))
+    return 'asian'
+}
+
 // Called within the workbook's bounded plain-text row fitting pass.
 // Preserve the original strings and let CSS choose the line breaks.
 export function wrapSpacing(
@@ -399,9 +496,11 @@ export function wrapSpacing(
   let breaks = budget
   // Probe once per workbook. A blocked shadow or stylesheet leaves the
   // original word spacing intact in both measurement and rendering.
-  let hanging: boolean | undefined
+  let rules: boolean | undefined
   const track = wrapTrack(mdw)
   const cache = new Map<string, ReturnType<typeof gridFont>>()
+  // These verified families vary by size and need no Latin estimates.
+  const japaneseFonts = new Map<string, ReturnType<typeof gridFont>>()
   // A separate cache keeps design profiles out of the browser probe budget.
   const measured = new Map<string, ReturnType<typeof designGrid>>()
   let canvas: CanvasRenderingContext2D | null | undefined
@@ -421,20 +520,13 @@ export function wrapSpacing(
       return
     const font = cellFont(style)
     const fixed = font.identity.family === 'MS Gothic' || font.identity.family === 'MS Mincho'
-    if (fixed !== (style.fontKerning === 'none') || (fixed && font.identity.italic)) return
+    if (fixed !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')
-    const asian =
-      !fixed && /[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text)
-    const supported = fixed
-      ? /^[\u3000-\u3096\u30a0-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/
-      : /^[ -~\u00a0]+$/
-    const mixed =
-      fixed &&
-      cell.text.length <= 4096 &&
-      /[a-z\u00c0-\u00ff]/i.test(text) &&
-      /^[ -~\u00a0-\u00ff\u3000-\u30ff\u3400-\u9fff\uff01-\uff60…※‐]+$/.test(text)
-    if (!text.trim() || (!asian && !mixed && !supported.test(text))) return
-
+    const kind = wrapKind(cell, text, font.identity)
+    if (!kind) return
+    const asian = kind === 'asian'
+    const japanese = !asian && kind !== 'latin'
+    const cells = kind === 'words' || kind === 'cells' ? kind : undefined
     let margin, spacing, fullCells, slant
     try {
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
@@ -442,11 +534,12 @@ export function wrapSpacing(
       canvas.fontKerning = 'none'
       const primary = font.face.split(',', 1)[0]
       const upright = !asian && !font.identity.italic
-      if (upright && !cache.has(primary) && cache.size < 128)
-        cache.set(primary, gridFont(canvas, font, primary, mdw, aliases))
-      const metrics = upright ? cache.get(primary) : undefined
+      const profiles = japanese ? japaneseFonts : cache
+      if (upright && !profiles.has(primary) && profiles.size < (japanese ? 512 : 128))
+        profiles.set(primary, gridFont(canvas, font, primary, japanese, mdw, aliases))
+      const metrics = upright ? profiles.get(primary) : undefined
       let design: ReturnType<typeof designGrid>
-      if (!metrics?.device && !fixed && aliases) {
+      if (!metrics?.device && !japanese && aliases) {
         const key = (asian ? 'ea:' : 'latin:') + font.face
         if (!measured.has(key)) {
           // The row fitter already bounds the work. Keep only a window
@@ -460,14 +553,15 @@ export function wrapSpacing(
       slant = design?.slant
       // Keep browser shaping. Return only a confirmed substitute to
       // let the row fitter qualify its label for an ink check at paint.
-      if (mixed) return metrics?.substitute ? cell : undefined
-      // The fixed Japanese grid permits a break after any full cell,
-      // including punctuation. Mixed-width text keeps browser shaping.
+      if (kind === 'mixed') return metrics?.substitute ? cell : undefined
+      // An ordinary space takes priority over an emergency break,
+      // even when a whole Japanese word cannot fit on one line.
       fullCells = metrics?.fullCells
+      if (cells && !fullCells) return
       if (fixed && !fullCells && /[\uff01-\uff60…※‐]/.test(text)) return
       const label = displayText(cell.text)
       let average = 0
-      const device = metrics?.device ?? design
+      const device = cells ? metrics?.japanese : (metrics?.device ?? design)
       const hyphen = /[ A-Za-z0-9-]-/.test(label)
       const hangingOffset = design?.local ? design.offset : metrics?.offset
       // Keep plain device-width text within a quarter pixel of the grid.
@@ -478,14 +572,26 @@ export function wrapSpacing(
           label,
           device.offset,
           Math.min(4096, budget),
-          hyphen && hangingOffset ? undefined : 0.25,
-          { room: design?.room },
+          cells ? 0.125 : hyphen && hangingOffset ? undefined : 0.25,
+          { room: design?.room, japanese: cells },
         )
+      if (
+        kind === 'words' &&
+        runs?.some((r) => r.join) &&
+        !(rules ??= wrapRules(document.createElement('span')))
+      )
+        return
       if (device && runs) {
         margin = device.margin
         if (design?.size) for (const run of runs) run.style.fontSize = design.size + 'px'
         const first = runs[0].style.letterSpacing
-        if (!design?.size && runs.every((run) => run.style.letterSpacing === first)) spacing = first
+        if (
+          !design?.size &&
+          runs.every(
+            (run) => !run.join && !run.style.whiteSpace && run.style.letterSpacing === first,
+          )
+        )
+          spacing = first
         else {
           budget -= runs.length
           richCells.set(cell, runs)
@@ -494,7 +600,7 @@ export function wrapSpacing(
       } else {
         // Without per-glyph offsets the substitute's average can distort
         // narrow letters. Retain the browser layout when out of runs.
-        if (!metrics?.advance) return
+        if (cells || !metrics?.advance) return
         margin = metrics.margin
         let target = 0
         for (const ch of text) {
@@ -510,25 +616,12 @@ export function wrapSpacing(
         if (!(natural > 0 && Number.isFinite(natural))) return
         average = (target / 2 - natural) / text.length
         spacing = average + 'px'
-        // Simulated bold adds ink to each glyph except the blank cell.
-        if (fullCells && font.identity.bold && text.includes('\u3000')) {
-          const parts = gridRuns(
-            label,
-            (ch) => (ch === '\u3000' ? average - 0.5 : average),
-            Math.min(4096, budget),
-            0.125,
-          )
-          if (!parts) return
-          budget -= parts.length
-          richCells.set(cell, parts)
-          spacing = '0px'
-        }
       }
       if (
         breaks &&
         hangingOffset &&
         hyphen &&
-        (hanging ??= hangHyphens(document.createElement('span')))
+        (rules ??= wrapRules(document.createElement('span')))
       ) {
         canvas.font = font.face
         const advance = canvas.measureText('-').width
@@ -568,7 +661,11 @@ export function wrapSpacing(
     const align = style.textAlign
     cell.style = {
       ...style,
-      ...(fullCells || asian ? { lineBreak: 'anywhere' } : {}),
+      ...(kind === 'words'
+        ? { wordBreak: 'keep-all' }
+        : fullCells || asian
+          ? { lineBreak: 'anywhere' }
+          : {}),
       gridTemplateColumns: track(cell, slant),
       justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
       fontKerning: 'none',
