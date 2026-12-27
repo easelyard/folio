@@ -31,6 +31,7 @@ import { wordScript } from '../fonts/wordScript.js'
 import { LegacyParts } from '../container/legacy.js'
 import {
   aptosPrefix,
+  eastLanguage,
   japaneseFamily,
   latinFallback,
   localCjkFallback,
@@ -53,7 +54,7 @@ import {
   type LineFont,
   type MeasuredFont,
 } from '../fonts/metrics.js'
-import { children, get, type NodeRef, type Parts } from '../container/package.js'
+import { attr, children, get, type NodeRef, type Parts } from '../container/package.js'
 
 // WordprocessingML uses qualified attributes. Read by local name to support
 // both strict and transitional namespaces and arbitrary prefix choices.
@@ -312,6 +313,7 @@ export class WordStyles {
   private counts = new Map<string, number[]>()
   readonly theme: NodeRef
   private eastLanguage?: string
+  private readonly eastTheme?: (string | undefined)[]
   private readonly noLeading: boolean
   private readonly yenSign: boolean
   private readonly defaultKerning: CanvasFontKerning
@@ -366,6 +368,21 @@ export class WordStyles {
     const tab = number(value(get(settings, 'defaultTabStop')))
     this.defaultTabTwips = Number.isInteger(tab) && tab > 0 && tab <= 32767 ? tab : 720
     this.eastLanguage = value(get(settings, 'themeFontLang'), 'eastAsia')
+    // Word selects East Asian theme faces once for the document. A
+    // script entry takes precedence over the generic DrawingML ea face.
+    // The run language still governs text shaping and line breaking.
+    const lang = eastLanguage(this.eastLanguage)
+    if (lang && this.theme) {
+      const script = scriptFor(lang)
+      this.eastTheme = ['minorFont', 'majorFont'].map((slot) =>
+        attr(
+          children(get(this.theme, 'fontScheme', slot), 'font').find(
+            (entry) => attr(entry, 'script') === script,
+          ),
+          'typeface',
+        ),
+      )
+    }
     this.mathProperties = get(settings, 'mathPr')
     this.fonts = pkg.fonts
     this.reportPresets = !!warningCells(pkg.fonts)
@@ -812,7 +829,10 @@ export class WordStyles {
           name = cs?.getAttribute('typeface') || name
         } else {
           const themeEast = ref.endsWith('EastAsia') || (east && !/(?:Ascii|HAnsi)$/.test(ref))
-          name = themeFace(this.theme, major, themeEast, script) || name
+          name =
+            (themeEast && this.eastTheme?.[Number(major)]) ||
+            themeFace(this.theme, major, themeEast, script) ||
+            name
           if (!name && themeEast !== east) name = themeFace(this.theme, major, east, script)
         }
       }
