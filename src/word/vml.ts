@@ -3,7 +3,7 @@ import { LegacyParts } from '../container/legacy.js'
 import { setVmlTone } from '../drawing/bitmap.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
-import { fontWarnings } from '../fonts/fallback.js'
+import { documentCells, fontWarnings } from '../fonts/fallback.js'
 import { latinFallback, localCjkFallback, substitute } from '../fonts/family.js'
 import { readyFont } from '../fonts/ready.js'
 import { prepareText, record, type PaintContext } from '../render/pages.js'
@@ -568,7 +568,12 @@ export function paintTextPath(
   )
   const measure = c.measureText(text)
   if (!(measure.width > 0)) return
-  const cell = windowsCell(identity)
+  // A host CSS declaration under an extension name can have its own bounds.
+  const profile =
+    song && fonts && !identity.alias && documentCells(fonts).declaredCss(font)
+      ? () => undefined
+      : windowsCell
+  const cell = profile(identity)
   const below = cell ? (cell.leading - cell.ascent) * em : measure.fontBoundingBoxDescent
   const axes = groupAxes.get(path)
   const flip = shape('flip').split(/\s+/)
@@ -590,9 +595,6 @@ export function paintTextPath(
   if (/^(#[a-f0-9]{3}(?:[a-f0-9]{3})?|[a-z]+)$/i.test(ink)) c.fillStyle = ink
   draw(c)
   if (c.globalAlpha > 0 && !/^transparent$/i.test(ink))
-    fontWarnings(
-      fonts,
-      windowsCell,
-    )?.({ identity, face: c.font, size: em, spacing: 0, widthScale: 1 })
+    fontWarnings(fonts, profile)?.({ identity, face: c.font, size: em, spacing: 0, widthScale: 1 })
   record(page, text, -measure.width / 2, -em / 2, measure.width, em)
 }

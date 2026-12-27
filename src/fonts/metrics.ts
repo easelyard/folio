@@ -348,6 +348,12 @@ const windowsCells = new Map<string, DesignCell>([
   ['aptos', aptosWindows],
   ['aptos display', aptosWindows],
   ['aptos narrow', aptosWindows],
+  // The Song extensions share the Windows cell, but have distinct
+  // glyph coverage and no extra line gap.
+  ['simsun-extb', fullEm],
+  ['simsun-extg', fullEm],
+  ['宋体-extb', fullEm],
+  ['宋体-extg', fullEm],
   ['gabriola', cell(4880, 2660, 4096)],
   ['sitka text', { ...cell(2580, 670, 2250), unitsPerEm: 2250 }],
 ])

@@ -19,7 +19,7 @@ async function loadFonts() {
                  export { deviceLatinWidths, latinWidths } from './latinWidths.ts'
                  export { embeddedFaces } from './family.ts'
                  export { prepareFonts } from './registry.ts'
-                 export { fontIdentity, calibratedWidth, digitEm } from './metrics.ts'`,
+                 export { fontIdentity, calibratedWidth, digitEm, textCell, windowsCell } from './metrics.ts'`,
     },
     banner: { js: 'const document = { fonts: new Set() }, FontFace = class { load() {} }' },
     bundle: true,
@@ -30,6 +30,25 @@ async function loadFonts() {
     'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
   return import(url)
 }
+
+test('Song extensions share a Windows cell without inheriting SimSun widths', async () => {
+  const { fontIdentity, digitEm, textCell, windowsCell, embeddedFaces } = await loadFonts()
+  for (const name of ['SimSun-ExtB', 'SimSun-ExtG', '宋体-ExtB', '宋体-ExtG']) {
+    for (const style of [0, 1, 2, 3]) {
+      const face = fontIdentity(name, undefined, !!(style & 1), !!(style & 2))
+      assert.deepEqual(windowsCell(face), { ascent: 220 / 256, leading: 1 })
+      assert.equal(textCell(face), undefined)
+      assert.equal(digitEm(face), undefined)
+    }
+  }
+  assert.equal(windowsCell(fontIdentity('SimSun-ExtB Other')), undefined)
+  const key = 'simsun-extb'
+  const aliases = new Map([[key, 'PrivateFace']])
+  assert.equal(windowsCell(fontIdentity(key, aliases)), undefined)
+  const cell = { ascent: 0.8, leading: 1.1 }
+  embeddedFaces.set(aliases, new Map([[key, new Map([['embedRegular', cell]])]]))
+  assert.equal(windowsCell(fontIdentity(key, aliases)), cell)
+})
 
 test('Japanese aliases and embedded metrics resolve through the same registration', async () => {
   const { embeddedFaces, fontIdentity, calibratedWidth, digitEm } = await loadFonts()
