@@ -1445,6 +1445,31 @@ test('Word applies Western line breaks in classic and modern documents', async (
   }
 })
 
+test('Word balances a classic Chinese space using the next run’s font slot', async (t) => {
+  const page = await openPage(t)
+  const run = (text, hint = false) => `<w:r><w:rPr>
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="SimSun" ${hint ? 'w:hint="eastAsia"' : ''}/>
+    <w:sz w:val="21"/><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const line = (space, numeral) =>
+    `<w:p>${run('A')}${run(' ', space)}${run('Ⅲ', numeral)}${run(' ')}${run('B')}</w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${line(false, true)}${line(true, false)}${line(true, true)}${line(false, false)}
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(
+    textLines(items).map((row) => row.filter(({ text }) => text === ' ').map(({ width }) => width)),
+    [
+      [7, 7],
+      [3.5, 3.5],
+      [7, 7],
+      [3.5, 3.5],
+    ],
+  )
+})
+
 test('Word balances a space using the following quote’s font slot', async (t) => {
   const page = await openPage(t)
   const run = (text, hint = false) => `<w:r><w:rPr><w:rFonts w:ascii="Times New Roman"

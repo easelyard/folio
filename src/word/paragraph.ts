@@ -81,14 +81,15 @@ function* linkHyphens(runs: ReturnType<typeof fitRuns>) {
 // space. A single space between Western words keeps its shaped width.
 function balancedSpace(
   measurement: WordMeasure,
-  { latin, asian, latinOnly, slot }: Extract<Inline, { kind: 'content' }>,
+  run: Extract<Inline, { kind: 'content' }>,
   base: Font,
   leading: boolean | 'raisedNote',
   classic: boolean,
   previous?: Item,
   next?: string,
-  nextSlot?: (segment: string) => Font,
+  nextRun?: Extract<Inline, { kind: 'content' }>,
 ) {
+  const { latin, asian, latinOnly } = run
   if (latin.shift || latin.caps === 'small' || latin.identity.alias) return
   const custom = latin.spacing || latin.widthScale !== 1
   if (leading) {
@@ -113,7 +114,7 @@ function balancedSpace(
       previous.text === ' ' ||
       next === ' ' ||
       // A hint on the following run can select the Japanese slot (MS-OI29500 §2.1.88).
-      nextSlot?.(next).japanese)
+      nextRun?.slot?.(next).japanese)
   )
     return measurement.balancedSpace(asian)
   if (custom) return
@@ -126,13 +127,15 @@ function balancedSpace(
     return latin.size / 2
   }
   // The balanced space next to a double-byte cell keeps its full
-  // half em. A hinted symbol can also select the East Asian slot.
+  // half em. In Chinese, the symbol's own hint selects its slot
+  // even when the space belongs to the preceding run.
+  const owner = asian.chinese && nextRun?.asian.chinese ? nextRun : run
   if (
     classic &&
     asian.eastAsianCell &&
     (previous.font.chinese ||
       east.test(previous.text) ||
-      (slot ? slot(next) === asian : east.test(next)))
+      (owner.slot ? owner.slot(next) === owner.asian : east.test(next)))
   )
     return latin.size / 2
 }
@@ -343,7 +346,7 @@ export class Layout {
                 metrics.vertical || style.wrapping.classicSpaces,
                 cursor.items.at(-1),
                 after,
-                within ? run.slot : following?.slot,
+                within ? run : following,
               )
               const natural = width ? measure(text, run.latin) : 0
               if (width && natural > 0) {
