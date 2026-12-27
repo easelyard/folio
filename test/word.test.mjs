@@ -60,6 +60,71 @@ async function render(page, doc, inspect = renderPages, options) {
   }
 }
 
+test('Word anchors VML picture watermarks independently of repeated header text', async (t) => {
+  const page = await openPage(t)
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const c = canvas.getContext('2d')
+    c.fillStyle = '#2080d8'
+    c.fillRect(0, 0, 1, 1)
+    return canvas.toDataURL().split(',')[1]
+  })
+  const picture = `<w:pict>
+    <v:shapetype id="frame" o:spt="75" coordsize="21600,21600" path="m@0@0l@1@0@1@1@0@1xe">
+      <v:formulas><v:f eqn="val 0"/><v:f eqn="val 21600"/></v:formulas>
+    </v:shapetype>
+    <v:shape type="#frame" style="position:absolute;width:4in;height:3in;z-index:-10;
+      mso-position-horizontal:center;mso-position-horizontal-relative:margin;
+      mso-position-vertical:center;mso-position-vertical-relative:page">
+      <v:imagedata r:id="photo" gain="32768f" blacklevel=".25"/>
+    </v:shape>
+  </w:pict>`
+  const file = (image) =>
+    zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"><w:body>
+      <w:p><w:r><w:t>Body</w:t><w:br w:type="page"/><w:t>Next</w:t></w:r></w:p>
+      <w:sectPr><w:headerReference w:type="default" r:id="header"/>
+        <w:pgSz w:w="12240" w:h="15840"/>
+        <w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="2160" w:header="540"/>
+      </w:sectPr></w:body></w:document>`),
+      'word/_rels/document.xml.rels': relationships('header'),
+      'word/header.xml': strToU8(`<w:hdr xmlns:w="${ns}" xmlns:r="${rel}"
+      xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+      <w:p><w:r>${image}<w:t>Tag</w:t></w:r></w:p></w:hdr>`),
+      'word/_rels/header.xml.rels': strToU8(`<Relationships>
+      <Relationship Id="photo" Type="${rel}/image" Target="media/mark.png"/>
+    </Relationships>`),
+      'word/media/mark.png': Buffer.from(png, 'base64'),
+    })
+  const control = await render(page, file(''))
+  const observed = await render(page, file(picture), async (doc) => {
+    const result = []
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d', { willReadFrequently: true })
+    for (let i = 0; i < doc.pageCount; i++) {
+      const size = doc.pageSize(i)
+      canvas.width = size.width
+      canvas.height = size.height
+      const items = await doc.renderPage(i, canvas)
+      const pixel = (x, y) => [...c.getImageData(x, y, 1, 1).data]
+      result.push({
+        items,
+        pixels: [pixel(191, 384), pixel(192, 384), pixel(575, 671), pixel(576, 671)],
+      })
+    }
+    return result
+  })
+  const white = [255, 255, 255, 255],
+    mark = [175, 223, 255, 255]
+  assert.equal(observed.length, 2)
+  assert.deepEqual(
+    observed.map((p) => p.items),
+    control,
+  )
+  for (const { pixels } of observed) assert.deepEqual(pixels, [white, mark, mark, white])
+})
+
 test('Word places footnotes below text, restarts on physical pages and emits section endnotes', async (t) => {
   const page = await openPage(t)
   const part = (kind, ids) =>

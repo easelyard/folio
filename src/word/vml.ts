@@ -1,5 +1,6 @@
 import { attr, children, get, num, rel, yes } from '../container/package.js'
 import { LegacyParts } from '../container/legacy.js'
+import { setVmlTone } from '../drawing/bitmap.js'
 import type { Item } from './model.js'
 import { fontIdentity, windowsCell } from '../fonts/metrics.js'
 import { fontWarnings } from '../fonts/fallback.js'
@@ -50,11 +51,32 @@ export function vmlTextBoxes(
   cursor: { x: number; top: number; items: Item[] },
   floats: Item[],
   lineHeight: number,
+  columnWidth: number,
 ) {
   if (pict.closest('*|txbxContent')) return false
-  // Keep the existing picture path when the object also carries a bitmap.
-  const picture = pict.getElementsByTagNameNS('*', 'imagedata')[0]
-  if (picture && !picture.closest('*|txbxContent')) return false
+  // Only standalone, unwrapped picture frames belong to this floating story.
+  const pictures = pict.getElementsByTagNameNS('*', 'imagedata')
+  const picture = pictures[0]
+  const shape = picture && !picture.closest('*|txbxContent') ? picture.parentElement : undefined
+  if (shape) {
+    const wrap = attr(get(shape, 'wrap'), 'type')
+    if (
+      pictures.length !== 1 ||
+      shape.parentElement !== pict ||
+      shape.localName !== 'shape' ||
+      shape.namespaceURI !== 'urn:schemas-microsoft-com:vml' ||
+      picture.namespaceURI !== shape.namespaceURI ||
+      !rel(picture) ||
+      style(shape)('position') !== 'absolute' ||
+      (wrap && wrap !== 'none') ||
+      get(shape, 'textbox') ||
+      get(shape, 'textpath') ||
+      children(pict).some(
+        (n) => n !== shape && n.localName !== 'shapetype' && n.namespaceURI === shape.namespaceURI,
+      )
+    )
+      return false
+  }
   const types = new Map(
     Array.from(pict.getElementsByTagNameNS('*', 'shapetype'), (t) => ['#' + attr(t, 'id'), t]),
   )
@@ -134,6 +156,10 @@ export function vmlTextBoxes(
             )
           )
         }
+        if (horizontal && root === shape && (!basis || basis === 'text' || basis === 'column')) {
+          add(anchor, 'positionH', { relativeFrom: 'column' })
+          return aligned(columnWidth)
+        }
         if (!basis || basis === 'text') {
           return horizontal ? aligned(room) : raw === 'top' ? 0 : offset
         }
@@ -176,7 +202,7 @@ export function vmlTextBoxes(
       if (depth > 40) throw Error('Excessive drawing nesting')
       if (props('visibility') === 'hidden' || props('display') === 'none') {
         // Prevent the paragraph fallback from making a hidden story inline.
-        handledStory ||= !!story && node.contains(story)
+        handledStory ||= node === shape || (!!story && node.contains(story))
         return
       }
       const flip = props('flip')
@@ -209,6 +235,25 @@ export function vmlTextBoxes(
           )
             visit(child, loc, cw, ch, axes.translate(x, y), depth + 1)
         }
+        return
+      }
+      if (node === shape && picture) {
+        if (!width || !height || !Number.isFinite(axes.a + axes.b + axes.c + axes.d)) return
+        // The original part owns the relationship and the decoded bitmap.
+        setVmlTone(picture)
+        const rot = Math.round((Math.atan2(axes.b, axes.a) * 10800000) / Math.PI)
+        const mirrored = axes.a * axes.d < axes.b * axes.c
+        if (rot || mirrored)
+          add(add(group, 'grpSpPr'), 'xfrm', { rot, flipV: mirrored ? '1' : undefined })
+        frames.push({
+          kind: 'image',
+          fill: picture,
+          width,
+          height,
+          x: -width / 2,
+          y: -height / 2,
+          behind: false,
+        })
         return
       }
       const path = get(node, 'textpath')
@@ -352,7 +397,8 @@ export function vmlTextBoxes(
     if (alternate && story && !layout.decoration) layout.columnStyles ??= new WeakMap()
     // Only a size percentage relative to an alternating margin can
     // require a second layout of the story or drawing.
-    const reuse = first && first.w === w && first.h === h
+    // A picture also needs its rotation on the alternate page's group.
+    const reuse = first && root !== shape && first.w === w && first.h === h
     const [ow, oh, width, height] = reuse
       ? [first.ow, first.oh, first.item.width, first.item.height]
       : (visit(root, css, w, h, new DOMMatrix(), 0) ??

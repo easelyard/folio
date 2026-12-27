@@ -75,6 +75,26 @@ function operation(node: Element, theme: Theme): Operation | undefined {
   }
 }
 
+const vmlTones = new WeakMap<Element, Operation>()
+
+// VML stores decimal values and fixed-point suffixes on a 16.16 grid.
+// Black level shifts the channel on both sides of the contrast adjustment.
+export function setVmlTone(image: Element) {
+  function fixed(key: string, fallback: number) {
+    const raw = attr(image, key)?.trim()
+    if (!raw || raw.length > 32 || !/^[+-]?(?:\d+\.?\d*|\.\d+)f?$/i.test(raw)) return fallback
+    const units = Math.round(parseFloat(raw) * (/f$/i.test(raw) ? 1 : 65536))
+    return Math.abs(units) < 0x80000000 ? units / 65536 : fallback
+  }
+  const gain = fixed('gain', 1)
+  const black = fixed('blacklevel', 0)
+  if (gain < 0 || (gain === 1 && !black)) return
+  const bias = 127.5 * (1 - gain) + 255 * black * (1 + gain)
+  vmlTones.set(image, (p, i) => {
+    for (let k = i; k < i + 3; k++) p[k] = Math.round(p[k] * gain + bias)
+  })
+}
+
 const maxPixels = 8_000_000
 
 export class BitmapEffects {
@@ -85,13 +105,16 @@ export class BitmapEffects {
   private pixels = 0
 
   apply(source: HTMLImageElement | ImageBitmap, blip: Element, theme: Theme) {
-    if (!get(blip, 'clrChange') && !get(blip, 'duotone') && !get(blip, 'biLevel')) return
+    const tone = vmlTones.get(blip)
+    if (!tone && !get(blip, 'clrChange') && !get(blip, 'duotone') && !get(blip, 'biLevel')) return
     const cached = this.cache.get(blip)
     if (cached?.source === source) return cached.result
-    const ops = children(blip)
-      .slice(0, 32)
-      .map((n) => operation(n, theme))
-      .filter((op) => op !== undefined)
+    const ops = tone
+      ? [tone]
+      : children(blip)
+          .slice(0, 32)
+          .map((n) => operation(n, theme))
+          .filter((op) => op !== undefined)
     if (!ops.length) return
     const canvas = document.createElement('canvas')
     const scale = Math.min(

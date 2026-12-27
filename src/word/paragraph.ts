@@ -383,7 +383,7 @@ export class Layout {
           if (
             n.localName === 'pict' &&
             sheet &&
-            vmlTextBoxes(this, n, sheet, grid, cursor, floats, cellHeight(base))
+            vmlTextBoxes(this, n, sheet, grid, cursor, floats, cellHeight(base), width)
           )
             break
           const drawing = inlineDrawing(n, width, cursor.x, cursor.top, flow?.wrapBody)
