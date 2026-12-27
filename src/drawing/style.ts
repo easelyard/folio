@@ -251,6 +251,7 @@ interface StrokeOptions {
   geometry?: NodeRef
   placeholder?: string
   picture?: boolean
+  text?: boolean
 }
 
 // Share the same pen fallback rules between layout and painting.
@@ -300,10 +301,12 @@ export function stroke(
   if (!pen) return false
   const { chain, fill } = pen
   let { width } = pen
-  if (options?.picture && width === 0) {
-    // A zero-width picture line is a device hairline.
+  // Text pens round to whole device pixels. A zero-width picture
+  // or glyph outline still uses a one-pixel hairline.
+  if (options?.text || (options?.picture && width === 0)) {
     const { a, b } = c.getTransform()
-    width = 1 / (Math.hypot(a, b) || 1)
+    const scale = Math.hypot(a, b) || 1
+    width = Math.max(1, Math.round(width * scale)) / scale
   }
   if (width <= 0) return false
   c.lineWidth = width

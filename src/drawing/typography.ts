@@ -22,7 +22,7 @@ import {
 } from '../fonts/family.js'
 import { type Formula } from './math.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
-import { color, fillNode, paint, type Context, type Theme } from './style.js'
+import { color, fillNode, paint, stroke, type Context, type Theme } from './style.js'
 export type GlyphWidths = Map<string, { raw: number; advance: number }>
 export type Run = {
   box?: Formula
@@ -36,6 +36,7 @@ export type Run = {
   size: number
   width: number
   ink: string
+  outline?: (c: Context) => boolean
   highlight?: string
   shadow?: { ink: string; dx: number; dy: number; blur: number; rotate: boolean }
   innerShadow?: Run['shadow']
@@ -313,6 +314,12 @@ const underlineDashes = new Map([
   ['dotDotDash', 'lgDashDotDot'],
 ])
 
+function outlineStyle({ theme, w, h }: TextFrame, rs: NodeRef[]): Run['outline'] {
+  const line = child(rs, 'ln')
+  if (fillNode(line) && !get(line, 'noFill') && num(line, 'w') <= 20116800)
+    return (c) => !!stroke(c, theme, w, h, line, undefined, { text: true })
+}
+
 // ECMA-376 §21.1.2.3.12–15. Stroke and fill inherit independently.
 // Each follow-text element cancels the corresponding inherited override.
 function underlineStyle(frame: TextFrame, rs: NodeRef[], linked: boolean): Run['underline'] {
@@ -463,6 +470,7 @@ export function runFormat(frame: TextFrame, defs: NodeRef[], scale: number, pres
       shadow: textShadow(get(effects, 'outerShdw'), theme),
       innerShadow: textShadow(get(effects, 'innerShdw'), theme),
       ink: useLink ? hyperlinkColor(theme) : foreground,
+      outline: outlineStyle(frame, rs),
       // The marker precedes the linked run and uses paragraph ink.
       markerInk: link ? color(get(inheritedInk, 'solidFill'), theme, defaultInk) : undefined,
       brush:
@@ -648,6 +656,7 @@ function measureBullet(
         : base.font.face.replace(/^(italic )?small-caps /, '$1').replace(/[\d.]+px/, size + 'px'),
     },
     ink: color(child(ps, 'buClr'), theme, base.markerInk ?? base.ink),
+    outline: outlineStyle(frame, defaults),
     highlight: undefined,
     shadow: textShadow(get(effects, 'outerShdw'), theme),
     innerShadow: textShadow(get(effects, 'innerShdw'), theme),

@@ -214,6 +214,7 @@ export function paintAdvance(
   baseline: number,
   advance?: TextAdvance,
   scale = applyFont(c, font),
+  outline = false,
 ) {
   const left = x + (advance?.start ?? 0)
   const stretch = advance?.inkScale ?? font.widthScale
@@ -224,12 +225,17 @@ export function paintAdvance(
   const { family, bold } = font.identity
   const simulate =
     bold && family === 'Yu Gothic UI Semilight' && installedFace(c, font) === 'weight'
-  if (stretch === 1 && !simulate) return paintText(c, text, left, baseline, scale)
+  if (stretch === 1 && !simulate && !outline) return paintText(c, text, left, baseline, scale)
   c.save()
   c.translate(left, baseline)
   c.scale(stretch / scale, 1 / scale)
   c.fillText(text, 0, 0)
-  if (simulate) {
+  if (outline) {
+    // Undo the precision scale for the pen as well as the glyph.
+    c.lineWidth *= scale
+    if (scale !== 1) c.setLineDash(c.getLineDash().map((d) => d * scale))
+    c.strokeText(text, 0, 0)
+  } else if (simulate) {
     c.strokeStyle = c.fillStyle
     c.lineJoin = 'round'
     c.lineWidth = (font.size * scale) / 32

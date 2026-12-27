@@ -6,7 +6,7 @@ import {
   raisedPanel,
   relief,
   reflect,
-  pictureShadow,
+  outerShadow,
   sides,
 } from './effects.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
@@ -45,6 +45,7 @@ interface ShapeFrame {
   pr: NodeRef
   groupFill: NodeRef
   groupScale?: number
+  plane?: DOMMatrix
   // Diagrams supply a projected depth vector or hide the side faces.
   extrude?: false | DOMPoint
   // Word and Excel place picture borders outside the bitmap.
@@ -170,7 +171,16 @@ export async function paintShape(
   // also replaces the interior shadow with lighting on its curved rim.
   const external = get(scene, 'backdrop') ? undefined : effectList
   const shadow = get(external, 'outerShdw')
-  const maskShadow = slidePicture && bitmap && shadow
+  // Canvas shadows only translate the silhouette. Reuse the bounded
+  // picture mask when a shape casts a scaled or skewed shadow.
+  const transformed =
+    shadow &&
+    !frame.pictureMode &&
+    !connector &&
+    w > 0 &&
+    h > 0 &&
+    ['sx', 'sy', 'kx', 'ky'].some((key) => attr(shadow, key) !== undefined)
+  const maskShadow = ((slidePicture && bitmap) || transformed) && shadow
   if (shadow && !maskShadow) {
     const m = c.getTransform()
     const scale = Math.hypot(m.a, m.b)
@@ -298,7 +308,7 @@ export async function paintShape(
         : 0
     const pad = outline ? extra + (d * reach) / 2 : 0
     if (maskShadow)
-      await pictureShadow(
+      await outerShadow(
         c,
         maskShadow,
         color(maskShadow, theme, color(effectRef, theme)),
@@ -306,9 +316,18 @@ export async function paintShape(
         h,
         pad,
         async (ctx) => {
+          if (transformed) return ink(ctx, true)
           for (const part of paths) await fillPart(ctx, part, true)
           border(ctx)
         },
+        transformed
+          ? {
+              plane: frame.plane,
+              pen: outline ? d : 0,
+              rx: kind === 'ellipse' ? w / 2 : kind === 'roundRect' ? rect[0] / 0.29289 : 0,
+              ry: kind === 'ellipse' ? h / 2 : kind === 'roundRect' ? rect[1] / 0.29289 : 0,
+            }
+          : undefined,
       )
     if (capture) {
       // A large arrowhead spans five pen widths plus its own stroke.

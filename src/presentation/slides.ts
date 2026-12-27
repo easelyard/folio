@@ -205,6 +205,12 @@ async function render(
         c.restore()
       }
       c.transform(u, v, -v, u, cx, cy)
+      const plane = get(props[0], 'scene3d', 'camera')
+        ? c
+            .getTransform()
+            .scale(flipX, flipY)
+            .translate(-w / 2, -h / 2)
+        : undefined
       project(c, props[0])
       c.save()
       c.scale(flipX, flipY)
@@ -269,6 +275,7 @@ async function render(
           props,
           groupFill,
           pictureMode: picture ? 'slide' : undefined,
+          plane,
           units: picture || (x === 1 && y === 1 && !shear) ? undefined : { x, y, shear },
           w,
           h,

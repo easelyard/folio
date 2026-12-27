@@ -132,7 +132,10 @@ function draw(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
 }
 
 function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
-  if (r.shadow || r.font.kerning) c.save()
+  const decorate = r.shadow || r.font.kerning || r.outline
+  if (decorate) c.save()
+  // Paint both ink layers in the same glyph pass and shadow mask.
+  const outline = r.outline?.(c)
   if (r.shadow) applyShadow(c, r.shadow, r.size)
   if (r.font.kerning) {
     // Match the plain Latin layout pass, including gradient text.
@@ -151,13 +154,13 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
       const step = r.reduced.steps.get(ch)!
       if (previous) cursor += r.reduced.pairs?.get(previous + ch) ?? 0
       previous = ch
-      paintAdvance(c, step.text, step.font, cursor, y, step.measured)
+      paintAdvance(c, step.text, step.font, cursor, y, step.measured, undefined, outline)
       cursor += step.measured.advance
     }
   } else if (r.nominal && r.font.kerning === 'none' && glyphs.length > 1) {
     for (let i = 0; i < glyphs.length; i++) {
       const cursor = x + (r.nominal[i] - r.nominal[0]) / 6 + i * r.font.spacing
-      paintAdvance(c, glyphs[i], r.font, cursor, y, undefined, factor)
+      paintAdvance(c, glyphs[i], r.font, cursor, y, undefined, factor, outline)
     }
   } else if (steps && glyphs.length > 1) {
     let cursor = x
@@ -166,7 +169,7 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
     for (const ch of glyphs) {
       if (kern && previous) cursor += (kern.get(previous + ch) ?? 0) * r.font.size
       previous = ch
-      paintAdvance(c, ch, r.font, cursor, y, r.substituteWidths?.steps.get(ch), factor)
+      paintAdvance(c, ch, r.font, cursor, y, r.substituteWidths?.steps.get(ch), factor, outline)
       cursor += steps.get(ch)!.advance + (r.slideWidths ? r.font.spacing : 0)
     }
   } else if (
@@ -177,15 +180,15 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
     const { left, angle, center, baseline } = verticalPlacement(c, r, glyphs, columnCenter, factor)
     c.translate(x + r.width / 2, y - center)
     c.rotate(angle)
-    paintAdvance(c, glyphs, r.font, left, baseline, r.measured, factor)
+    paintAdvance(c, glyphs, r.font, left, baseline, r.measured, factor, outline)
     c.restore()
-  } else if (r.text !== '\t') paintAdvance(c, glyphs, r.font, x, y, r.measured, factor)
+  } else if (r.text !== '\t') paintAdvance(c, glyphs, r.font, x, y, r.measured, factor, outline)
   if (r.underline) {
     underline(c, r, x, y + r.size * 0.1)
     c.fillStyle = r.brush ?? r.ink
   }
   if (r.strike) c.fillRect(x, y - r.size * 0.3, r.width, Math.max(0.7, r.size * 0.05))
-  if (r.shadow || r.font.kerning) c.restore()
+  if (decorate) c.restore()
 }
 
 // A reflected label needs the same rows, run styles and paragraph

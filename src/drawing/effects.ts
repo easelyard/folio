@@ -468,9 +468,9 @@ export function effectMask(c: Context, x: number, y: number, w: number, h: numbe
   }
 }
 
-// A bitmap clip would cut off its own shadow. Render the image and pen
-// into a bounded alpha mask, then tint and blur it in slide coordinates.
-export async function pictureShadow(
+// Render the silhouette into a bounded mask. Tint before transforming
+// the shadow so a bitmap clip cannot cut off its own shadow.
+export async function outerShadow(
   c: Context,
   shadow: Element,
   ink: string,
@@ -478,6 +478,7 @@ export async function pictureShadow(
   h: number,
   pad: number,
   paintMask: (ctx: Context) => Promise<void>,
+  frame?: { plane?: DOMMatrix; pen: number; rx: number; ry: number },
 ) {
   if (!(w > 0 && h > 0)) return
   const width = w + 2 * pad,
@@ -491,7 +492,11 @@ export async function pictureShadow(
   ctx.globalCompositeOperation = 'source-in'
   ctx.fillStyle = ink
   ctx.fillRect(-pad, -pad, width, height)
-  const m = c.getTransform()
+  const rotate = yes(attr(shadow, 'rotWithShape') ?? '1')
+  const current = c.getTransform()
+  // A fixed shadow uses page axes before projecting the complete
+  // object onto a 3D camera plane.
+  const m = (!rotate && frame?.plane) || current
   const scale = Math.hypot(m.a, m.b)
   const angle = (num(shadow, 'dir') * Math.PI) / 10800000
   const dist = px(num(shadow, 'dist'))
@@ -499,7 +504,6 @@ export async function pictureShadow(
     dy = dist * Math.sin(angle)
   // A Canvas shadow blur is twice the Gaussian standard deviation.
   const blur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
-  const rotate = yes(attr(shadow, 'rotWithShape') ?? '1')
   // DrawingML skew angles and percentages are independent matrix
   // entries. Composing separate skews would also change the scale.
   const sx = percentage(shadow, 'sx', 1),
@@ -510,12 +514,19 @@ export async function pictureShadow(
   const anchor = attr(shadow, 'algn') ?? 'b'
   const u = anchor.endsWith('l') ? 0 : anchor !== 'ctr' && anchor.endsWith('r') ? 1 : 0.5
   const v = anchor.startsWith('t') ? 0 : anchor.startsWith('b') ? 1 : 0.5
-  // Fixed shadows use the slide axes and the rotated frame's bounds.
-  // Relative shadows use the original picture axes, including any flip.
-  const pivot = (a: number, b: number, t: number) =>
-    (a + b) / 2 + (t - 0.5) * (Math.abs(a) + Math.abs(b))
-  const x = rotate ? u * w : pivot(m.a * w, m.c * h, u),
-    y = rotate ? v * h : pivot(m.b * w, m.d * h, v)
+  // A fixed pivot uses the rotated ink bounds including the pen.
+  // Rounded corners contribute the projection of a quarter ellipse.
+  const { pen = 0, rx = 0, ry = 0 } = frame ?? {}
+  const pivot = (a: number, b: number, t: number) => {
+    const span =
+      Math.abs(a) * (w - 2 * rx) +
+      Math.abs(b) * (h - 2 * ry) +
+      2 * Math.hypot(a * rx, b * ry) +
+      pen * scale
+    return (a * w + b * h) / 2 + (t - 0.5) * span
+  }
+  const x = rotate ? u * w + (u - 0.5) * pen : pivot(m.a, m.c, u),
+    y = rotate ? v * h + (v - 0.5) * pen : pivot(m.b, m.d, v)
   const tx = x * (1 - sx) - y * kx,
     ty = y * (1 - sy) - x * ky
   c.save()
@@ -524,6 +535,7 @@ export async function pictureShadow(
   } else {
     c.setTransform(sx, ky, kx, sy, m.e + dx * scale + tx, m.f + dy * scale + ty)
     c.transform(m.a, m.b, m.c, m.d, 0, 0)
+    if (m !== current) c.setTransform(current.multiply(m.inverse()).multiply(c.getTransform()))
   }
   if (blur) c.filter = 'blur(' + blur / 2 + 'px)'
   c.drawImage(tile, -pad, -pad, width, height)
