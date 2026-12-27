@@ -90,8 +90,10 @@ export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: 
   const rig = get(pr, 'scene3d', 'lightRig')
   const rot = get(rig, 'rot')
   const three = attr(rig, 'rig') === 'threePt'
+  // DrawingML CT_Bevel and CT_Shape3D defaults.
   const preset = attr(bevel, 'prst') ?? 'circle'
-  const plastic = attr(shape, 'prstMaterial') === 'plastic'
+  const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
+  const plastic = material === 'plastic'
   const height = px(num(bevel, 'h', 76200))
   w += 2 * pad
   h += 2 * pad
@@ -103,7 +105,7 @@ export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: 
     (!three && attr(rig, 'rig') !== 'twoPt') ||
     num(rot, 'lat') ||
     num(rot, 'lon') ||
-    (!plastic && attr(shape, 'prstMaterial') !== 'matte') ||
+    !['matte', 'warmMatte', 'plastic'].includes(material) ||
     !['circle', 'relaxedInset', 'angle', 'coolSlant'].includes(preset) ||
     !(height > 0 && d > 0 && Number.isFinite(w + h + slope))
   )
@@ -164,14 +166,16 @@ export function raisedPanel(c: Context, pr: NodeRef, w: number, h: number, pad: 
           z = Math.cos(tilt)
         let gain = three ? 0 : 0.25,
           highlight = 0
-        // Lambert diffuse light plus a Blinn highlight on plastic.
+        // Lambert diffuse light plus a broader, weaker Blinn highlight
+        // on warm matte than on plastic. Plain matte is purely diffuse.
         for (const [dx, dy, dz] of lights) {
           const dot = dx * x + dy * y + dz * z
           gain += Math.max(0, dot)
-          if (plastic) {
+          if (material !== 'matte') {
             const brightness = Math.hypot(dx, dy, dz)
             const half = (dot + z * brightness) / Math.hypot(dx, dy, dz + brightness)
-            highlight += 0.55 * brightness * Math.max(0, half) ** 50
+            highlight +=
+              (plastic ? 0.55 : 0.2) * brightness * Math.max(0, half) ** (plastic ? 50 : 28)
           }
         }
         shade.addColorStop(t, 'rgba(0,0,0,' + clamp(1 - gain) + ')')

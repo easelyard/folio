@@ -216,19 +216,25 @@ export class Images {
       const source = processed ?? img
       c.save()
       const filters: string[] = []
+      const blur = get(blip, 'blur')
+      let neutral = false
       if (!processed) {
         c.globalAlpha *= num(get(blip, 'alphaModFix'), 'amt', 100000) / 100000
         const lum = get(blip, 'lum')
         if (get(blip, 'grayscl')) filters.push('grayscale(1)')
         if (get(blip, 'biLevel')) filters.push('grayscale(1)', 'contrast(30)')
-        if (lum)
+        if (lum) {
+          const bright = num(lum, 'bright')
+          const contrast = num(lum, 'contrast')
+          // An empty or all-zero luminance adjustment preserves coverage.
+          neutral = !filters.length && !blur && !bright && !contrast
           filters.push(
-            'brightness(' + Math.max(0, 1 + num(lum, 'bright') / 100000) + ')',
-            'contrast(' + Math.max(0, 1 + num(lum, 'contrast') / 100000) + ')',
+            'brightness(' + Math.max(0, 1 + bright / 100000) + ')',
+            'contrast(' + Math.max(0, 1 + contrast / 100000) + ')',
           )
+        }
       }
-      if (get(blip, 'blur'))
-        filters.push('blur(' + Math.max(0, Math.min(24, px(num(get(blip, 'blur'), 'rad')))) + 'px)')
+      if (blur) filters.push('blur(' + Math.max(0, Math.min(24, px(num(blur, 'rad')))) + 'px)')
       if (filters.length) c.filter = filters.join(' ')
       const tile = get(fill, 'tile')
       if (tile) {
@@ -248,7 +254,7 @@ export class Images {
         if (
           onOpaque &&
           !processed &&
-          !filters.length &&
+          (!filters.length || neutral) &&
           !dst?.attributes.length &&
           !src?.attributes.length &&
           c.globalAlpha === 1 &&
