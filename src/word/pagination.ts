@@ -2,7 +2,7 @@ import { FeatureHost } from './features.js'
 import { pageBorder } from './borders.js'
 import type { Item, Line, Paragraph, Note } from './model.js'
 import type { PageSize } from '../api.js'
-import { readNotes, noteFragments, footnoteRule } from './notes.js'
+import { readNotes, noteFragments, noteRule } from './notes.js'
 import { children, get, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
 import { Layout } from './paragraph.js'
@@ -112,7 +112,7 @@ function place(page: PaperPage, items: Item[], x: number, y: number) {
 }
 
 function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infinity) {
-  const lines: Line[] = []
+  const lines: (Line & { before?: number; after?: number })[] = []
   let keepNext = false
   for (const block of blocks(root)) {
     if (block.localName === 'tbl') {
@@ -133,6 +133,12 @@ function decorate(root: NodeRef, width: number, layout: Layout, capacity = Infin
         }
         for (const line of fragments) lines.push(line)
         keepNext = p.keepNext
+      } else if (root?.localName === 'endnote') {
+        // Keep endnote margins with their paragraph for page fitting.
+        const index = lines.length
+        lines.push(...p.lines)
+        lines[index].before = p.before
+        lines[lines.length - 1].after = p.after
       } else {
         if (p.before) lines.push({ items: [], height: p.before })
         lines.push(...p.lines)
@@ -213,7 +219,12 @@ function paginateBody(
   counts?: Counts,
 ) {
   const settings = pkg.xml(pkg.link(path, 'settings'))
-  const { markers, separators, continuationNotice } = readNotes(pkg, path, body, settings)
+  const { markers, separators, endSeparators, continuationNotice } = readNotes(
+    pkg,
+    path,
+    body,
+    settings,
+  )
   const splitMark = enabled(get(settings, 'compat', 'splitPgBreakAndParaMark'))
   const layout = new Layout(new WordStyles(pkg, path), markers, splitMark, host)
   // With HTML auto spacing disabled, Word uses the authored values
@@ -225,7 +236,7 @@ function paginateBody(
   const noteLayout = new Layout(new WordStyles(pkg, path), markers, false, notes)
   // Without an authored separator Word uses a Normal paragraph.
   const normalParagraph =
-    !noteLayout.styles.legacy && pkg.link(path, 'footnotes')
+    !noteLayout.styles.legacy && (pkg.link(path, 'footnotes') || pkg.link(path, 'endnotes'))
       ? body.ownerDocument.createElement('p')
       : undefined
   const scheduled = new Set<Note>()
@@ -334,7 +345,7 @@ function paginateBody(
     }
 
     function rule(mark: NodeRef, fallback: Line) {
-      const line = footnoteRule(mark, noteLayout.styles, content, pitch, normalParagraph)
+      const line = noteRule(mark, noteLayout.styles, content, pitch, normalParagraph)
       return line && line.height > 0 && line.height < full() ? line : { ...fallback, clearance: 0 }
     }
     const separator = rule(separators.separator, defaultRule)
@@ -545,7 +556,7 @@ function paginateBody(
       if (lines.length) closeNote()
     }
 
-    function print(line: Line) {
+    function print(line: Line, offset = 0) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
         if (y > page.start || !page.notes.length) page = newPage()
@@ -572,7 +583,7 @@ function paginateBody(
           }
         }
       }
-      place(page, line.items, left, y)
+      place(page, line.items, left, y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
       const rest = continuations.get(line)
@@ -798,15 +809,34 @@ function paginateBody(
     }
     flush(lastIndex, 0)
     if (section === parts.at(-1) && endnotes.length) {
+      const start = rule(endSeparators.separator, defaultRule)
+      const more = rule(endSeparators.continuationSeparator, defaultRule)
       let first = true
+      let offset = 0
       for (const note of endnotes) {
         const lines = decorate(note, content, noteLayout, full())
-        if (first) {
-          if (available() < defaultRule.height + (lines[0]?.height ?? 0)) page = newPage()
-          print(defaultRule)
-          first = false
+        for (const line of lines) {
+          const before = line.before ?? 0
+          const gap = first ? after + start.height + before : paragraphGap(after, before)
+          if (line.height + gap > available() + 0.01 && (y > page.start || page.notes.length)) {
+            page = newPage()
+            if (!first) {
+              // On continuation pages Word fits the note lines first,
+              // then moves their ink down by the repeated separator.
+              place(page, more.items, left, y)
+              offset = more.height
+            }
+          } else {
+            y += first ? after : gap
+          }
+          if (first) {
+            print(start)
+            y += before
+            first = false
+          }
+          print(line, offset)
+          after = line.after ?? 0
         }
-        for (const line of lines) print(line)
       }
     }
   }

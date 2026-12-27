@@ -11,22 +11,26 @@ import type { Note, Line, Paragraph } from './model.js'
 export function readNotes(pkg: Parts, main: string, body: Element, settings: NodeRef) {
   const markers = new WeakMap<Element, Note>()
   // ECMA-376 §17.11.9. Special notes are referenced by ID, not position.
-  const ids = new Set(children(get(settings, 'footnotePr'), 'footnote').map((n) => value(n, 'id')))
   const separators: { separator?: Element; continuationSeparator?: Element } = {}
+  const endSeparators: typeof separators = {}
   let continuationNotice: Element | undefined
   for (const kind of ['footnote', 'endnote']) {
+    const ids = new Set(children(get(settings, kind + 'Pr'), kind).map((n) => value(n, 'id')))
     const part = pkg.xml(pkg.link(main, kind + 's'))
     const definitions = new Map<string, Element>()
     for (const def of children(part, kind)) {
       const type = value(def, 'type') ?? 'normal'
       const id = value(def, 'id') ?? ''
       if (type === 'normal') definitions.set(id, def)
-      else if (kind === 'footnote' && ids.has(id)) {
+      else if (ids.has(id)) {
         // The outgoing notice is a story, not an inline separator mark.
         // Even an empty paragraph has an authored line height.
-        if (type === 'continuationNotice') continuationNotice = def
-        else if (type === 'separator' || type === 'continuationSeparator')
-          separators[type] = def.getElementsByTagNameNS('*', type)[0]
+        if (type === 'continuationNotice' && kind === 'footnote') continuationNotice = def
+        else if (type === 'separator' || type === 'continuationSeparator') {
+          const mark = def.getElementsByTagNameNS('*', type)[0]
+          if (kind === 'footnote') separators[type] = mark
+          else endSeparators[type] = mark ?? get(def, 'p')
+        }
       }
     }
     const options = [get(body, 'sectPr', kind + 'Pr'), get(settings, kind + 'Pr')]
@@ -52,7 +56,7 @@ export function readNotes(pkg: Parts, main: string, body: Element, settings: Nod
       markers.set(ref, note)
     }
   }
-  return { markers, separators, continuationNotice }
+  return { markers, separators, endSeparators, continuationNotice }
 }
 
 // Top above the baseline and stroke thickness in ems, measured
@@ -74,7 +78,7 @@ function ruleMetrics({ family, alias, bold }: Font['identity']) {
 
 // The separator is a rule in a styled paragraph with its own before/after
 // space. It contributes no searchable text.
-export function footnoteRule(
+export function noteRule(
   mark: NodeRef,
   styles: WordStyles,
   width: number,
@@ -100,6 +104,9 @@ export function footnoteRule(
     pagination.before = 0
     pagination.after = 0
   }
+  // An endnote separator starts a fresh story. Only its trailing
+  // spacing separates the rule from the first note.
+  if (p.parentElement?.localName === 'endnote') pagination.before = 0
   // Both separator marks occupy up to two inches. Reuse the line's
   // baseline and alignment without emitting searchable text.
   const font = metrics.base
@@ -115,7 +122,10 @@ export function footnoteRule(
   return {
     height,
     clearance: gridFit && length > 0 && y > 0 && y + weight <= height ? y : 0,
-    items: [{ kind: 'rect', x: cell.x, y, width: length, height: weight, fill: font.ink }],
+    items:
+      mark?.localName === 'p'
+        ? []
+        : [{ kind: 'rect', x: cell.x, y, width: length, height: weight, fill: font.ink }],
   }
 }
 
