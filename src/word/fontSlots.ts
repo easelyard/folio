@@ -99,7 +99,7 @@ export const gbSymbols = new RegExp('^[“”‘’' + gbAlphabet + ']+$', 'u')
 export function gbCell(text: string, font: Font) {
   return (
     (font.chinese || font.japanese) &&
-    font.identity.family === 'SimSun' &&
+    (font.identity.family === 'SimSun' || font.fixedJapanese) &&
     !font.identity.alias &&
     !font.identity.embedded &&
     gbSymbols.test(text)
@@ -108,7 +108,10 @@ export function gbCell(text: string, font: Font) {
 // A high ANSI run can coalesce with its half-width Latin neighbours.
 export const gbText = new RegExp('^[ -~“”‘’' + gbAlphabet + ']+$', 'u')
 // GB 2312 has the ordinary Greek alphabet without final sigma or accents.
-export const greekFallback = (ch: string) => ch === 'ς' || greekAccents.includes(ch)
+export const additionalGreek = 'ς' + greekAccents
+export const greekFallback = (ch: string) => additionalGreek.includes(ch)
+// Fixed Japanese faces also carry these letters, at half width.
+export const japaneseSymbols = new RegExp('^[“”‘’' + gbAlphabet + additionalGreek + ']+$', 'u')
 const westernEast = (ch: string) =>
   gbSymbols.test(ch) ? 'SimSun' : greekFallback(ch) ? 'Cambria' : western(ch)
 const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))

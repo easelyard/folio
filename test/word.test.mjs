@@ -2818,6 +2818,48 @@ test('Word retains initial tonos and kerns accented Cambria in both Greek slots'
   }
 })
 
+test('Word shares a bearing between adjacent full-width curly quotes by language', async (t) => {
+  const page = await openPage(t)
+  const text = '“ΑΒ”“ΓΔ”'
+  const p = (
+    face,
+    lang,
+    disabled = false,
+    content = text,
+    narrow = false,
+  ) => `<w:p>${narrow ? '<w:pPr><w:ind w:right="2220"/></w:pPr>' : ''}<w:r><w:rPr>
+  <w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="eastAsia"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="${lang}"/>
+   ${disabled ? '<w:kern w:val="0"/>' : ''}</w:rPr><w:t>${content}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+ </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p('SimSun', 'zh-CN')}${p('SimSun', 'zh-TW')}${p('SimSun', 'ja-JP')}
+   ${p('MS Gothic', 'ja-JP')}${p('MS Gothic', 'ja-JP', true)}${p('Yu Mincho', 'ja-JP')}
+   ${p('MS Gothic', 'ja-JP', false, 'ςάέ')}${p('Yu Mincho', 'ja-JP', false, 'ςάέ')}${p('MS PGothic', 'ja-JP', false, 'ςάέ')}
+  ${p('MS Gothic', 'ja-JP', false, '‘’‘’“”‘’“”‘’‘’“”', true)}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [
+    ...Array(6).fill(text),
+    'ςάέ',
+    'ςάέ',
+    'ςάέ',
+    '‘’‘’“”',
+    '‘’“”‘’',
+    '‘’“”',
+  ])
+  const widths = lines.map((line) => (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75)
+  for (const [i, expected] of [90, 96, 90, 90, 96, 68.88, 18, 36, 17.28, 54, 54, 42].entries())
+    assert.ok(Math.abs(widths[i] - expected) < 0.3, `Quote line ${i} measured ${widths[i]} pt`)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

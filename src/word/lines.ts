@@ -183,7 +183,8 @@ export function finishLine(
         // A quoted alphabetic run also needs an origin between two
         // full cells. Its fallback ink can have proportional letters.
         (japanesePair ||
-          (font.chinese && (punctuation(left) || punctuation(right) || gbCell(right, font)))) &&
+          (font.chinese && (punctuation(left) || punctuation(right) || gbCell(right, font))) ||
+          (font.japanese && (gbCell(left, font) || gbCell(right, font)))) &&
         measurement?.cellProfile(font)?.substitute
       ) {
         spans ??= [{ start: 0, end: start, x: 0, font }]

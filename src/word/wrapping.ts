@@ -10,6 +10,7 @@ import {
   kanaMark,
   middleDot,
   pairReduction,
+  japaneseCell,
   openingAllowance,
   bearingSide,
   hangingMark,
@@ -345,6 +346,22 @@ export function lineBuilder(
     ) {
       tail.overhang = tail.width
       layout = { ...metrics, align: 'distribute' }
+    }
+    // A classic closing quote retains its reduced advance if the
+    // paired opening quote is carried to the following line.
+    if (
+      classicUncompressed &&
+      group?.trimClosing &&
+      group.index === cursor.items.length &&
+      tail?.kind === 'text' &&
+      tail.naturalWidth &&
+      /^[”’]$/u.test(tail.text)
+    ) {
+      if (tail.width === tail.naturalWidth) {
+        cursor.x -= tail.width / 2
+        trimMark(tail, tail.width / 2)
+      }
+      if (cursor.x <= end + 0.01) tail.overhang = undefined
     }
     // A hanging mark starts at the margin, even on the last line.
     if (
@@ -899,7 +916,8 @@ export function lineBuilder(
       group = {
         index: cursor.items.length,
         wordBoundary: !!spaces || !!afterBracket,
-        trimClosing: pair > 0 && leadingMark.test(text),
+        trimClosing:
+          pair > 0 && (leadingMark.test(text) || (classicUncompressed && /^[“‘]$/u.test(text))),
         afterDash: style.wrapping.classicWestern && prior === '—' && /^\p{Script=Han}$/u.test(text),
         room:
           end -
@@ -1229,6 +1247,9 @@ export function lineBuilder(
       const fallbackWord = latinWords && font.latinOnly && (east.test(text) || east.test(prior))
       const start =
         plain &&
+        // A closing quote attached to a Han cell uses the East Asian
+        // break group. A Latin word can still carry its quote with it.
+        !(kinsoku && edge.closing && gbCell(text, font) && /\p{Script=Han}/u.test(prior)) &&
         (fallbackWord ||
           !japanese ||
           (!classicJapanese &&
@@ -1485,11 +1506,11 @@ export function lineBuilder(
   // Keep Western words shaped together. Isolate a terminal period or
   // comma so it can hang by its own advance on a Japanese line.
   function addToken(text: string, font: Font, next = '', japaneseRun = false) {
-    // Each full-width alphabetic cell has its own break opportunity.
+    // Hinted alphabetic cells and adjacent quotes break individually.
     // Keep proportional words and combining sequences intact.
     if (
       (classicXml && splitDashRun(text, font)) ||
-      (text.length > 1 && gbCell(text, font) && !/^[“”‘’]+$/u.test(text))
+      (text.length > 1 && (gbCell(text, font) || japaneseCell(text, font)))
     ) {
       for (let i = 0; i < text.length; i++)
         add(text[i], font, { next: text[i + 1] ?? next, japaneseRun })

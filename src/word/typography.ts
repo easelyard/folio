@@ -1,10 +1,10 @@
 import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
 import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
-import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
+import { japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
-import { gbLetters, gbSymbols, gbText } from './fontSlots.js'
-import { punctuationMark } from './japanese.js'
+import { gbLetters, gbSymbols, gbText, japaneseSymbols, greekFallback } from './fontSlots.js'
+import { punctuationMark, wordJapaneseAdvance } from './japanese.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
 import { narrowFace } from '../fonts/fallback.js'
@@ -74,6 +74,7 @@ type CellProfile = {
 function fullCell(text: string, font: Font) {
   return (
     cellText.test(text) ||
+    ((font.japanese || font.chinese) && font.fixedJapanese && japaneseSymbols.test(text)) ||
     (font.identity.family === 'SimSun' &&
       (font.chinese || font.japanese || font.regional ? gbSymbols : gbLetters).test(text)) ||
     ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text)) ||
@@ -83,11 +84,12 @@ function fullCell(text: string, font: Font) {
 }
 
 // Use the design advance before weight and scale. The fixed-pitch
-// Japanese faces use half a cell for the middle dot and the nonbreaking
-// hyphen. Chinese faces retain a full cell for the middle dot.
+// Japanese faces use half a cell for the middle dot, nonbreaking
+// hyphen and Greek letters outside the JIS alphabet.
 function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
-  if (table) return (japaneseAdvance(text[0], table) * em) / 256
-  return text.charCodeAt(0) < 128 || (font.fixedJapanese && (text === '·' || text === '‑'))
+  if (table) return (wordJapaneseAdvance(text[0], table, font) * em) / 256
+  return text.charCodeAt(0) < 128 ||
+    (font.fixedJapanese && (text === '·' || text === '‑' || greekFallback(text[0])))
     ? em / 2
     : em
 }
@@ -644,7 +646,7 @@ export class WordMeasure {
         return
       if (profile.table) {
         for (const ch of text) {
-          if (japaneseAdvance(ch, profile.table)) continue
+          if (wordJapaneseAdvance(ch, profile.table, font)) continue
           // Yu's accented Latin letters normally keep the base advance.
           // Preserve each combining sequence for selection and painting.
           if (
@@ -1251,6 +1253,7 @@ export class WordMeasure {
           // A proportional substitute needs an origin for every full-width
           // Greek or Cyrillic letter and its surrounding quotes.
           (font.identity.family === 'SimSun' && gbSymbols.test(text)) ||
+          (font.fixedJapanese && japaneseSymbols.test(text)) ||
           (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
       ) {
         // Latin and proportional kana need their own origins. Preserve

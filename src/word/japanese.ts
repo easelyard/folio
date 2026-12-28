@@ -1,5 +1,61 @@
+import { japaneseAdvance, type JapaneseWidths } from '../fonts/japaneseWidths.js'
+import { additionalGreek, japaneseSymbols } from './fontSlots.js'
 import { printerSpacing, type TextItem } from './characters.js'
 import type { Item } from './model.js'
+
+// Proportional Japanese cuts retain full cells for the JIS Greek
+// and Cyrillic alphabets. The two kinds of quote have separate
+// advances here in a 2048-unit em.
+const quoteWidths = new Map<string, [number, number]>([
+  ['Yu Gothic', [862, 528]],
+  ['Yu Gothic Bold', [971, 571]],
+  ['Yu Gothic Light', [745, 451]],
+  ['Yu Gothic Medium', [868, 530]],
+  ['Yu Mincho', [891, 559]],
+  ['Yu Mincho Demibold', [926, 553]],
+  ['Yu Mincho Light', [821, 481]],
+  ['MS PGothic', [1024, 1024]],
+  ['MS PMincho', [1024, 1024]],
+])
+// The proportional MS cuts use narrower advances beyond that alphabet.
+// These values are in 1/256 em steps in additionalGreek order.
+const gothicGreek = [
+  136, 164, 164, 171, 110, 171, 171, 171, 86, 92, 151, 129, 104, 126, 91, 131, 89, 131, 117, 131,
+  161,
+]
+const minchoGreek = [
+  126, 171, 171, 171, 95, 171, 171, 164, 86, 96, 171, 148, 94, 115, 81, 126, 86, 126, 116, 127, 158,
+]
+
+// These hinted Japanese letters remain separate even when their
+// advances are proportional. Do not split combining sequences.
+export function japaneseCell(text: string, font: TextItem['font']) {
+  const { family, alias, embedded } = font.identity
+  return (
+    font.japanese &&
+    !!font.markScript &&
+    !alias &&
+    !embedded &&
+    (font.fixedJapanese || (!!family && quoteWidths.has(family))) &&
+    japaneseSymbols.test(text)
+  )
+}
+
+export function wordJapaneseAdvance(ch: string, table: JapaneseWidths, font: TextItem['font']) {
+  const units = japaneseAdvance(ch, table)
+  if (units || (!font.japanese && !font.chinese) || !japaneseSymbols.test(ch)) return units
+  const { family, bold } = font.identity
+  const quotes =
+    family && quoteWidths.get(family === 'Yu Gothic' && bold ? 'Yu Gothic Bold' : family)
+  if (!quotes) return 0
+  if (/[‘’“”]/u.test(ch)) return quotes[/[‘’]/u.test(ch) ? 1 : 0] / 8
+  const i = additionalGreek.indexOf(ch)
+  if (i >= 0) {
+    if (family === 'MS PGothic') return gothicGreek[i]
+    if (family === 'MS PMincho') return minchoGreek[i]
+  }
+  return 256
+}
 
 // JLREQ cl-01, cl-02, cl-05, cl-06 and cl-07. The full-width forms
 // have one half-em bearing or two symmetric quarter-em bearings.
@@ -110,9 +166,13 @@ export function pairReduction(
   font: TextItem['font'],
 ) {
   if (left?.kind !== 'text' || left.naturalWidth === undefined) return 0
-  // In Chinese the side with spare width depends on the language.
-  // A right bearing meets any other full-width punctuation cell.
-  if (left.font.chinese && left.font.markScript) {
+  // A full-width curly quote in Japanese uses the same leading
+  // and trailing bearings as in Simplified Chinese.
+  if (
+    left.font.markScript &&
+    (left.font.chinese ||
+      (left.font.japanese && (/^[“”‘’]$/u.test(left.text) || /^[“”‘’]$/u.test(right))))
+  ) {
     const side = bearingSide(left.text, left.font)
     if (side === 'right') return left.naturalWidth / 2
     return side && bearingSide(right, font) === 'left' ? -bearing : 0
