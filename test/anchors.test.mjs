@@ -48,6 +48,9 @@ function workbook(png, overlong = false) {
       <row r="17" ht="30"><c r="A17" s="1" t="str"><v>fit</v></c></row>
       <row r="18" ht="30"><c r="A18" s="1" t="str"><v>fit</v></c><c r="B18" s="1" t="str"><v>☃</v></c></row>
       <row r="19" ht="30"><c r="A19" s="1" t="str"><v>fit</v></c><c r="B19" s="1" t="str"><v>☃☃</v></c></row>
+      <row r="20" ht="30"><c r="A20" s="1" t="str"><v>fit</v></c><c r="B20" s="1" t="str"><f>""</f><v/></c></row>
+      <row r="21" ht="30"><c r="A21" s="1" t="str"><v>    &#x3000;</v></c></row>
+      <row r="22" ht="30"><c r="A22" s="1" t="str"><v>fit</v></c><c r="B22" s="1" t="str"><f>""</f></c></row>
       <row r="25"><c r="K25"><v>1</v></c></row></sheetData><drawing r:id="d"/></worksheet>`,
     'xl/worksheets/_rels/sheet1.xml.rels': rels(['d', 'drawing', '../drawings/drawing1.xml']),
     'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
@@ -206,7 +209,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         layout.resize(legacy, 'row', row, legacy.rowHeight(row) + size)
       }
       return {
-        single: [sheet.rowHeight(16), sheet.rowHeight(17), sheet.rowHeight(18)],
+        single: Array.from({ length: 6 }, (_, i) => sheet.rowHeight(i + 16)),
         strokes,
         edges,
         w,
@@ -235,7 +238,8 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     fixed = [0, 0, 0, 0]
   // A drawing only guards an old single-line height when some wrapped
   // labels can break and rely on browser advances.
-  assert.deepEqual(result.single, [19, 19, 40])
+  // Empty caches and spaces have a known pitch. Uncached formulas do not.
+  assert.deepEqual(result.single, [19, 19, 40, 19, 19, 40])
   assert.deepEqual(result.strokes, [
     [4, 4, 48, 2, 255, 255],
     [3, 5, 2, 48, 255, 255],

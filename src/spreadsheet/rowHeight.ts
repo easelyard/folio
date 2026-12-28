@@ -199,7 +199,7 @@ export class WrappedRows {
       if (cell?.colSpan || cell?.rowSpan || cell?.covered) continue
       const runs = cell ? (richCells.get(cell)?.length ?? 0) : 0
       if (
-        !cell?.text ||
+        !cell ||
         (wrap && cell.style?.whiteSpace !== 'pre-wrap') ||
         cell.text.length > budget.characters ||
         runs > budget.runs ||
@@ -207,6 +207,25 @@ export class WrappedRows {
         !rowHeight(row) ||
         width <= (rotation ? 0 : 4)
       ) {
+        reflow?.delete(row)
+        continue
+      }
+      // A plain cached empty label or a line of spaces adds no ink.
+      // Its formatted pitch is already part of the row floor.
+      if (
+        wrap &&
+        reflow?.has(row) &&
+        !cell.blank &&
+        !runs &&
+        source === cell &&
+        !textFormats.has(cell) &&
+        /^[ \u3000]*$/u.test(cell.text)
+      ) {
+        budget.characters -= cell.text.length
+        measured.add(row)
+        continue
+      }
+      if (!cell.text) {
         reflow?.delete(row)
         continue
       }
