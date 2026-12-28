@@ -386,7 +386,7 @@ export function vmlTextBoxes(
         y: 0,
         behind: false,
       }
-      layoutTextBox(layout, item, content, grid)
+      layoutTextBox(layout, item, content, grid, turn !== 0)
       handledStory = true
       const shift = turn ? (item.height - item.width) / 2 : 0
       item.x = axes.e - width / 2 + shift

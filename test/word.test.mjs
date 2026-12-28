@@ -2732,6 +2732,7 @@ test('Word counts the last paragraph gap in fitted and fixed text boxes', async 
     'word/document.xml':
       strToU8(`<w:document xmlns:w="${ns}" xmlns:v="urn:schemas-microsoft-com:vml">
       <w:body>${box('A', 0, 't')}${box('B', 200, 't')}${box('C', 0, 'f')}${box('D', 200, 'f')}
+      ${box('E', 600, 'f')}
       <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:bottom="1440"/></w:sectPr>
     </w:body></w:document>`),
   })
@@ -2740,6 +2741,8 @@ test('Word counts the last paragraph gap in fitted and fixed text boxes', async 
   // Centering either the frame or its contents halves the 10 pt change.
   assert.ok(Math.abs(x('A') - x('B') - 5) < 0.01)
   assert.ok(Math.abs(x('C') - x('D') - 5) < 0.01)
+  // A 12 pt line and 30 pt gap exceed the 33.6 pt interior.
+  assert.ok(Math.abs(x('C') - x('E') - 15) < 0.01)
 })
 
 test('Word lays out grouped text boxes outside the anchor paragraph', async (t) => {

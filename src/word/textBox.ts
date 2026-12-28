@@ -182,7 +182,13 @@ function layoutGroup(
 
 // Measure the separate Word story before placing the float. The paragraph
 // mark stays in the body, and pagination sees the fitted shape extent.
-export function layoutTextBox(layout: Layout, image: Frame, content: Element, grid: number) {
+export function layoutTextBox(
+  layout: Layout,
+  image: Frame,
+  content: Element,
+  grid: number,
+  verticalVML = false,
+) {
   if (content.localName === 'wgp') return layoutGroup(layout, image, grid)
   const body = get(image.fill, 'bodyPr')
   const pr = get(image.fill, 'spPr')
@@ -278,7 +284,17 @@ export function layoutTextBox(layout: Layout, image: Frame, content: Element, gr
     image.textBottom = Math.max(h - bottom, fitted)
   } else image.textBottom = h - bottom
   const anchor = attr(body, 'anchor')
-  const extra = Math.max(0, h - top - bottom - y)
-  const offset = anchor === 'b' ? extra : anchor === 'ctr' ? extra / 2 : 0
+  // Vertical VML aligns the full story even if the last paragraph's
+  // trailing space extends beyond the inset rectangle.
+  const space = h - top - bottom - y
+  const extra = verticalVML ? space : Math.max(0, space)
+  let offset = anchor === 'b' ? extra : anchor === 'ctr' ? extra / 2 : 0
+  if (offset < 0) {
+    // Clip overflow at the top inset as well as the bottom one.
+    // The story and its clip share the translated origin.
+    image.textOffset = { x: 0, y: top }
+    image.textBottom = height
+    offset -= top
+  }
   if (offset) for (const item of items) item.y += offset
 }
