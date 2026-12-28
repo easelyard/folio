@@ -9,7 +9,14 @@ import {
   officeTheme,
   wrapCell,
 } from './grid.js'
-import { gridEm, indexedLookup, rowMetrics, setRowPitch, sheetWarnings } from './typography.js'
+import {
+  sheetIndent,
+  gridEm,
+  indexedLookup,
+  rowMetrics,
+  setRowPitch,
+  sheetWarnings,
+} from './typography.js'
 import { numberFormats } from './textFormat.js'
 import { tint } from './tint.js'
 
@@ -205,7 +212,6 @@ export function styles(
     if (ha === 'centerContinuous') style.textAlign = 'center'
     if (va && ['top', 'center', 'bottom'].includes(va))
       style.verticalAlign = va === 'center' ? 'middle' : va
-    if (num(align, 'indent') > 0) style.paddingLeft = Math.min(100, num(align, 'indent')) + 'em'
     for (const side of ['Left', 'Right', 'Top', 'Bottom'] as const) {
       const edge = get(border, side.toLowerCase())
       const kind = attr(edge, 'style')
@@ -227,6 +233,7 @@ export function styles(
     const shrink = !rotation && yes(attr(align, 'shrinkToFit'))
     return {
       centerAcross: ha === 'centerContinuous',
+      indent: Math.min(100, num(align, 'indent')),
       measurable: !rotation && !shrink,
       rotation,
       shrink,
@@ -244,6 +251,7 @@ export function styles(
     fontStyle,
     report,
     mdw,
+    indent: sheetIndent(() => fontStyle(normalFont).style, mdw, aliases),
     normalHeight,
     normalEstimated: normalProfile.box?.estimated,
     normalBelow,

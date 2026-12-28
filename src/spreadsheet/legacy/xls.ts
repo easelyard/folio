@@ -11,6 +11,7 @@ import {
   sheetMetrics,
   rowPixels,
   setRowPitch,
+  sheetIndent,
 } from '../typography.js'
 import { WrappedRows } from '../rowHeight.js'
 import { workbookStream } from '../../container/encryption/legacy.js'
@@ -36,6 +37,7 @@ import {
 
 type Style = Partial<CSSStyleDeclaration>
 type XF = {
+  indent: number
   centerAcross: boolean
   style: Style
   format: number
@@ -306,7 +308,6 @@ function xfStyle(
   if (horizontal) style.textAlign = horizontal
   readingOrder(style, xf.u8(8) >>> 6)
   style.verticalAlign = ['top', 'middle', 'bottom'][(alignment >> 4) & 7] ?? 'bottom'
-  if (xf.u8(8) & 15) style.paddingLeft = (xf.u8(8) & 15) + 'em'
   const edge = xf.u32(10),
     pattern = xf.u32(14)
   const foreground = color(xf.u16(18) & 127)
@@ -329,7 +330,15 @@ function xfStyle(
   const rotation = xf.u8(7)
   if (alignment & 8) wrapCell(style, name, mdw, aliases, rotation)
   const shrink = !rotation && !!(xf.u8(8) & 16)
-  return { style, format: xf.u16(2), pitch, rotation, shrink, centerAcross: (alignment & 7) === 6 }
+  return {
+    style,
+    format: xf.u16(2),
+    pitch,
+    rotation,
+    shrink,
+    indent: xf.u8(8) & 15,
+    centerAcross: (alignment & 7) === 6,
+  }
 }
 
 const float = new DataView(new ArrayBuffer(8))
@@ -440,6 +449,7 @@ export function binaryWorkbook(
   }
   const color = workbookColors(palette, theme)
   const fills = extendedFills(xfs, check, extensions, color)
+  const indent = sheetIndent(() => normal?.style, mdw, aliases)
   const styleAt = indexedLookup(xfs, (xf, index) => {
     const resolved = xfStyle(xf, faces, palette, mdw, aliases, report)
     const fill = fills.get(index)
@@ -468,6 +478,7 @@ export function binaryWorkbook(
     const automaticHeight = () =>
       normal?.estimated ? Math.max(storedHeight, automatic ?? 0) : (automatic ?? storedHeight)
     // Window2 follows the cell table in a BIFF8 worksheet.
+    const indented = new Map<Cell, number>()
     const zeros = new Set<Cell>()
     let showZeros = true
     let showGridLines = true
@@ -512,6 +523,7 @@ export function binaryWorkbook(
         cell.centerAcross = 1
         centers = true
       }
+      if (xf?.indent && !cell.blank) indented.set(cell, xf.indent)
       setCellRotation(cell, xf?.rotation)
       if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
@@ -652,6 +664,7 @@ export function binaryWorkbook(
           break
       }
     }
+    for (const [cell, level] of indented) indent(cell, level, rightToLeft)
     if (!showZeros) hideZeros(zeros)
     fillBudget = conditional.apply(cells, fillBudget)
     for (const part of merges) {

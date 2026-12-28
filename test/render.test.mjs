@@ -552,6 +552,37 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(3, 1).textContent(), '#######')
   assert.equal(await at(4, 1).textContent(), 'off........')
 
+  // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
+  await open(
+    'indent.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet>
+    <fonts><font><name val="Arial"/><sz val="16"/></font><font><name val="Calibri"/><sz val="11"/></font></fonts>
+    <cellStyleXfs><xf fontId="0"/></cellStyleXfs>
+    <cellXfs><xf/><xf fontId="1" numFmtId="4"><alignment indent="2"/></xf>
+     <xf fontId="1"><alignment horizontal="right" indent="2" wrapText="1"/></xf>
+     <xf fontId="1"><alignment horizontal="left" indent="2" readingOrder="2" shrinkToFit="1"/></xf>
+     <xf fontId="1"><alignment indent="2"/></xf>
+    </cellXfs></styleSheet>`),
+      'xl/worksheets/a.xml': strToU8(`<worksheet>
+    <cols><col min="1" max="3" width="7.875"/></cols><sheetData>
+    <row r="1"><c r="A1" s="1" t="str"><v>שלום</v></c>
+    <c r="B1" s="1"><v>13405.37</v></c>
+    <c r="C1" s="3" t="str"><v>ABC DEF GHI</v></c></row>
+    <row r="2"><c r="A2" s="2" t="str"><v>ABC DEF GHI</v></c>
+    <c r="B2" s="4"><v>13405.37</v></c></row>
+    </sheetData></worksheet>`),
+    }),
+  )
+  // General keeps its precision before fitting the indented label.
+  assert.equal(await at(1, 1).textContent(), '############')
+  assert.equal(await at(0, 0).evaluate((el) => el.style.paddingRight), '38px')
+  assert.equal(await at(0, 1).textContent(), '############')
+  assert.equal(await at(0, 2).evaluate((el) => el.style.paddingLeft), '38px')
+  assert.match(await at(0, 2).evaluate((el) => el.firstElementChild.style.transform), /^scale\(0\./)
+  assert.equal(await at(1, 0).evaluate((el) => el.style.height), '39px')
+
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)

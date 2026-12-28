@@ -298,6 +298,10 @@ export type CellRun = {
   hyphen?: { advance: number; spacing: number }
 }
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
+// Positive values reserve room on the left, negative on the right.
+// Overflow markers span the original cell, even for a formatted label.
+export const cellIndents = new WeakMap<Cell, number>()
+
 export const shrinkToFit = new WeakSet<Cell>()
 
 // Use one display cell for measurement and paint. Raw text still drives
@@ -326,6 +330,8 @@ export function gridCell(cell: Cell) {
   }
   if (spacing.left || spacing.right || spacing.fill) numberSpacing.set(label, spacing)
   setCellRotation(label, cellRotations.get(cell))
+  const indent = cellIndents.get(cell)
+  if (indent) cellIndents.set(label, indent)
   if (shrinkToFit.has(cell)) shrinkToFit.add(label)
   return label
 }
@@ -623,14 +629,31 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
 }
 
 let context: CanvasRenderingContext2D | null
-export function cellMetrics(cell: Cell) {
-  const { style } = cell
-  const font = cellFont(style)
-  const inset =
+function cellInset(style?: Style) {
+  return (
     cellPadding(style, 'paddingLeft') +
     cellPadding(style, 'paddingRight') +
     (parseFloat(style?.borderLeft ?? '') || 0) +
     (parseFloat(style?.borderRight ?? '') || 0)
+  )
+}
+
+// CSS border boxes grow to fit their padding. Keep oversized indents
+// within the column without reducing the width requested by AutoFit.
+export function limitIndent(box: HTMLElement, cell: Cell, width: number) {
+  const indent = cellIndents.get(cell)
+  if (!indent) return
+  const room = width - cellInset(cell.style)
+  if (room < 0) {
+    const side = indent > 0 ? 'paddingLeft' : 'paddingRight'
+    box.style[side] = Math.max(0, cellPadding(cell.style, side) + room) + 'px'
+  }
+}
+
+export function cellMetrics(cell: Cell) {
+  const { style } = cell
+  const font = cellFont(style)
+  const inset = cellInset(style)
   function width(text: string) {
     const c = (context ??= document.createElement('canvas').getContext('2d'))
     if (!c) throw Error('Canvas unavailable')
@@ -754,17 +777,64 @@ function sourceFonts(identity: FontIdentity, aliases?: ReadonlyMap<string, strin
     return aliases
 }
 
+export function sheetIndent(
+  normal: () => Style | undefined,
+  mdw: number,
+  aliases?: ReadonlyMap<string, string>,
+) {
+  let unit: number | undefined
+  const left = new WeakMap<Style, Style>()
+  const right = new WeakMap<Style, Style>()
+  return (cell: Cell, level: number, rtl: boolean) => {
+    const { style } = cell
+    if (!style || cell.blank || !(level > 0)) return
+    // One level is three spaces of Normal. Round each space on the
+    // worksheet grid before multiplying, independently of the cell's face.
+    if (unit === undefined) {
+      try {
+        unit = (3 * gridAdvance(normal(), aliases).advance(' ')) / 2
+      } catch {
+        unit = 0
+      }
+      if (!(unit > 0 && Number.isFinite(unit))) unit = mdw
+    }
+    // General has already resolved to a physical edge. Padding moves
+    // centered text by half the padding width. Center Across Selection
+    // takes half the offset of ordinary Center.
+    const center = style.textAlign === 'center'
+    const fromRight = center ? !rtl : style.textAlign === 'right'
+    const pixels = level * unit * (center && !cell.centerAcross ? 2 : 1)
+    const cache = fromRight ? right : left
+    let result = cache.get(style)
+    if (!result) {
+      const side = fromRight ? 'paddingRight' : 'paddingLeft'
+      result = { ...style, [side]: cellPadding(style, side) + pixels + 'px' }
+      cache.set(style, result)
+    }
+    cell.style = result
+    cellIndents.set(cell, fromRight ? -pixels : pixels)
+  }
+}
+
 // Fills and overflow markers use the same half-pixel grid.
 // Measure the selected face at design size to avoid small bitmap strikes.
-function gridAdvance(style?: Style, sheet?: Sheet, device?: GridAdvance) {
+function gridAdvance(style?: Style, aliases?: ReadonlyMap<string, string>, device?: GridAdvance) {
   const { identity, face, size, spacing } = cellFont(style)
   const { family } = identity
   const em = Math.round(2 * size)
-  const fonts = sourceFonts(identity, sheet && sheetMetrics.get(sheet)?.grid?.aliases)
+  const fonts = sourceFonts(identity, aliases)
   const fixed =
     fonts &&
     (family === 'MS Gothic' || family === 'SimSun') &&
     missingAsian(identity, fonts, family, family === 'SimSun' ? '宋体' : 'ＭＳ ゴシック')
+  const jp =
+    family === 'Meiryo' &&
+    fonts &&
+    !identity.italic &&
+    missingAsian(identity, fonts, family, 'メイリオ')
+      ? japaneseWidths.get(family)
+      : undefined
+  const faceWidths = identity.bold ? jp?.bold : jp
   const profile =
     fonts &&
     !fixed &&
@@ -781,6 +851,8 @@ function gridAdvance(style?: Style, sheet?: Sheet, device?: GridAdvance) {
       const value = device(ch)
       if (value !== undefined && value > 0 && Number.isFinite(value)) return value
     }
+    if (faceWidths && ch >= ' ' && ch <= '~')
+      return Math.round((japaneseAdvance(ch, faceWidths) * em) / 256)
     const ratio =
       fixed && ch >= ' ' && ch <= '~' ? 0.5 : profile ? profile.units(ch) / profile.em : 0
     // A substitute can have a half-width missing glyph for a full ideograph.
@@ -793,7 +865,8 @@ function gridAdvance(style?: Style, sheet?: Sheet, device?: GridAdvance) {
 // Text fills share the marker grid. Account for each rich run in
 // its own face, then fit the repeated character in the cell face.
 export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, room: number) {
-  const base = gridAdvance(cell.style, sheet, wrapPeriods.get(cell)?.advance)
+  const aliases = sheet && sheetMetrics.get(sheet)?.grid?.aliases
+  const base = gridAdvance(cell.style, aliases, wrapPeriods.get(cell)?.advance)
   const step = base.advance(fill)
   if (!(step > 0)) return
   let left = room * 2
@@ -801,7 +874,7 @@ export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, roo
   // would change the number of repeats in a fitted label.
   const runs = wrapPeriods.has(cell) ? undefined : richCells.get(cell)
   for (const run of runs ?? [cell]) {
-    const { advance } = runs ? gridAdvance({ ...cell.style, ...run.style }, sheet) : base
+    const { advance } = runs ? gridAdvance({ ...cell.style, ...run.style }, aliases) : base
     for (const ch of run.text) {
       // A line feed occupies a grid position during fill calculation.
       left -= advance(ch === '\n' ? '0' : ch)
@@ -818,10 +891,14 @@ export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, roo
 
 export function markerGrid(cell: Cell, sheet?: Sheet) {
   const grid = wrapPeriods.get(cell)
-  const { advance, spacing } = gridAdvance(cell.style, sheet, grid?.advance)
+  const { advance, spacing } = gridAdvance(
+    cell.style,
+    sheet && sheetMetrics.get(sheet)?.grid?.aliases,
+    grid?.advance,
+  )
   // A measured wrap track already includes the quarter-digit margins.
   const pad = grid ? 0 : Math.ceil(Math.max(...Array.from('0123456789', advance)) / 4) / 2 - 2
-  return { step: Math.max(1, advance('#') / 2), pad, spacing }
+  return { step: Math.max(1, advance('#') / 2), pad, spacing, advance }
 }
 
 // Measure on the half-pixel grid. Use a missing face's profile only
@@ -1075,6 +1152,7 @@ export function measureBox(
   box.style.width = width + 'px'
   for (const key of [
     'whiteSpace',
+    'direction',
     'fontKerning',
     'letterSpacing',
     'overflowWrap',
@@ -1093,6 +1171,7 @@ export function measureBox(
     if (style?.[key]) box.style[key] = style[key]
   }
   const rotation = cellRotations.get(cell)
+  if (!rotation) limitIndent(box, cell, width)
   if (rotation) {
     // Measure hard lines without wrapping along the original horizontal
     // axis. Only column fitting constrains the height of an upright stack.

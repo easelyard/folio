@@ -309,6 +309,7 @@ export function workbook(pkg: Package, path: string) {
           cell.centerAcross = 1
           centers = true
         }
+        if (xf?.indent) bookStyles.indent(cell, xf.indent, rightToLeft)
         setCellRotation(cell, xf?.rotation)
         if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
         if (active.length) {

@@ -4,8 +4,11 @@ import { gridMetrics } from './gridMetrics.js'
 import { halfWidthSpacing, japaneseKind, japaneseLabels } from './japaneseGrid.js'
 import {
   cellFont,
+  cellPadding,
+  cellIndents,
   displayText,
   wrapRules,
+  wrapScale,
   localSheetStyles,
   richCells,
   wrappedFill,
@@ -122,7 +125,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity) 
   if (
     /^[ -~\u2010-\u2027、。\u3400-\u9fff\uff01-\uff60]+$/.test(text) &&
     /[\u3400-\u9fff]/.test(text) &&
-    /[ -~]/.test(text)
+    (/[ -~]/.test(text) || /^[\u3400-\u9fff]+$/.test(text))
   )
     return 'proportional'
   if (/[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text))
@@ -153,8 +156,7 @@ export function wrapSpacing(
       !track ||
       !style?.fontSize ||
       !style.fontFamily ||
-      style.paddingLeft ||
-      style.paddingRight ||
+      ((style.paddingLeft || style.paddingRight) && !cellIndents.has(cell)) ||
       style.borderLeft ||
       style.borderRight ||
       style.letterSpacing ||
@@ -209,7 +211,7 @@ export function wrapSpacing(
       // breaks as Japanese. Round the full cells to the half-pixel grid
       // and use the Latin offsets at the original size. A substitute
       // fitted to Latin alone would also shrink the adjacent Han.
-      const wide = Math.round(font.size * 2) / 2 - font.size
+      const wide = Math.round((font.size * 2) / (meiryo ? wrapScale(mdw) : 1)) / 2 - font.size
       if (mixed) canvas.font = font.face
       const punctuation = mixed ? Math.round(font.size * 2) / 2 - canvas.measureText('、').width : 0
       const device = mixed
@@ -352,11 +354,11 @@ export function wrapSpacing(
           ? { lineBreak: 'anywhere' }
           : {}),
       gridTemplateColumns: track(cell, slant, advance),
-      justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
+      justifyContent: align === 'right' || align === 'center' || align === 'left' ? align : 'start',
       fontKerning: mixed ? style.fontKerning : 'none',
       letterSpacing: spacing,
-      paddingLeft: margin / 2 + 'px',
-      paddingRight: margin / 2 + 'px',
+      paddingLeft: margin / 2 + cellPadding(style, 'paddingLeft') - 2 + 'px',
+      paddingRight: margin / 2 + cellPadding(style, 'paddingRight') - 2 + 'px',
     }
     return substitute
   }

@@ -9,6 +9,7 @@ import {
   cellRotations,
   diagonalLine,
   fitLeading,
+  limitIndent,
   fittedLabel,
   gridCell,
   paintCellText,
@@ -224,6 +225,7 @@ export function sheetReader(
           modelSize,
         )
         Object.assign(el.style, data?.style)
+        if (data) limitIndent(el, data, w)
         const alignment = data?.style?.verticalAlign
         if (alignment)
           el.style.alignContent =
@@ -233,6 +235,7 @@ export function sheetReader(
         if (across) {
           el.classList.add('across')
           Object.assign(box.style, data?.style)
+          if (data) limitIndent(box, data, across)
           box.className = 'center-label'
           box.style.alignContent = el.style.alignContent || 'end'
           box.style.width = across + 'px'

@@ -2,6 +2,7 @@ import type { Cell, Sheet, Picture } from '../../api.js'
 import {
   cellMetrics,
   cellPadding,
+  cellIndents,
   cellRotations,
   displayText,
   hiddenZeros,
@@ -23,7 +24,7 @@ import {
 import { offsets } from './axis.js'
 
 export { gridCell, cellRotations, paintCellText, rotationAxes, richCells }
-export { diagonalLine } from '../../spreadsheet/typography.js'
+export { diagonalLine, limitIndent } from '../../spreadsheet/typography.js'
 
 export type Axis = 'row' | 'column'
 // A missing entry uses the original picture. A collapsed one has no view.
@@ -221,6 +222,35 @@ export function visibleValue(
       }
       return cell.text.slice(0, at) + repeated + cell.text.slice(at)
     }
+  } else if (
+    !invalid &&
+    sheet &&
+    cell.numberKind === 'number' &&
+    Number.isFinite(available) &&
+    /^[0-9][0-9,.]*$/.test(cell.text)
+  ) {
+    // General chooses precision from whole digit positions before
+    // indentation. Fit the resulting glyphs on the same grid as markers.
+    const { advance, pad } = markerGrid(cell, sheet)
+    let room = available - 2 * pad - 0.5
+    let label: string | undefined = cell.text
+    if (cell.general) {
+      const full = room + Math.abs(cellIndents.get(cell) ?? 0)
+      label = fitGeneral(cell.text, Math.floor(full / Math.max(1, advance('0') / 2)), () => true)
+    }
+    if (label) {
+      for (const ch of label) {
+        room -= advance(ch) / 2
+        if (room < 0) break
+      }
+      if (room >= 0) {
+        if (box) {
+          const extra = metrics.width(label) - available
+          if (extra > 0) box.style.letterSpacing = -extra / label.length + 'px'
+        }
+        return label
+      }
+    }
   } else if (cell.general && !invalid) {
     const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
     const compact = fitGeneral(cell.text, positions, fits)
@@ -239,14 +269,19 @@ function overflowValue(
   const { spacing } = metrics
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
   const { step, pad, spacing: tracking } = markerGrid(cell, sheet)
-  // Undo number-format spacers and replace the two default 2px insets.
-  const room = available + (spacing ? spacing.left + spacing.right : 0) - 2 * pad - 0.5
+  // Markers span the column. Undo indentation and format spacers
+  // before replacing the default 2px insets.
+  const indent = cellIndents.get(cell) ?? 0
+  const room =
+    available + Math.abs(indent) + (spacing ? spacing.left + spacing.right : 0) - 2 * pad - 0.5
   const count = Math.min(256, Math.max(0, Math.floor(room / step)))
   if (box && count) {
     // The substitute's natural advance can clip the first or last marker.
     box.style.letterSpacing = tracking + step - metrics.width('#') + 'px'
-    box.style.paddingLeft = Math.max(0, cellPadding(cell.style, 'paddingLeft') + pad) + 'px'
-    box.style.paddingRight = Math.max(0, cellPadding(cell.style, 'paddingRight') + pad + 0.5) + 'px'
+    box.style.paddingLeft =
+      Math.max(0, cellPadding(cell.style, 'paddingLeft') + pad - Math.max(0, indent)) + 'px'
+    box.style.paddingRight =
+      Math.max(0, cellPadding(cell.style, 'paddingRight') + pad + 0.5 + Math.min(0, indent)) + 'px'
   }
   return '#'.repeat(count)
 }
