@@ -34,6 +34,30 @@ function workbook(png, overlong = false) {
     <xdr:ext cx="${w * 9525}" cy="${h * 9525}"/><xdr:sp><xdr:spPr>
     <a:prstGeom prst="${preset}"/><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
     </xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>`
+  // The first shape follows both corners. The others have 160×80 px anchors.
+  const turned = (part) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
+    <xdr:ext cx="1524000" cy="762000"/>${part}<xdr:clientData/></xdr:oneCellAnchor>`
+  const rect = (transform, body = '') => `<xdr:sp><xdr:spPr>${transform}
+    <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="123456"/></a:solidFill>
+    </xdr:spPr>${body}</xdr:sp>`
+  const rotations = overlong
+    ? [
+        anchor(`<xdr:sp><xdr:spPr><a:xfrm rot="16200000" flipH="1"/>
+      <a:prstGeom prst="bentConnector2"/><a:ln w="19050"><a:solidFill>
+      <a:srgbClr val="000000"/></a:solidFill><a:tailEnd type="arrow"/></a:ln></xdr:spPr></xdr:sp>`),
+        turned(
+          rect(
+            '<a:xfrm rot="5400000"/>',
+            `<xdr:txBody><a:bodyPr anchor="ctr"/><a:p><a:r>
+      <a:rPr sz="1200"><a:latin typeface="Arial"/></a:rPr><a:t>North East South</a:t></a:r></a:p></xdr:txBody>`,
+          ),
+        ),
+        turned(`<xdr:grpSp><xdr:grpSpPr><a:xfrm rot="5400000"><a:chOff x="0" y="0"/>
+      <a:chExt cx="2" cy="4"/></a:xfrm></xdr:grpSpPr>
+      ${rect('<a:xfrm rot="5400000"><a:off x="-1" y="1"/><a:ext cx="4" cy="2"/></a:xfrm>')}</xdr:grpSp>`),
+        turned(rect('<a:xfrm rot="1800000"/>')),
+      ].join('')
+    : ''
   const parts = {
     'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${r}"><sheets><sheet name="Garden" sheetId="1" r:id="s"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': rels(
@@ -56,7 +80,7 @@ function workbook(png, overlong = false) {
     'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
       ${anchor(picture(1))}${anchor(picture(2), 'twoCell')}${anchor(picture(3), 'oneCell')}
       ${anchor(picture(4), 'absolute')}${anchor(chart)}
-      ${shape('line', 48, 0)}${shape('lineInv', 0, 48)}${shape('rect', 48, 0)}${shape('line', 0, 0)}</xdr:wsDr>`,
+      ${shape('line', 48, 0)}${shape('lineInv', 0, 48)}${shape('rect', 48, 0)}${shape('line', 0, 0)}${rotations}</xdr:wsDr>`,
     'xl/drawings/_rels/drawing1.xml.rels': rels(
       ['tile', 'image', '../media/tile.png'],
       ['plot', 'chart', '../charts/chart1.xml'],
@@ -197,6 +221,29 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
       const edges = grid.pictures.slice(0, 4).map((p) => [p.x, p.y, p.width, p.height])
       const w = grid.columnWidth(2),
         h = grid.rowHeight(3)
+      const [bend, label, group, diagonal] = grid.pictures.slice(-4)
+      const sample = async (p) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(p.width * 2)
+        canvas.height = Math.round(p.height * 2)
+        await p.render(canvas)
+        const c = canvas.getContext('2d')
+        const ink = (x, y) => c.getImageData(x, y, 1, 1).data[3]
+        return [ink(0, canvas.height / 2), ink(canvas.width / 2, canvas.height - 1)]
+      }
+      const corner = await sample(bend)
+      layout.resize(grid, 'column', 4, grid.columnWidth(4) + 48)
+      const resized = layout.sizes(grid).pictures.at(-4)
+      const wider = await sample(resized)
+      await sample(label)
+      const turns = {
+        corner,
+        wider,
+        growth: resized.width - bend.width,
+        group: await sample(group),
+        lines: label.textItems.map((run) => run.text.trim()),
+        diagonal: [diagonal.x, diagonal.y, diagonal.width, diagonal.height],
+      }
       clipped.dispose()
       const prior = positions()
       // BIFF offsets in the first and last cell are fractions of their size.
@@ -221,6 +268,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         focus,
         initial,
         projected,
+        turns,
         original,
         prior,
         legacy: positions(),
@@ -248,6 +296,14 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     result.edges,
     Array.from({ length: 4 }, () => [result.w, result.h, 5 * result.w, 9 * result.h]),
   )
+  const { corner, wider, growth, group, lines, diagonal } = result.turns
+  assert.deepEqual([corner, wider, group], Array(3).fill([255, 255]))
+  assert.equal(growth, 48)
+  assert.deepEqual(lines, ['North', 'East', 'South'])
+  const [x, y, width, height] = diagonal
+  assert.ok(Math.abs(width - (80 * Math.sqrt(3) + 40)) < 1e-6)
+  assert.ok(Math.abs(height - (40 * Math.sqrt(3) + 80)) < 1e-6)
+  assert.ok(Math.abs(x + width / 2 - 84) < 1e-6 && Math.abs(y + height / 2 - 45) < 1e-6)
   const moved = [8, 8, 0, 0]
   const changes = [both, both, moved, fixed, both, moved, moved]
   assert.deepEqual(delta(result.before, result.after), changes)

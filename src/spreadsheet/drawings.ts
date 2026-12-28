@@ -104,6 +104,13 @@ export function drawings(
     const hidden = yes(attr(props, 'hidden'))
     const framed = pic && fill && !hidden && !plainPicture(pic) ? pic : undefined
     const drawable = shape ?? framed
+    const transform = shape
+      ? get(shape, shape.localName === 'grpSp' ? 'grpSpPr' : 'spPr', 'xfrm')
+      : framed && xf
+    const rotation = num(transform, 'rot')
+    const turn = pictureTurn(rotation)
+    const diagonal = rotation % 5400000 !== 0
+    const enclose = !!framed || diagonal
     const preset = attr(get(shape, 'spPr', 'prstGeom'), 'prst')
     const line = shape?.localName === 'sp' && (preset === 'line' || preset === 'lineInv')
     const create = (
@@ -113,19 +120,19 @@ export function drawings(
       if (line && !geometry.width && !geometry.height) return
       let w = line ? geometry.width : width,
         h = line ? geometry.height : height
-      if (framed) {
-        // The anchor is already quarter-turned. Recover the unrotated
-        // picture, then enclose its ink around the same sheet center.
-        const rotation = num(xf, 'rot')
-        if (pictureTurn(rotation)) [w, h] = [h, w]
+      // Worksheet anchors already include the nearest quarter turn.
+      // Recover the local frame only here. Group children have their own
+      // unrotated extents in the group's coordinate space.
+      if (turn) [w, h] = [h, w]
+      if (enclose) {
         const angle = (rotation * Math.PI) / 10800000
         const dx = Math.abs(Math.cos(angle)),
           dy = Math.abs(Math.sin(angle))
-        const pen = pictureStroke(theme, framed)
+        const pen = framed ? pictureStroke(theme, framed) : 0
         const bw = w + 2 * pen,
           bh = h + 2 * pen
-        const outerW = rotation % 5400000 ? dx * bw + dy * bh : width + 2 * pen
-        const outerH = rotation % 5400000 ? dx * bh + dy * bw : height + 2 * pen
+        const outerW = diagonal ? dx * bw + dy * bh : width + 2 * pen
+        const outerH = diagonal ? dx * bh + dy * bw : height + 2 * pen
         if (!(outerW > 0 && outerH > 0) || Math.max(outerW, outerH) > 50000) return
         const extraX = (outerW - width) / 2,
           extraY = (outerH - height) / 2
@@ -183,7 +190,7 @@ export function drawings(
       right = picture.x + picture.width
       bottom = picture.y + picture.height
     }
-    if (framed) {
+    if (enclose) {
       // Cover both the original anchor and ink extending beyond it.
       const extraX = (picture.width - width) / 2,
         extraY = (picture.height - height) / 2
@@ -192,7 +199,7 @@ export function drawings(
     }
     rows = Math.max(rows, row + 1)
     columns = Math.max(columns, col + 1)
-    if (!to || framed) {
+    if (!to || enclose) {
       for (let i = to ? coordinate(to, 'col') : col; i < maxCols && right > 0; i++) {
         if (--budget < 0) throw Error('Workbook too large')
         right -= columnWidth(i)
