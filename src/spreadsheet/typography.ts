@@ -679,8 +679,8 @@ export function cellMetrics(cell: Cell) {
     let result = 0,
       advance = 0
     const runs = !cell.numberKind && text === cell.text && richCells.get(cell)
-    let tab: number | undefined
-    if (runs && text.includes('\t')) {
+    let tab = style?.tabSize === '0' ? 0 : undefined
+    if (tab === undefined && runs && text.includes('\t')) {
       const scale = setTextFont(c, font.face, font.spacing)
       tab = measureAdvance(c, ' ', font, undefined, scale).advance
     }
@@ -1178,6 +1178,7 @@ export function measureBox(
   box.style.width = width + 'px'
   for (const key of [
     'whiteSpace',
+    'tabSize',
     'direction',
     'fontKerning',
     'letterSpacing',

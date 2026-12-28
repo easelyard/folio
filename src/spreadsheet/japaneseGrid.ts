@@ -31,7 +31,7 @@ export function japaneseKind(cell: Cell, text: string, identity: FontIdentity) {
 // feature needs separate ASCII runs, including the digits.
 export function japaneseLabels(half?: number) {
   return half === undefined
-    ? / +|\n|[A-Za-z0-9ぁ-ゖァ-ヺー\u3400-\u9fff０-９]+|(\u3000+|.)/g
+    ? / +|\t+|\n|[A-Za-z0-9\uff66-\uff9fぁ-ゖァ-ヺー\u3400-\u9fff０-９]+|(\u3000+|.)/g
     : / +|\n|[A-Za-z0-9]+|[ぁ-ゖァ-ヺー\u3400-\u9fff０-９]+|(\u3000+|.)/g
 }
 

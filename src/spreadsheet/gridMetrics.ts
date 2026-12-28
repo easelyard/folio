@@ -298,8 +298,13 @@ function japaneseProfile(
     return
   return {
     em: 256,
-    units: (ch: string) =>
-      names[0] === 'Yu Gothic' && /[□■○●①-⑳★☆]/.test(ch) ? 256 : japaneseAdvance(ch, table),
+    units(ch: string) {
+      if (names[0] === 'Yu Gothic') {
+        if (/[□■○●①-⑳★☆⇒]/.test(ch)) return 256
+        if (/[\uff61-\uff9f]/.test(ch)) return 128
+      }
+      return japaneseAdvance(ch, table)
+    },
     simulatedBold: false,
     compressed: false,
   }

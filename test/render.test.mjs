@@ -640,6 +640,7 @@ test('worksheet zero suppression and text formats preserve stored values', async
 
   // The theme uses Calibri for ASCII dates. An explicit Yu Gothic
   // date needs a wider column and still fits at the grid boundary.
+  const tabLabel = '夏'.repeat(6) + 'かえ' + '\t'.repeat(40) + '冬'.repeat(7)
   const referenceMarks = '夏' + '※'.repeat(14) + '冬'
   await open(
     'dates.xlsx',
@@ -672,7 +673,11 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <row r="7"><c r="C7" s="6" t="str"><v>${'0'.repeat(24)}</v></c></row>
       <row r="8"><c r="D8" s="4" t="str"><v>${'夏'.repeat(28)}&#x3000;&#10;冬</v></c></row>
       <row r="9"><c r="C9" s="3" t="str"><v>② ${'夏'.repeat(15)}</v></c></row>
-      <row r="10"><c r="C10" s="3" t="str"><v>夏${'①'.repeat(8)}冬</v></c></row></sheetData>
+      <row r="10"><c r="C10" s="3" t="str"><v>夏${'①'.repeat(8)}冬</v></c></row>
+      <row r="11"><c r="D11" s="4" t="str"><v>${tabLabel}</v></c></row>
+      <row r="12"><c r="D12" s="4" t="str"><v>${tabLabel.replaceAll('\t', '')}</v></c></row>
+      <row r="13"><c r="D13" s="4" t="str"><v>夏${'⇒'.repeat(13)}冬</v></c></row>
+      <row r="14"><c r="D14" s="4" t="str"><v>夏${'ﾃﾞｰﾀ'.repeat(6)}ﾀ冬</v></c></row></sheetData>
     <mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>`),
     }),
   )
@@ -700,6 +705,15 @@ test('worksheet zero suppression and text formats preserve stored values', async
 
   // Calibri supplies the circled digits even without ASCII text.
   assert.equal(await at(9, 2).evaluate((el) => el.style.height), '38px')
+
+  // A tab activates kana kerning without adding width in Yu Gothic.
+  // The arrow still takes a full cell and the half-width kana fit.
+  assert.equal(await at(10, 3).evaluate((el) => el.style.height), '23.5px')
+  assert.equal(await at(11, 3).evaluate((el) => el.style.height), '47px')
+  assert.equal(await at(12, 3).evaluate((el) => el.style.height), '47px')
+  assert.equal(await at(13, 3).evaluate((el) => el.style.height), '23.5px')
+  await at(10, 3).click()
+  assert.equal(await copy(), tabLabel)
 
   // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
   await open(

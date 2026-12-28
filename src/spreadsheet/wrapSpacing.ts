@@ -1,4 +1,5 @@
 import type { Cell } from '../api.js'
+import { kanaFamily, kanaKerning } from '../fonts/japaneseKerning.js'
 import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
 import { fullWidthOffsets, gridMetrics } from './gridMetrics.js'
 import { halfWidthSpacing, japaneseKind, japaneseLabels } from './japaneseGrid.js'
@@ -34,6 +35,7 @@ function gridRuns(
   budget: number,
   precision?: number,
   options?: {
+    pair?: (left: string, right: string) => number
     room?: Map<string, number>
     japanese?: 'words' | 'cells'
     half?: number
@@ -41,7 +43,7 @@ function gridRuns(
   },
 ) {
   const runs: CellRun[] = []
-  const { room, hyphen } = options ?? {}
+  const { room, hyphen, pair } = options ?? {}
   const labels = options?.japanese
     ? japaneseLabels(options.half)
     : hyphen
@@ -77,16 +79,27 @@ function gridRuns(
       let sum = 0,
         min = -Infinity,
         max = Infinity
-      let end = start
+      let end = start,
+        count = 0
       for (; end < label.length; end++) {
         if (blank && end > start) break
-        let d = label === '\n' ? 0 : (half ?? offset(label[end]))
+        let d = label === '\n' || label[end] === '\t' ? 0 : (half ?? offset(label[end]))
         if (d === undefined) return
+        if (pair) d += pair(label[end], text[match.index + end + 1] ?? '')
         if (share && room) d -= share * Math.max(0, room.get(label[end]) ?? 0)
-        const count = end - start + 1
-        const mean = (sum + d) / count
+        // A half-width voicing mark takes another worksheet advance
+        // but shares a single CSS spacing with the base kana.
+        let last = end
+        while (label[last + 1] === '\uff9e' || label[last + 1] === '\uff9f') {
+          const mark = offset(label[++last])
+          if (mark === undefined) return
+          d += mark
+        }
+        const mean = (sum + d) / (count + 1)
         if (mean < min || mean > max) break
         sum += d
+        count++
+        end = last
         // Each prefix constrains the range of spacing available to the run.
         // Intersect the ranges as it grows, keeping this scan linear.
         if (precision) {
@@ -94,7 +107,7 @@ function gridRuns(
           max = Math.min(max, (sum + precision) / count)
         }
       }
-      const spacing = label === '\n' ? 0 : sum / (end - start) + (hyphen?.correction ?? 0)
+      const spacing = label === '\n' ? 0 : sum / count + (hyphen?.correction ?? 0)
       const run: CellRun = {
         text: label.slice(start, end),
         style: { letterSpacing: spacing + 'px' },
@@ -125,7 +138,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
   // A verified Japanese profile also supplies advances for common
   // marks. Unsupported symbols still leave the label to the browser.
-  const label = scaled ? text.replace(/[々〇※…〜□■○●★☆]/g, '') : text
+  const label = scaled ? text.replace(/[々〇※…〜□■○●★☆⇒\uff61-\uff9f]/g, '') : text
   if (
     (scaled || font.family === 'Calibri' || font.family === 'Cambria') &&
     /[ぁ-ゖァ-ヺ\u3000\u3400-\u9fff０-９]/.test(text) &&
@@ -226,8 +239,13 @@ export function wrapSpacing(
       family === 'Yu Gothic UI'
     if ((fixed || meiryo || scaled) !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')
-    const kind = wrapKind(cell, text, fixed, font.identity, scaled)
-    if (!kind) return
+    // A tab in a Japanese Yu Gothic label has no advance.
+    // Keep the original characters for search and copy.
+    const tabs =
+      !authored && !theme && text.includes('\t') && kanaFamily(font.identity) === 'Yu Gothic'
+    const plain = tabs ? text.replaceAll('\t', '') : text
+    const kind = wrapKind(cell, plain, fixed, font.identity, scaled)
+    if (!kind || (tabs && kind !== 'proportional')) return
     const asian = kind === 'asian'
     if (meiryo && asian) return
     const mixed = kind === 'proportional'
@@ -300,6 +318,7 @@ export function wrapSpacing(
       const precision = metrics?.device?.precision ?? 0.25
       const fitted = mixed ? undefined : (design?.fitted ?? metrics?.fitted)
       const limit = Math.min(perCell, label.length)
+      const kernEm = tabs && design ? design.advance('一') : 0
       // A device label can borrow idle capacity. Leave room for a
       // full cell of hyphens and estimates in the other allowance.
       let useDevice = !!metrics?.device && (deviceBudget >= limit || budget < perCell)
@@ -315,6 +334,12 @@ export function wrapSpacing(
               cells ? 0.125 : hyphen && hangingOffset ? undefined : precision,
               {
                 room: mixed ? undefined : (design?.room ?? metrics?.room),
+                // A tab turns on kana kerning throughout the cell, including
+                // before hard breaks. Snap each pair on the same device grid.
+                pair: kernEm
+                  ? (left, right) =>
+                      Math.round(kanaKerning(left, right, font.identity) * kernEm) / 2
+                  : undefined,
                 japanese: cells,
                 half: half?.spacing,
                 hyphen: dash,
@@ -440,6 +465,7 @@ export function wrapSpacing(
           ? { lineBreak: 'anywhere' }
           : {}),
       gridTemplateColumns: track(cell, slant, advance),
+      ...(tabs ? { tabSize: '0' } : {}),
       justifyContent: align === 'right' || align === 'center' || align === 'left' ? align : 'start',
       fontKerning: mixed ? style.fontKerning : 'none',
       letterSpacing: spacing,
