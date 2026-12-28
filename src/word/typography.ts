@@ -185,6 +185,7 @@ export class WordMeasure {
   private readonly classicScale = new WeakMap<Font, number>()
   private readonly latinFonts = new WeakMap<Font, Font>()
   private readonly boldInk = new WeakMap<Font, { font: Font; advance: number }>()
+  private readonly capitals = new WeakMap<Font, Font>()
   private readonly smallFonts = new WeakMap<Font, Font>()
   private readonly boldFonts = new WeakMap<Font, Font>()
   private readonly originalFonts = new WeakMap<Font, Font>()
@@ -728,15 +729,57 @@ export class WordMeasure {
     let x = 0
     for (const part of text.matchAll(/[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} ]+/gu)) {
       const face = reduced.test(part[0]) ? this.smallFont(font) : font
-      spans?.push({ start: part.index, end: part.index + part[0].length, x, font: face })
-      x += this.glyphWidth(part[0], face, east.test(part[0]))
+      // Use the same substitute metrics and synthetic weight as full
+      // capitals, but measure each span at its own rounded half-point size.
+      if (face.yuSmallCaps && !face.vertical && supportedLatin(part[0])) {
+        let plain = this.capitals.get(face)
+        if (!plain) {
+          plain = { ...face, caps: undefined, yuSmallCaps: undefined }
+          this.capitals.set(face, plain)
+        }
+        const letters = displayText(part[0], face)
+        const selected = this.latinFont(letters, plain)
+        // Fitting the entire span obscures differences between the
+        // requested and painted advances. Position each ASCII letter
+        // with the selected face's pair adjustment before fitting its ink.
+        if (
+          spans &&
+          letters.length > 1 &&
+          (this.cellProfile(selected, letters)?.substitute || this.boldInk.has(selected))
+        ) {
+          let previous = 0
+          for (let i = 0; i < letters.length; i++) {
+            const ch = letters[i]
+            const start = part.index + i
+            const width = this.advance(ch, selected)
+            if (i) x += this.advance(letters[i - 1] + ch, selected) - previous - width
+            previous = width
+            spans.push({ start, end: start + 1, x, font: this.fittedInk(ch, face, width) })
+            x += width
+          }
+          continue
+        }
+        const width = this.advance(letters, selected)
+        if (spans)
+          spans.push({
+            start: part.index,
+            end: part.index + part[0].length,
+            x,
+            font: this.fittedInk(part[0], face, width),
+          })
+        x += width
+      } else {
+        spans?.push({ start: part.index, end: part.index + part[0].length, x, font: face })
+        x += this.glyphWidth(part[0], face, east.test(part[0]))
+      }
     }
     return x
   }
 
   advance(text: string, font: Font, normalize = false) {
     font = this.latinFont(text, font)
-    if (font.caps === 'small' && reduced.test(text)) return this.smallCaps(text, font)
+    if (font.caps === 'small' && (font.yuSmallCaps || reduced.test(text)))
+      return this.smallCaps(text, font)
     return this.glyphWidth(text, font, normalize)
   }
 
@@ -1265,7 +1308,7 @@ export class WordMeasure {
     if (field) return
     if (item.leader && item.leaderAdvance === undefined)
       item.leaderAdvance = this.leaderAdvance(item.leader, font)
-    if (font.caps === 'small' && !item.caseSpans && reduced.test(item.text)) {
+    if (font.caps === 'small' && !item.caseSpans && (font.yuSmallCaps || reduced.test(item.text))) {
       const spans: CaseSpan[] = []
       this.smallCaps(item.text, font, spans)
       item.caseSpans = spans

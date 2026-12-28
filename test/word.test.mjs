@@ -1942,6 +1942,38 @@ test('Word keeps kerning across an East Asian hint inside a Latin word', async (
   assert.ok(Math.abs(leftOff - rightOff) < 0.01)
 })
 
+test('Word uses the original Yu Mincho face for simulated bold small caps', async (t) => {
+  const page = await openPage(t)
+  const text = 'Town WAVE yacht. May Revoke Yo AV'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="${ns}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+      <w:body><w:p><w:r><w:rPr><w:rFonts w:ascii="Yu Mincho"/><w:sz w:val="20"/>
+        <w:b/><w:smallCaps/><w:kern w:val="2"/><w14:ligatures w14:val="standard"/>
+      </w:rPr><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    const ink = []
+    const size = file.pageSize(0)
+    canvas.width = size.width
+    canvas.height = size.height
+    ctx.fillText = (s, x, y) => ink.push({ s, x: ctx.getTransform().transformPoint({ x, y }).x })
+    return { items: await file.renderPage(0, canvas), ink }
+  })
+  assert.equal(selected(items), text)
+  assert.equal(ink.map(({ s }) => s).join(''), text.toUpperCase())
+  // The reduced N follows the kerned OW in the simulated weight.
+  const n = ink.find(({ s }) => s === 'N')
+  assert.ok(n && Math.abs((n.x - ink[0].x) * 0.75 - 21.6) < 0.2)
+  assert.ok(Math.abs((items.at(-1).x + items.at(-1).width - items[0].x) * 0.75 - 182.64) < 0.15)
+})
+
 test('Word respects the OpenType switch for Latin kerning in Yu Mincho', async (t) => {
   const page = await openPage(t)
   const text = 'P.23 AV WA To Ta Ty Pa'

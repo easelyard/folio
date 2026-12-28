@@ -137,6 +137,7 @@ export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
   caps?: 'all' | 'small'
+  yuSmallCaps?: boolean
   symbolGlyph?: string
   ink: string
   underline?: string
@@ -1438,6 +1439,16 @@ export class WordStyles {
     if (missing) return this.resolver.unprofiled(font, east, authored, true)
     if (this.reportPresets)
       font.declaredPreset = this.resolver.preset(request, resolved, identity) ?? null
+    if (
+      font.caps === 'small' &&
+      direct &&
+      !alias &&
+      !identity.embedded &&
+      !resolved.stack &&
+      key?.startsWith('Yu ') &&
+      !documentCells(direct).declaredCss(name)
+    )
+      font.yuSmallCaps = true
     return font
   }
 }
