@@ -50,7 +50,13 @@ export function explosion(series: Element, point?: Element) {
   )
 }
 
-type TitleFont = { family?: string; italic?: boolean; lang?: string; altLang?: string }
+type TitleFont = {
+  eastAsian?: boolean
+  family?: string
+  italic?: boolean
+  lang?: string
+  altLang?: string
+}
 
 export type Bounds = { l: number; r: number; t: number; b: number; classic?: boolean }
 export type ChartContext = ReturnType<typeof chartContext>
@@ -61,11 +67,10 @@ export function chartContext(
   theme: Theme,
   w: number,
   h: number,
-  host?: 'presentation',
+  host?: 'presentation' | 'worksheet',
   lookup?: RangeLookup,
 ) {
   const presentation = host === 'presentation'
-  const defaultSize = presentation ? 20 : 13
   const epoch = flag(space, 'date1904')
   const { groups, categories, count, blanks, dateCategories } = readChart(
     chart,
@@ -80,7 +85,22 @@ export function chartContext(
     const rp = get(node, 'txPr', 'p', 'pPr', 'defRPr') ?? get(node, 'txPr', 'p', 'endParaRPr')
     return Math.max(5, Math.min(120, num(rp, 'sz', fallback * 75) / 75))
   }
-  const size = textSize(space, Math.max(6, Math.min(defaultSize, w / 19, h / 12)))
+  // Only standard two-dimensional worksheet charts share the
+  // measured slide layout. Legacy and extended charts keep their defaults.
+  const worksheet =
+    host === 'worksheet' &&
+    !!space.namespaceURI &&
+    groups.length > 0 &&
+    groups.every((g) =>
+      ['barChart', 'lineChart', 'areaChart', 'pieChart', 'doughnutChart'].includes(
+        g.node.localName,
+      ),
+    )
+  const defaultSize = presentation ? 20 : worksheet ? 10 * pt : 13
+  const size = textSize(
+    space,
+    worksheet ? defaultSize : Math.max(6, Math.min(defaultSize, w / 19, h / 12)),
+  )
   const styleId =
     val(space, 'style') ??
     val(get(space, 'AlternateContent', 'Fallback'), 'style') ??
@@ -88,30 +108,32 @@ export function chartContext(
   const classic = presentation && (styleId === '2' || styleId === '102')
   const manual = get(chart, 'plotArea', 'layout', 'manualLayout')
   const slide = presentation && groups.length > 0
-  const automatic = slide && !manual
+  const officeLayout = slide || worksheet
+  const automatic =
+    officeLayout && (!manual || (worksheet && val(manual, 'layoutTarget') === 'inner'))
   const xy = automatic && groups.every((g) => g.numeric)
   // Detached legacy chart parts lack an OOXML namespace. Preserve
   // authored title and legend positions.
-  const slideLayout =
-    slide &&
+  const textLayout =
+    officeLayout &&
     !!space.namespaceURI &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
   const categoryChart =
-    slideLayout &&
+    textLayout &&
     (groups.every((g) => ['barChart', 'lineChart', 'areaChart'].includes(g.node.localName)) ||
       (groups.length === 1 && groups[0].node.localName === 'bar3DChart'))
   const categoryPlot = automatic && categoryChart
-  const radarPlot = automatic && slideLayout && groups.every((g) => g.type === 'radar')
+  const radarPlot = automatic && textLayout && groups.every((g) => g.type === 'radar')
   const roundPlot =
     automatic &&
-    slideLayout &&
+    textLayout &&
     groups.every((g) => g.node.localName === 'pieChart' || g.node.localName === 'doughnutChart')
-  const disk = automatic && slideLayout && groups.every((g) => g.node.localName === 'pie3DChart')
+  const disk = automatic && textLayout && groups.every((g) => g.node.localName === 'pie3DChart')
   const measuredLayout = categoryPlot || radarPlot || roundPlot || disk
   // Automatic XY axes and legends use the same glyph advances.
   // Retain their existing heading and numeric layout policies.
-  const measuredLabels = measuredLayout || (xy && slideLayout)
+  const measuredLabels = measuredLayout || (xy && textLayout)
   // Only complete, valid inner rectangles can set the numeric width
   // before laying out labels. Partial ones inherit the measured bounds.
   function plotBox(bounds?: Bounds) {
@@ -141,19 +163,45 @@ export function chartContext(
     bold = false,
     style?: NodeRef,
     title?: TitleFont,
+    text?: string,
   ): MeasuredFont & { requested?: string } => {
+    // An East Asian worksheet title uses the script font's padded
+    // line cell. Preserve the Latin advances in mixed-script lines.
+    const eastCell = !!title?.eastAsian && (!text || !/[\x21-\x7e]/u.test(text))
     const requested =
+      (eastCell
+        ? attr(get(style, 'ea'), 'typeface') || attr(get(defaults, 'ea'), 'typeface')
+        : undefined) ??
       attr(get(style, 'latin'), 'typeface') ??
       attr(get(defaults, 'latin'), 'typeface') ??
-      title?.family
+      title?.family ??
+      (worksheet ? '+mn-lt' : undefined)
     let resolved = requested
     if (requested?.startsWith('+')) {
       const lang = eastLanguage(
-        title?.lang ?? attr(style, 'lang') ?? attr(defaults, 'lang'),
+        title?.lang ??
+          attr(style, 'lang') ??
+          attr(defaults, 'lang') ??
+          (worksheet
+            ? (attr(get(space, 'txPr', 'p', 'endParaRPr'), 'lang') ?? val(space, 'lang'))
+            : undefined),
         title?.altLang ?? attr(style, 'altLang') ?? attr(defaults, 'altLang'),
       )
-      resolved = drawingFace(theme.root, requested, false, lang ? scriptFor(lang) : 'Latn')
+      resolved = drawingFace(
+        theme.root,
+        requested,
+        eastCell,
+        lang || eastCell ? scriptFor(lang) : 'Latn',
+      )
     }
+    // Calibri has no CJK repertoire. Its chart fallback is the
+    // East Asian face at the end of the same CSS stack.
+    if (
+      eastCell &&
+      (!resolved || /^Calibri$/i.test(resolved)) &&
+      !fontIdentity(resolved ?? 'Calibri', theme.fonts, bold).alias
+    )
+      resolved = 'Microsoft YaHei'
     const italic = title?.italic ?? attr(style, 'i') === '1'
     const identity = fontIdentity(resolved ?? 'Calibri', theme.fonts, bold, italic)
     const face = identity.alias ?? resolved
@@ -179,7 +227,9 @@ export function chartContext(
   function lineCell(n: number, bold: boolean, style?: NodeRef, title?: TitleFont): DesignCell {
     const { identity, face } = font(n, bold, style, title)
     const source = metricFace(identity)
-    const known = textCell(source)
+    const known: DesignCell | undefined =
+      textCell(source) ??
+      (worksheet && source.family === 'Aptos Narrow' ? sourceMetrics.Aptos : undefined)
     // Titles add East Asian top and bottom margins. Axis and legend
     // labels use the original cell of that same face.
     if (title && known && (known.eastAsianUnits || asianMetrics(source))) {
@@ -218,7 +268,7 @@ export function chartContext(
     return em * selected.size
   }
   function measure(text: string, n: number, bold = false, style?: NodeRef, title?: TitleFont) {
-    const selected = font(n, bold, style, title)
+    const selected = font(n, bold, style, title, text)
     return designWidth(text, selected) ?? measureAdvance(layout, text, selected).advance
   }
   // A missing face can make measured fallback digits wider than the
@@ -246,7 +296,7 @@ export function chartContext(
     baseline?: number,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return
-    const selected = font(n, bold, style, title)
+    const selected = font(n, bold, style, title, text)
     const target = designWidth(text, selected)
     const natural = measureAdvance(layout, text, selected, target ? undefined : { maxWidth: limit })
     const measured =
@@ -423,6 +473,7 @@ export function chartContext(
     w,
     h,
     presentation,
+    worksheet,
     classic,
     standard,
     categoryPlot,
@@ -438,8 +489,8 @@ export function chartContext(
       roundPlot || (automatic && flatPie)
         ? Math.min(textSize(space, defaultSize) * 0.7, w / 4, h / 4)
         : 0,
-    // Slide plots share a text-relative heading and margin. Preserve
-    // authored rectangles and compact views.
+    // A worksheet can keep measured title and legend margins even
+    // when the plot itself has a manually specified inner rectangle.
     autoPlot:
       xy ||
       radarPlot ||

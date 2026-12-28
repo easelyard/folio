@@ -95,9 +95,11 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     x: number,
     y: number,
     percent?: number,
-    slice?: { outer: Position; portion: number },
+    geometry?: { outer: Position; portion: number } | { length: number },
   ) {
     if (labels.length >= limit) return
+    const slice = geometry && 'outer' in geometry ? geometry : undefined
+    const bar = geometry && 'length' in geometry ? geometry : undefined
     const { point, settings, show, pick, range } = properties(g, s, p)
     if (!settings.some(Boolean)) return
     if (show('delete')) return
@@ -144,18 +146,19 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const text = rich || pieces.join(stacked ? '\n' : (separator ?? ', '))
     const rp = settings.map((n) => get(n, 'txPr', 'p', 'pPr', 'defRPr')).find(Boolean)
     if (!text || (!slice && (x < l - size || x > r + size || y < t - size || y > b + size))) return
-    const n = num(rp, 'sz', Math.min(12, size) * 75) / 75
+    const n = num(rp, 'sz', (bar ? size : Math.min(12, size)) * 75) / 75
     const foreground = color(get(rp, 'solidFill'), theme, ink)
     let lines = text.split(/\r\n?|\n/, 64)
-    const bold = !!flat && yes(attr(rp, 'b'))
-    const style = flat ? rp : undefined
-    // Slide data labels retain pair kerning from the run threshold.
+    const measured = !!bar || !!flat
+    const bold = measured && yes(attr(rp, 'b'))
+    const style = measured ? rp : undefined
+    // Measured data labels retain pair kerning from the run threshold.
     // Their padded frames can use up to a fifth of the chart width.
     const wrapWidth = Math.max(1, ctx.w / 5 - 6 * pt)
-    const nowrap = flat && attr(get(pick('txPr'), 'bodyPr'), 'wrap') === 'none'
-    const kerned = flat && n >= num(rp, 'kern', 1200) / 75 ? {} : undefined
+    const nowrap = measured && attr(get(pick('txPr'), 'bodyPr'), 'wrap') === 'none'
+    const kerned = measured && n >= num(rp, 'kern', 1200) / 75 ? {} : undefined
     const measure = (line: string) => ctx.measure(line, n, bold, style, kerned)
-    if (flat && !nowrap && text.includes(' ')) {
+    if (measured && !nowrap && text.includes(' ')) {
       // Leave a row for each authored line break.
       let extra = 64 - lines.length
       lines = lines.flatMap((line) => {
@@ -167,10 +170,33 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       })
     }
     // Keep unbreakable words intact on the automatic wrapping path.
-    const maxWidth = nowrap ? wrapWidth : slice ? ctx.w : width * 0.6
-    const pitch = n * (flat ? ctx.lineCell(n, bold, style).leading : 1.2)
+    const maxWidth = nowrap ? wrapWidth : geometry ? ctx.w : width * 0.6
+    const pitch = n * (measured ? ctx.lineCell(n, bold, style, bar ? {} : undefined).leading : 1.2)
     const half = ((lines.length - 1) * pitch + n) / 2
     let frame: PieFrame | undefined
+    if (bar) {
+      // Position the padded text box along the signed length of this
+      // segment. A point may override the series label placement.
+      const w = Math.min(ctx.w, Math.max(...lines.map(measure)) + 6 * pt)
+      const h = Math.min(ctx.h, pitch * lines.length + 3 * pt)
+      // Rich point labels start from the chart type's default position.
+      const setting = get(point, 'tx') ? get(point, 'dLblPos') : pick('dLblPos')
+      const pos = attr(setting, 'val') ?? (g.stacked ? 'ctr' : 'outEnd')
+      const distance = (bar.length < 0 ? -1 : 1) * ((g.horizontal ? w : h) / 2 + 3 * pt)
+      const offset =
+        pos === 'ctr'
+          ? bar.length / 2
+          : pos === 'inBase'
+            ? distance
+            : bar.length + (pos === 'inEnd' ? -distance : distance)
+      if (g.horizontal) x += offset
+      else y -= offset
+      const layout = get(point, 'layout', 'manualLayout')
+      x += num(get(layout, 'x'), 'val') * ctx.w
+      y += num(get(layout, 'y'), 'val') * ctx.h
+      x = Math.max(w / 2, Math.min(ctx.w - w / 2, x))
+      y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
+    }
     if (slice) {
       const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
       const widths = lines.map((line) => Math.min(maxWidth, measure(line)))
@@ -206,9 +232,9 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       }
     }
     // Outside-end labels can use the chart margin beyond the plot.
-    const cy = slice ? y : Math.max(t, Math.min(b, y))
+    const cy = geometry ? y : Math.max(t, Math.min(b, y))
     const center = !slice && lines.length === 1 ? cy : Math.max(half, Math.min(ctx.h - half, cy))
-    const cx = slice ? x : Math.max(l, Math.min(r, x))
+    const cx = geometry ? x : Math.max(l, Math.min(r, x))
     const first = frame && labels.length === 0
     const leader = first && show('showLeaderLines') ? get(pick('leaderLines'), 'spPr', 'ln') : false
     labels.push(() => {

@@ -84,8 +84,9 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
           val(get(s.node, 'dLbls') ?? get(g.node, 'dLbls'), 'dLblPos') ??
           (g.stacked ? 'ctr' : 'outEnd')
         const sign = length < 0 ? -1 : 1
-        const labelOffset =
-          pos === 'ctr'
+        const labelOffset = ctx.worksheet
+          ? 0
+          : pos === 'ctr'
             ? length * 0.5
             : pos === 'inBase'
               ? size * sign
@@ -97,6 +98,7 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
           g.horizontal ? x + labelOffset : center,
           g.horizontal ? center : y - labelOffset,
           g.percent ? p.high - p.low : undefined,
+          ctx.worksheet ? { length } : undefined,
         )
       }
   }

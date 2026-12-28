@@ -229,7 +229,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
   assert.ok(['June', 'Near', 'Far', 'Month', 'Count'].every((s) => rotated.labels.includes(s)))
 })
 
-test('ChartEx paints a live plot or one usable packaged preview across Office hosts', async (t) => {
+test('Office hosts paint worksheet labels, live ChartEx plots and packaged previews', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -349,15 +349,39 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
       }),
     ]
   }
+  const chart = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
+  // An uncached worksheet range supplies the first part of each label.
+  // Only the second point moves outside the bar.
+  const bars = zipSync({
+    ...book,
+    'xl/_rels/d.xml.rels': links('c', 'chart', '/plot.xml'),
+    'xl/d.xml':
+      strToU8(`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ${ns} xmlns:c="${chart}">
+      ${anchor(frame('xdr').replace('plot:chart', 'c:chart').replace(cx, chart))}
+    </xdr:wsDr>`),
+    'plot.xml':
+      strToU8(`<chartSpace xmlns="${chart}" xmlns:x="http://schemas.microsoft.com/office/drawing/2012/chart">
+      <chart><plotArea><barChart><barDir val="bar"/><varyColors val="0"/><ser>
+      <spPr><solidFill><srgbClr val="1B5490"/></solidFill></spPr>
+      <dLbls><dLbl><idx val="1"/><dLblPos val="outEnd"/></dLbl><dLblPos val="inEnd"/>
+      <showVal val="1"/><extLst><ext><x:showDataLabelsRange val="1"/></ext></extLst></dLbls>
+      <val><numLit><pt idx="0"><v>5</v></pt><pt idx="1"><v>5</v></pt></numLit></val>
+      <extLst><ext><x:datalabelsRange><x:f>_xlchart.v1.5</x:f></x:datalabelsRange></ext></extLst>
+      </ser><axId val="1"/><axId val="2"/></barChart>
+      <catAx><axId val="1"/><delete val="1"/></catAx>
+      <valAx><axId val="2"/><scaling><max val="10"/><min val="0"/></scaling><delete val="1"/></valAx>
+      </plotArea></chart></chartSpace>`),
+  })
   const values = level([6, -2, 4])
   const cases = [
+    [...bars],
     sample(deck, 'waterfall', values),
     sample(book, 'funnel', '<plot:f>_xlchart.v1.5</plot:f>'),
     sample(word, 'treemap', level([25, 19, 12, 10, 8, 7, 6, 5])),
     sample(word, 'sunburst', level([1, 2])),
     sample(deck, 'waterfall', level([6, null, 4]), image.subarray(0, 20)),
   ]
-  const [flow, funnel, tree, ...saved] = await page.evaluate(
+  const [sheet, flow, funnel, tree, ...saved] = await page.evaluate(
     async ({ module, cases }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openDocument } = await import(url)
@@ -389,6 +413,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
         }
         result.push({
           boxes,
+          labels: items.map(({ x, width }) => [x, x + width]),
           text: items.map((i) => i.text),
           heading: items.find((i) => i.text === 'Harbor')?.height,
           legend: items.find((i) => i.text === 'Trials'),
@@ -399,6 +424,10 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     },
     { module: outputFiles[0].text, cases },
   )
+  assert.deepEqual(sheet.text, ['8, 5', '4, 5'])
+  const [{ left, right }] = sheet.boxes
+  assert.ok(Math.abs(left * 0.75 - 11) < 1)
+  assert.ok(sheet.labels[0][1] < right && sheet.labels[1][0] > right)
   for (const { text, boxes } of [flow, funnel, tree]) {
     assert.ok(text.includes('Harbor'))
     assert.equal(boxes[3].area, 0)

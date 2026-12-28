@@ -47,7 +47,7 @@ export async function drawChart(
   h: number,
   images: Images,
   lookup?: RangeLookup,
-  host?: 'presentation',
+  host?: 'presentation' | 'worksheet',
 ) {
   if (w < 1 || h < 1) return
   const space = 'space' in source ? source.space : source

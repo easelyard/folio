@@ -261,7 +261,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     let side = Math.min(r - l, b - t)
     // The label band spans one eighth of the available diameter,
     // including the eleven-point margin at each end.
-    if (classic && ctx.measuredLayout && groups.some(outsidePieLabels)) side -= (side + 22 * pt) / 8
+    if (!rect && classic && ctx.measuredLayout && groups.some(outsidePieLabels))
+      side -= (side + 22 * pt) / 8
     l += (r - l - side) / 2
     t += (b - t - side) / 2
     r = l + side
@@ -348,7 +349,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       if (skip > 1) domain.ticks = labels.filter((_, i) => i % skip === 0)
     }
   }
-  if (classic) {
+  if (classic && !rect) {
     for (const [axis, domain] of axes) endpoints(axis, domain, horizontal)
     for (const [axis, domain] of xDomain) endpoints(axis, domain, true)
     width = r - l

@@ -213,7 +213,8 @@ export function drawings(
               items: textItems ?? [],
               compact: false,
             }
-            if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
+            if (chart)
+              await drawChart(page, pkg, chart, theme, width, height, images, lookup, 'worksheet')
             else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
             else if (drawable) {
               c.translate(cx - x - w / 2, cy - y - h / 2)

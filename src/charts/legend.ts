@@ -108,7 +108,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     const property = (key: string) => attr(source(key), key)
     // An unstyled rich title has its own default run size, independent
     // of the chart's tick and legend size.
-    const plain = classic && !ctx.classic && !!rich
+    const plain = classic && !ctx.worksheet && !ctx.classic && !!rich
     const family = plain && !rp ? 'Arial' : undefined
     const flat = classic && flatCategoryPlot(ctx)
     const n = Math.min(
@@ -131,6 +131,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
           ? Math.min(width, w * 0.85)
           : width
     const titleFont = {
+      eastAsian: ctx.worksheet && east.test(caption),
       family,
       italic: yes(property('i')),
       lang: property('lang'),
