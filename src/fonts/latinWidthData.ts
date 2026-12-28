@@ -338,6 +338,58 @@ export const tahomaPairs: [number, string][] = [
   [180, "’‘’“"],
 ]
 
+// Word uses the upright cut for explicit RTL, including simulated
+// bold and italic. Pairs are grouped to the nearest 10 design units.
+// prettier-ignore
+export const segoeSemibold = { em: 2048, average: 934, yen: 1137, ascii: [
+  563, 622, 896, 1211, 1137, 1721, 1465, 529, 680, 680, 889, 1422, 494, 823, 494, 847,
+  1137, 824, 1137, 1137, 1180, 1137, 1143, 1098, 1137, 1143, 494, 494, 1422, 1422, 1422, 909,
+  1955, 1375, 1237, 1272, 1469, 1060, 1029, 1428, 1506, 597, 812, 1251, 1001, 1893, 1571, 1548,
+  1197, 1548, 1275, 1115, 1130, 1440, 1314, 1978, 1268, 1182, 1202, 680, 829, 680, 1422, 850,
+  591, 1069, 1234, 963, 1234, 1088, 706, 1234, 1192, 535, 535, 1075, 535, 1814, 1195, 1223,
+  1234, 1234, 758, 883, 740, 1195, 1039, 1549, 1026, 1041, 951, 680, 570, 680, 1422,
+] }
+// prettier-ignore
+export const segoeSemiboldPairs: [number, string][] = [
+  [-340, "P,"],
+  [-320, "P."],
+  [-220, "V."],
+  [-210, "L*V,Y."],
+  [-200, "TaTcTdTeTgToTqY,"],
+  [-190, "Ya"],
+  [-180, "T.YcYdYeYgYoYq"],
+  [-170, "Trr."],
+  [-160, "AYTmTnTpTuTxYAr,"],
+  [-150, "*AATF,F.TATsVao'"],
+  [-140, "*JLYPAT,YmYnYpYrYu"],
+  [-130, "A*PJVcVdVeVgVoVqW.k-o\"v."],
+  [-120, "AVD,D.FALTLVTJW,Yse'f,f.r-v,y."],
+  [-110, "Q.TzVAn'y,"],
+  [-100, "LvO,TwTyt-"],
+  [-90, "*c*d*e*g*o*qJ,J.KyL?O.OTQ,QTTOTQTfTvVJYJcTe\"f-n\"w,w."],
+  [-80, "'sDTKCKGKOKQTCTGWa"],
+  [-70, "AWBTFaKvLyPcPdPePgPoPqVmVnVpVrVsVuWAcYt?u'"],
+  [-60, "\"s'rBYCCCGDXFJJJLCLGLOLQLWLwPaRoStu\""],
+  [-50, "\"rCQDZGTJAKtKwOZPXQZRTRcRdReRgRqSvSyWcWdWeWgWoWqYCYGYOYQZy"],
+  [-40, "AvAyOXQXUAVCVGVQkckekgkoy?"],
+  [-30, "ACAOAUAtAwCODALUOAOYRCRGRYXCXGXOXQYfbxofoxpfpxvaxcxdxexgxoxq"],
+  [-20, "AGFSGVGyJaKcKdKeKgKoKqLtOJQAQYRORQSwT:T;VSYSbakdkqoaparcrdrergrorqtctdvdvevgvovqycydyeygyoyq"],
+  [-10, "TXVObfkttetgtotqvcwcwdwewgwowq"],
+  [10, "C?ETFfrsyfyt"],
+  [20, "EAEXFTfbfhfx"],
+  [30, "EWTYWTgjjjtxy\"y'"],
+  [40, "AZKXKZPWTTTWVTXTYTZTftfvfwfyrfrz"],
+  [50, "K,K;LARJTV"],
+  [60, "A,A;EJLZX,X.f?rtrx"],
+  [70, "X;ZJcJf}"],
+  [80, "KJLJR;XJf:f;k,k.k:k;r:r;rvrwry"],
+  [90, "AJ"],
+  [100, "qj"],
+  [110, "f)f]"],
+  [180, "{j"],
+  [210, "(j[j"],
+]
+
 // prettier-ignore
 export const segoeUI = { average: 906, widths: [
   561, 582, 803, 1210, 1104, 1676, 1639, 471, 618, 618, 854, 1401, 444, 819, 444, 798,

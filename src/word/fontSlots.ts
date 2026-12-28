@@ -1,5 +1,5 @@
 import { documentCells } from '../fonts/fallback.js'
-import { greekAccents } from '../fonts/latinWidths.js'
+import { greekAccents, wordRtlWidths } from '../fonts/latinWidths.js'
 import type { Font } from './styles.js'
 
 // MS-OI29500 §2.1.88 classifies the first UTF-16 unit, including
@@ -165,19 +165,28 @@ export function linkedScripts(
     hebrew = serif ? 'Times New Roman' : 'Arial'
     arabic = italic ? 'Tahoma' : hebrew
   } else {
-    if (!italic) return
     const semibold = /^Segoe UI Semibold$/i.test(face)
+    if (!italic && !(font.rtl && semibold && font.bidiUnits)) return
     if (!semibold && !/^(?:Arial|Calibri(?: Light)?|Courier New|Times New Roman)$/i.test(face))
       return
     // Explicit RTL chooses an italic cut for the entire run, including
     // Western text. These faces lack Arabic italic. A Hebrew language
     // keeps the true italic cut, except Semibold also lacks Hebrew.
     if (font.rtl && (semibold || !/^he(?:-|$)/i.test(bidiLanguage ?? ''))) {
-      if (fonts.has(face.toLowerCase()) || !documentCells(fonts).localFamily(face)) return
-      // A verified Latin-compatible substitute also has an upright
-      // cut. Its script advances are independent of the paint stack.
-      const simulated = { ...font, face: font.face.replace(/^italic /, ''), syntheticItalic: true }
-      return () => simulated
+      if (
+        fonts.has(face.toLowerCase()) ||
+        (!font.bidiUnits && !documentCells(fonts).localFamily(face))
+      )
+        return
+      // Missing and local faces use the same posture. Keep Western
+      // fragments on the matching upright advances of that cut.
+      const selected = { ...font }
+      if (italic) {
+        selected.face = font.face.replace(/^italic /, '')
+        selected.syntheticItalic = true
+      }
+      if (font.bidiUnits) selected.latinWidths = wordRtlWidths(semibold, font.latinWidths)
+      return () => selected
     }
     if (semibold) hebrew = 'Arial'
     arabic = 'Tahoma'

@@ -2,6 +2,7 @@ import {
   arialAscii,
   tahoma,
   tahomaBold,
+  segoeSemibold,
   segoeUI,
   segoeUIBold,
   timesAscii,
@@ -267,7 +268,7 @@ const segoeUnits = advances(segoe, {
 const semiboldUnits = advances({
   ...segoe,
   hebrew: segoeHebrew[2],
-  ascii: [563],
+  ascii: segoeSemibold.ascii,
   digits: [855, ...segoe.digits.slice(1)],
   marks: [513, 684, 513, 513, 1198, 916, 1026],
 })

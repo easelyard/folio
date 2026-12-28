@@ -3429,6 +3429,33 @@ test('Word selects Arabic italic fallback by run direction and keeps the origina
   }
 })
 
+test('Word keeps the upright widths of mixed RTL text in Segoe UI Semibold', async (t) => {
+  const page = await openPage(t)
+  const text = 'مرحبا AVA 99'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml': strToU8(
+      `<w:document xmlns:w="${ns}"><w:body>${['', '<w:iCs/>']
+        .map(
+          (style) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr>
+     <w:rFonts w:cs="Segoe UI Semibold"/><w:szCs w:val="24"/><w:rtl/>${style}
+    </w:rPr><w:t>${text}</w:t></w:r></w:p>`,
+        )
+        .join('')}</w:body></w:document>`,
+    ),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, text])
+  for (const line of lines) {
+    const width = line.reduce((sum, item) => sum + item.width, 0) * 0.75
+    assert.ok(Math.abs(width - 68.531) < 0.15)
+  }
+})
+
 test('Word preserves Arabic space kerning across a color change', async (t) => {
   const page = await openPage(t)
   const p = (...words) =>

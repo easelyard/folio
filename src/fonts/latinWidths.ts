@@ -951,6 +951,16 @@ const microsoftSans = officeWidths(
   true,
 )
 
+const uiSemibold = {
+  ...data.segoeSemibold,
+  substitutePair: pair(pairTable(data.segoeSemiboldPairs)),
+}
+
+// Complex-script runs using a simulated slant retain the upright advances.
+export function wordRtlWidths(semibold: boolean, widths?: LatinWidths) {
+  return semibold ? uiSemibold : widths === lightItalic ? lightBody : widths
+}
+
 const ui = officeWidths(data.segoeUI, pair(pairTable(data.segoeUIPairs)))
 const uiBold = officeWidths(data.segoeUIBold, pair(pairTable(data.segoeUIBoldPairs)))
 // Modern Word normally leaves Segoe UI italics unkerned. Keep the

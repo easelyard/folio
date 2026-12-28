@@ -1345,6 +1345,12 @@ export class WordMeasure {
     }
     if (!item.fitted && text !== '\t') {
       const profile = this.cellProfile(font, text)
+      // Painting one Latin glyph at a time loses RTL punctuation
+      // ordering and mirrored brackets. Keep those runs together.
+      if (profile?.latin && font.bidiUnits && (item.rtl ?? font.rtl) && /[^a-z0-9 ]/i.test(text)) {
+        item.font = this.rtl(() => this.fittedInk(text, font, width))
+        return
+      }
       // Layout already assigned every adjusted kana origin. Suppress
       // canvas kerning when classic mode or tracking disabled a pair.
       if (
