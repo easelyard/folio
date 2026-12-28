@@ -2,6 +2,7 @@ import { anchoredPicture, type PictureBox, type AnchorEnd, type AnchorMap } from
 import { refreshFonts } from '../fonts/ready.js'
 import { paintShape, plainPicture, pictureTurn } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
+import { geometry } from '../drawing/presets.js'
 import { fillNode, pictureStroke, type Theme } from '../drawing/style.js'
 import type { PaintContext } from '../render/pages.js'
 import type { TextItem, Picture, Sheet } from '../api.js'
@@ -286,8 +287,46 @@ export async function sheetShape(
       h,
     })
     c.restore()
-    c.translate(x, y)
-    text(page, c, theme, [get(shape, 'txBody')], [], get(shape, 'style', 'fontRef'), tw, th)
+    const body = get(shape, 'txBody')
+    if (body) {
+      let width = tw,
+        height = th
+      if (body.namespaceURI?.endsWith('/spreadsheetDrawing')) {
+        // Resolve all group flips in worksheet units. The output canvas
+        // may have different horizontal and vertical scales.
+        const m = page.inverse.multiply(c.getTransform())
+        if (yes(attr(get(body, 'bodyPr'), 'upright'))) {
+          const turn = (v: number) =>
+            pictureTurn(Math.round((Math.atan2(v, m.a) * 10800000) / Math.PI))
+          const local = turn(m.b)
+          let cx = x + tw / 2,
+            cy = y + th / 2
+          // At a reflected diagonal the local and sheet axes can round
+          // to different quarter turns. Evaluate the text guides in
+          // the sheet-oriented frame, keeping the same shape center.
+          if (local !== turn(-m.c)) {
+            const [left, top, rw, rh] = geometry(pr, h, w).rect
+            width = rw
+            height = rh
+            cx = left + (rw - h + w) / 2
+            cy = top + (rh - w + h) / 2
+          }
+          if (local) [width, height] = [height, width]
+          const center = m.transformPoint({ x: cx, y: cy })
+          c.setTransform(page.inverse.inverse())
+          c.translate(center.x - width / 2, center.y - height / 2)
+        } else {
+          c.translate(x, y)
+          // A vertical flip includes a half turn. Remove only the
+          // reflection about the text rectangle, preserving that turn.
+          if (m.a * m.d < m.b * m.c) {
+            c.translate(tw, 0)
+            c.scale(-1, 1)
+          }
+        }
+      } else c.translate(x, y)
+      text(page, c, theme, [body], [], get(shape, 'style', 'fontRef'), width, height)
+    }
   }
   c.restore()
 }

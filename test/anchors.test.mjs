@@ -47,8 +47,17 @@ function workbook(png, overlong = false) {
   const rect = (transform, body = '') => `<xdr:sp><xdr:spPr>${transform}
     <a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="123456"/></a:solidFill>
     </xdr:spPr>${body}</xdr:sp>`
+  const label = (props = '') => `<xdr:txBody><a:bodyPr anchor="t" ${props}/><a:p>
+    <a:pPr algn="l"/><a:r><a:rPr sz="1200"><a:latin typeface="Arial"/></a:rPr>
+    <a:t>Sky</a:t></a:r></a:p></xdr:txBody>`
   const rotations = overlong
     ? [
+        turned(rect('<a:xfrm flipH="1"/>', label())),
+        turned(rect('<a:xfrm flipV="1"/>', label())),
+        turned(rect('<a:xfrm flipH="1" rot="5400000"/>', label('upright="1"'))),
+        turned(`<xdr:grpSp><xdr:grpSpPr><a:xfrm flipH="1"><a:chOff x="0" y="0"/>
+      <a:chExt cx="4" cy="2"/></a:xfrm></xdr:grpSpPr>
+      ${rect('<a:xfrm><a:off x="0" y="0"/><a:ext cx="2" cy="2"/></a:xfrm>', label())}</xdr:grpSp>`),
         anchor(`<xdr:sp><xdr:spPr><a:xfrm rot="16200000" flipH="1"/>
       <a:prstGeom prst="bentConnector2"/><a:ln w="19050"><a:solidFill>
       <a:srgbClr val="000000"/></a:solidFill><a:tailEnd type="arrow"/></a:ln></xdr:spPr></xdr:sp>`),
@@ -244,7 +253,25 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
       const resized = layout.sizes(grid).pictures.at(-4)
       const wider = await sample(resized)
       await sample(label)
+      const labels = []
+      for (const picture of grid.pictures.slice(-8, -4)) {
+        const canvas = document.createElement('canvas')
+        canvas.width = picture.width * 3
+        canvas.height = picture.height * 2
+        const c = canvas.getContext('2d')
+        const fill = c.fillText.bind(c)
+        let axis
+        c.fillText = (...args) => {
+          const { a, b, c: skew, d } = c.getTransform()
+          axis = [Math.sign(a), Math.sign(a * d - b * skew)]
+          fill(...args)
+        }
+        await picture.render(canvas)
+        const { x, y } = picture.textItems[0]
+        labels.push([axis, x > 80, y > 40])
+      }
       const turns = {
+        labels,
         corner,
         wider,
         growth: resized.width - bend.width,
@@ -310,6 +337,14 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   assert.deepEqual([corner, wider, group], Array(3).fill([255, 255]))
   assert.equal(growth, 48)
   assert.deepEqual(lines, ['North', 'East', 'South'])
+  // Keep the flipped group's child on the right. Glyphs stay readable,
+  // with a half turn for the vertical flip and no turn for upright.
+  assert.deepEqual(result.turns.labels, [
+    [[1, 1], false, false],
+    [[-1, 1], true, true],
+    [[1, 1], false, false],
+    [[1, 1], true, false],
+  ])
   const [x, y, width, height] = diagonal
   assert.ok(Math.abs(width - (80 * Math.sqrt(3) + 40)) < 1e-6)
   assert.ok(Math.abs(height - (40 * Math.sqrt(3) + 80)) < 1e-6)
