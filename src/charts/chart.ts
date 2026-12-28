@@ -1,7 +1,9 @@
 import type { Images } from '../drawing/images.js'
 import { geometry, fillPath } from '../drawing/presets.js'
 import { text } from '../drawing/text.js'
-import { children, get, num, px, rel, type Parts } from '../container/package.js'
+import { chartEx, readExtended } from './extended.js'
+import { paintExtended } from './extendedPlot.js'
+import { attr, children, get, num, px, rel, yes, type Parts } from '../container/package.js'
 import { layoutCanvas, type PaintContext } from '../render/pages.js'
 import { fillNode, paint, stroke, type Theme } from '../drawing/style.js'
 import { type RangeLookup } from './model.js'
@@ -13,15 +15,33 @@ import { paintAxes } from './axes.js'
 import { paintCartesian } from './cartesian.js'
 import { paintRadial } from './radial.js'
 import { dataLabels } from './labels.js'
+
+// The same alternate can wrap a slide object, Word drawing or worksheet anchor.
+// Keep the fallback fill with its owner document for local relationship lookup.
 export function chartPart(pkg: Parts, ref: Element) {
   const path = pkg.paths.get(ref.ownerDocument)
-  if (path) return pkg.xml(pkg.link(path, undefined, rel(ref)))
+  if (!path) return
+  const link = pkg.link(path, undefined, rel(ref))
+  if (!chartEx(ref)) return pkg.xml(link)
+  const fallback = get(ref.closest('*|Choice')?.parentElement, 'Fallback')
+  const pic = fallback?.getElementsByTagNameNS('*', 'pic')[0]
+  const hidden = yes(attr(get(pic?.firstElementChild, 'cNvPr'), 'hidden'))
+  const fill = hidden
+    ? undefined
+    : (get(pic, 'blipFill') ?? fallback?.getElementsByTagNameNS('*', 'imagedata')[0])
+  let space: Element | undefined
+  try {
+    space = pkg.xml(link)
+  } catch {
+    // An unreadable optional chart part need not suppress its saved picture.
+  }
+  return fill ? { space, fill } : space
 }
 
 export async function drawChart(
   page: PaintContext,
   pkg: Parts,
-  space: Element,
+  source: Element | { space: Element | undefined; fill: Element },
   theme: Theme,
   w: number,
   h: number,
@@ -29,8 +49,25 @@ export async function drawChart(
   lookup?: RangeLookup,
   host?: 'presentation',
 ) {
+  if (w < 1 || h < 1) return
+  const space = 'space' in source ? source.space : source
+  const plotData = chartEx(space) ? readExtended(space, lookup) : undefined
+  // A complete ChartEx plot supersedes its potentially stale bitmap.
+  // The chart-level relationship is relative to the chart part (§2.24.3.15).
+  if (plotData === null) return
+  if (!plotData?.complete) {
+    if ('fill' in source) {
+      const image = await images.preview(source.fill, theme)
+      if (image) return image.paint(page.canvas, w, h)
+    }
+    const id = chartEx(space) && attr(space, 'fallbackImg')
+    if (space && id) {
+      const image = await images.preview(space, theme, id)
+      if (image) return image.paint(page.canvas, w, h)
+    }
+  }
   const chart = get(space, 'chart')
-  if (!chart || w < 1 || h < 1) return
+  if (!space || !chart) return
   const c = page.canvas
   const layout = layoutCanvas(page)
   // The detached layout canvas is shared with later text on the page.
@@ -40,6 +77,7 @@ export async function drawChart(
   c.rect(0, 0, w, h)
   c.clip()
   try {
+    if (plotData && get(space, 'clrMapOvr')) theme = { ...theme, map: get(space, 'clrMapOvr') }
     const ctx = chartContext(page, space, chart, theme, w, h, host, lookup)
     function frame(
       node: Element | undefined,
@@ -68,6 +106,10 @@ export async function drawChart(
     }
 
     if (background?.localName === 'blipFill') await images.draw(c, background, w, h, theme)
+    if (plotData) {
+      paintExtended(ctx, plotData, pkg)
+      return frame(space, 0, 0, w, h, true)
+    }
     const plot = layoutPlot(ctx, chartBounds(ctx))
     if (!plot) return frame(space, 0, 0, w, h, true)
     const picture = get(chart, 'plotArea', 'spPr', 'blipFill')

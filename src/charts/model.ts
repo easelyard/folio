@@ -387,15 +387,17 @@ export function scale(axis: NodeRef, values: number[], options: ScaleOptions = {
     max += delta
     if (min) min -= delta
   }
-  const a = numeric(val(scaling, 'min')),
-    b = numeric(val(scaling, 'max'))
+  // Extended chart axes carry these settings as attributes.
+  const optionsNode = get(axis, 'valScaling')
+  const a = numeric(val(scaling, 'min') ?? attr(optionsNode, 'min')),
+    b = numeric(val(scaling, 'max') ?? attr(optionsNode, 'max'))
   if (a != null) min = a
   if (b != null) max = b
   if (max <= min) {
     if (b != null) min = max - (Math.abs(max) * 0.1 || 1)
     else max = min + (Math.abs(min) * 0.1 || 1)
   }
-  const unit = numeric(val(axis, 'majorUnit'))
+  const unit = numeric(val(axis, 'majorUnit') ?? attr(optionsNode, 'majorUnit'))
   const step = unit && unit > 0 ? unit : automaticUnit(min, max, span, options)
   if (a == null) min = Math.floor(min / step + 1e-10) * step
   if (b == null) max = Math.ceil(max / step - 1e-10) * step

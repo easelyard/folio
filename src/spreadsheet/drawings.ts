@@ -8,6 +8,7 @@ import { fillNode, pictureStroke, resolveStroke, type Theme } from '../drawing/s
 import type { PaintContext } from '../render/pages.js'
 import type { TextItem, Picture, Sheet } from '../api.js'
 import { diagram } from '../drawing/diagram.js'
+import { chartChoice, chartEx } from '../charts/extended.js'
 import { chartPart, drawChart } from '../charts/chart.js'
 import { Images } from '../drawing/images.js'
 import {
@@ -53,11 +54,14 @@ export function drawings(
   const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
   const path = pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing')))
   const drawing = pkg.xml(path)
-  for (const anchor of children(drawing)) {
+  for (const node of children(drawing)) {
+    const outer = node.localName === 'AlternateContent'
+    const holder = chartChoice(outer ? node : get(node, 'AlternateContent'), outer) ?? node
+    const anchor = outer ? holder : node
     const shape = children(anchor).find((n) => ['sp', 'cxnSp', 'grpSp'].includes(n.localName))
     const pic = get(anchor, 'pic')
     const fill = get(pic, 'blipFill')
-    const ref = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'chart')
+    const ref = get(holder, 'graphicFrame', 'graphic', 'graphicData', 'chart')
     const chart = ref && chartPart(pkg, ref)
     const diagramRef = get(anchor, 'graphicFrame', 'graphic', 'graphicData', 'relIds')
     if (!shape && !fill && !chart && !diagramRef) continue
@@ -113,7 +117,7 @@ export function drawings(
       rows = Math.min(maxRows, Math.max(rows, endRow + (bottom > 0 ? 1 : 0)))
       columns = Math.min(maxCols, Math.max(columns, endCol + (right > 0 ? 1 : 0)))
     }
-    const object = shape ?? pic ?? get(anchor, 'graphicFrame')
+    const object = shape ?? pic ?? get(holder, 'graphicFrame')
     const props = get(object?.firstElementChild, 'cNvPr')
     const hidden = yes(attr(props, 'hidden'))
     const framed = pic && fill && !hidden && !plainPicture(pic) ? pic : undefined
@@ -192,7 +196,7 @@ export function drawings(
           const c = canvas.getContext('2d')
           if (!c) throw Error('Canvas unavailable')
           c.reset()
-          if (pic && hidden) return
+          if ((pic || chartEx(ref)) && hidden) return
           if (textItems || framed) {
             c.scale(canvas.width / width, canvas.height / height)
             if (textItems) textItems.length = 0

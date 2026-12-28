@@ -114,7 +114,7 @@ export class Images {
     onOpaque?: () => void,
   ) {
     const pattern = this.pkg instanceof LegacyParts ? { c, w, h } : undefined
-    const picture = await this.prepare(fill, theme, undefined, pattern)
+    const picture = await this.prepare(fill, theme, { pattern })
     picture?.paint(c, w, h, shadowMask, onOpaque)
   }
 
@@ -122,25 +122,37 @@ export class Images {
   // painter. Ordinary images use the same effects, filters and cropping.
   bulletLoader(theme: Theme) {
     const retained: RetainedImages = { sources: new Map(), pixels: 0, vectors: 0 }
-    return (fill: Element) => this.prepare(fill, theme, retained)
+    return (fill: Element) => this.prepare(fill, theme, { retained })
+  }
+
+  // A chart can supply a drawing fill or a single image relationship.
+  // Reject damaged and partial previews so the caller can paint its data.
+  preview(fill: Element, theme: Theme, id?: string) {
+    return this.prepare(fill, theme, { preview: true, id })
   }
 
   private async prepare(
     fill: Element,
     theme: Theme,
-    retained?: RetainedImages,
-    pattern?: { c: Context; w: number; h: number },
+    options: {
+      retained?: RetainedImages
+      pattern?: { c: Context; w: number; h: number }
+      preview?: boolean
+      id?: string
+    },
   ) {
-    const blip = fill.localName === 'imagedata' ? fill : get(fill, 'blip')
+    const { retained, pattern } = options
+    const blip = options.id || fill.localName === 'imagedata' ? fill : get(fill, 'blip')
     if (!blip) return
     const base = this.pkg.paths.get(fill.ownerDocument)
     if (base === undefined) return
     let resolved: Source | undefined
-    const vector = blip.getElementsByTagNameNS('*', 'svgBlip')[0]
+    const vector = options.id ? undefined : blip.getElementsByTagNameNS('*', 'svgBlip')[0]
     for (const node of [vector, blip]) {
-      const id = rel(node, 'embed') ?? rel(node)
+      if (!node) continue
+      const id = options.id ?? rel(node, 'embed') ?? rel(node)
       if (!id) continue
-      const path = this.pkg.link(base, undefined, id)
+      const path = this.pkg.link(base, options.preview ? 'image' : undefined, id)
       const metafile = /\.(emf|wmf)$/i.test(path)
       if (retained) {
         const cached = retained.sources.get(path)
@@ -159,10 +171,12 @@ export class Images {
       }
       const data = this.pkg.bytes(path)
       if (!data) continue
-      const preview = !!resolved && data[0] === 137
+      const preview = (options.preview || !!resolved) && data[0] === 137
       if (preview && !patternPng(data)) continue
       const fallback = this.pkg instanceof LegacyParts && this.pkg.patternFallbacks.get(fill)
-      let source = this.cache.get(path)
+      // A successful ordinary image decode cannot guarantee usable PNG pixels.
+      const key = preview ? 'png:' + path : path
+      let source = this.cache.get(key)
       if (!source) {
         const request =
           fallback || preview
@@ -185,7 +199,7 @@ export class Images {
             }
             this.vectors.add(path)
           }
-          this.cache.set(path, source)
+          this.cache.set(key, source)
         }
       }
       const img = await source
@@ -217,9 +231,10 @@ export class Images {
       resolved = { img, data }
       if (node !== vector || !partialVectors.has(img)) break
     }
-    if (!resolved) return
+    if (!resolved || (options.preview && partialVectors.has(resolved.img))) return
     const { img, data } = resolved
     const paint = (c: Context, w: number, h: number, shadowMask = false, onOpaque?: () => void) => {
+      if (options.id) return c.drawImage(img, 0, 0, w, h)
       const src = get(fill, 'srcRect'),
         dst = get(fill, 'stretch', 'fillRect')
       const rect = (

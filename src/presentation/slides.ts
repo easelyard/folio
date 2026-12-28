@@ -9,6 +9,7 @@ import { tableBounds } from './legacy/table.js'
 import { supportedMath } from '../drawing/math.js'
 import { project } from '../drawing/effects.js'
 import { diagram } from '../drawing/diagram.js'
+import { chartChoice } from '../charts/extended.js'
 import { chartPart, drawChart } from '../charts/chart.js'
 import { pages, type PaintContext } from '../render/pages.js'
 import {
@@ -131,9 +132,10 @@ async function render(
     const tableLayout = parent && tableBounds(parent, page, theme, space.x, space.y)
     for (const shape of children(parent)) {
       if (shape.localName === 'AlternateContent') {
-        const choice = get(shape, 'Choice')
+        const extended = chartChoice(shape)
+        const choice = extended ?? get(shape, 'Choice')
         const supported =
-          supportedMath(choice) || choice?.getElementsByTagNameNS('*', 'relIds').length
+          extended || supportedMath(choice) || choice?.getElementsByTagNameNS('*', 'relIds').length
         await layer(
           supported ? choice : (get(shape, 'Fallback') ?? choice),
           inherited,

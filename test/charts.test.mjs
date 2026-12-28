@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
+import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { presetConstants } from '../scripts/presets.mjs'
 
@@ -177,4 +178,165 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
   assert.ok(reversed.x < -20)
   assert.ok(!reversed.labels.includes('Near') && !reversed.labels.includes('Far'))
   assert.ok(['June', 'Near', 'Far', 'Month', 'Count'].every((s) => rotated.labels.includes(s)))
+})
+
+test('ChartEx paints a live plot or one usable packaged preview across Office hosts', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const { outputFiles } = await build({
+    entryPoints: ['src/index.ts'],
+    define: await presetConstants(),
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const cx = 'http://schemas.microsoft.com/office/drawing/2014/chartex'
+  const ns = `xmlns:r="${rel}" xmlns:plot="${cx}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"`
+  const extent = 'cx="3048000" cy="1905000"'
+  const graphic = `<a:graphic><a:graphicData uri="${cx}"><plot:chart r:id="c"/></a:graphicData></a:graphic>`
+  const frame = (tag) =>
+    `<${tag}:graphicFrame><${tag}:xfrm><a:ext ${extent}/></${tag}:xfrm>${graphic}</${tag}:graphicFrame>`
+  const pic = (tag) =>
+    `<${tag}:pic><${tag}:blipFill><a:blip r:embed="img"/></${tag}:blipFill><${tag}:spPr><a:xfrm><a:ext ${extent}/></a:xfrm></${tag}:spPr></${tag}:pic>`
+  const alternate = (choice, fallback) =>
+    `<mc:AlternateContent><mc:Choice Requires="plot">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`
+  const links = (id, kind, target) =>
+    strToU8(
+      `<Relationships><Relationship Id="${id}" Type="${rel}/${kind}" Target="${target}"/></Relationships>`,
+    )
+  const objects = strToU8(`<Relationships>
+  <Relationship Id="c" Type="http://schemas.microsoft.com/office/2014/relationships/chartEx" Target="/plot.xml"/>
+  <Relationship Id="img" Type="${rel}/image" Target="/green.png"/></Relationships>`)
+  const deck = {
+    'ppt/presentation.xml': strToU8(
+      `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}"><p:sldIdLst><p:sldId r:id="s"/></p:sldIdLst><p:sldSz ${extent}/></p:presentation>`,
+    ),
+    'ppt/_rels/presentation.xml.rels': links('s', 'slide', 's.xml'),
+    'ppt/s.xml': strToU8(
+      `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" ${ns}><p:cSld><p:spTree>${alternate(frame('p'), pic('p'))}</p:spTree></p:cSld></p:sld>`,
+    ),
+    'ppt/_rels/s.xml.rels': objects,
+  }
+  const anchor = (body) =>
+    `<xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>2</xdr:row></xdr:from><xdr:ext ${extent}/>${body}<xdr:clientData/></xdr:oneCellAnchor>`
+  const book = {
+    'xl/workbook.xml': strToU8(
+      `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
+    ),
+    'xl/_rels/workbook.xml.rels': links('s', 'worksheet', 'sheet.xml'),
+    'xl/sheet.xml': strToU8(
+      `<worksheet xmlns:r="${rel}"><sheetData><row r="1"><c r="A1"><v>8</v></c></row><row r="2"><c r="A2"><v>4</v></c></row></sheetData><drawing r:id="d"/></worksheet>`,
+    ),
+    'xl/_rels/sheet.xml.rels': links('d', 'drawing', 'd.xml'),
+    'xl/d.xml': strToU8(
+      `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ${ns}>${alternate(anchor(frame('xdr')), anchor(pic('xdr')))}</xdr:wsDr>`,
+    ),
+    'xl/_rels/d.xml.rels': objects,
+  }
+  const word = {
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:v="urn:schemas-microsoft-com:vml" ${ns}>
+   <w:body><w:p><w:r>${alternate(`<w:drawing><wp:inline><wp:extent ${extent}/>${graphic}</wp:inline></w:drawing>`, '<w:pict><v:shape><v:imagedata r:id="img"/></v:shape></w:pict>')}</w:r></w:p></w:body></w:document>`),
+    'word/_rels/document.xml.rels': objects,
+  }
+  const image = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQmpkEAAH+AR52+7NiAAAAAElFTkSuQmCC',
+    'base64',
+  )
+  const level = (a) =>
+    `<plot:lvl ptCount="${a.length}">${a.map((v, i) => (v == null ? '' : `<plot:pt idx="${i}">${v}</plot:pt>`)).join('')}</plot:lvl>`
+  const sample = (files, kind, data, preview = image) => {
+    const flow = kind === 'waterfall'
+    const fills = ['1B5490', 'D43808', '72B52B']
+      .map(
+        (val, i) =>
+          `<plot:dataPt idx="${i}"><plot:spPr><a:solidFill><a:srgbClr val="${val}"/></a:solidFill></plot:spPr></plot:dataPt>`,
+      )
+      .join('')
+    return [
+      ...zipSync({
+        ...files,
+        'plot.xml':
+          strToU8(`<plot:chartSpace ${ns} fallbackImg="backup"><plot:chartData><plot:data id="4">
+    <plot:strDim type="cat">${level(flow ? ['Start', 'Cost', 'Total'] : ['East', 'West'])}</plot:strDim>
+    <plot:numDim type="val">${data}</plot:numDim></plot:data></plot:chartData>
+    <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx></plot:title>
+     <plot:plotArea><plot:plotAreaRegion><plot:series layoutId="sunburst" hidden="1"/>
+     <plot:series layoutId="${kind}">${fills}<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels><plot:dataId val="4"/>
+       ${flow ? '<plot:layoutPr><plot:subtotals><plot:idx val="2"/></plot:subtotals></plot:layoutPr>' : ''}
+     </plot:series></plot:plotAreaRegion></plot:plotArea></plot:chart></plot:chartSpace>`),
+        'green.png': preview,
+        ...(files === word
+          ? {}
+          : { '_rels/plot.xml.rels': links('backup', 'image', 'saved.png'), 'saved.png': image }),
+      }),
+    ]
+  }
+  const values = level([6, -2, 4])
+  const cases = [
+    sample(deck, 'waterfall', values),
+    sample(book, 'funnel', '<plot:f>Bay!$A$1:$A$2</plot:f>'),
+    sample(word, 'treemap', level([6, 3])),
+    sample(word, 'sunburst', level([1, 2])),
+    sample(deck, 'waterfall', level([6, null, 4]), image.subarray(0, 20)),
+  ]
+  const [flow, funnel, tree, ...saved] = await page.evaluate(
+    async ({ module, cases }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openDocument } = await import(url)
+      URL.revokeObjectURL(url)
+      const result = []
+      for (const bytes of cases) {
+        const doc = await openDocument(new Uint8Array(bytes), { bundledFonts: false })
+        const canvas = document.createElement('canvas')
+        const picture = doc.kind === 'xlsx' ? doc.sheets[0].pictures[0] : undefined
+        const { width, height } = picture ?? doc.pageSize(0)
+        canvas.width = width
+        canvas.height = height
+        if (picture) await picture.render(canvas)
+        const items = picture ? picture.textItems : await doc.renderPage(0, canvas)
+        const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+        const colors = [0x1b5490, 0xd43808, 0x72b52b, 0x229962]
+        const boxes = colors.map(() => ({ top: height, left: width, bottom: 0, right: 0, area: 0 }))
+        for (let i = 0; i < pixels.length; i += 4) {
+          const k = colors.indexOf((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2])
+          if (k < 0) continue
+          const x = (i / 4) % canvas.width,
+            y = Math.floor(i / 4 / canvas.width)
+          const box = boxes[k]
+          box.left = Math.min(box.left, x)
+          box.right = Math.max(box.right, x)
+          box.top = Math.min(box.top, y)
+          box.bottom = Math.max(box.bottom, y)
+          box.area++
+        }
+        result.push({ boxes, text: items.map((i) => i.text) })
+        doc.dispose?.()
+      }
+      return result
+    },
+    { module: outputFiles[0].text, cases },
+  )
+  for (const { text, boxes } of [flow, funnel, tree]) {
+    assert.ok(text.includes('Harbor'))
+    assert.equal(boxes[3].area, 0)
+    assert.ok(boxes[0].area > 500 && boxes[1].area > 500)
+  }
+  assert.ok(flow.text.includes('6') && !flow.text.includes('-2'))
+  const [start, cost, total] = flow.boxes
+  assert.ok(Math.abs(start.top - cost.top) <= 1 && Math.abs(start.bottom - total.bottom) <= 1)
+  assert.ok(Math.abs(total.top - cost.bottom) <= 2)
+  const [wide, narrow] = funnel.boxes
+  assert.ok(funnel.text.includes('8') && wide.top < narrow.top)
+  assert.ok(Math.abs(wide.left + wide.right - narrow.left - narrow.right) <= 2)
+  assert.ok(Math.abs(wide.right - wide.left - 2 * (narrow.right - narrow.left)) < 4)
+  assert.ok(Math.abs(tree.boxes[0].area / tree.boxes[1].area - 2) < 0.1)
+  for (const { boxes, text } of saved) {
+    assert.deepEqual(text, [])
+    assert.ok(boxes[3].area > 50000)
+  }
 })
