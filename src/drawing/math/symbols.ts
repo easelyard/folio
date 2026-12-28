@@ -110,6 +110,18 @@ const symbolAdvances = new Map([
   ['.', 0.205],
 ])
 
+// Display advances in thousandths of an em from synthetic Word equations.
+// In particular, a substitute may assign a common width to most relations.
+const displaySigns = new Map<string, number>()
+// prettier-ignore
+for (const [symbols, advance] of [
+  ['≡≃≅≢≲≳⊂⊃⊆⊇⊊⊋⊄⊅⊈⊉÷∓',747], ['≉',736], ['≺≻≼≽',733],
+  ['∈∋∌',623], ['∉',640], ['←',838], ['↔',921], ['⇒⇐',866], ['⇔',1035], ['↦',872],
+  ['∼',712], ['≔',935], ['∝',703], ['≪≫',891], ['⊥',663], ['∥',464], ['∣',293],
+  ['∤',375], ['⊢',674], ['×',714], ['⋅·',282], ['⊞⊟⊠⊡',977], ['∘',443], ['∙',247],
+  ['∧∨',590], ['∩∪',681], ['∖',554], ['⊓⊔',715],
+] as const) for(const ch of symbols)displaySigns.set(ch,advance/1000)
+
 // Word ellipses measured on a 256px synthetic Cambria Math canvas.
 // Advance, ascent, descent and horizontal center of the ink.
 const ellipses = new Map<string, [number, number, number, number]>([
@@ -270,6 +282,8 @@ export function symbols(
       else if (figures) width = Math.max(width, text.length * n * (math.bold ? 0.598 : 0.554))
       else if (/^[+=−<>≤≥±≠≈]$/.test(display)) width = Math.max(width, n * 0.747)
       else if (display === '/') width = Math.max(width, n * 0.49)
+      else if (wordPreset && !math.bold && !math.optical && displaySigns.has(display))
+        width = n * displaySigns.get(display)!
       else if (wordPreset && symbolAdvances.has(display))
         width = Math.max(advance - n / 8, n * symbolAdvances.get(display)!)
       else if (wordPreset && /^ +$/.test(display)) width = display.length * n * 0.22
