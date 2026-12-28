@@ -522,6 +522,12 @@ function aptosCut(index: number, modern: boolean) {
   const pair = (a: number, b: number) => adjustments().get(String.fromCharCode(a, b)) ?? 0
   const symbols = Object.fromEntries(Array.from(aptosSymbols, (ch, i) => [ch, widths[95 + i]]))
   const ascii = widths.slice(0, 95)
+  const ligatures = modern ? new Map(aptosClusters.map((s, i) => [s, liga[i]])) : undefined
+  // A precomposed fi or fl stays with a preceding f. Preserve its
+  // authored advance and the two UTF-16 positions in the source.
+  if (ligatures) {
+    for (const form of ['ﬁ', 'ﬂ']) ligatures.set('f' + form, ascii[0x66 - 32] + symbols[form])
+  }
   return {
     em: 2048,
     average,
@@ -532,7 +538,7 @@ function aptosCut(index: number, modern: boolean) {
     classicPair: pair,
     substitutePair: pair,
     adjustments,
-    ligatures: modern ? new Map(aptosClusters.map((s, i) => [s, liga[i]])) : undefined,
+    ligatures,
     separateLigatures: modern ? ('ff' as const) : undefined,
     units(ch: string) {
       // PowerPoint measures the middle dot like a period. Word uses

@@ -2148,6 +2148,64 @@ test('Word distributes letters across run boundaries after automatic script spac
   assert.ok(Math.abs((lines[6][0].x - lines[0][0].x) * 0.75 - 78.5) < 0.05)
 })
 
+test('Word distributes shaped Latin clusters without splitting ligatures or accents', async (t) => {
+  const page = await openPage(t)
+  // Simulate an installed cut with three standard ligatures and a
+  // kerned ft pair. Its widths are independent of local font versions.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const measure = proto.measureText
+    proto.measureText = function (text) {
+      const result = measure.call(this, text)
+      const letters = text.replaceAll('\u0301', '')
+      if (!/^[oficetl.A]+$/.test(letters)) return result
+      const em = Number(/([\d.]+)px/.exec(this.font)[1])
+      let units = letters.length / 2
+      if (this.textRendering !== 'optimizeSpeed') {
+        for (const [part] of text.matchAll(/ffi|ff|fi/g)) units -= (part.length - 1) / 8
+      }
+      if (this.fontKerning === 'normal' && text.includes('ft')) units -= 1 / 8
+      Object.defineProperty(result, 'width', { value: units * em })
+      return result
+    }
+  })
+  const p = (text, mode = 'standard') => `<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="Folio Test" w:hAnsi="Folio Test"/>
+    <w:sz w:val="24"/><w:kern w:val="2"/><w14:ligatures w14:val="${mode}"/>
+   </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="compressPunctuation"/>
+   <w:compat><w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="${ns}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>
+    ${p('office.')}${p('fi')}${p('fi', 'none')}${p('ft')}${p('A\u0301fi')}${p('A\u0301')}${p('ffl')}
+    <w:sectPr><w:pgSz w:w="4700" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const rows = textLines(items)
+  assert.deepEqual(
+    rows.map((line) => line.map((item) => item.text)),
+    [
+      ['o', 'ffi', 'c', 'e', '.'],
+      ['fi'],
+      ['f', 'i'],
+      ['f', 't'],
+      ['A\u0301', 'fi'],
+      ['A\u0301'],
+      ['ff', 'l'],
+    ],
+  )
+  const pt = (item) => (item.x - rows[0][0].x) * 0.75
+  assert.ok(Math.abs(pt(rows[0].at(-1)) - 157) < 0.05)
+  assert.ok(Math.abs(pt(rows[1][0]) - 76.25) < 0.05)
+  assert.ok(Math.abs(pt(rows[5][0]) - 78.5) < 0.05)
+})
+
 test('Word balances Chinese closing marks against interior bearings', async (t) => {
   const page = await openPage(t)
   const text = '春夏秋冬（山水田）花木，'

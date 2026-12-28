@@ -808,11 +808,9 @@ export function finishLine(
     // keep their natural advances unless distribution was requested.
     if (asian && !gaps && align === 'both') extra = 0
   }
-  // With no interval to stretch, a single letter centers.
-  if (western && visible === 1 && items[0].kind === 'text' && items[0].text.length === 1)
-    offset = extra / 2
   // Only an authored distribute alignment shares space inside a word.
   if (justify && distribute && measurement && !gaps && extra > 0.001) {
+    let single = western && visible === 1
     const expanded: Item[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
@@ -822,10 +820,13 @@ export function finishLine(
         (i || !marker) &&
         distributable(item) &&
         item.text.length > 1
-      )
-        measurement.splitWord(item, expanded)
-      else expanded.push(item)
+      ) {
+        const count = measurement.splitWord(item, expanded)
+        single &&= count === 1
+      } else expanded.push(item)
     }
+    // A lone grapheme or ligature has no interval to stretch.
+    if (single) offset = extra / 2
     visible += expanded.length - items.length
     items = expanded
   }

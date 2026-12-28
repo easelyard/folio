@@ -1,3 +1,4 @@
+import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
 import { readyFont } from '../fonts/ready.js'
 import { kanaFamily } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
@@ -14,6 +15,7 @@ import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
+const standardLigatures = new Set([...clusters, ...joinedClusters, 'fﬁ', 'fﬂ'])
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 // Break Latin compounds at a dash without splitting Asian dash sequences.
@@ -787,34 +789,86 @@ export class WordMeasure {
     return design === Math.round((advance * em) / font.size) ? width / unitsPerPixel : advance
   }
 
+  // Word can measure a sequence as a single advance even if the
+  // last letter stays separate. Compare the unkerned advances so that
+  // ordinary kern pairs remain independent and ff can precede i or l.
+  private *wordParts(text: string, font: Font, probe: Font) {
+    const parts = /^[\x21-\x7e]+$/.test(text) ? text : fixedClusters(text)
+    if (font.noLigatures || font.spacing || font.caps || !/[ft]/.test(text)) {
+      yield* parts
+      return
+    }
+    const profile =
+      this.cellProfile(font, text)?.ligatures ??
+      font.latinWidths?.ligatures ??
+      font.localLatin?.ligatures
+    const checked = new Map<string, boolean>()
+    let prior = ''
+    for (const part of parts) {
+      const pair = prior + part
+      if (standardLigatures.has(pair)) {
+        let merge = checked.get(pair)
+        if (merge === undefined) {
+          merge =
+            !!(pair.length === 2 && profile?.has(pair)) ||
+            Math.abs(
+              this.measure(pair, probe) - this.measure(prior, probe) - this.measure(part, probe),
+            ) > 0.001
+          checked.set(pair, merge)
+        }
+        if (merge) {
+          prior = pair
+          continue
+        }
+      }
+      if (prior) yield prior
+      prior = part
+    }
+    if (prior) yield prior
+  }
+
   // The breaker measures complete words. Only split them after wrapping
   // when their independent glyph advances reproduce the shaped run.
   splitWord(item: TextItem, out: Item[]) {
     const { text } = item
-    const font = item.font
-    const ligatures =
-      this.cellProfile(font, text)?.ligatures ??
-      (!font.noLigatures && !font.spacing ? font.localLatin?.ligatures : undefined)
-    const parts = /^[\x21-\x7e]+$/.test(text) ? glyphs(text, ligatures) : graphemes.segment(text)
+    // When the whole run used browser shaping, keep its cut throughout.
+    const font =
+      item.font.latinWidths && !this.cellProfile(item.font, text)
+        ? { ...item.font, latinWidths: undefined }
+        : item.font
+    const probe: Font =
+      font.kerning === 'none' && !font.classicPair
+        ? font
+        : { ...font, kerning: 'none', classicPair: undefined }
+    const parts = this.wordParts(text, item.font, probe)
     const from = out.length
     let x = item.x,
       prior = ''
-    for (const part of parts) {
-      const segment = typeof part === 'string' ? part : part.segment
-      if (prior) x += this.pairKerning(prior, segment, font)
+    for (const segment of parts) {
       const width = this.measure(segment, font)
+      if (prior) {
+        const pair = prior + segment
+        // Keep accents and substitutions on both sides when measuring
+        // a kern pair. Reuse the normal pair cache for simple letters.
+        x +=
+          font !== probe && !/^[a-z0-9]{2}$/i.test(pair)
+            ? this.measure(pair, font) - this.measure(pair, probe)
+            : this.pairKerning(prior, segment, font)
+      }
       if (width <= 0) {
         out.length = from
         break
       }
-      out.push({ ...item, text: segment, x, width, autoGap: undefined })
+      out.push({ ...item, font, text: segment, x, width, autoGap: undefined })
       prior = segment
       x += width
     }
-    if (out.length <= from + 1 || Math.abs(x - item.x - item.width) > 0.01) {
+    const count = Math.abs(x - item.x - item.width) <= 0.01 ? out.length - from : 0
+    if (count <= 1) {
       out.length = from
       out.push(item)
     }
+    return count
   }
 
   // A forced line break can split a ligature or kern pair. Shape complete
