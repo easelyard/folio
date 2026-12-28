@@ -139,7 +139,7 @@ export function regionalFace(family: string, latinOnly = false) {
     return sans
 }
 
-const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
+export const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
 
 export function directScriptFont(font: Font) {
   const { alias, embedded, missingName } = font.identity

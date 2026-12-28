@@ -621,6 +621,36 @@ test('Word resolves list number width from the level, paragraph mark and style',
   assert.ok(Math.abs(level / full - 0.8) < 0.01)
 })
 
+test('Word resolves Japanese list fonts from the level, paragraph mark and style', async (t) => {
+  const page = await openPage(t)
+  const fixed = '<w:rFonts w:eastAsia="MS Gothic"/>'
+  const proportional = '<w:rFonts w:eastAsia="MS PMincho"/>'
+  const level = (id, face) => `<w:abstractNum w:abstractNumId="${id}"><w:lvl w:ilvl="0">
+   <w:start w:val="1"/><w:numFmt w:val="aiueoFullWidth"/><w:lvlText w:val="（%1）"/>
+   <w:rPr>${face}</w:rPr></w:lvl></w:abstractNum>`
+  const p = (id, face) => `<w:p><w:pPr><w:numPr><w:numId w:val="${id}"/></w:numPr>
+   <w:rPr>${face}</w:rPr></w:pPr>
+   <w:r><w:rPr>${proportional}</w:rPr><w:t>青山</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles', 'numbering'),
+    'word/styles.xml':
+      strToU8(`<w:styles xmlns:w="${ns}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:rPr>${fixed}<w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:style></w:styles>`),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+     ${level(0, '<w:rFonts w:hint="eastAsia"/>')}${level(1, fixed)}
+     ${[1, 2, 3].map((id) => `<w:num w:numId="${id}"><w:abstractNumId w:val="${id === 3 ? 1 : 0}"/></w:num>`).join('')}
+    </w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+     ${p(1, '')}${p(2, proportional)}${p(3, proportional)}</w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const widths = items
+    .filter((item) => item.text === '（ア）')
+    .map((item) => Math.round(item.width * 0.75 * 256))
+  // MS PMincho uses half-cell brackets and 228 design units for the kana.
+  assert.deepEqual(widths, [36 * 256, 12 * (128 + 228 + 128), 36 * 256])
+})
+
 test('Word keeps automatic numbers unkerned without changing the body', async (t) => {
   const page = await openPage(t)
   const font = '<w:rFonts w:ascii="Yu Gothic Light"/><w:sz w:val="20"/><w:kern w:val="2"/>'

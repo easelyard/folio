@@ -36,6 +36,7 @@ import {
   linkedScripts,
   japaneseHan,
   japaneseSlot,
+  usesAscii,
   fontSelector,
   regionalFace,
   pinyinVowels,
@@ -597,7 +598,7 @@ export class WordStyles {
       runs,
       marker,
       markerSlot,
-      markerStyle,
+      markerLevel: current,
       legacyIndents,
       suffix: value(get(current, 'suff')) ?? 'tab',
       justification: value(get(current, 'lvlJc')) ?? 'start',
@@ -1091,16 +1092,28 @@ export class WordStyles {
     return { latin, asian, slot: select, latinOnly }
   }
 
-  font(
-    props: NodeRef[],
-    east: boolean,
-    link = false,
-    reference = false,
-    labelProps?: NodeRef[],
-  ): Font {
+  markerFont(level: NodeRef, inherited: NodeRef[], text: string) {
+    const props = [get(level, 'rPr'), ...inherited]
+    const format = value(get(level, 'numFmt'))
+    const script = scriptFor(this.language(props))
+    // A symbol slot uses its declared face even when its searchable
+    // Unicode equivalent would select a different font.
+    const symbol = format === 'bullet' && text !== value(get(level, 'lvlText'))
+    const hint =
+      format === 'decimalEnclosedCircle' || setting(props, 'rFonts', 'hint') === 'eastAsia'
+    const east = !symbol && japaneseSlot(text, hint)
+    const slot = east ? 'eastAsia' : symbol || usesAscii(text) ? 'ascii' : 'hAnsi'
+    const name = this.fontName(props, slot, script)
+    return this.createFont(props, name, east, script, {
+      link: false,
+      label: format === 'bullet' ? 'bullet' : 'number',
+    })
+  }
+
+  font(props: NodeRef[], east: boolean, link = false, reference = false): Font {
     const script = scriptFor(this.language(props))
     const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)
-    return this.createFont(props, name, east, script, { link, reference, labelProps })
+    return this.createFont(props, name, east, script, { link, reference })
   }
 
   private createFont(
@@ -1113,11 +1126,10 @@ export class WordStyles {
       rotate?: boolean
       complex?: boolean
       reference?: boolean
-      labelProps?: NodeRef[]
+      label?: 'bullet' | 'number'
     },
   ): Font {
-    const { link, rotate, complex, reference, labelProps } = options
-    const sizeProps = labelProps ?? props
+    const { link, rotate, complex, reference, label } = options
     // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
     // inherited CHPX without changing the font selected for the run.
     const legacyLid =
@@ -1130,8 +1142,11 @@ export class WordStyles {
       : east && japanese
     // w:rtl and w:cs use their own size and emphasis cascade,
     // even for Latin text. Paragraph direction alone has no effect.
-    const bold = enabled(property(props, complex ? 'bCs' : 'b')),
-      italic = enabled(property(props, complex ? 'iCs' : 'i'))
+    // Bullets take emphasis only from the level, while numbers
+    // also inherit the paragraph mark's emphasis.
+    const emphasis = label === 'bullet' ? [props[0]] : props
+    const bold = enabled(property(emphasis, complex ? 'bCs' : 'b')),
+      italic = enabled(property(emphasis, complex ? 'iCs' : 'i'))
     const resolved = this.resolver.resolveFace(request.name, bold, italic)
     const choice = fontIdentity(resolved.name, this.pkg.fonts, bold, italic)
     const primary =
@@ -1148,7 +1163,7 @@ export class WordStyles {
       this.fonts && !rotate && !this.legacy && this.compatibilityMode >= 12 && !resolved.stack
         ? localizedAsian(primary, this.fonts)
         : primary
-    const percent = number(setting(sizeProps, 'w')?.replace(/%$/, ''), 100)
+    const percent = number(setting(props, 'w')?.replace(/%$/, ''), 100)
     const widthScale = percent >= 1 && percent <= 600 ? percent / 100 : 1
     const measuredAsian =
       this.fonts && !rotate && !resolved.stack && (this.legacy || this.compatibilityMode >= 12)
@@ -1225,7 +1240,7 @@ export class WordStyles {
         if (!other.alias && (other.family === key || shared)) legacyTextCell = cell
       }
     }
-    const { halfPoints, em: base } = runSize(sizeProps, complex)
+    const { halfPoints, em: base } = runSize(props, complex)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const shapeLatin = !east && (!alias || !!identity.embedded)
@@ -1272,7 +1287,7 @@ export class WordStyles {
     // DOCX numbering keeps ligatures but ignores pair kerning, even
     // when the level explicitly sets the threshold.
     const kern =
-      labelProps && !east
+      label && !east
         ? 0
         : number(setting(props, 'kern'), useRunDefaults || chineseDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning

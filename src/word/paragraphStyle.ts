@@ -78,7 +78,7 @@ export function paragraphStyle(
     runs,
     marker,
     markerSlot,
-    markerStyle,
+    markerLevel,
     legacyIndents,
     suffix,
     justification,
@@ -215,24 +215,18 @@ export function paragraphStyle(
     // still occupies one interval on a modern Japanese line.
     wordSpacing: wordParagraph && !vertical ? wordSpacing : undefined,
   }
-  // List-level CHPX overrides the mark one property at a time
-  // (MS-DOC §2.4.6.3). Keep the body run cascade separate.
-  const inherited = marker && styles.legacy && mark ? styles.run(mark, runs) : runs
+  // The level overrides the paragraph mark property by property.
+  // Keep the marker's character style separate from the body runs.
+  const inherited = marker && mark ? styles.run(mark, runs) : runs
   const label = marker
     ? {
         text: marker,
         suffix,
         justification,
         numberingIndent: styles.numberingIndent,
-        // The paragraph mark supplies size and width when the numbering
-        // level omits them. Other formatting uses the label's own cascade.
-        font: styles.font(
-          [markerStyle, ...inherited],
-          east.test(marker),
-          false,
-          false,
-          styles.legacy ? undefined : [markerStyle, mark, ...runs],
-        ),
+        font: styles.legacy
+          ? styles.font([get(markerLevel, 'rPr'), ...inherited], east.test(marker))
+          : styles.markerFont(markerLevel, inherited, marker),
       }
     : undefined
   if (label && markerSlot) label.font = styles.symbolFont(label.font, markerSlot)
