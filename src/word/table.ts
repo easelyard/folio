@@ -1,5 +1,5 @@
 import { extent, sharedEdge } from './borderStyles.js'
-import { cellTables, cellAnchor, innerWidth } from './cellTables.js'
+import { cellTables, cellAnchor, innerWidth, type FloatingLine } from './cellTables.js'
 import type { Borders, Edge, Item, Line } from './model.js'
 import { fitGrid, fixedColumns, tableGrids } from './tableGrid.js'
 import { tableStyles } from './tableStyles.js'
@@ -8,7 +8,7 @@ import type { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
 
-interface CellLine extends Line {
+interface CellLine extends FloatingLine {
   keep?: number
   opening?: number
   nested?: { row: TableRow; first: number; left: number }
@@ -33,6 +33,8 @@ export interface TableRow {
   exact?: boolean
   minimum?: number
   exposedTop?: number
+  // A raised child must fit before applying its upward offset.
+  lift?: number
 }
 
 function measure(node: NodeRef, width: number) {
@@ -562,7 +564,8 @@ function layoutRows(
           delete line.keep
           delete line.opening
         }
-        floats.place(lines)
+        const lift = floats.place(lines, !merge && !current.exact && !current.together)
+        if (lift) current.lift = Math.max(current.lift ?? 0, lift)
       }
       for (const line of lines) for (const item of line.items) item.x += left
       lines.push({ items: [], height: bottom })
@@ -809,7 +812,7 @@ export function* splitRow(
   legacy = false,
 ): Generator<RowFragment, void, number | undefined> {
   const tolerance = legacy ? 0 : 0.01
-  if (row.height <= capacity + tolerance) {
+  if (row.height + (row.lift ?? 0) <= capacity + tolerance) {
     yield renderRow(row.cells, row.height)
     return
   }
@@ -868,11 +871,19 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
     const limit = Math.max(capacity, first()) + tolerance
     let height = Math.min(capacity, minimum)
     const cells = flow.map((part) => {
-      const { cell, next, end, top, bottom } = part
+      const { cell, next, top, bottom } = part
       const lines: Line[] = []
       let used = top + bottom
-      while (part.next < end) {
-        const line = cell.lines[part.next]
+      while (part.next < part.end) {
+        const line = part.cell.lines[part.next]
+        const tail = line.reflow?.(limit - used, !lines.length)
+        if (tail === 'break') break
+        if (tail) {
+          part.cell = { ...cell, lines: tail }
+          part.next = 0
+          part.end = tail.length
+          continue
+        }
         if (line.opening && used + line.opening > limit) break
         // A fresh page may be shorter than an entire kept paragraph.
         // Permit a split there so even an oversized paragraph can advance.

@@ -160,25 +160,27 @@ function linePosition(line: Line, y: number, width: number, areas: Area[], mode:
   return { x, y: top }
 }
 
-// Preserve row boundaries for pagination. Assign each text line to the
-// row containing its bottom, then resume normal flow below the grids.
-function merge(lines: Line[], rows: Part[], text: Part[]) {
+export interface FloatingLine extends Line {
+  // A break leaves this line for the next fragment. A replacement
+  // supplies the remaining cell content at the actual page boundary.
+  reflow?: (room: number, opening: boolean) => FloatingLine[] | 'break' | undefined
+}
+
+// Preserve row boundaries for pagination. Place each text line with
+// the row containing its bottom, keeping the original geometry reusable.
+function merge(lines: Line[], rows: Part[], text: Part[], inset = 0) {
   let bottom = 0,
     index = 0
   function append(part: Part) {
-    const target = part.line
     const limit = end(part)
+    const items: Line['items'] = []
     function move({ line, x, y }: Part) {
-      for (const item of line.items) {
-        item.x += x
-        item.y += y - bottom
-        if (line !== target) target.items.push(item)
-      }
+      for (const item of line.items)
+        items.push({ ...item, x: item.x + x + inset, y: item.y + y - bottom })
     }
     move(part)
     while (text[index] && end(text[index]) <= limit + 0.001) move(text[index++])
-    target.height = limit - bottom
-    lines.push(target)
+    lines.push({ ...part.line, items, height: limit - bottom })
     bottom = limit
   }
   for (const row of rows.sort((a, b) => end(a) - end(b))) append(row)
@@ -187,6 +189,7 @@ function merge(lines: Line[], rows: Part[], text: Part[]) {
 
 export function cellTables(layout: Layout, width: number, grid: number, cell: Cell, mode: number) {
   const tables: ChildTable[] = []
+  let recorded = 0
   const paragraphs = new Map<
     Line,
     { block: Element; lines: Line[]; before: number; after: number }
@@ -200,13 +203,14 @@ export function cellTables(layout: Layout, width: number, grid: number, cell: Ce
       lines.every(
         (line) => !line.pageBreak && line.items.every((item) => item.kind === 'text' && !item.note),
       )
-    )
+    ) {
       paragraphs.set(first, { block, lines, before, after })
+      recorded += lines.length
+    }
   }
-  function place(lines: Line[]) {
+  function place(lines: FloatingLine[], canSplit: boolean) {
     const areas: Area[] = []
-    const rows: Part[] = [],
-      flow: Part[] = []
+    const rows: Part[] = []
     let first = tables.some((t) => value(t.props, 'vertAnchor') !== 'text') ? 1 : tables[0].at
     // Retain the break opportunities above an upward text anchor.
     let top = tableOffset(tables[0].props)
@@ -227,8 +231,63 @@ export function cellTables(layout: Layout, width: number, grid: number, cell: Ce
         y += line.height
       }
     }
+    const flow = wrap(text, areas)
+    merge(lines, rows, flow)
+    // Only defer an independent text anchor followed by plain paragraphs.
+    if (
+      !canSplit ||
+      tables.length !== 1 ||
+      !recorded ||
+      value(tables[0].props, 'vertAnchor') !== 'text' ||
+      index + recorded !== text.length
+    )
+      return
+    const styles = layout.columnStyles
+    const left = cell.margins.left
+    const last = end(rows.at(-1)!)
+    const lift = Math.max(0, cursor - rows[0].y)
+    lines[first].reflow = (room) => {
+      if (last + lift <= room || (!lift && end(rows[0]) > room)) return
+      // Check the unshifted height first. In older modes an upward shift
+      // can survive a break if it leaves the same rows on this page.
+      const moved =
+        lift > 0 && (mode >= 15 || rows.some((row) => end(row) <= room && end(row) + lift > room))
+      const plain: FloatingLine[] = []
+      if (moved)
+        for (const line of text.slice(0, index))
+          plain.push({
+            height: line.height,
+            items: line.items.map((item) => ({ ...item, x: item.x + left })),
+          })
+      const at = plain.length
+      const remaining = (i: number) => rows.slice(i).map((p) => ({ ...p, y: p.y - rows[i].y }))
+      const grid = moved ? remaining(0) : rows
+      merge(plain, grid, moved ? [] : flow.slice(0, index), left)
+      // Intermediate fragments contain only table rows. Delay wrapping
+      // until all remaining rows fit and reuse the original list numbers.
+      for (const [i, row] of rows.entries())
+        plain[at + i].reflow = (room, opening) => {
+          if (!opening) return moved && !i ? 'break' : undefined
+          if (last - row.y > room) return
+          const prior = layout.columnStyles
+          layout.columnStyles = styles
+          try {
+            const result: Line[] = []
+            const area = { ...areas[0], top: 0, bottom: last - row.y }
+            merge(result, remaining(i), wrap(text.slice(index), [area]), left)
+            return result
+          } finally {
+            layout.columnStyles = prior
+          }
+        }
+      return plain
+    }
+    return lift
+  }
+  function wrap(text: Line[], areas: Area[]) {
+    const flow: Part[] = []
     // A page anchor or an upper text gutter can reach earlier paragraphs.
-    cursor = 0
+    let cursor = 0
     for (let i = 0; i < text.length; i++) {
       const line = text[i]
       const p = paragraphs.get(line)
@@ -259,7 +318,7 @@ export function cellTables(layout: Layout, width: number, grid: number, cell: Ce
       flow.push({ line, ...position })
       cursor = position.y + line.height
     }
-    merge(lines, rows, flow)
+    return flow
   }
   return { tables, record, place }
 }

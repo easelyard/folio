@@ -2387,6 +2387,54 @@ test('Word respects paragraph keeps and minimum height in split table rows', asy
   assert.ok(Math.abs(split[1][1].y - split[1][0].y - 32) < 0.01)
 })
 
+test('Word wraps following text beside the last fragment of a nested floating table', async (t) => {
+  const page = await openPage(t)
+  const p = (text) => `<w:p><w:pPr>
+    <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="MS PMincho" w:eastAsia="MS PMincho"/>
+    <w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const table = (width, rows, position = '') => `<w:tbl><w:tblPr>${position}
+    <w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+    <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>
+    ${rows.map((body) => `<w:tr><w:tc>${body}</w:tc></w:tr>`).join('')}</w:tbl>`
+  // Five lines fit per page. A raised table moves intact to the next page.
+  for (const [offset, first, last] of [
+    [0, 'ZPAB', 'C'],
+    [-120, 'ZP', 'ABC'],
+  ]) {
+    const child = table(
+      2400,
+      ['A', 'B', 'C'].map(p),
+      `<w:tblpPr w:horzAnchor="margin" w:vertAnchor="text" w:tblpY="${offset}" w:rightFromText="120"/>`,
+    )
+    const body = table(4000, [p('P') + p('') + child + p('青山白雲春夏秋冬')])
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${p('Z')}${body}${p('E')}
+      <w:sectPr><w:pgSz w:w="8640" w:h="3240"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(
+        `<w:settings xmlns:w="${ns}"><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`,
+      ),
+    })
+    const pages = await render(page, doc)
+    assert.equal(pages.length, 2)
+    assert.equal(selected(pages[0]), first)
+    assert.equal(selected(pages[1]).replace(/\p{Script=Han}/gu, ''), last + 'E')
+    const text = pages[1].filter((item) => /\p{Script=Han}/u.test(item.text))
+    assert.deepEqual(
+      text.map((item) => item.text),
+      ['青山白雲春夏', '秋冬'],
+    )
+    const start = pages[1].find((item) => item.text === last[0])
+    assert.ok(Math.abs(text[0].y - start.y) < 0.15)
+    assert.ok(Math.abs((text[0].x - start.x) * 0.75 - 126.75) < 0.15)
+    assert.ok(Math.abs((text[1].x - start.x) * 0.75 - (offset ? 126.75 : 0)) < 0.15)
+  }
+})
+
 test('Word continues nested rows at independent cell boundaries', async (t) => {
   const page = await openPage(t)
   const p = (text) => `<w:p><w:pPr><w:widowControl w:val="0"/>
