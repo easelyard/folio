@@ -198,7 +198,7 @@ export function indentSize(p: Element, styles: WordStyles, runs: NodeRef[]) {
       continue
     const props = styles.run(get(r, 'rPr'), runs)
     if (enabled(property(props, 'vanish'))) continue
-    const em = runSize(props).em
+    const em = runSize(props, !!styles.complexRun(props)).em
     if (styles.legacy) return em
     const percent = Number(setting(props, 'w')?.replace(/%$/, ''))
     return percent >= 1 && percent <= 600 ? (em * percent) / 100 : em

@@ -108,9 +108,9 @@ export function setting(list: NodeRef[], tag: string, key = 'val') {
 
 // The declared em also sets character indents, before superscript or
 // subscript reduces the displayed glyphs.
-export function runSize(props: NodeRef[]) {
+export function runSize(props: NodeRef[], complex = false) {
   // An authored rPrDefault with no size falls back to ten points.
-  const halfPoints = number(setting(props, 'sz'), 20)
+  const halfPoints = number(setting(props, complex ? 'szCs' : 'sz'), 20)
   return { halfPoints, em: Math.max(1, Math.min(600, (halfPoints * 2) / 3)) }
 }
 
@@ -366,7 +366,7 @@ export class WordStyles {
         : new DOMParser().parseFromString(fallback, 'application/xml').documentElement
     const run = get(defaults, 'rPrDefault')
     this.authoredRunDefaults = !!run
-    this.defaultRun = resolve(run, 'rPr', '<rPr><sz val="24"/></rPr>')
+    this.defaultRun = resolve(run, 'rPr', '<rPr><sz val="24"/><szCs val="24"/></rPr>')
     this.defaultParagraph = resolve(
       get(defaults, 'pPrDefault'),
       'pPr',
@@ -681,10 +681,9 @@ export class WordStyles {
       }
       if (name) return { name, declared: true }
     }
-    if (slot === 'cs') return
-    // Authored run defaults start every omitted text slot at
-    // Times New Roman, including the East Asian slot.
-    if (!this.legacy && this.authoredRunDefaults)
+    // The complex-script slot defaults to Times New Roman. Authored
+    // run defaults also select it for the other omitted slots.
+    if (slot === 'cs' || (!this.legacy && this.authoredRunDefaults))
       return { name: 'Times New Roman', declared: false }
     if (east && this.eastTheme) return this.eastTheme[0]
     const minor = !this.legacy && themeFace(this.theme, false, east, script)
@@ -764,27 +763,30 @@ export class WordStyles {
     return used.has(family) ? 0.5 : average
   }
 
+  complexRun(props: NodeRef[]) {
+    if (this.legacy) return
+    if (enabled(property(props, 'rtl'))) return 'rtl'
+    if (enabled(property(props, 'cs'))) return 'cs'
+  }
+
   runFonts(props: NodeRef[], link: boolean, rotate: boolean, scope?: number, reading = false) {
     const language = this.language(props)
     const script = scriptFor(language)
+    const complex = this.complexRun(props)
+    const options = { link, rotate, complex: !!complex }
     const make = (name: FontRequest, east = false) => {
-      const font = this.createFont(props, name, east, script, link, rotate)
-      if (rtl) font.rtl = true
+      const font = this.createFont(props, name, east, script, options)
+      if (complex === 'rtl') font.rtl = true
       if (scope && font.underline && font.underline !== 'words' && !complex)
         font.underlineScope = scope
       return font
     }
-    const rtl = !this.legacy && enabled(property(props, 'rtl'))
-    const complex = rtl || (!this.legacy && enabled(property(props, 'cs')))
     if (complex) {
-      const cs = this.fontName(props, 'cs', script)
-      if (cs) {
-        const latin = make(cs)
-        return { latin, asian: latin, latinOnly: true }
-      }
+      const latin = make(this.fontName(props, 'cs', script))
+      return { latin, asian: latin, latinOnly: true }
     }
-    const ascii = this.fontName(props, 'ascii', script)!
-    const east = this.fontName(props, 'eastAsia', script)!
+    const ascii = this.fontName(props, 'ascii', script)
+    const east = this.fontName(props, 'eastAsia', script)
     const latin = make(ascii)
     let asian = make(east, true)
     if (this.legacy) {
@@ -795,7 +797,7 @@ export class WordStyles {
         setting(props, 'rFonts', 'asciiTheme') === setting(props, 'rFonts', 'hAnsiTheme')
       return { latin, asian, latinOnly }
     }
-    const high = this.fontName(props, 'hAnsi', script)!
+    const high = this.fontName(props, 'hAnsi', script)
     const same = high.name.toLowerCase() === ascii.name.toLowerCase()
     // MS-OI29500 §2.1.88. An East Asian Times New Roman request
     // with equal ASCII and high ANSI uses only the Latin slot.
@@ -913,7 +915,7 @@ export class WordStyles {
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
     if (chinese || latin.japaneseLanguage || latin.koreanLanguage) latin.eastAsianLanguage = true
     if (chinese && !latinOnly) latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
-    if (latin.japaneseLanguage && !latinOnly && !complex) latin.japaneseLatin = true
+    if (latin.japaneseLanguage && !latinOnly) latin.japaneseLatin = true
     // A hinted quote or em dash selects the East Asian slot. Without
     // the hint a Chinese quote and number can share a high ANSI token.
     const symbolFont = hint
@@ -939,7 +941,7 @@ export class WordStyles {
     let pictographs: Map<string | number, Font> | undefined
     const slot = (segment: string) => {
       const source = ordinarySlot(segment)
-      if (!this.fonts || rotate || complex || source.identity.missingName) return source
+      if (!this.fonts || rotate || source.identity.missingName) return source
       // East Asian hints can split a keycap or BMP modifier sequence
       // across slots. Preserve the original face for those combinations.
       if (
@@ -1081,8 +1083,8 @@ export class WordStyles {
     labelProps?: NodeRef[],
   ): Font {
     const script = scriptFor(this.language(props))
-    const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)!
-    return this.createFont(props, name, east, script, link, false, reference, labelProps)
+    const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)
+    return this.createFont(props, name, east, script, { link, reference, labelProps })
   }
 
   private createFont(
@@ -1090,11 +1092,15 @@ export class WordStyles {
     request: FontRequest,
     east: boolean,
     script: string,
-    link: boolean,
-    rotate: boolean,
-    reference = false,
-    labelProps?: NodeRef[],
+    options: {
+      link: boolean
+      rotate?: boolean
+      complex?: boolean
+      reference?: boolean
+      labelProps?: NodeRef[]
+    },
   ): Font {
+    const { link, rotate, complex, reference, labelProps } = options
     const sizeProps = labelProps ?? props
     // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
     // inherited CHPX without changing the font selected for the run.
@@ -1106,8 +1112,10 @@ export class WordStyles {
     const japaneseText = this.legacy
       ? this.compressPunctuation && legacyLid === 0x0411
       : east && japanese
-    const bold = enabled(property(props, 'b')),
-      italic = enabled(property(props, 'i'))
+    // w:rtl and w:cs use their own size and emphasis cascade,
+    // even for Latin text. Paragraph direction alone has no effect.
+    const bold = enabled(property(props, complex ? 'bCs' : 'b')),
+      italic = enabled(property(props, complex ? 'iCs' : 'i'))
     const resolved = this.resolver.resolveFace(request.name, bold, italic)
     const choice = fontIdentity(resolved.name, this.pkg.fonts, bold, italic)
     const primary =
@@ -1201,7 +1209,7 @@ export class WordStyles {
         if (!other.alias && (other.family === key || shared)) legacyTextCell = cell
       }
     }
-    const { halfPoints, em: base } = runSize(sizeProps)
+    const { halfPoints, em: base } = runSize(sizeProps, complex)
     // §17.3.2.19 uses a half-point threshold in the run cascade. Zero
     // cancels inherited kerning. DOC defaults it off (MS-DOC §2.6.1).
     const shapeLatin = !east && (!alias || !!identity.embedded)

@@ -3284,6 +3284,33 @@ test('Word keeps Arial advances for Hebrew and Arabic when the host substitutes 
   }
 })
 
+test('Word uses independent complex-script size and emphasis for run text and indents', async (t) => {
+  const page = await openPage(t)
+  const p = (properties, size = '<w:szCs w:val="28"/>') => `<w:p>
+   <w:pPr><w:bidi/><w:ind w:firstLineChars="100"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
+   <w:sz w:val="18"/>${size}${properties}</w:rPr><w:t>שלום עולם</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('<w:rtl/><w:b/>')}${p('<w:cs/><w:bCs/>')}${p('<w:b/><w:bCs w:val="0"/>')}
+    ${p('<w:rtl/><w:b/>', '')}
+    <w:sectPr><w:pgSz w:w="5840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(
+    items.map((item) => item.text),
+    Array(4).fill('שלום עולם'),
+  )
+  // The first-line indent is one em of the first run.
+  for (const [i, item] of items.entries()) {
+    const size = [14, 14, 9, 12][i]
+    const width = (([1, 2].includes(i) ? 51.551 : 49.412) * size) / 12
+    assert.ok(Math.abs(item.width * 0.75 - width) < 0.2)
+    assert.ok(Math.abs((item.x + item.width) * 0.75 + size - 256) < 0.05)
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'
