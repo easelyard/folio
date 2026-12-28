@@ -31,6 +31,11 @@ export type Run = {
   text: string
   caps?: string
   displayText?: string
+  rtlLanguage?: 'arabic' | 'other'
+  numericKern?: boolean
+  rtlInk?: boolean
+  // Search and selection retain the logical fragment after visual sorting.
+  logical?: string
   font: MeasuredFont
   // Inline symbol slots retain the surrounding run's baseline.
   cellFont?: MeasuredFont
@@ -192,7 +197,13 @@ function family(
   const yuGothic = /^(?:Yu Gothic|游ゴシック)$/i.test(alias ?? name ?? '')
   const meiryoUI = !alias && identity.family === 'Meiryo UI'
   const meiryoLatin = !ea && !alias && (meiryoUI || identity.family === 'Meiryo')
+  const langTag = slide && !ea ? (language ?? '') : ''
   return {
+    rtlLanguage: /^(?:ar|fa|ur|ps|sd|ug)(?:-|$)/i.test(langTag)
+      ? ('arabic' as const)
+      : /^(?:he|iw|yi|syr|dv)(?:-|$)/i.test(langTag)
+        ? ('other' as const)
+        : undefined,
     identity,
     face:
       prefix +
@@ -320,6 +331,7 @@ export interface TextFrame {
   wrap: boolean
   width: number
   rightInset: number
+  bidiBudget?: number
 }
 
 export function isDiagramText(frame: TextFrame) {
@@ -433,14 +445,15 @@ export function runFormat(
     const size = Math.min(2048, Math.max(1, pt(scaled)))
     const shift = percentage(first(rs, 'baseline'), 'baseline', 0) * size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin } = family(
-      faces,
-      theme,
-      ea,
-      role === 'major' || (role !== 'minor' && title),
-      rs,
-      slideMetrics && (!vertical || vertical === 'horz') ? (cell ? 'cell' : 'shape') : undefined,
-    )
+    const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin, rtlLanguage } =
+      family(
+        faces,
+        theme,
+        ea,
+        role === 'major' || (role !== 'minor' && title),
+        rs,
+        slideMetrics && (!vertical || vertical === 'horz') ? (cell ? 'cell' : 'shape') : undefined,
+      )
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')
     // Presentation baseline shifts use two thirds of the authored size.
@@ -493,6 +506,7 @@ export function runFormat(
         : undefined
     return {
       text: '',
+      rtlLanguage,
       caps,
       font: metrics,
       reduced: reduced
@@ -609,7 +623,7 @@ export function listLayout(
     }
     row.bullet = { ...b, offset, rtl }
   }
-  return { marker, margin, right, firstLeft: margin + (marker ? 0 : indent), attach, reverse }
+  return { rtl, marker, margin, right, firstLeft: margin + (marker ? 0 : indent), attach, reverse }
 }
 
 function bulletFamily(theme: Theme, face: string, script: string) {

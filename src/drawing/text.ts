@@ -280,8 +280,9 @@ function draw(
 }
 
 function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
-  const decorate = r.shadow || r.font.kerning || r.outline
+  const decorate = r.rtlInk || r.shadow || r.font.kerning || r.outline
   if (decorate) c.save()
+  if (r.rtlInk) c.direction = 'rtl'
   // Paint both ink layers in the same glyph pass and shadow mask.
   const outline = r.outline?.(c)
   if (r.shadow) applyShadow(c, r.shadow, r.size)
@@ -332,7 +333,8 @@ function drawRun(c: Context, r: Run, x: number, y: number, columnCenter?: number
     c.rotate(angle)
     paintAdvance(c, glyphs, r.font, left, baseline, r.measured, factor, outline)
     c.restore()
-  } else if (r.text !== '\t') paintAdvance(c, glyphs, r.font, x, y, r.measured, factor, outline)
+  } else if (glyphs && r.text !== '\t')
+    paintAdvance(c, glyphs, r.font, x, y, r.measured, factor, outline)
   if (r.underline) {
     underline(c, r, x, y + r.size * 0.1)
     c.fillStyle = r.brush ?? r.ink
@@ -697,7 +699,7 @@ export function text(
           drawFormula(page, run.box, x, baseline, run.width)
           start = x + run.width
         } else {
-          fragment += run.text
+          fragment += run.logical ?? run.text
           draw(c, run, x, baseline, row.columnCenter, fonts, bevel)
         }
         x += run.width

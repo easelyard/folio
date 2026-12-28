@@ -653,3 +653,95 @@ test('a slide camera projects the cropped picture and frame as one plane', async
   ])
   assert.ok(samples.slice(3).every(([r, g, b]) => r === g && Math.abs(r - 127) <= 1 && b === 255))
 })
+
+test('bidirectional slide text keeps logical selections, shaped ink and highlights', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const bytes = zipSync({
+    'ppt/presentation.xml':
+      strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">
+    <p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst>
+    <p:sldSz cx="4572000" cy="2667000"/></p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
+    <Relationship Id="a" Type="${rel}/slide" Target="s.xml"/></Relationships>`),
+    'ppt/s.xml':
+      strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
+    <p:sp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="4572000" cy="2667000"/></a:xfrm></p:spPr>
+    <p:txBody><a:bodyPr wrap="none"/>
+    <a:p><a:pPr><a:defRPr lang="he-IL"/></a:pPr><a:r><a:t>שלום 12</a:t></a:r>
+    <a:r><a:t>.34% </a:t></a:r><a:r><a:rPr><a:highlight><a:srgbClr val="00FF00"/></a:highlight></a:rPr>
+    <a:t>עולם</a:t></a:r></a:p>
+    <a:p><a:pPr rtl="1"><a:defRPr lang="he-IL"/></a:pPr><a:r><a:t>שלום ID-42 עולם</a:t></a:r></a:p>
+    <a:p><a:pPr><a:defRPr lang="ar-SA"/></a:pPr><a:r><a:t>م</a:t></a:r>
+    <a:r><a:rPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr>
+    <a:t>رحبا بكم</a:t></a:r></a:p>
+    <a:p><a:pPr rtl="1"/><a:r><a:rPr lang="en-US"/><a:t>שלום ID-42 עולם</a:t></a:r></a:p>
+    <a:p><a:r><a:rPr lang="he-IL"/><a:t>[UV] Red</a:t></a:r></a:p>
+    <a:p><a:pPr rtl="1"/><a:r><a:rPr lang="he-IL"/><a:t>[UV] Red</a:t></a:r></a:p>
+    <a:p><a:r><a:rPr lang="he-IL"/><a:t>אב (42) Tap</a:t></a:r></a:p>
+    <a:p><a:r><a:rPr lang="he-IL"/><a:t>אב (B-2) - Tap</a:t></a:r></a:p>
+    </p:txBody></p:sp></p:spTree></p:cSld></p:sld>`),
+  })
+  const { items, ink, highlight } = await page.evaluate(
+    async ({ module, bytes }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openDocument } = await import(url)
+      URL.revokeObjectURL(url)
+      const deck = await openDocument(new Uint8Array(bytes))
+      const c = document.createElement('canvas').getContext('2d')
+      c.canvas.width = 480
+      c.canvas.height = 280
+      const ink = []
+      let highlight
+      const at = (x, y) => c.getTransform().transformPoint(new DOMPoint(x, y))
+      c.fillText = (text, x, y) => {
+        const pt = at(x, y)
+        if (text.trim()) ink.push({ text, x: pt.x, y: pt.y, dir: c.direction })
+      }
+      c.fillRect = (x, y) => {
+        if (c.fillStyle === '#00ff00') highlight = at(x, y).x
+      }
+      const items = await deck.renderPage(0, c.canvas)
+      deck.dispose()
+      return { items: items.map((i) => i.text), ink, highlight }
+    },
+    { module, bytes: [...bytes] },
+  )
+  assert.deepEqual(items, [
+    'שלום 12.34% עולם',
+    'שלום ID-42 עולם',
+    'مرحبا بكم',
+    'שלום ID-42 עולם',
+    '[UV] Red',
+    '[UV] Red',
+    'אב (42) Tap',
+    'אב (B-2) - Tap',
+  ])
+  ink.sort((a, b) => a.y - b.y || a.x - b.x)
+  const rows = new Map()
+  for (const { text, y } of ink) rows.set(y, (rows.get(y) ?? '') + text)
+  assert.deepEqual(
+    [...rows.values()],
+    [
+      'עולם12.34%שלום',
+      'עולם42ID-שלום',
+      'بكم\u200dرحبام\u200d',
+      'עולםID-42שלום',
+      'deR]VU[',
+      'deR]VU[',
+      ')42(אבTap',
+      'paT-)2-B(אב',
+    ],
+  )
+  assert.equal(ink.find((i) => i.text === 'م\u200d').dir, 'rtl')
+  assert.deepEqual(
+    ink.filter((i) => i.text === ']').map((i) => i.dir),
+    ['ltr', 'rtl'],
+  )
+  assert.equal(ink[0].x, highlight)
+})

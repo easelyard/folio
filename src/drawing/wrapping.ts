@@ -1,3 +1,5 @@
+import { bidiScript } from '../render/bidi.js'
+import { joinText, scriptWidth } from './bidi.js'
 import { attr, children, num, px, yes, type NodeRef } from '../container/package.js'
 import { fallbackCalibration } from '../render/advances.js'
 import { bundledFamilies, calibriStack } from '../fonts/family.js'
@@ -200,6 +202,7 @@ export function lineBuilder(
   ps: NodeRef[],
   list: ReturnType<typeof listLayout>,
   presentation: boolean,
+  slideBidi: boolean,
 ) {
   const { c, width, wrap, vertical, styles } = frame
   const pp = ps[0]
@@ -242,7 +245,9 @@ export function lineBuilder(
   const lines = [row]
   const hanging = slideLtr && row.left < margin
   const tabs = paragraphTabs(ps, hanging ? margin : undefined)
+  let afterRtl = false
   const newline = () => {
+    afterRtl = false
     tabs.finish(row)
     row = makeRow(margin)
     lines.push(row)
@@ -256,19 +261,25 @@ export function lineBuilder(
       row.height = tail.height
     }
   }
+  const wordStart = slideBidi
+    ? /^[\p{Script=Latin}\p{Script=Hebrew}\p{Script=Arabic}\p{M}\p{Nd}]/u
+    : /^[\p{Script=Latin}\p{M}\p{Nd}]/u
+  const wordEnd = slideBidi
+    ? /[\p{Script=Latin}\p{Script=Hebrew}\p{Script=Arabic}\p{M}\p{Nd}]$/u
+    : /[\p{Script=Latin}\p{M}\p{Nd}]$/u
   // A formatting change is not a word boundary. Only revisit the tail
   // on overflow, retaining its exact advances, ink and search text.
   function carryWord(token: string, len: number) {
-    if (!/^[\p{Script=Latin}\p{M}\p{Nd}]/u.test(token)) return false
+    if (!wordStart.test(token)) return false
     let start = row.runs.length
     let advance = 0
     while (start) {
       const prev = row.runs[start - 1]
-      if (prev.box || !/[\p{Script=Latin}\p{M}\p{Nd}]$/u.test(prev.text)) break
+      if (prev.box || !wordEnd.test(prev.text)) break
       advance += prev.width
       if (advance + len > room + 1e-9) return false
       start--
-      if (!/^[\p{Script=Latin}\p{M}\p{Nd}]/u.test(prev.text)) break
+      if (!wordStart.test(prev.text)) break
     }
     if (!start || start === row.runs.length) return false
     const tail = row.runs.splice(start)
@@ -286,6 +297,7 @@ export function lineBuilder(
   function addEquation(style: Run, box: Formula) {
     const length = Math.min(box.width, Math.max(1, width - margin - right))
     if (wrap && row.runs.length && row.left + row.width + length > width - right) newline()
+    afterRtl = false
     row.runs.push({ ...style, box, width: length })
     row.width += length
     row.height = Math.max(row.height, style.size)
@@ -371,21 +383,34 @@ export function lineBuilder(
     let numeric: Run | undefined
     let offset = 0
     const add = (token: string, style: Run, split = true, path = false) => {
+      const script = slideBidi && bidiScript.test(token)
       const measured = measureToken(
         c,
         style.displayText ?? token,
         style,
         style === asian,
         !!approximate,
-        style === latin ? widths : undefined,
+        !script && (style === latin || style.numericKern) ? widths : undefined,
       )
       if (style.displayText) {
         measured.displayText = style.displayText
         measured.text = token
       }
+      if (script) scriptWidth(frame, measured)
+      // Spaces touching a right-to-left span travel with that span. They
+      // are not part of a Latin kerning pair on either side.
+      if (
+        slideBidi &&
+        token === ' ' &&
+        measured.font.kerning &&
+        (afterRtl || (style.rtlLanguage && bidiScript.test(content[offset] ?? nextChar ?? '')))
+      )
+        measured.font = { ...measured.font, kerning: undefined }
       const len = measured.width
       const previous = row.runs.at(-1)
-      const delta = previous ? tokenKerning(frame, previous, measured, widths) : 0
+      const joined = previous && measured.rtlInk ? joinText(frame, previous, measured) : undefined
+      const delta =
+        joined?.delta ?? (previous ? tokenKerning(frame, previous, measured, widths) : 0)
       // Fit the complete Latin span in whole PowerPoint master units.
       // Keep fractional pair spacing for layout and ink after the break.
       const span = row.width + len + delta
@@ -395,7 +420,7 @@ export function lineBuilder(
         const word = style.latinLayout === 'shape' ? fit(len) : len
         if (split && token.length > 1 && (splitLatin || exceeds(word, room, precise))) {
           if (path) splitPath(token)
-          else if (slideHorizontal && kinsoku) {
+          else if (script || (slideHorizontal && kinsoku)) {
             for (const { segment } of graphemes.segment(token)) add(segment, style, false)
           } else for (const letter of token) add(letter, style, false)
           return
@@ -434,18 +459,37 @@ export function lineBuilder(
         if (row.runs.length && !canHang) {
           const join =
             slideHorizontal && !splitLatin && split && (style === latin || style === numeric)
-          if (!join || !carryWord(token, explicitPairs(measured) ? len + delta : len))
+          if (!join || !carryWord(token, joined || explicitPairs(measured) ? len + delta : len)) {
+            // A styled piece may fit on its own when the complete word
+            // cannot. Break it at the same graphemes as unstyled text.
+            if (
+              join &&
+              script &&
+              previous?.rtlInk &&
+              token.length > 1 &&
+              wordEnd.test(previous.text) &&
+              wordStart.test(token)
+            ) {
+              for (const { segment } of graphemes.segment(token)) add(segment, style, false)
+              return
+            }
             breakBefore(token, len + delta, !!kinsoku)
+          }
         }
       }
       // Apply the delta only when the pair ended up on the same line.
-      if (delta && previous && previous === row.runs.at(-1)) {
+      if (joined && previous === row.runs.at(-1)) row.width += joined.apply()
+      else if (delta && previous && previous === row.runs.at(-1)) {
         previous.width += delta
         row.width += delta
       }
       if (style.nominal) style.nominal = style.nominal.subarray(token.length)
+      if (slideBidi && token.trim()) {
+        if (!style.rtlLanguage) afterRtl = script && bidiScript.test(token.at(-1)!)
+        else if (/\p{L}/u.test(token)) afterRtl = script
+      }
       row.runs.push(measured)
-      row.width += len
+      row.width += measured.width
       row.height = Math.max(row.height, style.size)
     }
     // Prefer a space, dash or East Asian boundary to a forced split in a
@@ -502,6 +546,7 @@ export function lineBuilder(
       if (symbol) add(token, symbol, false)
       else if (token === '\n') newline()
       else if (token === '\t') {
+        afterRtl = false
         tabs.insert(row, latin)
         // PowerPoint uses the stop for width and the tab's run size
         // for line height, including percentage paragraph spacing.
@@ -550,8 +595,13 @@ export function lineBuilder(
           }
         }
         // Classify before splitting on slash so address paths never qualify.
+        // Number fields keep their own digit pairs even when Latin words
+        // use isolated advances in a right-to-left paragraph.
         let style = latin
-        if (
+        if (latin.numericKern && numericField.test(token)) {
+          numeric ??= { ...latin, font: { ...latin.font, kerning: 'normal' } }
+          style = numeric
+        } else if (
           horizontal &&
           !latin.meiryoWidths &&
           latin.meiryoDigits &&

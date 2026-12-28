@@ -1,3 +1,5 @@
+import { bidiScript } from '../render/bidi.js'
+import { orderLine } from './bidi.js'
 import { readyFont } from '../fonts/ready.js'
 import { yaheiMarks } from '../fonts/romanAdvances.js'
 import { prepareRomanWidths, romanMark } from './tokenMetrics.js'
@@ -109,6 +111,7 @@ function wrapParagraph(
     ps,
     list,
     presentation,
+    !!advances,
   )
   const runStyle = runFormat(frame, defs, scale, presentation, slideMetrics)
 
@@ -195,6 +198,7 @@ function wrapParagraph(
     han ||= simpleHan && /\p{Script=Han}/u.test(text)
     return text
   })
+  const bidi = !!advances && texts.some((t) => bidiScript.test(t))
   // A missing threshold leaves diagram shaping to the browser.
   // Distinguish it from an explicit zero, which disables kerning.
   let inheritedKern = diagram ? number(defs, 'kern', -1) : 0
@@ -257,16 +261,18 @@ function wrapParagraph(
     const content = typeface ? symbolText(raw, typeface) : raw
     // Only the final token needs a lookahead across formatting boundaries.
     let nextChar: string | undefined
-    if (latin.meiryoDigits && /\d$/.test(content)) {
+    if ((latin.meiryoDigits && /\d$/.test(content)) || (bidi && content.endsWith(' '))) {
       for (let j = index + 1; j < runs.length; j++) {
         if (!['r', 'fld'].includes(runs[j].localName)) break
         nextChar = texts[j][0]
         if (nextChar) break
       }
     }
-    // An explicit zero switches off inherited kerning.
+    // The RTL language and paragraph together suppress Latin pair spacing.
+    // An explicit zero also switches off inherited kerning.
     const threshold = num(rp, 'kern', inheritedKern)
-    const kern = threshold > 0 && Math.round(latin.size * 75) >= threshold
+    const eligible = threshold > 0 && Math.round(latin.size * 75) >= threshold
+    const kern = eligible && !(advances && list.rtl && latin.rtlLanguage)
     // Custom faces in tables retain their own shaping. Keep complex
     // paragraphs on the cell layout path as well.
     const { alias, embedded, family, name } = latin.font.identity
@@ -296,7 +302,14 @@ function wrapParagraph(
     }
     // Tracking follows nominal glyph rounding. Preserve the original
     // shaping path for aliases, embedded faces and complex text.
-    const plainLatin = simple && device && regular
+    const plainLatin =
+      (simple ||
+        (bidi &&
+          plainFace &&
+          frame.theme.fonts &&
+          !documentCells(frame.theme.fonts).declaredCss(name))) &&
+      device &&
+      regular
     let widths: GlyphWidths | undefined
     if (
       advances &&
@@ -351,6 +364,7 @@ function wrapParagraph(
     const setKerning = widths || (diagram && plainLatin && threshold >= 0)
     if (setKerning) {
       latin.font = { ...latin.font, kerning: kern ? 'normal' : 'none' }
+      if (eligible && !kern && plainFace && !latin.meiryoDigits) latin.numericKern = true
       // Suppress optional Latin ligatures independently of pair kerning.
       c.save()
       c.textRendering = 'optimizeSpeed'
@@ -482,16 +496,7 @@ function baselineRatio(
   return ratio
 }
 
-function alignLine(
-  line: Row,
-  align: string,
-  width: number,
-  last: boolean,
-  keepHighlight: boolean,
-  rtlMargin?: number,
-  keepBlanks = false,
-  space?: { left: number; right: number },
-) {
+function trimLine(line: Row, keepHighlight: boolean) {
   // Keep the full text for copying. Only the background needs the
   // measured runs through the last highlighted blank.
   let end = line.runs.length
@@ -518,6 +523,19 @@ function alignLine(
     }
     line.width -= trailing
   }
+  return trailing
+}
+
+function alignLine(
+  line: Row,
+  align: string,
+  width: number,
+  last: boolean,
+  trailing: number,
+  rtlMargin?: number,
+  keepBlanks = false,
+  space?: { left: number; right: number },
+) {
   let extra = width - line.left - line.width
   if (rtlMargin !== undefined) {
     line.left = rtlMargin
@@ -759,12 +777,16 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       }
       line.top = y + above
       y += above + below
+      // Remove logical trailing blanks before ordering the ink. Distribute
+      // spacing between visual neighbors, never after the final glyph.
+      const trailing = trimLine(line, horizontal && !!frame.output)
+      if (slideMetrics && horizontal && frame.output) orderLine(frame, line, list.rtl)
       alignLine(
         line,
         align,
         width - right - separator - (centeredEquation ? size * 0.224 : 0),
         line === lines.at(-1),
-        horizontal && !!frame.output,
+        trailing,
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',
         space,
