@@ -5,7 +5,7 @@ import {
   verticalMarkOffset,
 } from '../render/advances.js'
 import { metricFace, textCell, type DesignCell } from '../fonts/metrics.js'
-import { fallbackCell } from '../fonts/fallback.js'
+import { documentCells, fallbackCell } from '../fonts/fallback.js'
 import { drawFormula } from './math.js'
 import { layoutCanvas, prepareText, record, type PaintContext } from '../render/pages.js'
 import { children, get, num, px, yes, type NodeRef } from '../container/package.js'
@@ -197,7 +197,77 @@ function paintInnerShadow(c: Context, r: Run, x: number, y: number, paint: (ctx:
   mask.inside(ink, dx * scale, dy * scale, blur * scale * 0.85)
 }
 
-function draw(c: Context, r: Run, x: number, y: number, columnCenter?: number) {
+// PowerPoint adds a lighter synthetic stroke than the browser. Use the
+// regular cut only for verified local faces, after layout has fixed the
+// positions. Other effects keep their own ink and shadow handling.
+function simulatedInk(r: Run, fonts: NonNullable<Theme['fonts']>): Run | undefined {
+  const { font } = r
+  const { identity } = font
+  if (
+    !identity.bold ||
+    identity.italic ||
+    identity.alias ||
+    identity.embedded ||
+    identity.missingName ||
+    !font.face.startsWith('bold ')
+  )
+    return
+  if (
+    r.brush ||
+    r.reduced ||
+    r.outline ||
+    r.reflection ||
+    r.innerShadow ||
+    r.shift ||
+    !/^#[0-9a-f]{6}(?:ff)?$/i.test(r.ink)
+  )
+    return
+  if (
+    !/^[\p{Script=Latin}\p{Nd}\p{P}\p{Zs}]+$/u.test(r.displayText ?? r.text) ||
+    !documentCells(fonts).simulatedBold(identity.name.trim())
+  )
+    return
+  return {
+    ...r,
+    shadow: undefined,
+    font: { ...font, face: font.face.slice(5) },
+    outline(pen) {
+      pen.strokeStyle = r.ink
+      pen.lineJoin = 'round'
+      pen.setLineDash([])
+      pen.lineWidth = font.size / 64
+      return true
+    },
+  }
+}
+
+function draw(
+  c: Context,
+  r: Run,
+  x: number,
+  y: number,
+  columnCenter?: number,
+  fonts?: Theme['fonts'],
+) {
+  const ink = fonts && simulatedInk(r, fonts)
+  if (ink) {
+    if (!r.shadow) return drawRun(c, ink, x, y)
+    // A single mask casts one shadow for the fill and its stroke.
+    const s = r.font.size
+    const layer = effectMask(c, x - s, y - 1.5 * s, r.width + 2 * s, 2.5 * s)
+    if (layer) {
+      prepareText(layer.ctx, 'alphabetic')
+      drawRun(layer.ctx, ink, x, y)
+      c.save()
+      try {
+        applyShadow(c, r.shadow, s)
+        layer.draw()
+      } finally {
+        c.restore()
+      }
+      return
+    }
+  }
   drawRun(c, r, x, y, columnCenter)
   if (r.innerShadow)
     paintInnerShadow(c, r, x, y - r.shift, (ctx) =>
@@ -517,6 +587,7 @@ export function text(
       c.rotate(angle)
       c.translate(-w / 2, -h / 2)
     }
+    const fonts = !turn && isSlideShape(frame) ? theme.fonts : undefined
     let tile: HTMLCanvasElement | undefined
     for (const row of rows) {
       if (hidden?.(row.paragraph ?? 0)) continue
@@ -621,7 +692,7 @@ export function text(
           start = x + run.width
         } else {
           fragment += run.text
-          draw(c, run, x, baseline, row.columnCenter)
+          draw(c, run, x, baseline, row.columnCenter, fonts)
         }
         x += run.width
       }

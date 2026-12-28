@@ -1,6 +1,6 @@
 import { readyFont, refreshFonts } from './ready.js'
 import type { FontMetricWarning, OpenOptions } from '../api.js'
-import { fontAvailable, measureBounds } from './probe.js'
+import { fontAvailable, measureBounds, syntheticBold } from './probe.js'
 import { invokeWarning } from '../warnings.js'
 import type { LatinWidths } from './latinWidths.js'
 import { aptosDisplay, aptosDisplayBold } from './latinWidthData.js'
@@ -390,6 +390,17 @@ class DocumentCells {
     } catch {
       return false
     }
+  }
+
+  private readonly simulations = new Map<string, boolean>()
+  simulatedBold(name: string) {
+    const cache = this.simulations
+    const known = cache.get(name)
+    if (known !== undefined) return known
+    if (cache.size >= limit || !this.localFamily(name) || !this.layout.context) return false
+    const result = syntheticBold(this.layout.context, primaryFont(name) + ', ')
+    cache.set(name, result)
+    return result
   }
 
   // Private names created by the caller-supplied face loader.
