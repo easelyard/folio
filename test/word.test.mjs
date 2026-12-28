@@ -2202,6 +2202,60 @@ test('Word keeps fallback ideographs together in a Latin-only run', async (t) =>
   assert.ok(Math.abs(width(rows[10]) - 106) < 0.1)
 })
 
+test('Word wraps slash-separated text as one word after Japanese punctuation', async (t) => {
+  const page = await openPage(t)
+  const run = (text) => `<w:r><w:rPr>
+   <w:rFonts w:ascii="MS Gothic" w:hAnsi="MS Gothic" w:eastAsia="MS Gothic"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/>
+ </w:rPr><w:t>${text}</w:t></w:r>`
+  const paragraph = (
+    parts,
+    props = '',
+  ) => `<w:p><w:pPr>${props}<w:spacing w:line="340" w:lineRule="exact"/>
+  <w:ind w:left="1174"/></w:pPr>${parts.map(run).join('')}</w:p>`
+  const lead = '青山'.repeat(14) + '春'
+  const link = '[https://demo.invalid/echo/lamp/]'
+  const tail = '風'.repeat(53)
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml':
+      strToU8(`<w:settings xmlns:w="${ns}"><w:characterSpacingControl w:val="doNotCompress"/>
+  <w:compat><w:balanceSingleByteDoubleByteWidth/><w:doNotLeaveBackslashAlone/><w:useFELayout/>
+  <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${paragraph([lead + '）' + link + tail])}
+   ${paragraph([lead + 'し', link.slice(0, 8), link.slice(8)], '<w:jc w:val="both"/>')}
+   ${paragraph([lead + '（alpha/beta/gamma'])}
+   ${paragraph([lead + '。!' + link])}
+   ${paragraph([lead + '）alpha-beta/gamma'])}
+   ${paragraph([lead + '）' + link], '<w:wordWrap w:val="0"/>')}
+   ${paragraph([lead + '）', ...link], '<w:wordWrap w:val="0"/><w:jc w:val="both"/>')}
+  <w:sectPr><w:pgSz w:w="10800" w:h="14400"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  // 34 full cells fit. Keeping the URL intact adds a fourth line.
+  assert.deepEqual(textLines(items).map(selected), [
+    lead + '）',
+    link + tail.slice(0, 17),
+    tail.slice(17, 51),
+    tail.slice(51),
+    lead + 'し',
+    link,
+    lead,
+    '（alpha/beta/gamma',
+    lead.slice(0, -1),
+    '春。!' + link,
+    lead + '）alpha-',
+    'beta/gamma',
+    lead + '）' + link.slice(0, 8),
+    link.slice(8),
+    lead + '）' + link.slice(0, 8),
+    link.slice(8),
+  ])
+})
+
 test('Word wraps hyphens across formatted runs in paragraphs and table cells', async (t) => {
   const page = await openPage(t)
   const paragraph = (parts, right = 0, letters = false) =>

@@ -2,7 +2,7 @@ import { joinRuns } from './bidi.js'
 import { gbCell } from './fontSlots.js'
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
-import { cellHeight, sideInset, sameBorder, printerSpacing } from './characters.js'
+import { cellHeight, sideInset, sameBorder, printerSpacing, type TextItem } from './characters.js'
 import {
   hangable,
   japaneseHang,
@@ -91,6 +91,10 @@ export function lineBuilder(
   // shrink. A justified line can still double their width.
   const rules = lineBreakRules(style)
   const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
+  // Apply the Western closing set at the start of the word, then
+  // the Japanese rules between any preceding punctuation marks.
+  const joinsJapaneseWord = (item: TextItem, next: string) =>
+    noBreak(item.text, next, false, item.font, !east.test(next))
   const distributeWords =
     compressJapanese && !classicJapanese && balanceWidths && align === 'distribute'
   const balancedPrefix = !classicJapanese && balanceWidths && (align === 'both' || distributeWords)
@@ -879,7 +883,13 @@ export function lineBuilder(
     const attachedMark = rules.attachedMark(text, font)
     // U+2011 (w:noBreakHyphen) joins both neighbours.
     const linked = prior === '‑' || text.startsWith('‑') || (attachedMark && kinsoku)
-    const continuation = western && split && rules.continuesWord(text, prior, previous)
+    // With letter wrapping, a new run does not rejoin a Western word.
+    const japaneseLatin = !classicJapanese && font.japaneseLatin
+    const continuation =
+      western &&
+      split &&
+      !(style.wrapping.betweenLetters && japaneseLatin) &&
+      rules.continuesWord(text, prior, previous)
     const afterBracket = rules.afterBracket(prior, font)
     const plainJapanese =
       (japaneseText || (western && (legacy ? unspaced : plainRun))) && !tabField && savedAt < 0
@@ -1456,7 +1466,11 @@ export function lineBuilder(
       }
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
-      const { wholeWords, betweenLetters, wordEnd, latinWords } = style.wrapping
+      const { wholeWords, betweenLetters, latinWords } = style.wrapping
+      // Japanese layout keeps Western words intact across slashes and runs,
+      // even when punctuation or inter-script spaces can compress.
+      const japaneseWord =
+        wholeWords && japaneseLatin && /^[!-~]+$/.test(text) ? joinsJapaneseWord : undefined
       const fallbackWord = latinWords && font.latinOnly && (east.test(text) || east.test(prior))
       const start =
         plain &&
@@ -1464,13 +1478,14 @@ export function lineBuilder(
         // break group. A Latin word can still carry its quote with it.
         !(kinsoku && edge.closing && gbCell(text, font) && /\p{Script=Han}/u.test(prior)) &&
         (fallbackWord ||
+          japaneseWord ||
           !japanese ||
           (!classicJapanese &&
             !punctuationSpacing &&
             font.chineseLanguage &&
             /^\p{Script=Latin}/u.test(text))) &&
         (wholeWords || fallbackWord || (font.koreanLanguage && betweenLetters))
-          ? wholeWordStart(cursor.items, text, end - left, wordEnd, wholeWords, font.latinOnly)
+          ? wholeWordStart(cursor.items, text, end - left, style.wrapping, font, japaneseWord)
           : -1
       if (start > 0) {
         wrapAt(start)

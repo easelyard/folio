@@ -1,19 +1,23 @@
 import type { TextItem } from './characters.js'
 import { fitsGroup } from './japanese.js'
 import type { Item } from './model.js'
+import type { paragraphStyle } from './paragraphStyle.js'
 import type { Font } from './styles.js'
 import { east, wordUnits } from './typography.js'
 
-export function plainText(item: Item, allowShift = false): item is TextItem {
+function movableText(item: Item, allowShift = false): item is TextItem {
   return (
     item.kind === 'text' &&
     !item.note &&
     !item.fitted &&
-    (!item.shrink || item.text === ' ') &&
     !item.font.vertical &&
     !item.font.border &&
     (allowShift || !item.font.shift)
   )
+}
+
+export function plainText(item: Item, allowShift = false): item is TextItem {
+  return movableText(item, allowShift) && (!item.shrink || item.text === ' ')
 }
 
 export function afterSpaces(items: Item[], index = 0) {
@@ -37,15 +41,15 @@ export function wholeWordStart(
   items: Item[],
   text: string,
   room: number,
-  wordEnd: RegExp,
-  hangul: boolean,
-  latinOnly = false,
+  { wordEnd, wholeWords }: ReturnType<typeof paragraphStyle>['wrapping'],
+  { latinOnly }: Font,
+  japanese?: (item: TextItem, next: string) => boolean,
 ) {
   // In the Latin-only slot a fallback ideograph remains part of
   // its space-delimited word, even across a change of typeface.
   const wordPart = latinOnly
     ? /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]+$/u
-    : hangul
+    : wholeWords
       ? mixedWord
       : westernWord
   if (!wordPart.test(text)) return -1
@@ -53,6 +57,7 @@ export function wholeWordStart(
   let start = items.length
   while (start) {
     const item = items[start - 1]
+    if (japanese && item.kind === 'text' && item.font.japanese && east.test(item.text)) break
     if (!plainText(item)) return -1
     // A fallback word can leave even its leading spaces on the
     // previous line. Narrow and nonbreaking spaces stay attached.
@@ -76,6 +81,20 @@ export function wholeWordStart(
     room -= item.width
     if (room < -0.01) return -1
     start--
+  }
+  // The first Western character still observes kinsoku at the Japanese
+  // boundary. Even a mark with a compressible bearing can move with it.
+  if (japanese) {
+    const first = items[start]
+    let next = first?.kind === 'text' ? first.text[0] : text[0]
+    while (start) {
+      const item = items[start - 1]
+      if (!movableText(item) || !item.font.japanese || !japanese(item, next)) break
+      room -= item.width
+      if (room < -0.01) return -1
+      next = item.text
+      start--
+    }
   }
   return start
 }
