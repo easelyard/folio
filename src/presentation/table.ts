@@ -172,7 +172,10 @@ export async function table(
           else {
             const anchor = anchors[i][j]
             const source = get(anchor, 'tcPr') ?? anchor
-            if (side === 'bottom' && !yes(attr(tc, 'hMerge'))) direct = get(source, key)
+            // A styled outer border follows the merge anchor along
+            // the entire edge, even if the continuation has its own pen.
+            if ((outer && !plain) || (side === 'bottom' && !yes(attr(tc, 'hMerge'))))
+              direct = get(source, key)
             if (!direct && outer && plain) {
               // Matching perimeter lines override the default grid. A
               // continuation at the corner can close an open span.

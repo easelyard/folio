@@ -96,7 +96,7 @@ function deck(id, stored, merge = false) {
            cell('F', paired),
          ) +
          row(
-           cell('', id ? '' : paired, 'vMerge="1" gridSpan="2"'),
+           cell('', id === noGrid ? '' : paired, 'vMerge="1" gridSpan="2"'),
            cell('', `<a:lnB w="25400">${solid('3366DD')}</a:lnB>`, 'hMerge="1" vMerge="1"'),
            cell('I', paired),
          )
@@ -166,6 +166,9 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     const red = [209, 51, 102]
     assert.deepEqual(plain.perimeter, [blue, blue, red, black])
     assert.deepEqual(plain.left, [blue, blue])
+    const styled = await render(deck(medium, stored, true))
+    assert.deepEqual(styled.left, [blue, blue])
+    assert.deepEqual(styled.perimeter, [blue, blue, red, red])
     const open = await render(deck(noGrid, stored, true))
     assert.deepEqual(open.left, [blue, blue])
     assert.deepEqual(open.perimeter, [blue, blue, red, blue])
