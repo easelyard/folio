@@ -974,6 +974,56 @@ test('worksheet East Asian glyphs use their own line cells beside Western runs',
   assert.equal(pitch('Arial', 'ja-JP', new Map([['arial', 'Private']])), 12)
 })
 
+test('PowerPoint tables let Japanese stops hang when the preceding text fits', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      return { width: size * text.length }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const node = slideNode
+  const layout = (text, props = {}) => {
+    const face = { typeface: 'Yu Gothic' }
+    const style = node('rPr', { lang: 'ja-JP', sz: '1000' }, node('latin', face), node('ea', face))
+    const r = node('r', {}, style, { ...node('t'), textContent: text })
+    const p = node('p', {}, node('pPr', props), r)
+    const body = node('txBody', {}, p)
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    const doc = {
+      documentElement: {
+        namespaceURI: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+      },
+    }
+    const cell = { ...node('tcPr'), ownerDocument: doc }
+    const { rows, y } = layoutText(
+      { c, theme: { fonts: new Map() }, bodies: [body], styles: [], cell, width: 80, wrap: true },
+      1,
+    )
+    return [rows.map((row) => row.runs.map((run) => run.text).join('')), Math.round(y * 0.75)]
+  }
+  // Six 10 pt characters fill the cell. Moving the last pair to
+  // the next line would add a third line to the measured row.
+  for (const mark of '、。，．') {
+    const head = '東西南北春夏' + mark
+    assert.deepEqual(layout(head + '秋冬季節行'), [[head, '秋冬季節行'], 24])
+    assert.deepEqual(layout(head), [[head], 12])
+  }
+  const text = '東西南北春夏、秋冬季節行'
+  assert.deepEqual(layout(text, { hangingPunct: '0' }), [['東西南北春', '夏、秋冬季節', '行'], 36])
+  assert.deepEqual(layout(text, { eaLnBrk: '0', hangingPunct: '0' }), [
+    ['東西南北春夏', '、秋冬季節行'],
+    24,
+  ])
+  assert.deepEqual(layout('東西南北春夏・秋冬季節行'), [['東西南北春', '夏・秋冬季節', '行'], 36])
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

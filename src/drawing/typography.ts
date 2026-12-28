@@ -348,7 +348,6 @@ export interface TextFrame {
   fit: NodeRef
   wrap: boolean
   width: number
-  rightInset: number
   bidiBudget?: number
 }
 

@@ -510,7 +510,6 @@ export function text(
     fit,
     wrap,
     width,
-    rightInset,
   }
   const anchorCtr = yes(prop(props, 'anchorCtr'))
   const layout = (adjustment: number) => layoutText(frame, adjustment, anchorCtr)

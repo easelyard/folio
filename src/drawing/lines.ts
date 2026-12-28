@@ -109,7 +109,7 @@ function wrapParagraph(
   const { c } = frame
   const defs = ps.map((n) => get(n, 'defRPr'))
   const { marker, right } = list
-  const { lines, japaneseLineRules, slideLtr, addText, addEquation, newline, finish } = lineBuilder(
+  const { lines, slideLtr, addText, addEquation, newline, finish } = lineBuilder(
     frame,
     ps,
     list,
@@ -154,10 +154,6 @@ function wrapParagraph(
   const diagram =
     isDiagramText(frame) &&
     (!frame.vertical || ['horz', 'vert', 'vert270'].includes(frame.vertical))
-  // Only a terminal table stop can borrow the right inset. A break
-  // or equation after the last text also ends this allowance.
-  const table = frame.cell && japaneseLineRules
-  let lastRun: Element | undefined
   let mathOnly = !marker
   let plain = !!advances || diagram
   let ascii = true
@@ -173,7 +169,6 @@ function wrapParagraph(
   const texts = runs.map((run) => {
     const tag = run.localName
     if (tag !== 'r' && tag !== 'fld') {
-      if (table && ['br', 'm', 'oMath', 'oMathPara'].includes(tag)) lastRun = run
       if (!['pPr', 'br', 'endParaRPr'].includes(tag)) plain = simpleHan = simpleJapanese = false
       return ''
     }
@@ -182,10 +177,7 @@ function wrapParagraph(
         ? String(frame.slide.number)
         : (get(run, 't')?.textContent ?? '')
     if (text.length > 100000) throw Error('Text run too large')
-    if ((table || mathOnly) && text.trim()) {
-      if (table) lastRun = run
-      mathOnly = false
-    }
+    if (mathOnly && text.trim()) mathOnly = false
     if (!plain && (!advances || !slideLtr)) return text
     if (/^[ -~]*$/.test(text)) {
       hyphenated ||= ascii && text.includes('-')
@@ -380,7 +372,7 @@ function wrapParagraph(
     const slots =
       typeface && advances && fonts ? symbolSlots(fonts, typeface, raw, latin) : undefined
     if (content) lastLatin = latin
-    addText(content, latin, asian, r === lastRun, nextChar, widths, slots)
+    addText(content, latin, asian, nextChar, widths, slots)
     if (setKerning) c.restore()
   }
   const row = finish()

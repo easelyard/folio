@@ -317,7 +317,6 @@ export function lineBuilder(
     content: string,
     latin: Run,
     asian: Run,
-    terminal: boolean,
     nextChar?: string,
     widths?: GlyphWidths,
     slots?: SymbolSlots,
@@ -391,7 +390,6 @@ export function lineBuilder(
         ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
       eastBreaks
     let keepPunctuation: boolean | undefined
-    const end = terminal ? content.trimEnd().length : -1
     let numeric: Run | undefined
     let offset = 0
     const add = (token: string, style: Run, split = true, path = false) => {
@@ -444,15 +442,16 @@ export function lineBuilder(
         if (chinese && east.test(token))
           canHang = eastHang && fits && /^[，。．、！？：；）】》」』〕〉］｝]$/u.test(token)
         else if (japaneseLineRules && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')) {
-          // Japanese Noto faces keep a full punctuation cell. A table
-          // stop can borrow the right inset only at paragraph end.
+          // Table cells also hang fullwidth commas and periods. The
+          // right inset does not limit an interior or final stop.
           canHang =
             eastHang &&
             (!worksheet || eastBreaks) &&
             fits &&
-            (token === '。' || token === '、') &&
-            !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
-            (!frame.cell || (offset === end && next <= width + frame.rightInset + 1e-9))
+            (token === '。' ||
+              token === '、' ||
+              (!!frame.cell && (token === '，' || token === '．'))) &&
+            !(eastBreaks && (keepPunctuation ??= keepStop(c, measured)))
         }
         // Japanese line breaking lets a final Latin comma or period hang
         // after a word that fits. Keep the punctuation's full advance.
@@ -637,5 +636,5 @@ export function lineBuilder(
     if (elastic) for (const line of lines) recoverTracking(c, line, width - right)
     return row
   }
-  return { lines, japaneseLineRules, slideLtr, addText, addEquation, newline, finish }
+  return { lines, slideLtr, addText, addEquation, newline, finish }
 }
