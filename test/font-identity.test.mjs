@@ -706,10 +706,10 @@ test('worksheet labels use missing Latin advances and warn once per authored fac
     host.fonts.delete(css)
   })
   const node = slideNode
-  const layout = (typeface, fonts = new Map(), bold = false) => {
+  const layout = (typeface, fonts = new Map(), bold = false, extra = {}) => {
     const rp = node(
       'rPr',
-      { sz: '1000', lang: 'en-US', b: bold ? '1' : '0' },
+      { sz: '1000', lang: 'en-US', b: bold ? '1' : '0', ...extra },
       node('latin', { typeface }),
     )
     const body = node(
@@ -750,6 +750,13 @@ test('worksheet labels use missing Latin advances and warn once per authored fac
   ])
   assert.deepEqual(layout('Times New Roman'), ['Times New Roman', 67.76, 11.5])
   assert.deepEqual(layout('Aptos'), ['Aptos', 71.205, 12.205])
+  // A positive threshold enables pair positioning at the requested
+  // size. The bold Aptos example includes a negative half step.
+  const active = { sz: '1400', kern: '1200' }
+  assert.equal(layout('Aptos', fonts, true, active)[1], 102.76)
+  assert.equal(layout('Aptos', fonts, true, { ...active, kern: '1500' })[1], 103.355)
+  assert.equal(layout('Segoe UI', fonts, false, active)[1], 101.04)
+  assert.equal(layout('Palatino Linotype', fonts, false, active)[1], 101.1)
   assert.deepEqual(layout('CSS Test'), ['CSS Test', 150, 12])
   assert.deepEqual(layout('Local Test'), ['Local Test', 150, 12])
   assert.deepEqual(layout('Arial', new Map([['arial', 'Private']])), ['Arial', 150, 12])

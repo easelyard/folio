@@ -53,7 +53,14 @@ function prepareDeviceWidths(
   function adjustment(s: string) {
     const a = s.charCodeAt(0),
       b = s.charCodeAt(1)
-    if (pair) return pair(a, b)
+    if (pair) {
+      const shift = pair(a, b)
+      if (!run.worksheetWidths) return shift
+      // Excel rounds each pair independently and breaks signed
+      // half ties away from zero on the same 1/200 pt grid.
+      const units = run.font.size * 150
+      return (Math.sign(shift) * masterUnits(Math.abs(shift) * units)) / units
+    }
     const shift = positioned?.(a, b)
     if (!shift) return 0
     const units = metrics.units(s[0])
@@ -90,6 +97,11 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
   const { name, family } = identity
   const cells = documentCells(fonts)
   if (cells.declaredCss(name)) return
+  if (run.kernAscii) {
+    const profile = deviceLatinWidths(identity, fonts, true, true)
+    if (profile?.pair) prepareDeviceWidths(run, profile, true)
+    return
+  }
   if (/^Microsoft Sans Serif$/i.test(name.trim())) {
     // The bold cut is simulated, including on matching local faces.
     const metrics = deviceLatinWidths(identity, fonts, false, true)
