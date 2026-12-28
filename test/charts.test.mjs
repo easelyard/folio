@@ -222,10 +222,10 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
       sheet.outerHTML.replace(
         '<chart><plotArea>',
         `<chart><title><tx><rich>
-      <p><r><t>東北</t></r><r><rPr><solidFill><srgbClr val="cc3300"/></solidFill></rPr>
-      <t>海岸地方公園</t></r><br/><r><t>海岸</t></r></p><p><r><t>北部</t></r></p>
+      <p><r><t>東</t></r><r><t>【</t></r><r><rPr><solidFill><srgbClr val="cc3300"/></solidFill></rPr>
+      <t>岸】地方公園</t></r><br/><r><t>海岸</t></r></p><p><r><t>北部</t></r></p>
       </rich></tx><txPr><p><pPr><defRPr sz="1600" b="0">
-      <solidFill><srgbClr val="117744"/></solidFill><latin typeface="Noto Sans JP"/>
+      <solidFill><srgbClr val="117744"/></solidFill><latin typeface="Noto Sans JP"/><ea typeface="Yu Gothic"/>
       </defRPr></pPr></p></txPr></title><plotArea><layout><manualLayout>
       <layoutTarget val="inner"/><yMode val="edge"/><x val=".2"/><y val=".1"/>
       <w val=".7"/><h val=".8"/></manualLayout></layout>`,
@@ -235,13 +235,13 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
     const runs = []
     const paint = canvas.fillText.bind(canvas)
     canvas.fillText = (text, x, y, ...rest) => {
-      runs.push([text, canvas.fillStyle, y])
+      runs.push([text, canvas.fillStyle, canvas.getTransform().transformPoint({ x, y }).y])
       paint(text, x, y, ...rest)
     }
     page.items = []
-    await drawChart(page, {}, heading, {}, 180, 400, {}, undefined, 'worksheet')
+    await drawChart(page, {}, heading, { fonts: new Map() }, 187, 400, {}, undefined, 'worksheet')
     canvas.fillText = paint
-    const styled = runs.slice(0, 5)
+    const styled = runs.slice(0, 6)
     // With a reversed category scale, high value ticks are below
     // the plot. A maximum crossing puts the bar baseline on the right.
     const crossed = new DOMParser().parseFromString(
@@ -345,15 +345,19 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
   assert.deepEqual(
     runs.map(([text, fill]) => [text, fill]),
     [
-      ['東北', '#117744'],
-      ['海岸地方', '#cc3300'],
+      ['東', '#117744'],
+      ['【', '#117744'],
+      ['岸】地方', '#cc3300'],
       ['公園', '#cc3300'],
       ['海岸', '#117744'],
       ['北部', '#117744'],
     ],
   )
-  const [a, b, c, d, e] = runs.map((r) => r[2])
-  assert.ok(a === b && b < c && c < d && d < e)
+  const [a, b, c, d, e, f] = runs.map((r) => r[2])
+  assert.ok(
+    Math.abs(a - b) < 0.001 && Math.abs(b - c) < 0.001 && c < d && d < e && e < f,
+    [a, b, c, d, e, f].join(', '),
+  )
   const [tickY, categoryX, labelEnd] = legend.crossing
   assert.ok(
     tickY > 250 && categoryX > 500 && Math.abs(labelEnd + 8) < 0.1,
