@@ -2981,6 +2981,34 @@ test('Word lays out bidirectional runs across style changes in logical reading o
   assert.ok(ink.some(([s, dir]) => s.includes('Test') && dir === 'ltr'))
 })
 
+test('Word keeps Cambria Cyrillic advances and quotation pairs in each cut', async (t) => {
+  const page = await openPage(t)
+  const text = '“ЖЯ” ‘БЩ’“А”'
+  const p = (cut) => `<w:p><w:r><w:rPr>
+  <w:rFonts w:ascii="Cambria" w:hAnsi="Cambria" w:eastAsia="Cambria" w:hint="default"/>
+  ${cut}<w:kern w:val="2"/><w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+ </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/>
+   <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p('')}${p('<w:i/>')}${p('<w:b/>')}${p('<w:b/><w:i/>')}
+   <w:sectPr><w:pgSz w:w="5840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), Array(4).fill(text))
+  const expected = [67.92, 66.24, 72.24, 70.2]
+  for (const [i, line] of lines.entries()) {
+    const width = (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75
+    assert.ok(Math.abs(width - expected[i]) < 0.2, `Cyrillic line ${i} measured ${width} pt`)
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

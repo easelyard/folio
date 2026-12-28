@@ -303,12 +303,12 @@ const cambriaPairs: [number, string, string, string][] = [
   [170, "f!f\"f'f)f*f7f?f\\f]f}", "f!f\"f'f)f*f7f?f\\f]f}", "f!f\"f'f)f*f7f?f\\f]f}"],
 ]
 
-function cambriaKerning(column: 1 | 2 | 3) {
+export function cambriaKerning(column: 1 | 2 | 3, rows = cambriaPairs) {
   let values: Map<string, number> | undefined
   return (left: number, right: number) => {
     if (!values) {
       values = new Map()
-      for (const row of cambriaPairs) {
+      for (const row of rows) {
         const names = row[column]
         for (let i = 0; i < names.length; i += 2) values.set(names.slice(i, i + 2), row[0] / 2048)
       }

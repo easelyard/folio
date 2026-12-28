@@ -23,7 +23,7 @@ import {
 } from '../fonts/latinWidths.js'
 import {
   wordMathWidths,
-  cambriaGreekWidths,
+  cambriaScriptWidths,
   calibriLetter,
   wordPictograph,
   wordSymbolCandidate,
@@ -171,7 +171,7 @@ export interface Font extends MeasuredFont, LineFont {
   localLatin?: LatinWidths
   registeredLatin?: boolean
   measuredMarks?: LatinWidths
-  greekWidths?: LatinWidths
+  cambriaScripts?: LatinWidths
   wordSymbol?: LatinWidths['symbols']
   markSource?: Font
   measuredAsian?: MeasuredAsian
@@ -628,7 +628,7 @@ export class WordStyles {
       latinWidths: undefined,
       localLatin: undefined,
       partialLatin: undefined,
-      greekWidths: undefined,
+      cambriaScripts: undefined,
       measuredAsian: undefined,
       fixedJapanese: false,
       pgothic: false,
@@ -1045,7 +1045,7 @@ export class WordStyles {
       const fallbackFace = make({ name, declared: false }, name !== 'Cambria')
       const face = Object.assign(fallbackFace, {
         // The classic East Asian slot drops the high ANSI pairs.
-        ...(fallbackFace.greekWidths && this.compatibilityMode < 15
+        ...(fallbackFace.cambriaScripts && this.compatibilityMode < 15
           ? { kerning: 'none' as const }
           : {}),
         latinOnly,
@@ -1584,7 +1584,7 @@ export class WordStyles {
       (font.measuredMarks || font.latinWidths) &&
       !cells?.declaredCss(name)
     )
-      font.greekWidths = cambriaGreekWidths(identity, modern)
+      font.cambriaScripts = cambriaScriptWidths(identity, modern)
     if (measure) return this.resolver.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.
