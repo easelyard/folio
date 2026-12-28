@@ -893,7 +893,16 @@ export function lineBuilder(
       (prior === ' ' ||
         text === ' ' ||
         (font.capitalMetrics === 'classic' && (prior === '\u00a0' || text === '\u00a0'))) &&
-      (!!font.identity.embedded?.spacePairs || priorFont === font)
+      (!!font.identity.embedded?.spacePairs ||
+        priorFont === font ||
+        // Keep the left pair across a run boundary when Word
+        // balances the space beside a Japanese cell.
+        (text === ' ' &&
+          naturalSpace &&
+          font.japaneseLatin &&
+          font.modernKerning &&
+          !font.spacing &&
+          !priorFont?.spacing))
     // Classic East Asian layout preserves kerning inside a Latin word
     // across run boundaries. Simulated bold can share the regular face.
     const latinPair =

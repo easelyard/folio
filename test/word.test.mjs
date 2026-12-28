@@ -3629,6 +3629,38 @@ test('Word distributes the space freed by a Japanese final stop on a full line',
   }
 })
 
+test('Word keeps a balanced Japanese space with the preceding Western word', async (t) => {
+  const page = await openPage(t)
+  const run = (text) => `<w:r><w:rPr>
+      <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS Mincho"/>
+      <w:sz w:val="21"/><w:kern w:val="2"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/>
+    </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const p = (text) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+    ${run(text)}${run(' Ａ' + '日'.repeat(62))}</w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+    <w:characterSpacingControl w:val="compressPunctuation"/>
+    <w:compat><w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:tbl><w:tblPr><w:tblW w:w="10062" w:type="dxa"/>
+      <w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid><w:gridCol w:w="10062"/></w:tblGrid>
+    <w:tr><w:tc>${p('A')}${p('x xx')}</w:tc></w:tr></w:tbl>
+    <w:sectPr><w:pgSz w:w="14000" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const [single, phrase] = items.filter((item) => item.text.startsWith('Ａ'))
+  const origin = items[0].x
+  // The pair with A survives the run break. Both words in the
+  // second paragraph share an interval with their following space.
+  assert.ok(Math.abs((single.x - origin) * 0.75 - 12.36) < 0.2)
+  assert.ok(Math.abs((phrase.x - origin) * 0.75 - 24.96) < 0.3)
+})
+
 test('Word justifies Japanese body and table text across split Western words', async (t) => {
   const page = await openPage(t)
   const line = (parts) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
