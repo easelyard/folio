@@ -67,7 +67,7 @@ function underlineRuns(items: Item[], end: number) {
 
 // Grid pitch is an advance (§17.6.5). Only unused space below the
 // final visible text cell may extend past the body boundary.
-export function gridTail(line: Line) {
+export function gridTail(line: Line, marker?: Font) {
   let bottom = 0
   let visible = false
   for (const item of line.items) {
@@ -81,6 +81,9 @@ export function gridTail(line: Line) {
       item.text === '\t'
     )
       return 0
+    // A list marker shares the baseline but its descent does not
+    // determine the occupied space below the body text.
+    if (item === line.items[0] && item.font === marker && !marker.shift) continue
     if (item.text.trim()) visible = true
     const cell = runCell(item)
     bottom = Math.max(bottom, item.y + item.height, cell.y + cell.height)

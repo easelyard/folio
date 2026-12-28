@@ -704,6 +704,38 @@ test('Word combines the marker ascent with the body descent in Japanese lists', 
   assert.deepEqual(pitch, [17.65, 18, 20, 17.65, 18])
 })
 
+test('Word lets spare grid space below list text cross the body margin', async (t) => {
+  const page = await openPage(t)
+  const p = (s, rule) => `<w:p><w:pPr>
+    <w:numPr><w:numId w:val="1"/></w:numPr>
+    <w:spacing w:lineRule="${rule}" w:line="${rule === 'auto' ? 240 : 320}" w:after="0"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS PMincho"/><w:sz w:val="24"/></w:rPr>
+    <w:t>${s}</w:t></w:r></w:p>`
+  const file = (height, rule) =>
+    zipSync({
+      'word/_rels/document.xml.rels': relationships('numbering'),
+      'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/>
+      <w:lvlText w:val="・"/><w:rPr><w:rFonts w:eastAsia="Yu Gothic Light"/>
+      <w:sz w:val="32"/></w:rPr></w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+      'word/document.xml':
+        strToU8(`<w:document xmlns:w="${ns}"><w:body>${p('東', rule)}${p('西', rule)}
+      <w:sectPr><w:pgSz w:w="8640" w:h="${1440 + height * 20}"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/>
+      <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+    </w:body></w:document>`),
+    })
+  // Two 36 pt bands. The second body cell ends a little over 65 pt down.
+  for (const rule of ['auto', 'atLeast']) {
+    const short = await render(page, file(63, rule))
+    const fit = await render(page, file(66, rule))
+    assert.deepEqual(short.map(selected), ['・東', '・西'])
+    assert.deepEqual(fit.map(selected), ['・東・西'])
+    assert.equal(fit[0][3].y - fit[0][1].y, 48)
+  }
+})
+
 test('Word resolves Japanese list fonts from the level, paragraph mark and style', async (t) => {
   const page = await openPage(t)
   const fixed = '<w:rFonts w:eastAsia="MS Gothic"/>'

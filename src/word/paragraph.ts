@@ -304,7 +304,11 @@ export class Layout {
     // At a page boundary Word can leave the extra leading of a
     // grid or multiple-spaced text line below the bottom margin.
     const allowTail =
-      style.gridFit || (!metrics.legacy && metrics.rule === 'auto' && Number(metrics.spacing) > 240)
+      style.gridFit ||
+      (!metrics.legacy &&
+        ((metrics.rule === 'atLeast' && metrics.grid > 0) ||
+          (metrics.rule === 'auto' && Number(metrics.spacing) > 240)))
+    const marker = metrics.legacy || !metrics.grid ? undefined : style.label?.font
     const floats: Item[] = []
     // Unwrapped text boxes align their paragraphs after the longest
     // line has established a common width.
@@ -312,7 +316,7 @@ export class Layout {
       fit ? { ...style, metrics: { ...metrics, align: 'left' } } : style,
       this.measurement,
       nextWidth && allowTail
-        ? (line) => nextWidth(line, floats.length ? 0 : gridTail(line))
+        ? (line) => nextWidth(line, floats.length ? 0 : gridTail(line, marker))
         : nextWidth,
       bands,
     )
@@ -691,7 +695,7 @@ export class Layout {
         line.gridTail =
           style.gridFit && lines.length === 1 && !line.items.length && !line.pageBreak
             ? Math.max(0, line.height - cellHeight(base))
-            : gridTail(line)
+            : gridTail(line, marker)
     }
     const markSpacing =
       lines.length === 1 && !lines[0].items.length && get(p, 'pPr', 'sectPr')
