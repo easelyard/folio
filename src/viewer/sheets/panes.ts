@@ -1,4 +1,5 @@
 export interface Viewport {
+  edge: 'left' | 'right'
   dx: number
   dy: number
   width: number
@@ -54,7 +55,7 @@ export function clipMerge(
   viewport: Viewport,
   scale: number,
 ) {
-  const { dx, dy, width, height, gutter, top, frozenWidth, frozenHeight } = viewport
+  const { edge, dx, dy, width, height, gutter, top, frozenWidth, frozenHeight } = viewport
   const { row, col, left, upper, w, h } = bounds
   const horizontal = spans(left, w, frozenWidth, dx, width - gutter)
   const vertical = spans(upper, h, frozenHeight, dy, height - top)
@@ -65,7 +66,7 @@ export function clipMerge(
   for (const x of horizontal)
     for (const y of vertical) {
       const box = paneBox('merge-clip', x, y)
-      box.style.left = gutter + left + x.offset + x.shift + x.clip + 'px'
+      box.style[edge] = gutter + left + x.offset + x.shift + x.clip + 'px'
       box.style.top = top + upper + y.offset + y.shift + y.clip + 'px'
       box.style.zIndex = String(
         (left < frozenWidth && !x.offset ? 2 : 0) + (upper < frozenHeight && !y.offset ? 4 : 0),
@@ -78,7 +79,7 @@ export function clipMerge(
         box.dataset.col = String(col)
       }
       // A wrapped cell is scaled around its far edge, inside the clip.
-      part.style.left = (w - x.offset - x.clip) * scale - w + 'px'
+      part.style[edge] = (w - x.offset - x.clip) * scale - w + 'px'
       part.style.top = (h - y.offset - y.clip) * scale - h + 'px'
       box.append(part)
       nodes.append(box)

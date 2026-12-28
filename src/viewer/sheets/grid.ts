@@ -18,10 +18,35 @@ import {
   type Axis,
 } from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
-import { clipMerge } from './panes.js'
+import { clipMerge, type Viewport } from './panes.js'
 import { pictureLayer } from './pictures.js'
 import { separator } from './resize.js'
 import { fitDiagonals, orientLabel, type Diagonal } from './orientation.js'
+
+// A leading Arabic-Indic number precedes the label, but a bracketed
+// one moves with the following RTL word. Common address schemes keep
+// their LTR order. Embed the field without inserting directional marks.
+const leading = /^\s*[+-]?[\u0660-\u0669][\p{Nd}.,:/%\u066a-\u066c-]*/u
+const bracketed = /\([\u0660-\u0669]+\)|\[[\u0660-\u0669]+\]/u
+const address = /^(?:https?|ftp|file|mailto|url):.+$/i
+
+function embedField(label: HTMLElement, direction?: string) {
+  // Rich runs and fitted glyphs own their markup.
+  if (!(label.firstChild instanceof Text) || label.firstChild !== label.lastChild) return
+  const text = label.firstChild.data
+  const field =
+    direction === 'rtl' ? address.exec(text) : (leading.exec(text) ?? bracketed.exec(text))
+  if (!field) return
+  const tail = text.slice(field.index + field[0].length)
+  if (direction !== 'rtl' && !/^\s+[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(tail)) return
+  const line = document.createElement('span')
+  const span = document.createElement('span')
+  span.style.unicodeBidi = 'embed'
+  span.dir = /^\p{Ps}/u.test(field[0]) ? 'rtl' : 'ltr'
+  span.textContent = field[0]
+  line.append(text.slice(0, field.index), span, tail)
+  label.replaceChildren(line)
+}
 
 export function sheetReader(
   doc: Workbook,
@@ -47,7 +72,9 @@ export function sheetReader(
   function showValue() {
     const data = selected && sheet.cell(selected.row, selected.col)
     element('address').textContent = selected ? columnName(selected.col) + (selected.row + 1) : ''
+    readout.dir = data?.style?.direction ?? 'ltr'
     readout.textContent = data?.text ?? ''
+    embedField(readout, readout.dir)
     readout.classList.toggle('empty', !selected)
     readout.scrollTop = 0
     const target = data?.target
@@ -58,6 +85,7 @@ export function sheetReader(
     note.hidden = data?.numberKind !== 'invalid-date'
     note.textContent = note.hidden ? '' : t('invalidDate')
   }
+  const originalDirection = stage.getAttribute('dir')
   stage.classList.add('sheet')
   const grid = document.createElement('div')
   grid.className = 'grid'
@@ -88,9 +116,12 @@ export function sheetReader(
     cols[sheet.frozenColumns] < stage.clientWidth / scale - gutter - 50 ? sheet.frozenColumns : 0
   const frozenRows = () =>
     rows[sheet.frozenRows] < stage.clientHeight / scale - top - 30 ? sheet.frozenRows : 0
+  // Column offsets always increase from A. RTL scrollLeft decreases
+  // from zero, so convert only when reading or writing the viewport.
+  const horizontal = (x: number) => (sheet.rightToLeft ? -x : x)
   const pictures = pictureLayer(targetLabel, follow)
   const draw = (sameSheet = true) => {
-    const dx = stage.scrollLeft / scale,
+    const dx = horizontal(stage.scrollLeft) / scale,
       dy = stage.scrollTop / scale
     const width = stage.clientWidth / scale,
       height = stage.clientHeight / scale
@@ -98,7 +129,9 @@ export function sheetReader(
     const fy = frozenRows()
     const x = range(cols, fx, dx, width)
     const y = range(rows, fy, dy, height)
-    const viewport = {
+    const edge = sheet.rightToLeft ? 'right' : 'left'
+    const viewport: Viewport = {
+      edge,
       dx,
       dy,
       width,
@@ -127,12 +160,17 @@ export function sheetReader(
         // the model's size, then scale around the far edge so shrinking
         // a cell cannot extend the scrollable area past the last cell.
         el.style.zoom = String(1 / scale)
-        el.style.transformOrigin = 'right bottom'
+        el.style.transformOrigin = sheet.rightToLeft ? 'left bottom' : 'right bottom'
         el.style.transform = 'scale(' + scale + ')'
         l = (l + w) * scale - w
         t = (t + h) * scale - h
       }
-      Object.assign(el.style, { width: w + 'px', height: h + 'px', left: l + 'px', top: t + 'px' })
+      Object.assign(el.style, {
+        width: w + 'px',
+        height: h + 'px',
+        [edge]: l + 'px',
+        top: t + 'px',
+      })
       nodes.append(el)
       return el
     }
@@ -160,11 +198,11 @@ export function sheetReader(
         const spill = fit
           ? undefined
           : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation, line?.width)
-        if (spill) occupied = cols[col + 1] + spill.right
+        if (spill) occupied = cols[col + 1] + spill.after
         if (
           col >= fx &&
-          (cols[col] - (spill?.left ?? 0) >= dx + width ||
-            right + (spill?.right ?? 0) <= dx + cols[fx])
+          (cols[col] - (spill?.before ?? 0) >= dx + width ||
+            right + (spill?.after ?? 0) <= dx + cols[fx])
         )
           continue
         const modelSize = !!rotation || !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
@@ -187,11 +225,15 @@ export function sheetReader(
         else if (fit?.scale) label = scaledLabel(el, fit.scale)
         if (spill) {
           const clip = document.createElement('span')
-          clip.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
+          const left = sheet.rightToLeft ? spill.after : spill.before
+          const right = sheet.rightToLeft ? spill.before : spill.after
+          clip.style.margin = `0 ${-right}px 0 ${-left}px`
           if (rotation) {
             // Keep projected text aligned to the source column, even when
             // only one side of a centered label has room to spill.
-            clip.style.gridTemplate = `100% / ${spill.left}px minmax(0,1fr) ${spill.right}px`
+            clip.style.direction = 'ltr'
+            label.style.direction = el.style.direction
+            clip.style.gridTemplate = `100% / ${left}px minmax(0,1fr) ${right}px`
             label.style.gridColumn = '2'
             clip.append(label)
           } else {
@@ -201,12 +243,14 @@ export function sheetReader(
           el.classList.add('spill')
           el.replaceChildren(clip)
         }
-        if (!line)
+        if (!line) {
           paintCellText(
             label,
             data,
             fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el, sheet),
           )
+          if (data?.text) embedField(label, data.style?.direction)
+        }
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
         if (!spill && !fit && data?.text && occupied > cols[col] && col >= fx && row >= fy) {
@@ -268,7 +312,7 @@ export function sheetReader(
         cols[c + 1] - cols[c],
         top,
         columnName(c),
-      ).append(separator('column', c, cols[c + 1] - cols[c], scale, resizeAxis))
+      ).append(separator('column', c, cols[c + 1] - cols[c], scale, resizeAxis, sheet.rightToLeft))
     cell('axis corner', dx, dy, gutter, top, '')
     // Pictures reuse their canvas. Separators are recreated for the current size.
     if (focused instanceof HTMLElement && focused.classList.contains('divider-handle')) {
@@ -287,6 +331,7 @@ export function sheetReader(
     const sameSheet = index === active
     active = index
     sheet = doc.sheets[index]
+    stage.dir = sheet.rightToLeft ? 'rtl' : 'ltr'
     grid.classList.toggle('no-lines', sheet.showGridLines === false)
     grid.setAttribute('aria-rowcount', String(sheet.rows))
     grid.setAttribute('aria-colcount', String(sheet.columns))
@@ -331,14 +376,16 @@ export function sheetReader(
     if (scroll) {
       const owner = data?.covered ? sheet.cell(selected.row, selected.col) : data
       stage.scrollTo(
-        offsetFor(
-          cols,
-          col,
-          frozenColumns(),
-          stage.scrollLeft / scale,
-          stage.clientWidth / scale - gutter,
-          selected.col,
-          owner?.colSpan,
+        horizontal(
+          offsetFor(
+            cols,
+            col,
+            frozenColumns(),
+            horizontal(stage.scrollLeft) / scale,
+            stage.clientWidth / scale - gutter,
+            selected.col,
+            owner?.colSpan,
+          ),
         ) * scale,
         offsetFor(
           rows,
@@ -378,14 +425,15 @@ export function sheetReader(
     if (!selected) return select(0, 0)
     let { row, col } = selected
     const cell = sheet.cell(row, col)
-    if (e.key === 'ArrowRight') col += cell?.colSpan ?? 1
-    if (e.key === 'ArrowLeft') col--
+    const previous = sheet.rightToLeft ? 'ArrowRight' : 'ArrowLeft'
+    if (e.key === previous) col--
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') col += cell?.colSpan ?? 1
     if (e.key === 'ArrowDown') row += cell?.rowSpan ?? 1
     if (e.key === 'ArrowUp') row--
     while (row >= 0 && row < sheet.rows && !sheet.rowHeight(row))
       row += e.key === 'ArrowUp' ? -1 : 1
     while (col >= 0 && col < sheet.columns && !sheet.columnWidth(col))
-      col += e.key === 'ArrowLeft' ? -1 : 1
+      col += e.key === previous ? -1 : 1
     select(row, col)
   }
   open(doc.activeSheet ?? 0)
@@ -404,10 +452,13 @@ export function sheetReader(
   return {
     go: open,
     zoom(value) {
-      const before = scale
+      // A smaller grid can clamp scrollLeft/Top as soon as its zoom changes.
+      // Capture the signed offsets before that reflow.
+      const x = stage.scrollLeft / scale,
+        y = stage.scrollTop / scale
       scale = value ?? 1
       grid.style.zoom = String(scale)
-      stage.scrollTo((stage.scrollLeft * scale) / before, (stage.scrollTop * scale) / before)
+      stage.scrollTo(x * scale, y * scale)
       draw()
       onZoom(active, scale)
     },
@@ -421,7 +472,7 @@ export function sheetReader(
       if (picture) {
         const { x, y } = picture
         stage.scrollTo(
-          Math.max(0, cols[hit.col] + x - cols[frozenColumns()]) * scale,
+          horizontal(Math.max(0, cols[hit.col] + x - cols[frozenColumns()])) * scale,
           Math.max(0, rows[hit.row] + y - rows[frozenRows()]) * scale,
         )
       }
@@ -431,6 +482,8 @@ export function sheetReader(
       cancelAnimationFrame(frame)
       resize.disconnect()
       stage.classList.remove('sheet')
+      if (originalDirection === null) stage.removeAttribute('dir')
+      else stage.dir = originalDirection
       bar.hidden = true
       restore.onclick = null
       selected = undefined

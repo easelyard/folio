@@ -78,7 +78,7 @@ export function pictureLayer(
 
   // Keep the original bitmap as the first piece and only keyboard target.
   // Each extra piece copies a different part of the same completed render.
-  function fragment(pic: Picture, view: PictureView, x: Span, y: Span): Piece {
+  function fragment(pic: Picture, view: PictureView, x: Span, y: Span, rtl: boolean): Piece {
     if (!x.offset && !y.offset) return view
     const key = (x.offset ? 1 : 0) + (y.offset ? 2 : 0)
     const pieces = (view.pieces ??= new Map())
@@ -87,6 +87,9 @@ export function pictureLayer(
     const source = view.canvas
     const h = crop(x, pic.width, source.width),
       v = crop(y, pic.height, source.height)
+    // The span is measured from the leading edge. Crop the matching
+    // source pixels without flipping the artwork.
+    if (rtl) h.start = source.width - h.start - h.length
     const canvas = bitmap(h.length, v.length, h.extent, v.extent)
     canvas.setAttribute('aria-hidden', 'true')
     if (pic.target) {
@@ -112,7 +115,7 @@ export function pictureLayer(
     viewport: Viewport,
     hit?: Picture,
   ) {
-    const { dx, dy, width, height, gutter, top, frozenWidth, frozenHeight } = viewport
+    const { edge, dx, dy, width, height, gutter, top, frozenWidth, frozenHeight } = viewport
     visible.clear()
     for (const pic of pictures) {
       const left = cols[pic.col] + pic.x,
@@ -133,7 +136,7 @@ export function pictureLayer(
       }
       for (const x of horizontal)
         for (const y of vertical) {
-          const piece = fragment(pic, view, x, y)
+          const piece = fragment(pic, view, x, y, edge === 'right')
           const { canvas } = piece
           canvas.classList.toggle('hit', pic === hit)
           // A translated full-size canvas would extend the scroll range.
@@ -141,11 +144,11 @@ export function pictureLayer(
           let element: HTMLElement = canvas
           if (split || x.clip || y.clip) {
             element = paneBox('picture-clip', x, y)
-            canvas.style.left = piece.left - x.clip + 'px'
+            canvas.style[edge] = piece.left - x.clip + 'px'
             canvas.style.top = piece.top - y.clip + 'px'
             element.append(canvas)
           }
-          element.style.left = gutter + left + x.offset + x.shift + x.clip + 'px'
+          element.style[edge] = gutter + left + x.offset + x.shift + x.clip + 'px'
           element.style.top = top + upper + y.offset + y.shift + y.clip + 'px'
           nodes.append(element)
         }

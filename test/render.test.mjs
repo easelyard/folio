@@ -565,6 +565,91 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await page.locator('#cell-value').textContent(), '0')
 })
 
+test('worksheet direction keeps cell reading order and physical alignment independent', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true, viewport: { width: 800, height: 640 } })
+  const html = await readFile(new URL('../dist/folio.html', import.meta.url), 'utf8')
+  const at = (col, row = 0) => page.locator('.cell[data-row="' + row + '"][data-col="' + col + '"]')
+  const box = (index) =>
+    at(index).evaluate((node) => {
+      const { x, width } = node.getBoundingClientRect()
+      return { x, width }
+    })
+  const open = async (name, buffer) => {
+    await page.setContent(html)
+    await page.setInputFiles('#picker', {
+      name,
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(buffer),
+    })
+    await at(0).waitFor()
+    assert.ok((await box(0)).x > (await box(1)).x)
+  }
+  const style = (el) =>
+    el.evaluate((node) => {
+      const css = getComputedStyle(node)
+      return [css.direction, css.textAlign]
+    })
+  await open(
+    'reading.xlsx',
+    zipSync({
+      'xl/workbook.xml': strToU8(
+        `<workbook xmlns:r="${rel}"><sheets><sheet name="Notes" r:id="s"/></sheets></workbook>`,
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(`<Relationships>
+      <Relationship Id="s" Type="${rel}/worksheet" Target="a.xml"/>
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`),
+      'xl/styles.xml': strToU8(
+        '<styleSheet><cellXfs><xf/><xf><alignment readingOrder="1"/></xf><xf><alignment readingOrder="2"/></xf></cellXfs></styleSheet>',
+      ),
+      'xl/a.xml':
+        strToU8(`<worksheet><sheetViews><sheetView rightToLeft="1"><pane state="frozen" xSplit="1"/></sheetView></sheetViews>
+      <sheetData><row r="1">
+      <c r="A1" t="str" s="2"><v>A אב</v></c>
+      <c r="B1" t="str" s="1"><v>אב A</v></c>
+      <c r="C1" t="str"><v>אב A</v></c>
+      <c r="D1" t="str"><v>١٢٣ مثال</v></c>
+      <c r="Z1"><v>42</v></c></row></sheetData></worksheet>`),
+    }),
+  )
+  assert.deepEqual(await style(at(0)), ['rtl', 'left'])
+  assert.deepEqual(await style(at(1)), ['ltr', 'right'])
+  assert.deepEqual(await style(at(2)), ['rtl', 'right'])
+  assert.deepEqual(await style(at(3)), ['ltr', 'right'])
+  assert.equal(await at(3).textContent(), '١٢٣ مثال')
+  await at(0).click()
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await page.locator('#address').textContent(), 'B1')
+  assert.equal(await page.locator('#cell-value').textContent(), 'אב A')
+  const start = await box(0)
+  await page.locator('.column[data-index="0"]').press('ArrowLeft')
+  const wider = await box(0)
+  assert.ok(wider.width > start.width && wider.x < start.x)
+  await page.locator('#stage').evaluate((stage) => {
+    stage.scrollLeft = -300
+  })
+  await page.waitForFunction(() => document.querySelector('.cell[data-col="1"]') === null)
+  assert.equal((await box(0)).x, wider.x)
+
+  // Insert an RTL XF before the global EOF, adjust BoundSheet8, then
+  // append Window2 after the Number record of the BIFF8 workbook.
+  const legacy = legacyWorkbook()
+  const book = legacy.subarray(1536)
+  book.copyWithin(59, 35, 81)
+  book.writeUInt32LE(63, 24)
+  book.fill(0, 35, 59)
+  book.write('e0001400', 35, 'hex')
+  book[47] = 0x80
+  book.write('3e0212005600', 101, 'hex')
+  book.write('0a000000', 123, 'hex')
+  await open('reading.xls', legacy)
+  assert.deepEqual(await style(at(2, 1)), ['rtl', 'right'])
+  assert.equal(await at(2, 1).textContent(), '12.75')
+})
+
 test('isometric solids light the fill and pen without covering the background', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

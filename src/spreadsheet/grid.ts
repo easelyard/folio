@@ -1,3 +1,4 @@
+import { bidiScript } from '../render/bidi.js'
 import { readyFont } from '../fonts/ready.js'
 import {
   aptosInk,
@@ -171,22 +172,41 @@ export function wrapCell(
 
 export const validIndex = (i: number, limit: number) => Number.isInteger(i) && i >= 0 && i < limit
 
+// SpreadsheetML readingOrder and the BIFF8 XF use the same values.
+export function readingOrder(style: Partial<CSSStyleDeclaration>, order: number) {
+  if (order === 1) style.direction = 'ltr'
+  if (order === 2) style.direction = 'rtl'
+}
+
 // Style records are shared; conditional formatting replaces the affected
 // cell's style rather than mutating the shared alignment variants.
 export function alignmentStyles() {
   type Style = Partial<CSSStyleDeclaration>
   const variants = new Map<Style | undefined, Map<string, Style>>()
-  return (style: Style | undefined, align?: string) => {
-    if (!align || style?.textAlign) return style
+  return (style: Style | undefined, align: string | undefined, text: string) => {
+    // General takes its physical edge from the first letter or ASCII
+    // punctuation before '0'. A preceding number or neutral starts a
+    // left-to-right reading context without changing that alignment.
+    let rtl = false
+    if (!align && text) {
+      const first = text.match(/[!-/\p{L}\u200e\u200f\u061c]/u)
+      if (first && first[0] !== '\u200e' && bidiScript.test(first[0])) {
+        align = 'right'
+        rtl = !style?.direction && !/\S/u.test(text.slice(0, first.index))
+      } else if (style?.direction === 'rtl') align = 'left'
+    }
+    if (!align || (!rtl && style?.textAlign)) return style
+    const variant = rtl ? 'rtl' : align
     let map = variants.get(style)
     if (!map) {
       map = new Map()
       variants.set(style, map)
     }
-    let result = map.get(align)
+    let result = map.get(variant)
     if (!result) {
-      result = { ...style, textAlign: align }
-      map.set(align, result)
+      result = { ...style, textAlign: style?.textAlign ?? align }
+      if (rtl) result.direction = 'rtl'
+      map.set(variant, result)
     }
     return result
   }

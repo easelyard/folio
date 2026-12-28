@@ -133,6 +133,7 @@ export function workbook(pkg: Package, path: string) {
     if (index === activeTab) activeSheet = sheets.length
     const views = children(get(root, 'sheetViews'), 'sheetView')
     const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
+    const rightToLeft = yes(attr(view, 'rightToLeft'))
     const zeros = ['0', 'false', 'off'].includes(attr(view, 'showZeros') ?? '')
       ? new Set<Cell>()
       : undefined
@@ -301,7 +302,7 @@ export function workbook(pkg: Package, path: string) {
             : type === 'b' || type === 'e'
               ? 'center'
               : undefined
-        cell.style = aligned(xf?.style, align)
+        cell.style = aligned(xf?.style, align, cell.text)
         setCellRotation(cell, xf?.rotation)
         if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
         if (active.length) {
@@ -380,15 +381,7 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
-    conditional(
-      rules,
-      values,
-      bookStyles,
-      yes(attr(view, 'rightToLeft')),
-      date1904,
-      rawNumbers,
-      zeros,
-    )
+    conditional(rules, values, bookStyles, rightToLeft, date1904, rawNumbers, zeros)
     if (zeros) hideZeros(zeros)
     for (const [a, b] of merges) {
       if (!a || !b || a.row > b.row || a.col > b.col) continue
@@ -450,6 +443,7 @@ export function workbook(pkg: Package, path: string) {
       columns: Math.max(1, columns),
       frozenRows: frozen('ySplit', rows),
       frozenColumns: frozen('xSplit', columns),
+      rightToLeft,
       showGridLines:
         root.localName !== 'chartsheet' &&
         !['0', 'false', 'off'].includes(attr(view, 'showGridLines') ?? '1'),

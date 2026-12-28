@@ -8,8 +8,10 @@ export function separator(
   size: number,
   scale: number,
   apply: (axis: Axis, index: number, value?: number) => void,
+  rtl = false,
 ) {
   const col = axis === 'column'
+  const sign = rtl ? -1 : 1
   const handle = document.createElement('span')
   const label =
     (col ? columnName(index) : String(index + 1)) + ' · ' + t(col ? 'colSize' : 'rowSize')
@@ -33,8 +35,9 @@ export function separator(
   handle.onkeydown = (e) => {
     e.stopPropagation()
     if (e.key === 'Enter') apply(axis, index)
-    else if (e.key === (col ? 'ArrowRight' : 'ArrowDown')) apply(axis, index, clamp(size + 8))
-    else if (e.key === (col ? 'ArrowLeft' : 'ArrowUp')) apply(axis, index, clamp(size - 8))
+    else if (e.key === (col ? 'ArrowRight' : 'ArrowDown'))
+      apply(axis, index, clamp(size + sign * 8))
+    else if (e.key === (col ? 'ArrowLeft' : 'ArrowUp')) apply(axis, index, clamp(size - sign * 8))
     else return
     e.preventDefault()
   }
@@ -46,8 +49,8 @@ export function separator(
     const line = document.createElement('div')
     line.className = 'resize-guide ' + axis
     // The guide lives inside the zoomed grid. Pointer coordinates are viewport pixels.
-    const edge = (col ? bounds.right : bounds.bottom) / scale
-    const next = (e: PointerEvent) => clamp(size + (coordinate(e) - start) / scale)
+    const edge = (col ? (rtl ? bounds.left : bounds.right) : bounds.bottom) / scale
+    const next = (e: PointerEvent) => clamp(size + (sign * (coordinate(e) - start)) / scale)
     const clear = () => {
       handle.classList.remove('dragging')
       line.remove()
@@ -61,7 +64,7 @@ export function separator(
     handle.classList.add('dragging')
     handle.onpointermove = (e) => {
       if (Math.abs(coordinate(e) - start) < 2 && !line.isConnected) return
-      line.style[col ? 'left' : 'top'] = edge + next(e) - size + 'px'
+      line.style[col ? 'left' : 'top'] = edge + sign * (next(e) - size) + 'px'
       if (!line.isConnected) handle.append(line)
     }
     handle.onpointerup = (e) => {

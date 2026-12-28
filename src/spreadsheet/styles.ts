@@ -1,6 +1,14 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
 import { substitute, themeFace } from '../fonts/family.js'
-import { cellFamily, cellProfile, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
+import {
+  readingOrder,
+  cellFamily,
+  cellProfile,
+  digitWidth,
+  indexed,
+  officeTheme,
+  wrapCell,
+} from './grid.js'
 import { gridEm, indexedLookup, rowMetrics, setRowPitch, sheetWarnings } from './typography.js'
 import { numberFormats } from './textFormat.js'
 import { tint } from './tint.js'
@@ -192,6 +200,7 @@ export function styles(
     if (bg && attr(fill, 'patternType') !== 'none') style.backgroundColor = bg
     const ha = attr(align, 'horizontal'),
       va = attr(align, 'vertical')
+    readingOrder(style, num(align, 'readingOrder'))
     if (ha && ['center', 'left', 'right', 'justify'].includes(ha)) style.textAlign = ha
     if (va && ['top', 'center', 'bottom'].includes(va))
       style.verticalAlign = va === 'center' ? 'middle' : va

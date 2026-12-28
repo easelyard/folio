@@ -132,6 +132,7 @@ export interface Picture {
   textItems?: TextItem[]
   row: number
   col: number
+  /** Offset from the column's leading edge in increasing column order. */
   x: number
   y: number
   width: number
@@ -140,6 +141,8 @@ export interface Picture {
 }
 
 export interface Sheet {
+  /** Column A starts at the right edge. Cell text direction is independent. */
+  rightToLeft?: boolean
   /** Whether the active workbook view displays grid lines. Defaults to true. */
   showGridLines?: boolean
   pictures: Picture[]

@@ -124,8 +124,12 @@ export function textOverflow(
     }
     return Math.min(space, need)
   }
-  let left = align === 'left' ? 0 : Math.min(room(-1), Math.max(0, cols[col] - occupied))
-  let right = align === 'right' ? 0 : room(1)
-  if (!rotation && align === 'center') left = right = Math.min(left, right)
-  if (left || right) return { left, right, align }
+  // Return the space before and after this column in sheet order.
+  let before =
+    align === (sheet.rightToLeft ? 'right' : 'left')
+      ? 0
+      : Math.min(room(-1), Math.max(0, cols[col] - occupied))
+  let after = align === (sheet.rightToLeft ? 'left' : 'right') ? 0 : room(1)
+  if (!rotation && align === 'center') before = after = Math.min(before, after)
+  if (before || after) return { before, after, align }
 }

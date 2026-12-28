@@ -513,7 +513,12 @@ nav {
 #stage.sheet {
   background: white;
 }
+.sheet[dir='rtl'] {
+  --grid-edge: 1px;
+}
 .grid {
+  direction: ltr;
+  text-align: left;
   position: relative;
   font:
     14px/1.2 Arial,
@@ -527,7 +532,7 @@ nav {
   overflow: hidden;
   white-space: pre;
   background: white;
-  box-shadow: inset -1px -1px #dce1eb;
+  box-shadow: inset var(--grid-edge, -1px) -1px #dce1eb;
 }
 .grid .merge-clip {
   overflow: clip;
@@ -830,6 +835,10 @@ nav {
   right: 0;
   width: 7px;
   cursor: col-resize;
+}
+.sheet[dir='rtl'] .divider-handle.column {
+  right: auto;
+  left: 0;
 }
 .divider-handle.row {
   left: 0;

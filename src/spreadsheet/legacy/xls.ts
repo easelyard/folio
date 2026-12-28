@@ -27,6 +27,7 @@ import {
   digitWidth,
   cellProfile,
   alignmentStyles,
+  readingOrder,
   validIndex,
   indexed,
   wrapCell,
@@ -295,6 +296,7 @@ function xfStyle(
     alignment & 7
   ]
   if (horizontal) style.textAlign = horizontal
+  readingOrder(style, xf.u8(8) >>> 6)
   style.verticalAlign = ['top', 'middle', 'bottom'][(alignment >> 4) & 7] ?? 'bottom'
   if (xf.u8(8) & 15) style.paddingLeft = (xf.u8(8) & 15) + 'em'
   const edge = xf.u32(10),
@@ -460,6 +462,7 @@ export function binaryWorkbook(
     const zeros = new Set<Cell>()
     let showZeros = true
     let showGridLines = true
+    let rightToLeft = false
     let frozen = false,
       splitX = 0,
       splitY = 0
@@ -495,7 +498,7 @@ export function binaryWorkbook(
       if (label?.formats && label.text) Strings.formats(label, faces)
       if (report && rowHeight(row) && columnWidth(col)) report.cell(cell.text, style, label?.runs)
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
-      cell.style = aligned(style, align)
+      cell.style = aligned(style, align, cell.text)
       setCellRotation(cell, xf?.rotation)
       if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
@@ -584,6 +587,7 @@ export function binaryWorkbook(
         case 0x207:
           if (pending) {
             pending.text = new Strings(parts).read()
+            pending.style = aligned(pending.style, undefined, pending.text)
             report?.cell(pending.text, pendingStyle)
             pendingStyle = undefined
           }
@@ -621,6 +625,7 @@ export function binaryWorkbook(
           }
           break
         case 0x23e:
+          rightToLeft = !!(p.u16(0) & 0x40)
           frozen = !!(p.u16(0) & 8)
           showGridLines = !!(p.u16(0) & 2)
           showZeros = !!(p.u16(0) & 0x10)
@@ -678,6 +683,7 @@ export function binaryWorkbook(
       columns,
       pictures: media.pictures,
       showGridLines,
+      rightToLeft,
       rowHeight: (i) => (validIndex(i, rows) ? rowHeight(i) : 0),
       columnWidth: (i) => (validIndex(i, columns) ? columnWidth(i) : 0),
       frozenRows: frozen ? Math.min(splitY, rows) : 0,
