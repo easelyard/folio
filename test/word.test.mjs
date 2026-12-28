@@ -2041,6 +2041,41 @@ test('Word keeps vertical ruby upright and snaps the pair to the column grid', a
   }
 })
 
+test('Word spaces mixed vertical ruby per paragraph and turns Chinese readings', async (t) => {
+  const page = await openPage(t)
+  const run = (
+    s,
+    lang = 'ja-JP',
+  ) => `<w:r><w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun"/>
+    <w:lang w:eastAsia="${lang}"/><w:sz w:val="24"/></w:rPr><w:t>${s}</w:t></w:r>`
+  const row = (
+    lang,
+    off = false,
+  ) => `<w:p><w:pPr><w:spacing w:line="600" w:lineRule="exact" w:after="0"/>
+    ${off ? '<w:autoSpaceDE w:val="0"/>' : ''}</w:pPr>
+    ${run('前')}<w:r><w:ruby><w:rubyPr><w:hps w:val="12"/><w:hpsRaise w:val="24"/><w:lid w:val="ja-JP"/></w:rubyPr>
+    <w:rt>${run('とうきょう', lang)}</w:rt><w:rubyBase>${run('A東京')}</w:rubyBase></w:ruby></w:r>${run('後')}</w:p>`
+  const doc = zipSync({
+    'word/settings.xml': strToU8(
+      `<w:settings xmlns:w="${ns}"><w:compat><w:useFELayout/></w:compat></w:settings>`,
+    ),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${row('ja-JP')}${row('ja-JP', true)}${row('zh-CN')}
+    <w:sectPr><w:pgSz w:w="7200" w:h="6000"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/>
+    <w:textDirection w:val="tbRl"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, rubyInk)
+  assert.equal(selected(items), '前A東京後'.repeat(3))
+  assert.deepEqual(
+    items.filter((i) => i.text === '東').map((i) => Math.round(i.y * 0.75)),
+    [57, 54, 57],
+  )
+  const reading = ink.filter((i) => i.s === 'と')
+  assert.ok(Math.abs(reading[0].y * 0.75 - 54.66) < 0.15)
+  assert.ok(Math.abs(reading[2].y * 0.75 - 49.5) < 0.15)
+})
+
 test('Word places ruby above Chinese text using the nominal size and automatic line spacing', async (t) => {
   const page = await openPage(t)
   const run = (s, name = 'SimSun') => `<w:r><w:rPr>

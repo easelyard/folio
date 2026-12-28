@@ -358,12 +358,13 @@ async function draw(
         } else if (item.ruby) {
           const { column } = item.ruby
           for (const [index, part] of item.ruby.parts.entries()) {
+            const base = !!column && index < column.baseCount
             drawRun(
               paint,
               { ...part, x: x + part.x, y: y + part.y },
               host,
-              vertical,
-              !!column && index < column.baseCount,
+              vertical && (base || !column?.sideways),
+              base,
             )
             if (report) reportSlots(part.font, part.text, report)
           }

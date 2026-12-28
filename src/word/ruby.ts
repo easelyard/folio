@@ -5,9 +5,11 @@ import { ascent, cellHeight, selectionBaseline, type TextItem } from './characte
 import { fontParts, pinyinVowels } from './fontSlots.js'
 import { inline, type Inline } from './runs.js'
 import { enabled, number, property, value, type WordStyles } from './styles.js'
+import type { paragraphStyle } from './paragraphStyle.js'
 import { columnCell, verticalPitch } from './vertical.js'
 import { fixedClusters, type WordMeasure } from './typography.js'
 
+type ColumnStyle = ReturnType<typeof paragraphStyle>
 type Ruby = Extract<Inline, { kind: 'ruby' }>
 type Layer = { items: TextItem[]; width: number }
 
@@ -18,11 +20,12 @@ function layer(
   run: Ruby,
   styles: WordStyles,
   measure: WordMeasure,
-  vertical: boolean,
+  vertical: ColumnStyle | undefined,
   size?: Element,
 ) {
   const items: TextItem[] = []
   let width = 0
+  let sideways = false
   const reading = parent?.localName === 'rt'
   for (const child of inline(parent)) {
     if (child.localName !== 'r') continue
@@ -33,11 +36,14 @@ function layer(
     for (const node of children(child, 't')) {
       const text = node.textContent ?? ''
       if (!text) continue
+      // Use the reading's resolved language, independent of the base and w:lid.
+      if (vertical && reading && !items.length) sideways = !!latin.chineseLanguage
       for (const part of slot ? fontParts(text, slot) : [{ text, font: latin }]) {
         const font = measure.latinFont(part.text, part.font)
         const { family, name, alias, embedded, bold, italic } = font.identity
         const kana =
           vertical &&
+          !sideways &&
           family &&
           !alias &&
           !embedded &&
@@ -65,11 +71,25 @@ function layer(
           const units = segment.length === 1 && kana?.[segment.charCodeAt(0) - 0x3040]
           if (units)
             advance = Math.max(0, ((units / 256) * font.size + font.spacing) * font.widthScale)
+          // Each layer gets its own DE/DN spacing, including gaps across runs.
+          const previous = items.at(-1)
+          const autoGap =
+            vertical && previous
+              ? measure.automaticGap(
+                  vertical,
+                  previous.text.at(-1)!,
+                  segment[0],
+                  previous.font,
+                  font,
+                )
+              : 0
+          width += autoGap
           const item: TextItem = {
             kind: 'text',
             text: segment,
             font,
             x: width,
+            autoGap,
             y: 0,
             width: advance,
             height: font.size,
@@ -81,7 +101,7 @@ function layer(
       }
     }
   }
-  return { items, width }
+  return { items, width, sideways }
 }
 
 function align(layer: Layer, width: number, mode: string | undefined, measure: WordMeasure) {
@@ -91,6 +111,8 @@ function align(layer: Layer, width: number, mode: string | undefined, measure: W
     const parts: TextItem[] = []
     let x = 0
     for (const item of layer.items) {
+      // Preserve automatic gaps when distributing the remaining space.
+      x += item.autoGap ?? 0
       for (const text of fixedClusters(item.text)) {
         const advance = text === item.text ? item.width : measure.measure(text, item.font)
         parts.push({ ...item, text, width: advance, x })
@@ -116,7 +138,7 @@ export function rubyItem(
   run: Ruby,
   styles: WordStyles,
   measure: WordMeasure,
-  vertical = false,
+  vertical?: ColumnStyle,
 ): TextItem | undefined {
   const props = get(run.node, 'rubyPr')
   const base = layer(get(run.node, 'rubyBase'), run, styles, measure, vertical)
@@ -135,7 +157,14 @@ export function rubyItem(
   // the nominal base size less one point, independent of the reading.
   const nominal = number(value(get(props, 'hpsBaseText')), base.items[0].font.size * 1.5)
   const halfPoints = number(value(get(props, 'hpsRaise')), nominal - 2)
-  const raise = (Math.max(0, Math.min(450, Math.floor(halfPoints / 2))) * 4) / 3
+  let raise = (Math.max(0, Math.min(450, Math.floor(halfPoints / 2))) * 4) / 3
+  // The Chinese reading stays sideways, with its alphabetic baseline
+  // directly on the raised edge. Other cells center on that edge.
+  const { sideways } = reading
+  if (sideways) {
+    const face = reading.items[0].font
+    raise += ascent(face) - cellHeight(face) / 2
+  }
   const mode = value(get(props, 'rubyAlign'))
   const width = Math.max(base.width, reading.width)
   const left = align(base, width, mode, measure)
@@ -146,7 +175,7 @@ export function rubyItem(
     const above = vertical ? verticalPitch(face) / 2 : ascent(face)
     top = Math.max(top, raise + above + face.shift)
   }
-  const column = vertical ? { baseCount: base.items.length, above: top } : undefined
+  const column = vertical ? { baseCount: base.items.length, above: top, sideways } : undefined
   if (!vertical) {
     let bottom = 0
     for (const part of base.items) {

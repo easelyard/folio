@@ -334,7 +334,7 @@ export class Layout {
             run,
             this.styles,
             this.measurement,
-            metrics.vertical && !metrics.sideways,
+            metrics.vertical && !metrics.sideways ? style : undefined,
           )
           if (!item) break
           if (cursor.items.length && cursor.x + item.width > metrics.end + 0.01) finish()

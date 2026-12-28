@@ -68,7 +68,7 @@ export type Item = Box &
         ruby?: {
           left: number
           width: number
-          column?: { baseCount: number; above: number }
+          column?: { baseCount: number; above: number; sideways: boolean }
           parts: Extract<Item, { kind: 'text' }>[]
         }
         /** Automatic Latin/East Asian spacing immediately before this cell. */
