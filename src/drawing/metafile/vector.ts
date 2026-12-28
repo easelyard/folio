@@ -1,4 +1,5 @@
 import { rgb } from '../../container/legacy.js'
+import { maskSource } from '../metafile.js'
 import { logicalFont } from './wmfText.js'
 import { Binary } from '../../container/binary.js'
 import { Surface, brush, pen, type Pair, type Frame } from './surface.js'
@@ -163,6 +164,15 @@ export function vectorPreview(bytes: Uint8Array) {
     const r = data.slice(pos, size)
     pos += size
     if (type === (emf ? 14 : 0)) return surface.result()
+    if (emf && type === 81) {
+      const ink = maskSource(data, pos, r)
+      if (ink) {
+        count++
+        pos += ink.length
+        surface.masked(r, ink)
+      }
+      continue
+    }
     const s = surface.state
     const pair = (): Pair => (emf ? [r.i32(8), r.i32(12)] : [r.i16(8), r.i16(6)])
     const id = () => (emf ? r.u32(8) : r.u16(6))
@@ -205,6 +215,7 @@ export function vectorPreview(bytes: Uint8Array) {
         emf ? id() : undefined,
       )
     else if (emf && type === 95) surface.create(pen(r.u32(28), r.u32(32), r.u32(40)), id())
+    else if (emf && type === 82 && r.length >= 104) surface.create(logicalFont(r, true), id())
     else if (!emf && type === 0x2fb)
       surface.create(r.length >= 24 ? logicalFont(r) : { kind: 'other' })
     else if (!emf && type === 0x6ff) {
@@ -212,14 +223,15 @@ export function vectorPreview(bytes: Uint8Array) {
       surface.create({ kind: 'region', path: wmfRegion(r) })
     } else if (!emf && type === 0x12c) surface.selectClip(id())
     else if (!emf && type === 0x817) arc(surface, r)
-    else if (!emf && type === 0x102) s.opaque = id() === 2
-    else if (!emf && type === 0x201) s.background = '#' + rgb(r.u32(6))
-    else if (!emf && type === 0x209) s.textColor = '#' + rgb(r.u32(6))
-    else if (!emf && type === 0x12e) s.align = id()
+    else if (is(18, 0x102)) s.opaque = id() === 2
+    else if (is(25, 0x201)) s.background = '#' + rgb(r.u32(emf ? 8 : 6))
+    else if (is(24, 0x209)) s.textColor = '#' + rgb(r.u32(emf ? 8 : 6))
+    else if (is(22, 0x12e)) s.align = id()
     else if (!emf && type === 0x108) s.extra = r.i16(6)
-    else if (!emf && (type === 0xa32 || type === 0x521)) surface.text(r, type === 0xa32)
+    else if (is(84, 0xa32) || (!emf && type === 0x521)) surface.text(r, emf || type === 0xa32)
     else if (!emf && [0xf7, 0x142, 0x1f9].includes(type)) surface.create({ kind: 'other' })
     else if (emf && type === 75) region(surface, r)
+    else if (emf && type === 76 && r.length >= 100) surface.bitBlt(r)
     else if (is(27, 0x214)) s.current = pair()
     else if (is(54, 0x213)) {
       const p = new Path2D()

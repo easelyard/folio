@@ -1,5 +1,6 @@
 import type { Binary } from '../../container/binary.js'
 import { logicalFont, textOut, type Font, type TextState } from './wmfText.js'
+import { maskedDib, solidBlt } from '../metafile.js'
 import { rgb } from '../../container/legacy.js'
 
 export type Pair = [number, number]
@@ -48,6 +49,8 @@ export class Surface {
   private painted = false
   private draws = 0
   private clips = 0
+  private pixels = 8000000
+  private masks = 256
   private characters = 65536
   state: State = {
     origin: [0, 0],
@@ -102,18 +105,45 @@ export class Surface {
     else if (id === 0) this.clip(undefined, true)
   }
   text(r: Binary, extended: boolean) {
-    if (r.length < (extended ? 14 : 12)) return
-    const length = r.i16(extended ? 10 : 6)
+    if (r.length < (this.emf ? 60 : extended ? 14 : 12)) return
+    const length = this.emf ? r.u32(44) : r.i16(extended ? 10 : 6)
     if (length < 0 || length > 8192) return
     if ((this.characters -= length) < 0 || ++this.draws > 20000)
       throw Error('Excessive metafile text')
     this.map()
     this.c.save()
     try {
-      if (textOut(this.c, this.state, r, extended, length)) this.painted = true
+      if (textOut(this.c, this.state, r, extended, length, this.emf)) this.painted = true
     } finally {
       this.c.restore()
     }
+  }
+  masked(mask: Binary, ink: Binary) {
+    const area = ink.i32(40) * ink.i32(44)
+    if (area <= 0 || area > this.pixels || --this.masks < 0) return
+    this.pixels -= area
+    const image = maskedDib(mask, ink)
+    if (!image) return
+    if (++this.draws > 20000) throw Error('Excessive metafile draws')
+    const source = document.createElement('canvas')
+    source.width = image.width
+    source.height = image.height
+    const context = source.getContext('2d')
+    if (!context) return
+    context.putImageData(image, 0, 0)
+    this.map()
+    this.c.drawImage(source, ink.i32(24), ink.i32(28), ink.i32(72), ink.i32(76))
+    this.painted = true
+  }
+  bitBlt(r: Binary) {
+    const { brush } = this.state
+    const color = solidBlt(r.u32(40), brush.kind === 'brush' ? brush.color : undefined)
+    if (!color) return
+    if (++this.draws > 20000) throw Error('Excessive metafile draws')
+    this.map()
+    this.c.fillStyle = color
+    this.c.fillRect(r.i32(24), r.i32(28), r.i32(32), r.i32(36))
+    this.painted = true
   }
   save() {
     if (this.stack.length >= 64) throw Error('Excessive metafile state depth')

@@ -1007,6 +1007,189 @@ test('isometric solids light the fill and pen without covering the background', 
     )
 })
 
+// Small in-memory EMF records in a 100 by 100 logical viewport.
+function emfRecord(type, size, fields = {}) {
+  const b = Buffer.alloc(size)
+  b.writeUInt32LE(type)
+  b.writeUInt32LE(size, 4)
+  for (const [offset, value] of Object.entries(fields)) b.writeUInt32LE(value >>> 0, Number(offset))
+  return b
+}
+
+function emfPicture(...records) {
+  const header = emfRecord(1, 88, {
+    16: 99,
+    20: 99,
+    32: 2540,
+    36: 2540,
+    40: 0x464d4520,
+    44: 65536,
+    52: records.length + 2,
+    56: 8,
+    72: 1000,
+    76: 1000,
+    80: 254,
+    84: 254,
+  })
+  const bytes = Buffer.concat([header, ...records, emfRecord(14, 20, { 16: 20 })])
+  bytes.writeUInt32LE(bytes.length, 48)
+  return metafilePicture(bytes, 'grid.emf')
+}
+
+function metafilePicture(bytes, name) {
+  return zipSync({
+    ...parts,
+    'ppt/slides/slide2.xml':
+      strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+ xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${rel}">
+ <p:cSld><p:spTree><p:pic>
+ <p:blipFill><a:blip r:embed="image"/></p:blipFill>
+ <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm>
+ <a:prstGeom prst="rect"/></p:spPr></p:pic></p:spTree></p:cSld></p:sld>`),
+    'ppt/slides/_rels/slide2.xml.rels': strToU8(
+      `<Relationships><Relationship Id="image" Type="${rel}/image" Target="${name}"/></Relationships>`,
+    ),
+    ['ppt/slides/' + name]: bytes,
+  })
+}
+
+test('DrawingML paints EMF text, selected brushes and paired transparency masks', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const state = (type, value) => emfRecord(type, 12, { 8: value })
+  const font = emfRecord(82, 332, { 8: 1, 12: -18, 28: 400 })
+  font.write('Example', 40, 'utf16le')
+  const label = emfRecord(84, 88, { 24: 1, 36: 6, 40: 6, 44: 2, 48: 76, 72: 80, 80: 48, 84: 12 })
+  label.writeFloatLE(1, 28)
+  label.writeFloatLE(1, 32)
+  label.write('HH', 76, 'utf16le')
+  const fill = [
+    emfRecord(39, 24, { 8: 2, 16: 0xccccff }),
+    state(37, 2),
+    emfRecord(76, 100, { 32: 100, 36: 100, 40: 0xf00021 }),
+  ]
+  const text = emfPicture(
+    ...fill,
+    font,
+    state(37, 1),
+    state(18, 1),
+    state(24, 0xff),
+    state(22, 0),
+    emfRecord(33, 8),
+    state(24, 0),
+    state(18, 2),
+    state(25, 0xffffff),
+    state(34, -1),
+    label,
+  )
+  // Four pixels in a DWORD-aligned scanline. The lower row is stored first.
+  const dib = (bits, rop, data) => {
+    const b = emfRecord(81, 136, {
+      32: 0,
+      36: 0,
+      40: 4,
+      44: 2,
+      48: 80,
+      52: 48,
+      56: 128,
+      60: 8,
+      68: rop,
+      72: 100,
+      76: 100,
+      80: 40,
+      84: 4,
+      88: 2,
+      92: (bits << 16) | 1,
+      100: 8,
+      112: bits === 1 ? 0 : 2,
+      120: bits === 1 ? 0 : 0x0088cc,
+      124: 0xffffff,
+    })
+    b.set(data, 128)
+    return b
+  }
+  const mask = dib(1, 0xee0086, [0x30, 0, 0, 0, 0xc0])
+  const ink = [1, 1, 0, 0, 0, 0, 1, 1]
+  const masked = emfPicture(
+    ...fill,
+    mask,
+    dib(8, 0x8800c6, ink),
+    emfRecord(76, 100, { 32: 100, 36: 100, 40: 0xaa0029 }),
+  )
+  const copy = emfPicture(dib(8, 0xcc0020, ink))
+  const overlap = Buffer.from(label)
+  overlap.writeUInt32LE(76, 72)
+  const invalid = emfPicture(
+    ...fill,
+    font,
+    state(37, 1),
+    state(24, 0xff),
+    overlap,
+    mask,
+    dib(8, 0x8800c6, [8]),
+  )
+  // The equivalent WMF uses word-sized fields and signed 16-bit advances.
+  const wmf = (kind, ...args) => [args.length + 3, 0, kind, ...args]
+  const records = [
+    ...wmf(0x20c, 100, 100),
+    ...wmf(0x2fb, -18, 0, 0, 0, 400, 0, 0, 0, 0),
+    ...wmf(0x12d, 0),
+    ...wmf(0x102, 1),
+    ...wmf(0x209, 255, 0),
+    ...wmf(0xa32, 6, 6, 2, 0, 0x4848, 48, 12),
+    ...wmf(0),
+  ]
+  const words = [1, 9, 0x300, 9 + records.length, 0, 1, 12, 0, 0, ...records]
+  const legacy = Buffer.alloc(words.length * 2)
+  words.forEach((word, i) => legacy.writeUInt16LE(word & 0xffff, i * 2))
+  const wmfDoc = metafilePicture(legacy, 'grid.wmf')
+  const result = await page.evaluate(
+    async ({ module, files }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openPresentation } = await import(url)
+      URL.revokeObjectURL(url)
+      const rows = []
+      for (const file of files) {
+        const deck = await openPresentation(new Uint8Array(file))
+        const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+        c.canvas.width = c.canvas.height = 100
+        await deck.renderSlide(0, c.canvas)
+        const pixel = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
+        const red = (x) =>
+          c
+            .getImageData(x, 5, 20, 30)
+            .data.some(
+              (value, i, a) => i % 4 === 0 && value > 200 && a[i + 1] < 80 && a[i + 2] < 80,
+            )
+        rows.push([
+          pixel(12, 25),
+          pixel(88, 25),
+          pixel(12, 75),
+          pixel(88, 75),
+          red(4),
+          red(30),
+          red(52),
+        ])
+        deck.dispose?.()
+      }
+      return rows
+    },
+    { module, files: [text, masked, copy, invalid, wmfDoc].map((b) => [...b]) },
+  )
+  const pink = [255, 204, 204],
+    blue = [0, 136, 204],
+    white = [255, 255, 255]
+  assert.deepEqual(result[0].slice(1), [pink, pink, pink, true, false, true])
+  assert.deepEqual(result[1].slice(0, 4), [blue, pink, pink, blue])
+  assert.deepEqual(result[2].slice(0, 4), [blue, white, white, blue])
+  assert.deepEqual(result[3], [pink, pink, pink, pink, false, false, false])
+  assert.deepEqual(result[4].slice(4), [true, false, true])
+})
+
 test('DrawingML preserves packaged previews for missing SVG artwork', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

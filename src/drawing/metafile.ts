@@ -37,6 +37,18 @@ export function metafilePreview(bytes: Uint8Array) {
     if (length < (emf ? 8 : 6) || pos + length > data.length) break
     const record = data.slice(pos, length)
     if (emf) {
+      const paired = type === 81 && maskSource(data, pos + length, record)
+      if (paired) {
+        pos += length + paired.length
+        count++
+        continue
+      }
+      // A source-independent BITBLT never supplies the preview image,
+      // even if the producer stored otherwise valid bitmap bytes.
+      if (type === 76 && length >= 100 && solidBlt(record.u32(40)) !== undefined) {
+        pos += length
+        continue
+      }
       const base = type === 80 || type === 81 ? 48 : [76, 77, 114, 116].includes(type) ? 84 : 0
       if (base && length >= base + 16)
         bitmap(record, record.u32(base), record.u32(base + 8), record.u32(base + 12))
@@ -59,4 +71,82 @@ export function metafilePreview(bytes: Uint8Array) {
   result.set(info.data, 14)
   result.set(pixels.data, 14 + info.length)
   return result
+}
+
+// A null fill is a recognized no-op. Other ROPs may depend on a source.
+export function solidBlt(rop: number, pattern?: string) {
+  if (rop === 0xf00021) return pattern ?? null // PATCOPY
+  if (rop === 0xaa0029) return null // DSTCOPY
+  if (rop === 0xff0062) return '#ffffff' // WHITENESS
+  if (rop === 0x42) return '#000000' // BLACKNESS
+}
+
+// A mask and the corresponding color image are not standalone previews.
+// MS-EMF EMR_STRETCHDIBITS uses MS-WMF ternary raster operations.
+export function maskSource(data: Binary, at: number, mask: Binary) {
+  if (mask.length < 80 || mask.u32(68) !== 0xee0086 || at + 80 > data.length || data.u32(at) !== 81)
+    return
+  const length = data.u32(at + 4)
+  if (length < 80 || length % 4 || at + length > data.length || data.u32(at + 68) !== 0x8800c6)
+    return
+  const ink = data.slice(at, length)
+  if ([24, 28, 32, 36, 40, 44, 72, 76].every((offset) => mask.i32(offset) === ink.i32(offset)))
+    return ink
+}
+
+function indexed(r: Binary, bits: 1 | 8, width: number, height: number) {
+  const at = r.u32(48),
+    size = r.u32(52),
+    start = r.u32(56),
+    bytes = r.u32(60)
+  if (r.u32(64) !== 0 || at < 80 || size < 40 || at + size > start || start + bytes > r.length)
+    return
+  const info = r.slice(at, size)
+  if (
+    info.u32(0) !== 40 ||
+    info.i32(4) !== width ||
+    Math.abs(info.i32(8)) !== height ||
+    info.u16(12) !== 1 ||
+    info.u16(14) !== bits ||
+    info.u32(16) !== 0
+  )
+    return
+  const colors = info.u32(32) || 1 << bits
+  const stride = Math.ceil((width * bits) / 32) * 4
+  if (colors > 1 << bits || 40 + colors * 4 > size || stride * height > bytes) return
+  const table = Array.from({ length: colors }, (_, i) => info.u32(40 + 4 * i) & 0xffffff)
+  return {
+    table,
+    bytes: r.slice(start, bytes),
+    row: (y: number) => (info.i32(8) > 0 ? height - 1 - y : y) * stride,
+  }
+}
+
+// Accept consecutive records with identical geometry and a complete source
+// image. (D OR black) AND white preserves D. (D OR white) AND S copies S.
+export function maskedDib(mask: Binary, ink: Binary) {
+  const width = ink.i32(40),
+    height = ink.i32(44)
+  if (ink.i32(32) || ink.i32(36) || width <= 0 || height <= 0 || width > 8192 || height > 8192)
+    return
+  const a = indexed(mask, 1, width, height),
+    b = indexed(ink, 8, width, height)
+  if (!a || !b) return
+  const image = new ImageData(width, height)
+  for (let y = 0, pos = 0; y < height; y++) {
+    const m = a.row(y),
+      p = b.row(y)
+    for (let x = 0; x < width; x++, pos += 4) {
+      const color = b.table[b.bytes.u8(p + x)]
+      if (color === undefined) return
+      const opacity = a.table[(a.bytes.u8(m + (x >> 3)) >> (7 - (x & 7))) & 1]
+      if (opacity === 0 && color === 0xffffff) continue
+      if (opacity !== 0xffffff) return
+      image.data[pos] = color >> 16
+      image.data[pos + 1] = (color >> 8) & 255
+      image.data[pos + 2] = color & 255
+      image.data[pos + 3] = 255
+    }
+  }
+  return image
 }

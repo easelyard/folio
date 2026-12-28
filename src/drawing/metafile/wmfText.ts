@@ -4,7 +4,7 @@ import { explicitSymbol } from '../../fonts/symbols.js'
 import { measureBounds, paintText } from '../../render/advances.js'
 import type { Pair } from './surface.js'
 
-// MS-WMF §2.2.1.2. Keep the logical attributes in the saved DC, never
+// MS-WMF §2.2.1.2 and MS-EMF LogFont. Keep the logical attributes in the saved DC, never
 // resolve font resources or construct CSS from a metafile string.
 export interface Font {
   kind: 'font'
@@ -28,30 +28,34 @@ export interface TextState {
   current: Pair
 }
 
-export function logicalFont(r?: Binary): Font {
-  const face = r ? r.compressed(24, Math.min(32, r.length - 24)).split('\0')[0] : ''
-  const family = (r?.u8(23) ?? 0) & 0xf0
+export function logicalFont(r?: Binary, emf = false): Font {
+  const at = emf ? 32 : 16
+  const face = r
+    ? (emf ? r.utf16(40, 32) : r.compressed(24, Math.min(32, r.length - 24))).split('\0')[0]
+    : ''
+  const family = (r?.u8(at + 7) ?? 0) & 0xf0
+  const field = (i: number) => (r ? (emf ? r.i32(12 + 4 * i) : r.i16(6 + 2 * i)) : 0)
   const fallback =
     family === 0x30 || /Courier|Mono|Consolas/i.test(face)
       ? 'monospace'
       : family === 0x10 || /Times|Cambria|Georgia/i.test(face)
         ? 'serif'
         : 'sans-serif'
-  const weight = r?.u16(14) ?? 0
+  const weight = field(4)
   return {
     kind: 'font',
     face,
-    charset: r?.u8(19) ?? 0,
-    height: r?.i16(6) || -12,
-    width: Math.abs(r?.i16(8) ?? 0),
-    angle: (-(r?.i16(10) ?? 0) * Math.PI) / 1800,
+    charset: r?.u8(at + 3) ?? 0,
+    height: field(0) || -12,
+    width: Math.abs(field(1)),
+    angle: (-field(2) * Math.PI) / 1800,
     css:
-      (r?.u8(16) ? 'italic ' : '') +
+      (r?.u8(at) ? 'italic ' : '') +
       (weight > 0 && weight <= 1000 ? weight + ' ' : '') +
       '256px ' +
       fallback,
-    underline: !!r?.u8(17),
-    strike: !!r?.u8(18),
+    underline: !!r?.u8(at + 1),
+    strike: !!r?.u8(at + 2),
   }
 }
 
@@ -88,20 +92,40 @@ export function textOut(
   r: Binary,
   extended: boolean,
   length: number,
+  emf: boolean,
 ) {
-  const flags = extended ? r.u16(12) : 0
+  // MS-EMF EmrText uses record-relative offsets. The optional rectangle
+  // precedes offDx, and horizontal or paired advances count UTF-16 units.
+  const flags = emf ? r.u32(52) : extended ? r.u16(12) : 0
   if (flags & 0x10) return false // glyph indices require the original font
-  const at = extended ? (flags & 6 ? 22 : 14) : 8
-  const end = at + length + (length & 1)
-  if (end + (extended ? 0 : 4) > r.length) return false
-  const stride = flags & 0x2000 ? 4 : 2
-  const spaced = extended && r.length > end
+  const noRect = emf && !!(flags & 0x100)
+  const header = emf ? (noRect ? 60 : 76) : extended ? (flags & 6 ? 22 : 14) : 8
+  if (r.length < header || (noRect && flags & 6)) return false
+  const at = emf && length ? r.u32(48) : header
+  const end = at + (emf ? length * 2 : length + (length & 1))
+  if (at < header || (emf && at % 2) || end + (extended ? 0 : 4) > r.length) return false
+  const step = emf ? 4 : 2
+  const stride = flags & 0x2000 ? 2 * step : step
+  const dx = emf ? r.u32(header - 4) : extended && r.length > end ? end : 0
   const f = s.font
-  const text = decode(r.data.subarray(at, at + length), f)
+  const text = emf ? r.utf16(at, length) : decode(r.data.subarray(at, at + length), f)
   const chars = Array.from(text)
-  if (spaced && end + chars.length * stride !== r.length) return false
+  if (dx) {
+    const limit = dx + (emf ? length : chars.length) * stride
+    if (
+      emf
+        ? dx % 4 || dx < header || limit > r.length || (dx < end && limit > at)
+        : limit !== r.length
+    )
+      return false
+  }
+  const read = (i: number) => (emf ? r.i32(i) : r.i16(i))
   const [x, y] =
-    s.align & 1 ? s.current : [r.i16(extended ? 8 : end + 2), r.i16(extended ? 6 : end)]
+    s.align & 1
+      ? s.current
+      : emf
+        ? [r.i32(36), r.i32(40)]
+        : [r.i16(extended ? 8 : end + 2), r.i16(extended ? 6 : end)]
   c.font = readyFont(f.css, c.canvas)
   c.textAlign = 'left'
   c.textBaseline = 'alphabetic'
@@ -111,14 +135,18 @@ export function textOut(
     descent = metrics.fontDescent || 51
   const sy = Math.abs(f.height) / (f.height < 0 ? 256 : ascent + descent)
   const sx = f.width ? f.width / (measureBounds(c, 'abcdefghijklmnopqrstuvwxyz').advance / 26) : sy
-  const matrix = c.getTransform()
-  if (!(sx > 0) || Math.max(sx * Math.abs(matrix.a), sy * Math.abs(matrix.d)) * 256 > 8192)
+  const matrix = c.getTransform().rotate((f.angle * 180) / Math.PI)
+  if (
+    !(sx > 0) ||
+    Math.max(sx * Math.hypot(matrix.a, matrix.b), sy * Math.hypot(matrix.c, matrix.d)) * 256 > 8192
+  )
     return false
   if (flags & 6) {
-    const left = r.i16(14),
-      top = r.i16(16),
-      w = r.i16(18) - left,
-      h = r.i16(20) - top
+    const rect = emf ? 56 : 14,
+      left = read(rect),
+      top = read(rect + step),
+      w = read(rect + 2 * step) - left,
+      h = read(rect + 3 * step) - top
     if (flags & 2) {
       c.fillStyle = s.background
       c.fillRect(left, top, w, h)
@@ -130,12 +158,23 @@ export function textOut(
     }
   }
   if (!text) return !!(flags & 2)
-  const advances = spaced
-    ? chars.map((_, i) => r.i16(end + i * stride))
-    : s.extra
-      ? chars.map((ch) => measureBounds(c, ch, sx).advance + s.extra)
+  let pos = dx
+  const advances =
+    dx || s.extra
+      ? chars.map((ch): Pair => {
+          if (!dx) return [measureBounds(c, ch, sx).advance + s.extra, 0]
+          let x = 0,
+            y = 0
+          for (let i = 0; i < (emf ? ch.length : 1); i++, pos += stride) {
+            x += read(pos)
+            if (stride > step) y += read(pos + step)
+          }
+          return [x, y]
+        })
       : undefined
-  const width = advances ? advances.reduce((a, b) => a + b, 0) : measureBounds(c, text, sx).advance
+  const width = advances
+    ? advances.reduce((sum, p) => sum + p[0], 0)
+    : measureBounds(c, text, sx).advance
   const left = (s.align & 6) === 6 ? -width / 2 : s.align & 2 ? -width : 0
   const baseline = (s.align & 24) === 24 ? 0 : s.align & 8 ? -descent : ascent
   c.translate(x, y)
@@ -149,11 +188,11 @@ export function textOut(
   c.fillStyle = s.textColor
   let dy = 0
   if (advances) {
-    let dx = 0
+    let offset = 0
     for (const [i, ch] of chars.entries()) {
-      paintText(c, ch, dx / sx, baseline + dy / sy, 1)
-      dx += advances[i]
-      if (spaced && stride === 4) dy += r.i16(end + i * stride + 2)
+      paintText(c, ch, offset / sx, baseline + dy / sy, 1)
+      offset += advances[i][0]
+      dy += advances[i][1]
     }
   } else paintText(c, text, 0, baseline, 1)
   if (f.underline) c.fillRect(0, baseline + 20, width / sx, 12)
