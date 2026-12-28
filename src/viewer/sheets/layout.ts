@@ -7,6 +7,7 @@ import {
   hiddenZeros,
   gridCell,
   hasFormatSpacing,
+  wrappedFill,
   invalidNumber,
   fitColumnText,
   markerGrid,
@@ -206,12 +207,16 @@ export function visibleValue(
       if (cell.numberKind) return fillText(cell.text, fill, at, available, metrics.width)
       const target = textFill(cell, sheet, fill, available + left + right - 0.5)
       if (!target) return cell.text
+      // A leading fill can disappear entirely. A fill following text
+      // uses the same overflow markers as a formatted number.
+      if (target === 'overflow')
+        return at ? overflowValue(cell, available, metrics, sheet, box) : cell.text
       const repeated = fill.repeat(target.count)
       if (box) {
         const room = Math.min(target.width, Math.max(0, available - metrics.width(cell.text)))
         box.style.setProperty(
           '--folio-fill-spacing',
-          (room - metrics.width(repeated)) / target.count + 'px',
+          (room - metrics.width(repeated)) / target.count + spacing.tracking + 'px',
         )
       }
       return cell.text.slice(0, at) + repeated + cell.text.slice(at)
@@ -221,10 +226,20 @@ export function visibleValue(
     const compact = fitGeneral(cell.text, positions, fits)
     if (compact) return compact
   } else if (!invalid && fits(cell.text)) return displayText(cell.text)
+  return overflowValue(cell, available, metrics, sheet, box)
+}
+
+function overflowValue(
+  cell: Cell,
+  available: number,
+  metrics: ReturnType<typeof cellMetrics>,
+  sheet?: Sheet,
+  box?: HTMLElement,
+) {
+  const { spacing } = metrics
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
-  const { step, margin, spacing: tracking } = markerGrid(cell.style, sheet)
+  const { step, pad, spacing: tracking } = markerGrid(cell, sheet)
   // Undo number-format spacers and replace the two default 2px insets.
-  const pad = margin - 2
   const room = available + (spacing ? spacing.left + spacing.right : 0) - 2 * pad - 0.5
   const count = Math.min(256, Math.max(0, Math.floor(room / step)))
   if (box && count) {
@@ -337,7 +352,7 @@ export function autoFit(
           probe,
           cell,
           width,
-          visibleValue(cell, width, undefined, sheet),
+          wrappedFill(cell) ? undefined : visibleValue(cell, width, undefined, sheet),
           axis === 'column' ? height : undefined,
         )
         const style = getComputedStyle(probe)

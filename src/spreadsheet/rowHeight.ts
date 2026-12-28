@@ -4,6 +4,7 @@ import {
   hiddenZeros,
   gridCell,
   hasFormatSpacing,
+  wrappedFill,
   measuredLabels,
   measureBox,
   orientedSize,
@@ -202,7 +203,7 @@ export class WrappedRows {
       if (lang) box.lang = lang
       // Only retain labels with measured wrap adjustments, after checking
       // the shared run and character budgets.
-      const adjust = wrap && !runs && !hasFormatSpacing(cell)
+      const adjust = wrap && !runs && (!hasFormatSpacing(cell) || wrappedFill(cell))
       if (adjust && source && source !== cell) measuredLabels.set(source, cell)
       const substitute = adjust ? this.spacing(cell) : undefined
       measureBox(box, cell, width)

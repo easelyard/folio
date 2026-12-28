@@ -386,7 +386,7 @@ test('worksheet zero suppression and text formats preserve stored values', async
       buffer: Buffer.from(buffer),
     })
   }
-  const book = zipSync({
+  const bookParts = {
     'xl/workbook.xml': strToU8(
       `<workbook xmlns:r="${rel}"><sheets><sheet name="Zeros" r:id="s"/></sheets></workbook>`,
     ),
@@ -425,8 +425,8 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <conditionalFormatting sqref="F4"><cfRule type="cellIs" operator="equal" priority="3" dxfId="1"><formula>"restored"</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="C2"><cfRule type="cellIs" operator="equal" priority="2" dxfId="1"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F1"><cfRule type="cellIs" operator="equal" priority="1" dxfId="0"><formula>0</formula></cfRule></conditionalFormatting></worksheet>`),
-  })
-  await open('zero.xlsx', book)
+  }
+  await open('zero.xlsx', zipSync(bookParts))
   await at(0, 0).click()
   assert.equal(await page.locator('#cell-value').textContent(), '0.00')
   const copy = () =>
@@ -471,6 +471,48 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.match(await at(3, 3).textContent(), /^@x\.+$/)
   assert.equal(await at(3, 4).textContent(), 'none')
   assert.equal(await at(3, 5).textContent(), 'restored')
+  // The text section controls the label. AutoFit still wraps the unfilled text.
+  await open(
+    'wrap.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet>
+     <numFmts><numFmt numFmtId="164" formatCode="@*."/><numFmt numFmtId="165" formatCode="*.@"/>
+     <numFmt numFmtId="166" formatCode="&quot;原件：&quot;@"/></numFmts>
+     <fonts><font><sz val="11"/><name val="Calibri"/></font>
+      <font><sz val="10"/><name val="Arial"/></font><font><sz val="12"/><name val="Arial"/><b/></font>
+      <font><sz val="11"/><name val="Meiryo"/></font></fonts>
+     <cellXfs><xf/>${[
+       [164, 0],
+       [165, 0],
+       [166, 0],
+       [164, 1],
+       [164, 2],
+       [164, 3],
+     ]
+       .map(([id, font]) => `<xf fontId="${font}" numFmtId="${id}"><alignment wrapText="1"/></xf>`)
+       .join('')}</cellXfs>
+     </styleSheet>`),
+      'xl/worksheets/a.xml':
+        strToU8(`<worksheet><cols><col min="1" max="1" width="10.6"/><col min="2" max="2" width="9.125"/></cols><sheetData>
+      ${[1, 2, 3].map((s) => `<row r="${s}"><c r="A${s}" s="${s}" t="str"><v>tender report</v></c></row>`).join('')}
+      <row r="4"><c r="A4" s="4" t="str"><v>off</v></c><c r="B4" s="5" t="str"><v>ABC DEF GHI</v></c></row>
+      <row r="5"><c r="B5" s="6" t="str"><v>off</v></c></row>
+     </sheetData></worksheet>`),
+    }),
+  )
+  await at(0, 0).click()
+  assert.equal(await copy(), 'tender report')
+  for (const [i, value] of ['##########', 'tender report', '原件：tender report'].entries()) {
+    assert.equal(await at(i, 0).textContent(), value)
+    assert.equal(await at(i, 0).evaluate((el) => parseFloat(el.style.height)), 38)
+  }
+
+  // Hinted advances and margins come from each cell's own face.
+  assert.equal(await at(3, 0).textContent(), 'off...............')
+  assert.equal(await at(3, 1).textContent(), '#######')
+  assert.equal(await at(4, 1).textContent(), 'off........')
+
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)

@@ -45,14 +45,15 @@ export const wrapScale = (mdw: number) => 1 + 1 / (8 * mdw)
 // A wrapped grid reserves one half-pixel per four Normal digits of text.
 // Solve for the text track from the live inner width. The quarter-pixel
 // midpoint rounds fractional line advances to the nearest grid position.
-const wrapPeriods = new WeakMap<Cell, { period: number; slant: number }>()
+type GridAdvance = (ch: string) => number | undefined
+const wrapPeriods = new WeakMap<Cell, { period: number; slant: number; advance?: GridAdvance }>()
 export function wrapTrack(mdw: number) {
   const period = 8 * mdw
   const track = `calc(100% - max(1.5px, round(up, 100% / ${period + 1}, 0.5px)) + 0.25px)`
   if (typeof CSS === 'undefined' || !CSS.supports?.('grid-template-columns', track)) return
   const normal = { period, slant: 0 }
-  return (cell: Cell, slant = 0) => {
-    wrapPeriods.set(cell, slant ? { period, slant } : normal)
+  return (cell: Cell, slant = 0, advance?: GridAdvance) => {
+    wrapPeriods.set(cell, slant || advance ? { period, slant, advance } : normal)
     return slant ? `calc(${track} - ${slant}px)` : track
   }
 }
@@ -329,6 +330,19 @@ export function gridCell(cell: Cell) {
   return label
 }
 
+// A text fill consumes the space left after formatting. AutoFit measures
+// its contents before adding fill characters or overflow markers.
+export function wrappedFill(cell: Cell) {
+  const pad = numberSpacing.get(cell)
+  return !!(
+    pad &&
+    pad !== 'overflow' &&
+    pad.fill &&
+    !cell.numberKind &&
+    cell.style?.whiteSpace === 'pre-wrap'
+  )
+}
+
 export function hasFormatSpacing(cell: Cell) {
   return numberSpacing.has(cell)
 }
@@ -529,7 +543,7 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string, inline?: HT
 }
 
 function displayRuns(cell: Cell, text: string): readonly CellRun[] | undefined {
-  if (cell.numberKind) return
+  if (cell.numberKind || (text !== cell.text && /^#+$/.test(text))) return
   const runs = richCells.get(cell)
   if (text === displayText(cell.text)) return runs
   const pad = numberSpacing.get(cell)
@@ -540,7 +554,7 @@ function displayRuns(cell: Cell, text: string): readonly CellRun[] | undefined {
     text: text.slice(pad.at, pad.at + length),
     style: { letterSpacing: 'var(--folio-fill-spacing,normal)' },
   }
-  if (!runs)
+  if (!runs || (wrapPeriods.has(cell) && pad.at > 0 && pad.at < cell.text.length))
     return [
       { text: cell.text.slice(0, pad.at), style: {} },
       fill,
@@ -560,9 +574,11 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
   // ideographic space can still hang outside the line in pre-wrap.
   if (cell?.style?.lineBreak === 'anywhere' || cell?.style?.wordBreak === 'keep-all')
     box.style.setProperty('text-spacing-trim', 'space-all')
-  // A measured fill belongs on one line, also in row AutoFit.
+  // Only expanded fills need a single line. Let AutoFit measure the
+  // unfilled text, which can wrap even when no fill character fits.
   const pad = cell && numberSpacing.get(cell)
-  if (pad && (cell?.numberKind || (pad !== 'overflow' && pad.fill))) box.style.whiteSpace = 'pre'
+  if (pad && (cell?.numberKind || (pad !== 'overflow' && pad.fill && text !== cell?.text)))
+    box.style.whiteSpace = 'pre'
   const runs = cell && displayRuns(cell, text)
   if (!runs) {
     if (cell && box.style.height && paintSubstitute(box, cell, text)) return
@@ -699,7 +715,7 @@ export function cellMetrics(cell: Cell) {
   return {
     inset: inset + left + right,
     width,
-    spacing: { left, right, fill: pad.fill, at: pad.at },
+    spacing: { left, right, fill: pad.fill, at: pad.at, tracking: font.spacing },
   }
 }
 
@@ -740,7 +756,7 @@ function sourceFonts(identity: FontIdentity, aliases?: ReadonlyMap<string, strin
 
 // Fills and overflow markers use the same half-pixel grid.
 // Measure the selected face at design size to avoid small bitmap strikes.
-function gridAdvance(style?: Style, sheet?: Sheet) {
+function gridAdvance(style?: Style, sheet?: Sheet, device?: GridAdvance) {
   const { identity, face, size, spacing } = cellFont(style)
   const { family } = identity
   const em = Math.round(2 * size)
@@ -760,6 +776,11 @@ function gridAdvance(style?: Style, sheet?: Sheet) {
   c.font = face.replace(/[\d.]+px/, '2048px')
   c.letterSpacing = '0px'
   const advance = (ch: string) => {
+    // Match the checked worksheet advances used to wrap the label.
+    if (device && ch.length === 1 && ch >= ' ' && ch <= '~') {
+      const value = device(ch)
+      if (value !== undefined && value > 0 && Number.isFinite(value)) return value
+    }
     const ratio =
       fixed && ch >= ' ' && ch <= '~' ? 0.5 : profile ? profile.units(ch) / profile.em : 0
     // A substitute can have a half-width missing glyph for a full ideograph.
@@ -772,16 +793,19 @@ function gridAdvance(style?: Style, sheet?: Sheet) {
 // Text fills share the marker grid. Account for each rich run in
 // its own face, then fit the repeated character in the cell face.
 export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, room: number) {
-  const base = gridAdvance(cell.style, sheet)
+  const base = gridAdvance(cell.style, sheet, wrapPeriods.get(cell)?.advance)
   const step = base.advance(fill)
   if (!(step > 0)) return
   let left = room * 2
-  const runs = richCells.get(cell)
+  // Ignore runs generated solely for wrapping. Their substitute sizes
+  // would change the number of repeats in a fitted label.
+  const runs = wrapPeriods.has(cell) ? undefined : richCells.get(cell)
   for (const run of runs ?? [cell]) {
     const { advance } = runs ? gridAdvance({ ...cell.style, ...run.style }, sheet) : base
     for (const ch of run.text) {
-      left -= advance(ch)
-      if (left < step) return
+      // A line feed occupies a grid position during fill calculation.
+      left -= advance(ch === '\n' ? '0' : ch)
+      if (left < 0) return 'overflow'
     }
   }
   const count = Math.min(
@@ -792,10 +816,12 @@ export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, roo
   if (count > 0) return { count, width: (count * step) / 2 }
 }
 
-export function markerGrid(style?: Style, sheet?: Sheet) {
-  const { advance, spacing } = gridAdvance(style, sheet)
-  const digit = Math.max(...Array.from('0123456789', advance))
-  return { step: Math.max(1, advance('#') / 2), margin: Math.ceil(digit / 4) / 2, spacing }
+export function markerGrid(cell: Cell, sheet?: Sheet) {
+  const grid = wrapPeriods.get(cell)
+  const { advance, spacing } = gridAdvance(cell.style, sheet, grid?.advance)
+  // A measured wrap track already includes the quarter-digit margins.
+  const pad = grid ? 0 : Math.ceil(Math.max(...Array.from('0123456789', advance)) / 4) / 2 - 2
+  return { step: Math.max(1, advance('#') / 2), pad, spacing }
 }
 
 // Measure on the half-pixel grid. Use a missing face's profile only

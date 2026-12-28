@@ -8,6 +8,7 @@ import {
   wrapRules,
   localSheetStyles,
   richCells,
+  wrappedFill,
   wrapTrack,
   type CellRun,
 } from './typography.js'
@@ -118,6 +119,12 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity) 
   if (!text.trim()) return
   if (!fixed && /^[ -~\u00a0]+$/.test(text)) return 'latin'
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
+  if (
+    /^[ -~\u2010-\u2027、。\u3400-\u9fff\uff01-\uff60]+$/.test(text) &&
+    /[\u3400-\u9fff]/.test(text) &&
+    /[ -~]/.test(text)
+  )
+    return 'proportional'
   if (/[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text))
     return 'asian'
 }
@@ -156,20 +163,29 @@ export function wrapSpacing(
       return
     const font = cellFont(style)
     const fixed = font.identity.family === 'MS Gothic' || font.identity.family === 'MS Mincho'
-    if (fixed !== (style.fontKerning === 'none')) return
+    const meiryo = font.identity.family === 'Meiryo'
+    if ((fixed || meiryo) !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')
     const kind = wrapKind(cell, text, fixed, font.identity)
     if (!kind) return
     const asian = kind === 'asian'
-    const japanese = !asian && kind !== 'latin'
-    const cells = kind === 'words' || kind === 'cells' ? kind : undefined
-    let margin, spacing, fullCells, slant, substitute
+    if (meiryo && asian) return
+    const mixed = kind === 'proportional'
+    const japanese = !mixed && !asian && kind !== 'latin'
+    const cells = mixed
+      ? /[ -]/.test(text)
+        ? 'words'
+        : 'cells'
+      : kind === 'words' || kind === 'cells'
+        ? kind
+        : undefined
+    let margin, spacing, fullCells, slant, substitute, advance
     try {
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
       if (!canvas || !('letterSpacing' in canvas)) return
       canvas.fontKerning = 'none'
       const { metrics, design } = measure(canvas, font, asian, japanese)
-      if (!metrics && !design) return
+      if ((!metrics && !design) || (meiryo && !metrics?.device)) return
       slant = design?.slant
       // Keep browser shaping. Return only a confirmed substitute to
       // let the row fitter qualify its label for an ink check at paint.
@@ -177,7 +193,7 @@ export function wrapSpacing(
       // An ordinary space takes priority over an emergency break,
       // even when a whole Japanese word cannot fit on one line.
       fullCells = metrics?.fullCells
-      if (cells && !fullCells) return
+      if (cells && !fullCells && !mixed) return
       if (fixed && !fullCells && /[\uff01-\uff60…※‐]/.test(text)) return
       if (fixed && cells && metrics?.substitute && /[a-z]/i.test(text)) substitute = cell
       const half =
@@ -187,13 +203,33 @@ export function wrapSpacing(
       if (substitute && !half) return substitute
       const label = displayText(cell.text)
       let average = 0
-      const device = cells ? metrics?.japanese : (metrics?.device ?? design)
+      const latin = metrics?.device ?? design
+      if (kind === 'latin' && wrappedFill(cell)) advance = latin?.advance
+      // Mixed Han and Latin labels use the same word and punctuation
+      // breaks as Japanese. Round the full cells to the half-pixel grid
+      // and use the Latin offsets at the original size. A substitute
+      // fitted to Latin alone would also shrink the adjacent Han.
+      const wide = Math.round(font.size * 2) / 2 - font.size
+      if (mixed) canvas.font = font.face
+      const punctuation = mixed ? Math.round(font.size * 2) / 2 - canvas.measureText('、').width : 0
+      const device = mixed
+        ? {
+            margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
+            offset: (ch: string) => {
+              if (ch === '、' || ch === '。') return punctuation
+              if (ch >= '\u3000') return wide
+              return ch <= '~' ? (latin?.original(ch) ?? 0) : 0
+            },
+          }
+        : cells
+          ? metrics?.japanese
+          : latin
       const hyphen = /[ A-Za-z0-9-]-/.test(label)
       const dash = cells && hyphen ? hyphenMetrics(canvas, font, half?.width) : undefined
-      const hangingOffset = design?.local ? design.offset : metrics?.offset
+      const hangingOffset = mixed ? undefined : design?.local ? design.offset : metrics?.offset
       // Hyphens get a finer pass below.
       const precision = metrics?.device?.precision ?? 0.25
-      const fitted = design?.fitted ?? metrics?.fitted
+      const fitted = mixed ? undefined : (design?.fitted ?? metrics?.fitted)
       const limit = Math.min(perCell, label.length)
       // A device label can borrow idle capacity. Leave room for a
       // full cell of hyphens and estimates in the other allowance.
@@ -207,14 +243,14 @@ export function wrapSpacing(
           Math.min(limit, useDevice ? deviceBudget : budget),
           cells ? 0.125 : hyphen && hangingOffset ? undefined : precision,
           {
-            room: design?.room ?? metrics?.room,
+            room: mixed ? undefined : (design?.room ?? metrics?.room),
             japanese: cells,
             half: half?.spacing,
             hyphen: dash,
           },
         )
       if (
-        kind === 'words' &&
+        cells === 'words' &&
         runs?.some((r) => r.join || r.hyphen) &&
         !(rules ??= wrapRules(document.createElement('span')))
       )
@@ -310,14 +346,14 @@ export function wrapSpacing(
     const align = style.textAlign
     cell.style = {
       ...style,
-      ...(kind === 'words'
+      ...(cells === 'words'
         ? { wordBreak: 'keep-all' }
-        : fullCells || asian
+        : fullCells || mixed || asian
           ? { lineBreak: 'anywhere' }
           : {}),
-      gridTemplateColumns: track(cell, slant),
+      gridTemplateColumns: track(cell, slant, advance),
       justifyContent: align === 'right' ? 'end' : align === 'center' ? 'center' : 'start',
-      fontKerning: 'none',
+      fontKerning: mixed ? style.fontKerning : 'none',
       letterSpacing: spacing,
       paddingLeft: margin / 2 + 'px',
       paddingRight: margin / 2 + 'px',

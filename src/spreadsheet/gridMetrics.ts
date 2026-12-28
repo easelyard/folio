@@ -2,13 +2,14 @@ import { documentCells } from '../fonts/fallback.js'
 import { embeddedFaces, japaneseFamily, substitute } from '../fonts/family.js'
 import { gridCuts, gridDeltas } from '../fonts/gridDeltas.js'
 import { gridWidths, probes } from '../fonts/gridWidthData.js'
+import { japaneseWidths } from '../fonts/japaneseWidths.js'
 import { deviceLatinWidths } from '../fonts/latinWidths.js'
 import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
-import { deviceAsianWidths } from '../fonts/wordAsianWidths.js'
+import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
 import { fontAvailable } from '../render/advances.js'
 import { japaneseGrid } from './japaneseGrid.js'
-import { italicClearance } from './typography.js'
+import { italicClearance, wrapScale } from './typography.js'
 
 // A local font mapper can resolve Arial or Times to Liberation. Only
 // use that match after the device advances agree. Verify ink against
@@ -71,10 +72,32 @@ function gridAdvances(
       return
     for (const target of aliases.values()) if (target.trim().toLowerCase() === 'carlito') return
   }
-  if (family === 'Aptos' && aliases) {
-    const roman = romanMetrics(aliases, identity, false)
-    if (roman) return (ch: string) => Math.round((roman.units(ch) * em) / roman.em)
-    return
+  if (family === 'Meiryo' && aliases) {
+    const widths = japaneseWidths.get(family)
+    const table = bold ? widths?.bold : widths
+    const cells = documentCells(aliases)
+    if (
+      !table ||
+      aliases.has('メイリオ') ||
+      (c
+        ? !cells.localFamily(name) ||
+          cells.declaredCss('メイリオ') ||
+          !cells.matchesAscii(name, 2 * Number(bold), table, true)
+        : !missingAsian(identity, aliases, name, 'メイリオ'))
+    )
+      return
+    return (ch: string) => Math.round((table.ascii[ch.charCodeAt(0) - 32] * em) / table.em)
+  }
+  if ((family === 'Aptos' || family === 'Microsoft YaHei') && aliases) {
+    const yahei = family === 'Microsoft YaHei'
+    const roman = romanMetrics(aliases, identity, false, yahei ? 'mixed' : false)
+    if (!roman) return
+    return (ch: string) => {
+      const width = (roman.units(ch) * em) / roman.em
+      // YaHei punctuation can land just below a midpoint. Round to
+      // the nearest layout subpixel before snapping to the worksheet.
+      return Math.round(yahei ? Math.round(width * 64) / 64 : width)
+    }
   }
   const data = gridWidths.get((bold ? 'bold ' : '') + key)
   if (!data) return
@@ -128,7 +151,8 @@ function deviceGrid(
   // As in AutoFit, allow one layout subpixel for rounding a measured
   // span up. Preserve supplied fonts and inconclusive presence probes.
   const local = !supplied && aliases && documentCells(aliases).localFamily(font.identity.name)
-  return { margin, offset: gridOffset(c, font, advance), precision: local ? 0.25 - 1 / 64 : 0.25 }
+  const offset = gridOffset(c, font, advance)
+  return { margin, advance, offset, original: offset, precision: local ? 0.25 - 1 / 64 : 0.25 }
 }
 
 // Convert worksheet units to CSS spacing once per font and glyph.
@@ -162,7 +186,7 @@ function gridOffset(
     // A device blank has a known target width and no ink to overlap.
     const minimum = mode === 'device' && (ch === ' ' || ch === '\u00a0') ? -natural : -natural / 4
     room?.set(ch, requested - minimum)
-    const delta = room ? Math.max(minimum, requested) : requested
+    const delta = room || mode === 'device' ? Math.max(minimum, requested) : requested
     offsets.set(ch, delta)
     return delta
   }
@@ -258,7 +282,9 @@ function designGrid(
   const offset = gridOffset(c, display, advance, undefined, room)
   return {
     margin,
+    advance,
     offset,
+    original: display === font ? offset : gridOffset(c, font, advance, 'device'),
     room,
     local,
     slant: asian ? 0 : italicClearance(font.identity, em),
@@ -298,7 +324,10 @@ function gridFont(
     }
   }
 
-  const em = Math.round(2 * font.size)
+  // Meiryo wraps already have a CSS allowance. Undo it for device
+  // widths and keep the shared Japanese baseline when fitting Latin.
+  const meiryo = font.identity.family === 'Meiryo'
+  const em = Math.round((2 * font.size) / (meiryo ? wrapScale(mdw) : 1))
   if (em < 18 || em > 60) return
   if (!installed) {
     const fonts = unmodifiedFace(font, aliases)
@@ -307,14 +336,20 @@ function gridFont(
     if (!advance) return
     const margin = Math.ceil(advance('0') / 4)
     const room = new Map<string, number>()
-    const fitted = fitLatin(c, font, advance)
+    const fitted = meiryo ? font : fitLatin(c, font, advance)
     if (!fitted) return
     const offset = gridOffset(c, fitted, advance, 'device', room)
     return {
       offset,
       room,
       fitted: fitted !== font ? fitted : undefined,
-      device: { margin, offset, precision: 0.25 },
+      device: {
+        margin,
+        advance,
+        offset,
+        original: fitted === font ? offset : gridOffset(c, font, advance, 'device'),
+        precision: 0.25,
+      },
     }
   }
   c.font = large
