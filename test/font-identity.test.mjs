@@ -613,6 +613,95 @@ test('PowerPoint zero disables inherited kana kerning but keeps stop handling', 
   assert.equal(off.kernFace, undefined)
   assert.equal(off.stopFace, inherited.kernFace)
   assert.equal(style(node('rPr', { kern: '1200' }), true).kernFace, undefined)
+  const table = (...defs) =>
+    runFormat(
+      { bodies: [], cell: node('tcPr', {}), theme: { fonts: new Map() } },
+      defs,
+      1,
+      false,
+      true,
+    )
+  const regular = node('rPr', { lang: 'ja-JP', sz: '1200' }, ea)
+  assert.ok(style(regular, true).kernFace)
+  for (const typeface of ['Noto Serif JP', 'Noto Sans SC']) {
+    const run = node('rPr', { lang: 'ja-JP', sz: '1200' }, node('ea', { typeface }))
+    assert.equal(table()(run, true).kernFace, undefined)
+    assert.ok(style(run, true).kernFace)
+  }
+  const implicit = table()(regular, true)
+  assert.equal(implicit.kernFace, undefined)
+  assert.equal(implicit.stopFace, inherited.kernFace)
+  assert.equal(table(defaults)(regular, true).kernFace, inherited.kernFace)
+  assert.equal(
+    table()(node('rPr', { lang: 'ja-JP', sz: '1200', kern: '1200' }, ea), true).kernFace,
+    inherited.kernFace,
+  )
+})
+
+test('PowerPoint table kana inherit only the matching master kerning threshold', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const c = { save() {}, restore() {}, measureText: (text) => ({ width: 16 * text.length }) }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const node = slideNode
+  const cell = {
+    ...node('tcPr'),
+    ownerDocument: {
+      documentElement: {
+        namespaceURI: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+      },
+    },
+  }
+  const cellStyle = node(
+    'otherStyle',
+    {},
+    node('defPPr', {}, node('defRPr', { kern: '1200' })),
+    node('lvl2pPr', { marL: '914400' }, node('defRPr', { kern: '1200', sz: '3300', b: '1' })),
+    node('lvl3pPr', {}, node('defRPr', { kern: '2400' })),
+  )
+  const paragraph = (lvl, kern, local) =>
+    node(
+      'p',
+      {},
+      node('pPr', { lvl }, node('defRPr', { kern: local })),
+      node(
+        'r',
+        {},
+        node('rPr', { lang: 'ja-JP', sz: '1400', kern }, node('ea', { typeface: 'Noto Sans JP' })),
+        { ...node('t'), textContent: 'し' },
+      ),
+    )
+  const body = node(
+    'txBody',
+    {},
+    paragraph('0'),
+    paragraph('1'),
+    paragraph('2'),
+    paragraph('1', '0'),
+    paragraph('1', undefined, '0'),
+    paragraph('2', '1200'),
+  )
+  const { rows } = layoutText(
+    {
+      c,
+      theme: { fonts: new Map() },
+      bodies: [body],
+      styles: [],
+      cell,
+      cellStyle,
+      width: 240,
+      wrap: true,
+    },
+    1,
+  )
+  assert.deepEqual(
+    rows.map((row) => !!row.runs[0].kernFace),
+    [false, true, false, false, false, true],
+  )
+  assert.equal(rows[1].left, 0)
+  assert.equal(rows[1].runs[0].font.identity.bold, false)
 })
 
 test('PowerPoint leaves regular Yu Gothic Light and Medium kana unkerned', async () => {

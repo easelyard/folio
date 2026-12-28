@@ -102,6 +102,7 @@ export async function table(
   scaleX = 1,
   scaleY = scaleX,
   bullets?: ReturnType<typeof pictureBullets>,
+  otherStyle?: NodeRef,
 ) {
   const options = get(tbl, 'tblPr')
   // DrawingML's grid and tr heights describe the table itself. The graphic
@@ -281,8 +282,9 @@ export async function table(
         const ref = fill?.localName === 'fillRef' ? fill : undefined
         const body = get(tc, 'txBody')
         if (bullets && body) await bullets([body], [], false)
+        const cellText = { props, otherStyle }
         const natural =
-          text(page, target, theme, [body], [], tx, a, cellHeight(), false, props, true) ?? 0
+          text(page, target, theme, [body], [], tx, a, cellHeight(), false, cellText, true) ?? 0
         if (last === i + 1) heights[i] = Math.max(heights[i], natural)
         else
           spans[last - 1].push(() => {
@@ -302,7 +304,7 @@ export async function table(
         content[i].push((c) => {
           c.save()
           c.translate(left, 0)
-          text(page, c, theme, [body], [], tx, a, cellHeight(), false, props)
+          text(page, c, theme, [body], [], tx, a, cellHeight(), false, cellText)
           c.restore()
         })
       }

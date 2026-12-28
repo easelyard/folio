@@ -244,7 +244,7 @@ function family(
     kernFace:
       ea && name && !yuGothic ? prefix || quote(name) + ', ' + localCjkFallback(name) : undefined,
     // Use the requested or theme face, never the name of a substitute.
-    keepStop: ea && !alias && /^Noto (?:Sans|Serif) JP$/i.test(name ?? ''),
+    notoJapanese: ea && !alias && /^Noto (?:Sans|Serif) JP$/i.test(name ?? ''),
     // The fallback stack defaults to Hans even on untagged runs. Do not
     // infer Chinese line-breaking rules from that fallback alone.
     script: !eastLang && script === 'Hans' ? undefined : script,
@@ -349,6 +349,7 @@ export interface TextFrame {
   h: number
   title: boolean
   cell?: Element
+  cellStyle?: NodeRef
   vertical?: string
   upright: boolean
   fit: NodeRef
@@ -443,6 +444,7 @@ export function runFormat(
   scale: number,
   presentation: boolean,
   slideMetrics = presentation,
+  cellKern = 0,
 ) {
   const { cell, ref, title, theme, output, w, h, upright, vertical } = frame
   // defs starts with paragraph defaults, then the level and default
@@ -477,7 +479,7 @@ export function runFormat(
     const size = Math.min(2048, Math.max(1, pt(scaled)))
     const shift = percentage(first(rs, 'baseline'), 'baseline', 0) * size
     const faces = level >= 0 && (role === 'major' || role === 'minor') ? [rp, ...local] : rs
-    const { identity, face, kernFace, keepStop, script, meiryoUI, meiryoLatin, rtlLanguage } =
+    const { identity, face, kernFace, notoJapanese, script, meiryoUI, meiryoLatin, rtlLanguage } =
       family(
         faces,
         theme,
@@ -521,8 +523,16 @@ export function runFormat(
       worksheet &&
       !ea &&
       /^(Aptos|Segoe UI|Palatino Linotype|Calibri|Arial|Times New Roman)$/i.test(latinName)
-    // An explicit zero disables kana kerning, even over a positive inherited threshold.
-    const kanaThreshold = kernFace && (presentation || cell) ? number(rs, 'kern', 1200) : 0
+    // A missing kana threshold defaults to 12 pt in slide shapes.
+    // Regional Noto faces in slide tables require an explicit threshold
+    // on the run, local defaults or master. Zero disables both.
+    const explicitKana =
+      cell &&
+      slideMetrics &&
+      !identity.alias &&
+      (notoJapanese || identity.family === 'Noto Sans SC')
+    const kanaThreshold =
+      kernFace && (presentation || cell) ? number(rs, 'kern', explicitKana ? cellKern : 1200) : 0
     const ink = fillNode(rp) ? rp : inheritedInk
     const link = get(rp, 'hlinkClick')
     const fill = fillNode(ink)
@@ -587,7 +597,7 @@ export function runFormat(
       // The primary language controls spacing even when altLang selects another face.
       characterGaps: cell && !!eastLanguage(prop(rs, 'lang')),
       eastScript: ea ? script : undefined,
-      stopFace: keepStop ? kernFace : undefined,
+      stopFace: notoJapanese ? kernFace : undefined,
       kernFace: kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined,
       meiryoUI,
       meiryoLatin: meiryoLatin && !shift,

@@ -105,7 +105,7 @@ function symbolSlots(
 function wrapParagraph(
   frame: TextFrame,
   para: Element,
-  ps: NodeRef[],
+  { ps, key }: ReturnType<typeof paragraphProperties>,
   scale: number,
   list: ReturnType<typeof listLayout>,
   presentation: boolean,
@@ -123,7 +123,10 @@ function wrapParagraph(
     presentation,
     !!advances,
   )
-  const runStyle = runFormat(frame, defs, scale, presentation, slideMetrics)
+  // Table kana can inherit kerning from the matching otherStyle level.
+  // Keep the master's paragraph and font defaults out of the cell cascade.
+  const cellKern = frame.cellStyle ? num(get(frame.cellStyle, key, 'defRPr'), 'kern') : 0
+  const runStyle = runFormat(frame, defs, scale, presentation, slideMetrics, cellKern)
 
   // In a slide shape or cell an unshifted break or end mark has its own
   // face, but uses the closing run's em before superscript reduction.
@@ -770,7 +773,7 @@ export function layoutText(
     const { lines, base, right, equationAlign } = wrapParagraph(
       frame,
       para,
-      ps,
+      properties,
       scale,
       list,
       presentation,

@@ -454,7 +454,7 @@ export function text(
   w: number,
   h: number,
   title = false,
-  cell?: Element,
+  table?: { props: Element; otherStyle: NodeRef },
   measureOnly = false,
   hidden?: (paragraph: number) => boolean,
   slide?: TextFrame['slide'],
@@ -463,6 +463,7 @@ export function text(
 ) {
   const body = bodies[0]
   if (!body) return 0
+  const cell = table?.props
   const props = cell ? [cell, get(body, 'bodyPr')] : bodies.map((b) => get(b, 'bodyPr'))
   const vertical = prop(props, 'vert')
   const upright = vertical === 'eaVert' || vertical === 'wordArtVert'
@@ -506,6 +507,7 @@ export function text(
     h,
     title,
     cell,
+    cellStyle: table?.otherStyle,
     vertical,
     upright,
     fit,

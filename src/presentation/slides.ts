@@ -284,6 +284,7 @@ async function render(
             x,
             y,
             bullets,
+            get(master, 'txStyles', 'otherStyle'),
           )
         }
       } else {
