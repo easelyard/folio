@@ -798,9 +798,27 @@ export function lineBuilder(
       savedAt < 0 &&
       prior &&
       prior !== '\t' &&
+      // A second leading space has no preceding word to tighten.
+      (align !== 'distribute' ||
+        !mixedWords ||
+        prior !== ' ' ||
+        (prev?.kind === 'text' && prev.spaceStretch !== undefined)) &&
       next
     ) {
-      if ((prefixSpace || (mixedWords && !japanese)) && !naturalSpace) spaceStretch = length / 2
+      // In balanced distribution only a space inside a Western phrase
+      // tightens. Two Asian neighbours leave a normal half-cell advance.
+      if (
+        mixedWords &&
+        align === 'distribute' &&
+        balanceWidths &&
+        (prior === ' ' || next === ' ' || east.test(prior) || east.test(next))
+      ) {
+        spaceStretch =
+          east.test(prior) && east.test(next)
+            ? 0
+            : Math.max(0, 1.5 * (naturalSpace || length) - length)
+      } else if ((prefixSpace || (mixedWords && !japanese)) && !naturalSpace)
+        spaceStretch = length / 2
       else if (!naturalSpace) {
         const classic = classicJapanese || style.wrapping.classicSpaces
         const average =

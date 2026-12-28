@@ -193,7 +193,13 @@ export function paragraphStyle(
     // In modern justified text, word spaces and automatic script gaps
     // can change independently of punctuation compression.
     mixedWords:
-      wrapWords && body && adjustJapanese && !vertical && !punctuationSpacing && align === 'both',
+      wrapWords &&
+      body &&
+      adjustJapanese &&
+      !vertical &&
+      !punctuationSpacing &&
+      (align === 'both' ||
+        (align === 'distribute' && !p.getElementsByTagNameNS('*', 'tab').length)),
     // A table cell has its own wrapping rules, but a Western word
     // still occupies one interval on a modern Japanese line.
     wordSpacing: wordParagraph && !vertical ? wordSpacing : undefined,

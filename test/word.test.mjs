@@ -2219,6 +2219,101 @@ test('Word shares classic Han justification across cells and preserves initial s
   assert.ok(Math.abs(x(6, 'B') - 76.67) < 0.15)
 })
 
+test('Word distributes modern uncompressed lines across words and centers a single word', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    width,
+    ...parts
+  ) => `<w:p><w:pPr><w:ind w:right="${(160 - width) * 20}"/><w:jc w:val="distribute"/></w:pPr>
+ ${parts
+   .map(
+     (text, i) => `<w:r><w:rPr><w:rFonts w:ascii="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+    <w:color w:val="${i ? '185490' : '000000'}"/><w:sz w:val="24"/><w:lang w:eastAsia="zh-CN"/>
+   </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`,
+   )
+   .join('')}</w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="doNotCompress"/>
+   <w:compat><w:useFELayout/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p(160, '山川田木林(AB CD)春夏秋冬')}
+    ${p(148.5, '山川田木林(AB CD)春夏秋冬天地')}
+    ${p(160, '  山川田木林(AB CD)春夏秋冬天地')}
+    ${p(160, 'A', 'BC')}
+    <w:sectPr><w:pgSz w:w="4640" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const rows = textLines(items)
+  assert.deepEqual(rows.map(selected), [
+    '山川田木林(AB CD)春夏秋冬',
+    '山川田木林(AB CD)春夏秋冬',
+    '天地',
+    '  山川田木林(AB CD)春夏秋',
+    '冬天地',
+    'ABC',
+  ])
+  const x = (i, text) =>
+    (rows[i].find((item) => item.text.startsWith(text)).x - rows[0][0].x) * 0.75
+  // The phrase keeps its letter advances, including on a final line.
+  assert.ok(Math.abs(x(0, 'CD)') - 91.3) < 0.15)
+  assert.ok(Math.abs(x(3, '山') - 12) < 0.15)
+  // The 18pt word is centered as one unit across the color change.
+  assert.ok(Math.abs(x(5, 'A') - 71) < 0.15)
+  assert.ok(Math.abs(x(5, 'BC') - 77) < 0.15)
+})
+
+test('Word distributes balanced letters after indentation and centers a lone cell', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    text,
+    width = 160,
+  ) => `<w:p><w:pPr><w:ind w:right="${(160 - width) * 20}"/><w:jc w:val="distribute"/></w:pPr>
+ <w:r><w:rPr><w:rFonts w:ascii="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+    <w:sz w:val="24"/><w:lang w:eastAsia="zh-CN"/>
+   </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="doNotCompress"/>
+   <w:compat><w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('  ABC')}
+    ${p('山')}
+    ${p('山川田木林(AB CD)春夏秋冬天地', 148.5)}
+    ${p('山川田木林(AB  CD)春夏秋冬天地', 166)}
+    ${p('山川田木林 春夏秋冬天地', 124)}
+    <w:sectPr><w:pgSz w:w="4640" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const rows = textLines(items)
+  assert.deepEqual(rows.map(selected), [
+    '  ABC',
+    '山',
+    '山川田木林(AB CD)春夏秋冬',
+    '天地',
+    '山川田木林(AB  CD)春夏秋冬',
+    '天地',
+    '山川田木林 春夏秋冬',
+    '天地',
+  ])
+  const x = (i, text) =>
+    (rows[i].find((item) => item.text.startsWith(text)).x - rows[0][0].x) * 0.75
+  // The initial spaces occupy 12 pt before the three letters share the rest.
+  assert.ok(Math.abs(x(0, 'A') - 12) < 0.15)
+  assert.ok(Math.abs(x(0, 'B') - 83) < 0.15)
+  assert.ok(Math.abs(x(1, '山') - 74) < 0.15)
+  // A space between ideographs shares the same expansion as the other cells.
+  assert.ok(Math.abs(x(6, '春') - 72.67) < 0.15)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

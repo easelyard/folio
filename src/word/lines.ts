@@ -735,7 +735,25 @@ export function finishLine(
     !japanese &&
     visible > 0 &&
     items.every((item) => distributable(item) && !item.font.spacing)
-  const mixed = japanese && metrics.mixedWords
+  // Without width balancing, modern distribution uses word
+  // boundaries even on the last line. Keep initial spaces as indentation.
+  const spaced =
+    distribute &&
+    metrics.mixedWords &&
+    justify &&
+    !start &&
+    visible > 0 &&
+    items.every(
+      (item) =>
+        plainText(item) &&
+        !item.field &&
+        !item.font.noteMark &&
+        (item.font.chinese || item.font.japanese || distributable(item)),
+    )
+  const balanced = spaced && metrics.balanceWidths
+  const words = spaced && !balanced
+  const mixed = japanese && metrics.mixedWords && (!distribute || spaced)
+  if (spaced) start = afterSpaces(items)
   if (classic || (mode && (western || japanese))) {
     for (let i = start; i < visible; i++) {
       const item = items[i]
@@ -801,8 +819,12 @@ export function finishLine(
       ? afterSpaces(items, 1)
       : 0
   const stretch = (i: number, item: TextItem) => {
-    if (mixed) {
+    if (balanced || mixed) {
       const next = items[i + 1]
+      // A balanced letter boundary has the same initial allowance
+      // as adjacent Asian cells, except at an already expanded gap.
+      if (balanced)
+        return !item.spaceStretch && plainText(next) && !next.autoGap ? next.font.size / 64 : 0
       return (item.font.japanese || item.font.chinese) &&
         plainText(next) &&
         (next.font.japanese || next.font.chinese) &&
@@ -853,8 +875,8 @@ export function finishLine(
     if (asian && !gaps && align === 'both') extra = 0
   }
   // Only an authored distribute alignment shares space inside a word.
-  if (justify && distribute && measurement && !gaps && extra > 0.001) {
-    let single = western && visible === 1
+  if (justify && distribute && !words && measurement && !gaps && extra > 0.001) {
+    let single = (western || spaced) && visible - start === 1
     const expanded: Item[] = []
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
@@ -865,7 +887,11 @@ export function finishLine(
         distributable(item) &&
         item.text.length > 1
       ) {
+        const index = expanded.length
         const count = measurement.splitWord(item, expanded)
+        // Only the first cluster inherits a preceding DE/DN gap.
+        const first = expanded[index]
+        if (balanced && item.autoGap && first?.kind === 'text') first.autoGap = item.autoGap
         single &&= count === 1
       } else expanded.push(item)
     }
@@ -877,7 +903,7 @@ export function finishLine(
   // Formatting does not add justification opportunities inside
   // Western words, or after a Chinese opening quote.
   let joined: Set<number> | undefined
-  if ((japanese || hanSpaces) && justify && extra && align === 'both') {
+  if (justify && extra && (spaced || ((japanese || hanSpaces) && align === 'both'))) {
     if (hanSpaces) gaps = 0
     for (let i = start; i + 1 < visible; i++) {
       const word = items[i + 1]
@@ -890,11 +916,12 @@ export function finishLine(
           (joined ??= new Set()).add(i)
         continue
       }
-      if (mixed) {
+      if (mixed || spaced) {
         // Automatic script gaps and spaces are already expanded.
         // Give adjacent Asian cells their 1/64-em allowance before
         // sharing any remaining surplus across all open intervals.
         if (
+          !balanced &&
           !word.autoGap &&
           prior.text !== ' ' &&
           (word.text === ' ' || westernWord.test(prior.text) || westernWord.test(word.text))
@@ -919,6 +946,8 @@ export function finishLine(
     }
   }
   const intervals = visible - start - 1 - (joined?.size ?? 0)
+  // A word can span runs. Center it only after joining all its parts.
+  if (words && !gaps && !intervals) offset = extra / 2
   const fraction = preferred ? Math.min(1, extra / preferred) : 0
   const share = Math.max(0, extra - preferred) / Math.max(1, gaps || intervals)
   for (let i = 0; i < items.length; i++) {
@@ -972,7 +1001,9 @@ export function finishLine(
     }
     if (justify && i >= start && ((!japanese && !distribute) || i + 1 < visible)) {
       if (gaps === 0 && intervals > 0 && !joined?.has(i))
-        offset += share + (mixed && fraction && plainText(item) ? fraction * stretch(i, item) : 0)
+        offset +=
+          share +
+          ((mixed || balanced) && fraction && plainText(item) ? fraction * stretch(i, item) : 0)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
         offset += share + fraction * stretch(i, item)
     }
