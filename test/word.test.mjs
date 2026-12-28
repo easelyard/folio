@@ -3673,7 +3673,17 @@ test('Word justifies Japanese body and table text across split Western words', a
       </w:rPr><w:t>${text}</w:t></w:r>`,
       )
       .join('')}</w:p>`
-  const paragraphs = [['ABC3.2'], ['A', 'BC', '3', '.2'], ['ABC3', '.', '2'], ['ABC3.', '2']]
+  // Each sequence must justify like the corresponding unsplit word.
+  const paragraphs = [
+    ['ABC3.2'],
+    ['A', 'BC', '3', '.2'],
+    ['ABC3', '.', '2'],
+    ['ABC3.', '2'],
+    ['(0)AB'],
+    ['(', '0', ')', 'AB'],
+    ['(0', ')A', 'B'],
+    ['(0)', 'AB'],
+  ]
     .map(line)
     .join('')
   const doc = zipSync({
@@ -3693,8 +3703,8 @@ test('Word justifies Japanese body and table text across split Western words', a
   })
   const [items] = await render(page, doc)
   const firstLines = textLines(items).filter((line) => line[0].text === '「')
-  assert.equal(firstLines.length, 8)
-  for (const offset of [0, 4]) {
+  assert.equal(firstLines.length, 16)
+  for (const offset of [0, 4, 8, 12]) {
     const [whole, ...split] = firstLines.slice(offset, offset + 4)
     for (const line of split) {
       assert.equal(selected(line), selected(whole))

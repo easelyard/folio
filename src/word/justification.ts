@@ -423,8 +423,9 @@ export function positionLine(
             (metrics.wordSpacing === 'modern' &&
               prior.font.japaneseLatin &&
               word.font.japaneseLatin &&
-              // Only the first space shares its Western word's interval.
-              ((metrics.balanceWidths && word.text === ' ' && /[a-z0-9]$/i.test(prior.text)) ||
+              // Punctuation inside a Western word and its first
+              // following space share the same interval across runs.
+              ((metrics.balanceWidths && /[!-~]$/.test(prior.text) && /^[ -~]/.test(word.text)) ||
                 joinedWestern(items, i, prior.text, word.text)))
       )
         (joined ??= new Set()).add(i)
