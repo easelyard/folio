@@ -63,7 +63,7 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
   function textWidth(p: Element, context: NodeRef[]): Widths | undefined {
     let style = cache.get(p)
     if (!style) {
-      style = paragraphStyle(layout.styles, p, 0, linePitch, context)
+      style = paragraphStyle(layout.styles, p, 0, linePitch, context, false, layout.sectionPitch)
       cache.set(p, style)
     }
     if (style.label || style.left || style.right || style.first || style.bidi) return

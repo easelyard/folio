@@ -2552,6 +2552,37 @@ test('Word continues nested rows at independent cell boundaries', async (t) => {
   }
 })
 
+test('Word uses the section pitch for line-relative gaps in unsnapped table cells', async (t) => {
+  const page = await openPage(t)
+  const p = (s, gap = 'w:after="0"') => `<w:p><w:pPr><w:snapToGrid w:val="0"/>
+    <w:spacing w:line="360" w:lineRule="exact" ${gap}/></w:pPr>
+    <w:r><w:t>${s}</w:t></w:r></w:p>`
+  const body =
+    p('A') +
+    p('B', 'w:beforeLines="30" w:before="200" w:after="0" w:afterLines="50"') +
+    p('C') +
+    p('D', 'w:beforeLines="0" w:before="108"')
+  for (const [pitch, before, after] of [
+    [0, 3.6, 6],
+    [360, 5.4, 9],
+    [345, 5.15, 8.6],
+  ]) {
+    const grid = pitch ? `<w:docGrid w:type="lines" w:linePitch="${pitch}"/>` : ''
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:tbl><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+        <w:tr><w:tc>${body}</w:tc></w:tr></w:tbl>
+        <w:sectPr>${grid}</w:sectPr></w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    assert.equal(selected(items), 'ABCD')
+    const gaps = items
+      .slice(1)
+      .map((item, i) => (Math.round((item.y - items[i].y) * 75) - 1800) / 100)
+    assert.deepEqual(gaps, [before, after, 5.4])
+  }
+})
+
 test('Word splits a table row on the section line grid when enabled', async (t) => {
   const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')

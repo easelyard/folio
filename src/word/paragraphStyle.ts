@@ -72,6 +72,7 @@ export function paragraphStyle(
   grid: number,
   table: NodeRef[],
   vertical: boolean | 'sideways' = false,
+  sectionPitch = grid,
 ) {
   const {
     props,
@@ -244,8 +245,15 @@ export function paragraphStyle(
         return neighbor.localName === 'tcPr' ? 0 : (14 * 4) / 3
       return base.size
     }
-    const count = setting(props, 'spacing', key + 'Lines')
-    return count ? number(count) * base.size * 0.012 : twips(setting(props, 'spacing', key))
+    // Line-relative spacing uses the section pitch even when a table
+    // or paragraph opts out of grid snapping. Without a grid Word uses
+    // 12 pt. Zero restores the physical distance in twips.
+    const units = setting(props, 'spacing', key + 'Lines')
+    if (units && styles.legacy) return number(units) * base.size * 0.012
+    const count = number(units)
+    if (!count) return twips(setting(props, 'spacing', key))
+    const pitch = sectionPitch > 0 ? Math.round(sectionPitch * 15) : 240
+    return Math.trunc((count * pitch) / 100) / 15
   }
   return {
     props,

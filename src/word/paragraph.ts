@@ -260,6 +260,10 @@ export class Layout {
     values?: FieldValues
   }
 
+  get sectionPitch() {
+    return (this.decoration?.sheet ?? this.sheet)?.pitch
+  }
+
   constructor(
     readonly styles: WordStyles,
     private notes = new WeakMap<Element, Note>(),
@@ -297,7 +301,8 @@ export class Layout {
     const style =
       prior && (nextWidth || bands || prior.metrics.end !== width - prior.right)
         ? { ...prior, metrics: { ...prior.metrics, end: width - prior.right } }
-        : (prior ?? paragraphStyle(this.styles, p, width, grid, table, flow?.vertical))
+        : (prior ??
+          paragraphStyle(this.styles, p, width, grid, table, flow?.vertical, this.sectionPitch))
     if (!prior) cache?.set(p, style)
     const { props, runs, left, right, metrics, scriptBoundary, legacyWords } = style
     const { base, align } = metrics
