@@ -347,6 +347,39 @@ test('Word aligns trailing tabs and carries a wrapped page reference with its le
   }
 })
 
+test('Word aligns typed tabs before trailing spaces and decimal suffixes', async (t) => {
+  const page = await openPage(t)
+  const p = (align, text, tail = '', pos = 2400) => `<w:p><w:pPr><w:tabs>
+    <w:tab w:val="${align}" w:pos="${pos}" w:leader="dot"/></w:tabs></w:pPr>
+    <w:r><w:t>Title</w:t><w:tab/><w:t>${text}</w:t></w:r>
+    <w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${tail}</w:t></w:r></w:p>`
+  for (const mode of [14, 15]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+    </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${['right', 'center', 'decimal'].map((a) => p(a, '12') + p(a, '12', '   ') + p(a, '12', '　')).join('')}
+      ${p('decimal', '12%') + p('decimal', '12', ' miles') + p('decimal', '12.3')}
+      ${p('right', '12', '', 4300) + p('right', '12', ' ', 4300)}
+      <w:sectPr><w:pgSz w:w="5440" w:h="14400"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const fields = items.filter((it) => it.text.startsWith('12'))
+    assert.equal(fields.length, 14)
+    for (const i of [0, 3, 6]) {
+      assert.ok(Math.abs(fields[i].x - fields[i + 1].x) < 0.05)
+      assert.ok(Math.abs(fields[i].x - fields[i + 2].x) < 0.05)
+    }
+    for (const item of fields.slice(9, 12)) assert.ok(Math.abs(item.x - fields[6].x) < 0.05)
+    // A 215 pt stop lies beyond the 200 pt text area.
+    for (const item of fields.slice(12))
+      assert.ok(Math.abs((item.x + item.width) * 0.75 - (mode === 14 ? 251 : 236)) < 0.05)
+  }
+})
+
 test('Word fits leader cells between printed paragraph and right tab edges', async (t) => {
   const page = await openPage(t)
   const title = (n) => '1.2.3　' + '春'.repeat(n)

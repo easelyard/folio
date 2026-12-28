@@ -267,6 +267,7 @@ export function paragraphStyle(
     legacyWords,
     defaultTabTwips: styles.defaultTabTwips,
     hangingTab: styles.hangingTab,
+    classicTabs: !styles.legacy && styles.compatibilityMode >= 11 && styles.compatibilityMode < 15,
     bidi,
     gridFit: gridEnabled && rule === 'auto' && number(spacing, 240) === 240,
     wrapping: {

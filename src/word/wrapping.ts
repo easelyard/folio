@@ -294,27 +294,41 @@ export function lineBuilder(
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
   let tabField:
-    | { index: number; start: number; target: number; align: string; decimal?: number }
+    | {
+        index: number
+        start: number
+        target: number
+        align: string
+        decimal?: number
+        numeric?: boolean
+        unclipped?: boolean
+      }
     | undefined
   function alignTab() {
     if (!tabField) return
     const { index, start, target, align } = tabField
     const tab = cursor.items[index]
-    const anchor =
-      tabField.decimal ?? (align === 'center' ? start + (cursor.x - start) / 2 : cursor.x)
-    // Spaces after a trailing tab begin at the stop itself.
-    let empty = typedTab?.item === tab
-    for (let i = index + 1; empty && i < cursor.items.length; i++) {
-      const item = cursor.items[i]
-      empty = item.kind === 'text' && item.text === ' '
+    // Keep trailing spaces selectable, outside the aligned part of
+    // the field. A nonbreaking space still contributes its advance.
+    let visible = cursor.x
+    if (typedTab?.item === tab) {
+      for (let i = cursor.items.length - 1; i > index; i--) {
+        const item = cursor.items[i]
+        if (item.kind !== 'text' || (item.text !== ' ' && item.text !== '\u3000') || item.fitted)
+          break
+        visible = item.x
+      }
     }
+    const anchor =
+      tabField.decimal ?? (align === 'center' ? start + (visible - start) / 2 : visible)
+    // Spaces after a trailing tab begin at the stop itself.
+    const empty = typedTab?.item === tab && visible === start
     const offset = empty
       ? Math.max(0, target - start)
-      : Math.max(0, Math.min(target - anchor, end - cursor.x))
+      : Math.max(0, tabField.unclipped ? target - anchor : Math.min(target - anchor, end - visible))
     if (tab.kind === 'text' && tab.text === '\t') {
       tab.width = offset
-      if (tab.leader && (align === 'right' || align === 'end'))
-        tab.leaderField = empty ? 0 : cursor.x - start
+      if (tab.leader && (align === 'right' || align === 'end')) tab.leaderField = visible - start
     }
     for (let i = index + 1; i < cursor.items.length; i++) cursor.items[i].x += offset
     cursor.x += offset
@@ -650,14 +664,17 @@ export function lineBuilder(
       cursor.items.push(item)
       if (typed) typedTab = { item, pageRef }
     }
-    if (alignment)
+    if (alignment) {
+      // Word 2010 keeps a typed aligned stop beyond the margin.
+      const unclipped = style.classicTabs && !band && !position && !pageRef && !numbering
       tabField = {
         index: cursor.items.length - 1,
         start: cursor.x,
-        target: position ? target : Math.min(end, target),
+        target: position || unclipped ? target : Math.min(end, target),
+        unclipped,
         align: alignment,
       }
-    else cursor.x = target
+    } else cursor.x = target
   }
 
   function hint() {
@@ -1612,9 +1629,16 @@ export function lineBuilder(
     }
     cursor.x += gap + (joined && retained ? -pad : pad)
     if (tabField?.align === 'decimal' && tabField.decimal === undefined) {
-      const separator = text.indexOf('.')
-      if (separator >= 0)
-        tabField.decimal = cursor.x + measurement.advance(text.slice(0, separator), font)
+      // A decimal tab aligns the first number, even when a unit
+      // follows it. Commas can separate groups within the integer.
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i]
+        if (ch >= '0' && ch <= '9') tabField.numeric = true
+        else if (ch === '.' || (tabField.numeric && ch !== ',')) {
+          tabField.decimal = cursor.x + (i ? measurement.advance(text.slice(0, i), font) : 0)
+          break
+        }
+      }
     }
     // A measured mark in an otherwise local face has a distinct
     // ink font. Keep its following space searchable with the mark.
