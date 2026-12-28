@@ -11,6 +11,7 @@ import {
   relief,
   reflect,
   outerShadow,
+  shadowTransform,
   sides,
 } from './effects.js'
 import { attr, get, num, px, yes, type NodeRef } from '../container/package.js'
@@ -381,13 +382,20 @@ export async function paintShape(
     for (const part of extended.paths) if (part.stroke) outlinePath(ctx, part, outline)
     ctx.restore()
   }
-  // The local surface includes the image, mask, inner shadow and
-  // pen. Keep text and external effects on the ordinary path.
+  const shadowFrame =
+    shapeMask || (slidePicture && frame.plane && shadow)
+      ? {
+          plane: frame.plane,
+          pen: outline ? d : 0,
+          rx: kind === 'ellipse' ? w / 2 : kind === 'roundRect' ? rect[0] / 0.29289 : 0,
+          ry: kind === 'ellipse' ? h / 2 : kind === 'roundRect' ? rect[1] / 0.29289 : 0,
+        }
+      : undefined
+  // Project the picture, its pen and both shadow masks together.
   const projected =
     slidePicture &&
     frame.plane &&
     bitmap &&
-    !shadow &&
     !reflection &&
     !glow &&
     !heads &&
@@ -402,6 +410,7 @@ export async function paintShape(
       w,
       h,
       outline ? d : 0,
+      shadow ? shadowTransform(frame.plane, shadow, w, h, shadowFrame) : undefined,
     )
   // A valid projection entirely outside the destination has no ink.
   if (projected === null) return rect
@@ -430,7 +439,7 @@ export async function paintShape(
     }
     if (maskShadow)
       await outerShadow(
-        c,
+        projected ? projected.ctx : c,
         maskShadow,
         color(maskShadow, theme, color(effectRef, theme)),
         w,
@@ -441,14 +450,7 @@ export async function paintShape(
           for (const part of paths) await fillPart(ctx, part, true)
           border(ctx)
         },
-        shapeMask
-          ? {
-              plane: frame.plane,
-              pen: outline ? d : 0,
-              rx: kind === 'ellipse' ? w / 2 : kind === 'roundRect' ? rect[0] / 0.29289 : 0,
-              ry: kind === 'ellipse' ? h / 2 : kind === 'roundRect' ? rect[1] / 0.29289 : 0,
-            }
-          : undefined,
+        shapeMask || projected ? shadowFrame : undefined,
       )
     if (capture) {
       const text = reflection ? frame.reflectText?.(rect) : undefined

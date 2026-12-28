@@ -436,7 +436,7 @@ test('a slide camera projects the cropped picture and frame as one plane', async
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
-  const picture = (camera) => [
+  const picture = (camera, effect = '') => [
     ...zipSync({
       'ppt/presentation.xml':
         strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">
@@ -457,12 +457,12 @@ test('a slide camera projects the cropped picture and frame as one plane', async
     <a:srcRect l="20000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
     <p:spPr><a:xfrm><a:off x="381000" y="476250"/><a:ext cx="1524000" cy="1143000"/></a:xfrm>
     <a:prstGeom prst="rect"/><a:ln w="57150"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln>
-    <a:scene3d>${camera}
+    ${effect}<a:scene3d>${camera}
     <a:lightRig rig="threePt" dir="t"/></a:scene3d></p:spPr></p:pic></p:spTree></p:cSld></p:sld>`),
     }),
   ]
-  const { samples, views } = await page.evaluate(
-    async ({ module, bytes, presets }) => {
+  const { samples, views, shadow } = await page.evaluate(
+    async ({ module, bytes, presets, cast }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openPresentation } = await import(url)
       URL.revokeObjectURL(url)
@@ -487,14 +487,26 @@ test('a slide camera projects the cropped picture and frame as one plane', async
         await slide.renderSlide(0, c.canvas)
         views.push([rgb(70, 166), rgb(170, 173), rgb(30, 110)].map(([r]) => r < 200))
       }
-      return { samples, views }
+      const edge = await openPresentation(new Uint8Array(cast))
+      await edge.renderSlide(0, c.canvas)
+      // The shadow extends farther down the near edge. Its pen
+      // remains opaque while the image casts a half-opacity mask.
+      const shadow = [rgb(78, 211), rgb(178, 211), rgb(178, 180), rgb(158, 188)]
+      return { samples, views, shadow }
     },
     {
       module,
       bytes: picture(
         '<a:camera prst="perspectiveLeft" fov="3600000"><a:rot lat="0" lon="1800000" rev="0"/></a:camera>',
       ),
+      cast: picture(
+        '<a:camera prst="perspectiveFront" fov="5700000"><a:rot lat="0" lon="3000000" rev="0"/></a:camera>',
+        '<a:effectLst><a:outerShdw dir="5400000" dist="285750"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>',
+      ),
       presets: [
+        picture('<a:camera prst="orthographicFront" zoom="125000"/>'),
+        picture('<a:camera prst="isometricOffAxis2Left"/>'),
+        picture('<a:camera prst="isometricOffAxis1Right"/>'),
         picture('<a:camera prst="perspectiveHeroicExtremeLeftFacing"/>'),
         picture('<a:camera prst="perspectiveHeroicExtremeRightFacing"/>'),
         picture(
@@ -503,13 +515,23 @@ test('a slide camera projects the cropped picture and frame as one plane', async
       ],
     },
   )
-  // The lower corners lean in opposite directions. A zero rotation
-  // overrides the preset, leaving only the zoom about the picture center.
+  // Orthographic zoom stays centered. Opposite isometric and perspective
+  // views tilt the lower edge in opposite directions. Explicit zero
+  // rotation leaves only the zoom about the picture center.
   assert.deepEqual(views, [
+    [true, true, true],
+    [false, true, false],
+    [true, false, false],
     [false, true, false],
     [true, false, false],
     [true, true, true],
   ])
+  assert.deepEqual(shadow.slice(0, 3), [
+    [255, 255, 255],
+    [0, 0, 0],
+    [0, 255, 0],
+  ])
+  assert.ok(shadow[3].every((channel) => Math.abs(channel - 127) <= 1))
   assert.deepEqual(samples.slice(0, 3), [
     [255, 255, 255],
     [255, 255, 255],

@@ -1,7 +1,32 @@
-import { attr, yes, type NodeRef } from '../container/package.js'
+import { attr, get, yes, type NodeRef } from '../container/package.js'
 import { cameraView } from './diagramCamera.js'
 import { rasterSize, copyPen } from './effects.js'
+import { percentage } from './typography.js'
 import type { Context } from './style.js'
+
+// Off-axis views use the same 18° elevation and 26° azimuth as
+// OffAxis2Left. The other side uses the complementary azimuth.
+// Top and bottom show both horizontal axes, with one foreshortened.
+function offAxis(preset: string) {
+  const match = /^isometricOffAxis([1-4])(Left|Right|Top|Bottom)$/.exec(preset)
+  if (!match) return
+  const [, axis, face] = match
+  const lon = (26 * Math.PI) / 180,
+    lat = (18 * Math.PI) / 180
+  const x = Math.cos(lon),
+    y = Math.sin(lon),
+    z = Math.sin(lat)
+  const above = axis === '1' || axis === '2'
+  if (face === (above ? 'Top' : 'Bottom')) {
+    const sign = axis === '1' || axis === '4' ? -1 : 1
+    return new DOMMatrix([x, sign * y * z, -sign * y, x * z, 0, 0])
+  }
+  if (face !== 'Left' && face !== 'Right') return
+  const left = face === 'Left'
+  const narrow = left === (axis === '1' || axis === '3')
+  const sign = above === left ? 1 : -1
+  return new DOMMatrix([narrow ? y : x, sign * (narrow ? x : y) * z, 0, Math.cos(lat), 0, 0])
+}
 
 // Paint a flat picture in its local axes, including its mask and pen.
 // The outer transform owns group placement, the shape's own rotation
@@ -14,8 +39,29 @@ export function pictureCamera(
   w: number,
   h: number,
   pad: number,
+  shadow?: { matrix: DOMMatrix; radius: number },
 ) {
   if (!(w > 0 && h > 0)) return
+  const preset = attr(camera, 'prst') ?? ''
+  if (preset === 'orthographicFront' || preset.startsWith('isometric')) {
+    const zoom = percentage(camera, 'zoom', 1)
+    if (!(zoom > 0 && zoom <= 8)) return
+    // Standard isometric views and explicit angles already have
+    // their affine axes. Zoom around the local picture center.
+    const iso = !get(camera, 'rot') && offAxis(preset)
+    if (!iso && zoom === 1) return
+    if (iso) target.setTransform(plane)
+    target.translate(w / 2, h / 2)
+    if (iso) {
+      // The camera precedes local flips. A single reflection
+      // reverses just the off-diagonal terms of its local matrix.
+      const flip = yes(attr(xf, 'flipH')) === yes(attr(xf, 'flipV')) ? 1 : -1
+      target.transform(iso.a, flip * iso.b, flip * iso.c, iso.d, 0, 0)
+    }
+    target.scale(zoom, zoom)
+    target.translate(-w / 2, -h / 2)
+    return
+  }
   const view = cameraView(camera)
   if (!view?.factor) return
   // The supplied plane already includes the picture flips. Apply
@@ -27,14 +73,38 @@ export function pictureCamera(
     .scale(fx * view.zoom, fy * view.zoom)
     .multiply(view.axes)
     .scale(fx, fy)
-  const { a, b, c, d, e: x, f: y, m13, m23 } = axes
+  const { a, b, c, d, e, f, m13, m23 } = axes
   const p = m13 * view.factor,
     q = m23 * view.factor
   if (!p && !q && view.zoom === 1) return
-  // A point (i,j) relative to the picture center projects to
-  // (a i + c j, b i + d j) / (1 - p i - q j) relative to (x,y).
-  const u = w / 2 + pad,
+  let u = w / 2 + pad,
     v = h / 2 + pad
+  let dx = 0,
+    dy = 0
+  if (shadow) {
+    // The camera centers the picture and the page-aligned shadow
+    // bounds together, then anchors the picture center on the slide.
+    const m = shadow.matrix
+    const inv = plane.inverse()
+    const x = Math.abs(m.a) * u + Math.abs(m.c) * v + shadow.radius
+    const y = Math.abs(m.b) * u + Math.abs(m.d) * v + shadow.radius
+    const center = inv.multiply(m).transformPoint({ x: w / 2, y: h / 2 })
+    const rx = Math.abs(inv.a) * x + Math.abs(inv.c) * y
+    const ry = Math.abs(inv.b) * x + Math.abs(inv.d) * y
+    const left = Math.min(-pad, center.x - rx),
+      right = Math.max(w + pad, center.x + rx)
+    const top = Math.min(-pad, center.y - ry),
+      bottom = Math.max(h + pad, center.y + ry)
+    dx = (left + right - w) / 2
+    dy = (top + bottom - h) / 2
+    u = (right - left) / 2
+    v = (bottom - top) / 2
+  }
+  // A point (i,j) relative to the optical center projects to
+  // (a i + c j, b i + d j) / (1 - p i - q j) relative to (x,y).
+  const z0 = 1 + p * dx + q * dy
+  const x = e + (a * dx + c * dy) / z0,
+    y = f + (b * dx + d * dy) / z0
   const det = a * d - b * c
   const near = 1 - Math.abs(p) * u - Math.abs(q) * v
   if (!(near > 0 && Math.abs(det) > 1e-8 && Number.isFinite(det))) return
@@ -75,8 +145,11 @@ export function pictureCamera(
   if (!raster) return
   const sx = sw / (2 * u),
     sy = sh / (2 * v)
+  // Fall back if fitting a distant shadow would shrink the
+  // foreground to less than one sample on either axis.
+  if (shadow && (w * sx < 1 || h * sy < 1)) return
   raster.scale(sx, sy)
-  raster.translate(pad, pad)
+  raster.translate(u - w / 2 - dx, v - h / 2 - dy)
   if (pad) copyPen(raster, target)
   return {
     ctx: raster,

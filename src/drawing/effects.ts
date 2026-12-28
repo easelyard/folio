@@ -583,32 +583,21 @@ export function canvasShadow(c: Context, shadow: Element, ink: string) {
   c.shadowOffsetY = dist * Math.sin(angle)
 }
 
-// Render the silhouette into a bounded mask. Tint before transforming
-// the shadow so a bitmap clip cannot cut off its own shadow.
-export async function outerShadow(
-  c: Context,
+interface ShadowFrame {
+  plane?: DOMMatrix
+  pen: number
+  rx: number
+  ry: number
+}
+
+export function shadowTransform(
+  current: DOMMatrix,
   shadow: Element,
-  ink: string,
   w: number,
   h: number,
-  pad: number,
-  paintMask: (ctx: Context) => Promise<void>,
-  frame?: { plane?: DOMMatrix; pen: number; rx: number; ry: number },
+  frame?: ShadowFrame,
 ) {
-  if (!(w > 0 && h > 0)) return
-  const width = w + 2 * pad,
-    height = h + 2 * pad
-  const layer = effectLayer(c, width, height)
-  if (!layer) return
-  const { ctx, tile } = layer
-  ctx.translate(pad, pad)
-  if (pad) copyPen(ctx, c)
-  await paintMask(ctx)
-  ctx.globalCompositeOperation = 'source-in'
-  ctx.fillStyle = ink
-  ctx.fillRect(-pad, -pad, width, height)
   const rotate = yes(attr(shadow, 'rotWithShape') ?? '1')
-  const current = c.getTransform()
   // A fixed shadow uses page axes before projecting the complete
   // object onto a 3D camera plane.
   const m = (!rotate && frame?.plane) || current
@@ -617,8 +606,6 @@ export async function outerShadow(
   const dist = px(num(shadow, 'dist'))
   const dx = dist * Math.cos(angle),
     dy = dist * Math.sin(angle)
-  // A Canvas shadow blur is twice the Gaussian standard deviation.
-  const blur = Math.min(256, scale * px(num(shadow, 'blurRad')) * 0.75)
   // DrawingML skew angles and percentages are independent matrix
   // entries. Composing separate skews would also change the scale.
   const sx = percentage(shadow, 'sx', 1),
@@ -644,15 +631,44 @@ export async function outerShadow(
     y = rotate ? v * h + (v - 0.5) * pen : pivot(m.b, m.d, v)
   const tx = x * (1 - sx) - y * kx,
     ty = y * (1 - sy) - x * ky
+  const matrix = rotate
+    ? m.multiply(new DOMMatrix([sx, ky, kx, sy, tx + dx, ty + dy]))
+    : new DOMMatrix([sx, ky, kx, sy, m.e + dx * scale + tx, m.f + dy * scale + ty]).multiply(
+        new DOMMatrix([m.a, m.b, m.c, m.d, 0, 0]),
+      )
+  // Preserve the Canvas shadow blur cap (twice the standard deviation).
+  const radius = Math.min(256 / 0.75, scale * px(num(shadow, 'blurRad')))
+  return { matrix: m === current ? matrix : current.multiply(m.inverse()).multiply(matrix), radius }
+}
+
+// Render the silhouette into a bounded mask. Tint before transforming
+// the shadow so a bitmap clip cannot cut off its own shadow.
+export async function outerShadow(
+  c: Context,
+  shadow: Element,
+  ink: string,
+  w: number,
+  h: number,
+  pad: number,
+  paintMask: (ctx: Context) => Promise<void>,
+  frame?: ShadowFrame,
+) {
+  if (!(w > 0 && h > 0)) return
+  const width = w + 2 * pad,
+    height = h + 2 * pad
+  const layer = effectLayer(c, width, height)
+  if (!layer) return
+  const { ctx, tile } = layer
+  ctx.translate(pad, pad)
+  if (pad) copyPen(ctx, c)
+  await paintMask(ctx)
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.fillStyle = ink
+  ctx.fillRect(-pad, -pad, width, height)
+  const { matrix, radius } = shadowTransform(c.getTransform(), shadow, w, h, frame)
   c.save()
-  if (rotate) {
-    c.setTransform(m.multiply(new DOMMatrix([sx, ky, kx, sy, tx + dx, ty + dy])))
-  } else {
-    c.setTransform(sx, ky, kx, sy, m.e + dx * scale + tx, m.f + dy * scale + ty)
-    c.transform(m.a, m.b, m.c, m.d, 0, 0)
-    if (m !== current) c.setTransform(current.multiply(m.inverse()).multiply(c.getTransform()))
-  }
-  if (blur) c.filter = 'blur(' + blur / 2 + 'px)'
+  c.setTransform(matrix)
+  if (radius) c.filter = 'blur(' + radius * 0.375 + 'px)'
   c.drawImage(tile, -pad, -pad, width, height)
   c.restore()
 }
