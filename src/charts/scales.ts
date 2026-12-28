@@ -21,12 +21,12 @@ function valueFormat(axis: NodeRef, groups: Group[]) {
   return linked ?? authored
 }
 
-export function axisCrossing(axis: NodeRef, domain: ReturnType<typeof scale>) {
-  const mode = val(axis, 'crosses')
+export function axisCrossing(axis: NodeRef, domain: ReturnType<typeof scale>, cross = axis) {
+  const mode = val(cross, 'crosses')
   const reverse = val(get(axis, 'scaling'), 'orientation') === 'maxMin'
   if (mode === 'max') return reverse ? 0 : 1
   if (mode === 'min') return reverse ? 1 : 0
-  return clamp(domain.ratio(num(get(axis, 'crossesAt'), 'val')))
+  return clamp(domain.ratio(num(get(cross, 'crossesAt'), 'val')))
 }
 
 export function automaticAxis(axis: NodeRef) {

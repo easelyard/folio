@@ -215,6 +215,26 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
     page.items = []
     await drawChart(page, {}, sheet, {}, 242, 190, {}, undefined, 'worksheet')
     const clipped = page.items.map((i) => i.text)
+    // With a reversed category scale, high value ticks are below
+    // the plot. A maximum crossing puts the bar baseline on the right.
+    const crossed = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">
+      <chart><plotArea><barChart><barDir val="bar"/>
+      ${series('Short', 'ff0000', 3.95, '<dLbls><dLblPos val="inEnd"/><showVal val="1"/></dLbls>')}
+      <axId val="1"/><axId val="2"/></barChart>
+      <catAx><axId val="1"/><scaling><orientation val="maxMin"/></scaling><crosses val="max"/></catAx>
+      <valAx><axId val="2"/><scaling><min val="0"/><max val="4"/></scaling><axPos val="t"/><tickLblPos val="high"/><crosses val="autoZero"/></valAx>
+      </plotArea></chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    page.items = []
+    await drawChart(page, {}, crossed, {}, 600, 300, {}, undefined, 'worksheet')
+    const at = (text) => page.items.find((i) => i.text === text)
+    const crossing = [
+      at('0').y,
+      at('June').x,
+      at('3.95').x + at('3.95').width - at('4').x - at('4').width / 2,
+    ]
     const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
@@ -229,6 +249,7 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
         fields,
         side,
         clipped,
+        crossing,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -239,6 +260,11 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
   assert.deepEqual(legend.fields, ['35%,  7.00'])
   assert.deepEqual(legend.side, ['East', 'Bay', '日本海沿岸地', '区南部臨海工', '業地帯'])
   assert.deepEqual(legend.clipped, ['East', 'Bay', '日本海沿岸地', '区南部臨海…'])
+  const [tickY, categoryX, labelEnd] = legend.crossing
+  assert.ok(
+    tickY > 250 && categoryX > 500 && Math.abs(labelEnd + 8) < 0.1,
+    legend.crossing.join(', '),
+  )
   assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)

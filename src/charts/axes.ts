@@ -105,7 +105,9 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
   if (first) {
     const { base, catPos } = plot
     const numericX = xDomain.get(cat)
-    const cross = numericX ? axisCrossing(cat, numericX) : val(cat, 'crosses') === 'max' ? 1 : 0
+    const cross = numericX
+      ? axisCrossing(cat, numericX)
+      : Number(!plot.flat && val(cat, 'crosses') === 'max')
     const catX = l + base * width,
       catY = b - base * height
     const valueX = l + cross * width,
@@ -131,7 +133,7 @@ export function paintAxes(ctx: ChartContext, plot: Plot) {
       const span = sideWidth.get(axis) ?? 0
       const axisX = opposite ? r : valueX,
         axisY = opposite ? t : valueY
-      const pos = val(axis, 'tickLblPos') ?? 'nextTo'
+      const pos = plot.valuePosition(axis) ?? 'nextTo'
       const high = pos === 'high' || (pos === 'nextTo' && opposite)
       const xLabel =
         (pos === 'nextTo' ? axisX : high ? r : l) +

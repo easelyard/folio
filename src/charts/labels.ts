@@ -183,12 +183,16 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       const setting = get(point, 'tx') ? get(point, 'dLblPos') : pick('dLblPos')
       const pos = attr(setting, 'val') ?? (g.stacked ? 'ctr' : 'outEnd')
       const distance = (bar.length < 0 ? -1 : 1) * ((g.horizontal ? w : h) / 2 + 3 * pt)
+      // A short unstacked bar keeps the inside label clear of its baseline.
+      const inside = pos === 'inEnd'
+      const base =
+        pos === 'inBase' || (inside && !g.stacked && Math.abs(bar.length) < 2 * Math.abs(distance))
       const offset =
         pos === 'ctr'
           ? bar.length / 2
-          : pos === 'inBase'
+          : base
             ? distance
-            : bar.length + (pos === 'inEnd' ? -distance : distance)
+            : bar.length + (inside ? -distance : distance)
       if (g.horizontal) x += offset
       else y -= offset
       const layout = get(point, 'layout', 'manualLayout')

@@ -52,7 +52,10 @@ function bars(ctx: ChartContext, plot: Plot, g: Group, { dataLabel }: DataLabels
     const offset = (index - (g.series.length - 1) / 2) * (1 - overlap) * thickness
     for (const p of s.points)
       if (p) {
-        const start = clamp(domain.ratio(p.low)),
+        const start =
+            plot.flat && !g.stacked && g.category === plot.cat && g.axis === plot.first.axis
+              ? plot.base
+              : clamp(domain.ratio(p.low)),
           end = clamp(domain.ratio(p.high))
         if ((start === end && p.raw !== 0) || !Number.isFinite(start + end)) continue
         const center = g.horizontal

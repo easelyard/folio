@@ -34,7 +34,17 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const { axes, refit, xDomain } = valueAxes(scaleContext, cartesian, horizontal, r - l, b - t)
   const first = cartesian[0]
   const cat = first?.category
-  let base = first ? axisCrossing(first.axis, axes.get(first.axis)!) : 0
+  // crosses belongs to the axis being positioned. Its coordinate and
+  // high/low tick sides are measured on the perpendicular scale.
+  const crossingAxis = flat ? cat : first?.axis
+  const crossingBase = () =>
+    first ? axisCrossing(first.axis, axes.get(first.axis)!, crossingAxis) : 0
+  let base = crossingBase()
+  function labelPosition(axis: NodeRef, reverse: boolean) {
+    const pos = val(axis, 'tickLblPos')
+    return !reverse ? pos : pos === 'low' ? 'high' : pos === 'high' ? 'low' : pos
+  }
+  const valueReversed = !!flat && val(get(first?.axis, 'scaling'), 'orientation') === 'maxMin'
   // Keep unpositioned category labels out of negative bars. A declared
   // nextTo position still follows the crossing axis, including crossesAt.
   const outside =
@@ -45,13 +55,13 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     !get(first.axis, 'crosses') &&
     !get(cat, 'crossesAt') &&
     !get(cat, 'crosses')
-  const catPos = val(cat, 'tickLblPos') ?? (outside ? 'low' : 'nextTo')
+  const catPos = labelPosition(cat, valueReversed) ?? (outside ? 'low' : 'nextTo')
   // With an automatic zero crossing and all negative data, category
   // labels face the data even when the crossing is on the far edge.
   const inward =
     classic &&
     ctx.categoryPlot &&
-    val(first?.axis, 'crosses') === 'autoZero' &&
+    val(crossingAxis, 'crosses') === 'autoZero' &&
     val(get(first?.axis, 'scaling'), 'orientation') !== 'maxMin'
   const highCategory = () =>
     catPos === 'high' || (catPos === 'nextTo' && !ctx.xy && base === 1 && !inward)
@@ -59,16 +69,18 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const catSize = textSize(cat, size)
   const showCat = !flag(cat, 'delete') && val(cat, 'tickLblPos') !== 'none'
   const catTicks = first && classic && showCat ? classicTicks(ctx, cat, catSize) : undefined
-  // Reversing category order swaps the primary crossing edge.
-  // Secondary axes and explicit positions retain their own placement.
   const reversed =
     !first?.numeric &&
-    !get(cat, 'crossesAt') &&
+    (flat || !get(cat, 'crossesAt')) &&
     val(get(cat, 'scaling'), 'orientation') === 'maxMin'
-  const oppositeAxis = (axis: NodeRef) =>
-    reversed && axis === first?.axis
-      ? val(cat, 'crosses') !== 'max'
-      : val(axis, 'axPos') === (horizontal ? 't' : 'r')
+  const valuePosition = (axis: NodeRef) =>
+    labelPosition(axis, !!(flat && reversed && axis === first?.axis))
+  const oppositeAxis = (axis: NodeRef) => {
+    if (flat && axis === first?.axis && get(axis, 'crosses'))
+      return (val(axis, 'crosses') === 'max') !== reversed
+    if (reversed && axis === first?.axis) return val(cat, 'crosses') !== 'max'
+    return val(axis, 'axPos') === (horizontal ? 't' : 'r')
+  }
   let sideCaptions: Map<number, ReturnType<typeof sideLines>> | undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
@@ -145,7 +157,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const extra = title(get(axis, 'title')) ? size * 1.6 : 0
       const angle = axisAngle(axis) ?? 0
       const ticks = classic ? classicTicks(ctx, axis, axisSize) : undefined
-      const pos = classic ? val(axis, 'tickLblPos') : undefined
+      const pos = classic ? valuePosition(axis) : undefined
       const hidden = pos === 'none'
       const opposite = oppositeAxis(axis)
       const high = pos === 'high' || (pos !== 'low' && opposite)
@@ -289,7 +301,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   let width = r - l,
     height = Math.max(0, b - t)
   for (const [axis, plan] of refit) axes.set(axis, plan(horizontal ? width : height))
-  if (first && refit.has(first.axis)) base = axisCrossing(first.axis, axes.get(first.axis)!)
+  if (first && refit.has(first.axis)) base = crossingBase()
   for (const g of cartesian)
     if (g.numeric && !xDomain.has(g.category)) {
       const x: number[] = []
@@ -427,7 +439,9 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     showCat,
     sideWidth,
     sideCaptions,
+    flat,
     oppositeAxis,
+    valuePosition,
     xDomain,
     categoryRatio,
     between,
