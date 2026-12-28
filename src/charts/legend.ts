@@ -1,3 +1,4 @@
+import { east } from '../drawing/typography.js'
 import { slideColor } from '../drawing/colors.js'
 import { radarSeriesStroke } from './radar.js'
 import { flatCategoryPlot, wrapWords } from './wrapping.js'
@@ -12,6 +13,47 @@ const edge = 6 * pt
 const inset = 11 * pt
 const padding = 3 * pt
 const legendCell = 2475 / 2048
+
+// Keep Latin words together but allow breaks between East Asian
+// graphemes. Opening and closing punctuation follows its base text.
+const opening = /^[「『【〔（〈《［｛]/u
+const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ・]/u
+function wrapTitle(text: string, width: number, maxLines: number, measure: (s: string) => number) {
+  if (!east.test(text)) return wrapWords(text, width, maxLines, measure)
+  if (maxLines < 2 || text.length > 4096 || measure(text) <= width) return [text]
+  text = text.trim()
+  const ends: number[] = []
+  let previous = ''
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    if (
+      index &&
+      !/^\s/u.test(segment) &&
+      (east.test(previous) || east.test(segment) || /\s/u.test(previous)) &&
+      !opening.test(previous) &&
+      !closing.test(segment)
+    )
+      ends.push(index)
+    previous = segment
+  }
+  ends.push(text.length)
+  const lines: string[] = []
+  // A few searches over legal boundaries avoid measuring every long prefix.
+  let start = 0,
+    lo = 0
+  while (lines.length < maxLines - 1 && lo < ends.length) {
+    let hi = ends.length
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (measure(text.slice(start, ends[mid]).trimEnd()) <= width) lo = mid
+      else hi = mid
+    }
+    const end = ends[lo++]
+    lines.push(text.slice(start, end).trim())
+    start = end
+  }
+  if (start < text.length) lines.push(text.slice(start).trim())
+  return lines
+}
 
 export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
@@ -94,7 +136,8 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       lang: property('lang'),
       altLang: property('altLang'),
     }
-    const lines = wrapWords(
+    const split = classic && ctx.measuredLayout ? wrapTitle : wrapWords
+    const lines = split(
       caption,
       fitted,
       wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
