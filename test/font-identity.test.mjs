@@ -615,6 +615,26 @@ test('PowerPoint zero disables inherited kana kerning but keeps stop handling', 
   assert.equal(style(node('rPr', { kern: '1200' }), true).kernFace, undefined)
 })
 
+test('PowerPoint leaves regular Yu Gothic Light and Medium kana unkerned', async () => {
+  const { runFormat } = await loadFonts()
+  const node = slideNode
+  const select = (typeface, b = '0', fonts = new Map()) => {
+    const properties = node(
+      'rPr',
+      { sz: '1200', lang: 'ja-JP', kern: '100', b },
+      node('ea', { typeface }),
+    )
+    return runFormat({ bodies: [], theme: { fonts } }, [], 1, true)(properties, true).kernFace
+  }
+  for (const family of ['Yu Gothic Medium', '游ゴシック Medium', 'Yu Gothic Light']) {
+    assert.equal(select(family), undefined)
+    assert.ok(select(family, '1'))
+    assert.ok(select(family, '0', new Map([[family.toLowerCase(), 'Other Face']])))
+  }
+  assert.ok(select('Yu Gothic UI'))
+  assert.ok(select('Noto Sans JP'))
+})
+
 function slideNode(localName, props = {}, ...children) {
   for (let i = 1; i < children.length; i++) children[i - 1].nextElementSibling = children[i]
   return {

@@ -211,9 +211,14 @@ function family(
       : requested
   const { alias } = identity
   const prefix = alias ? quote(alias) + ', ' : ''
-  // Office leaves Yu Gothic kana unkerned, even on systems where
-  // browser shaping enables pair adjustments for the installed face.
-  const yuGothic = /^(?:Yu Gothic|游ゴシック)$/i.test(alias ?? name ?? '')
+  // PowerPoint keeps Yu Gothic kana at full advance. The named Light
+  // and Medium faces also do so at their own weight. Adding bold to
+  // those faces can still enable pairs, as can a supplied replacement.
+  const yuGothic =
+    /^(?:Yu Gothic|游ゴシック)$/i.test(alias ?? name ?? '') ||
+    (!alias &&
+      !identity.bold &&
+      (identity.family === 'Yu Gothic Light' || identity.family === 'Yu Gothic Medium'))
   const meiryoUI = !alias && identity.family === 'Meiryo UI'
   const meiryoLatin = !ea && !alias && (meiryoUI || identity.family === 'Meiryo')
   const langTag = slide && !ea ? (language ?? '') : ''
