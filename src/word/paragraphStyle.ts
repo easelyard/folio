@@ -104,6 +104,9 @@ export function paragraphStyle(
   const spacing = setting(props, 'spacing', 'line')
   const rule = setting(props, 'spacing', 'lineRule') ?? 'auto'
   const gridEnabled = grid && defaultOn('snapToGrid')
+  // A zero minimum takes the natural pitch, even inside a gridded
+  // table. A positive minimum still rounds the cell to whole bands.
+  const zeroMinimum = !styles.legacy && rule === 'atLeast' && number(spacing, -1) === 0
   const compression = styles.compressPunctuation && !(gridEnabled && styles.noGridCompression)
   const punctuationSpacing = compression && !westernLayout
   const justified = align === 'both' || align === 'distribute'
@@ -183,7 +186,7 @@ export function paragraphStyle(
     legacy: styles.legacy,
     balanceWidths: styles.balanceWidths && !bidi,
     rule,
-    grid: gridEnabled ? grid : 0,
+    grid: gridEnabled && !zeroMinimum ? grid : 0,
     spacing,
     end,
     align,

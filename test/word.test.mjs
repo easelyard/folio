@@ -1869,6 +1869,31 @@ test('Word splits a table row on the section line grid when enabled', async (t) 
   assert.deepEqual(pages, ['ABCD', 'EFGHI'])
 })
 
+test('Word uses the natural pitch for a zero minimum on a line grid', async (t) => {
+  const page = await openPage(t)
+  const pair = (size, minimum) => `<w:p><w:pPr>
+    <w:spacing w:line="${minimum}" w:lineRule="atLeast" w:after="0"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS PMincho"/><w:sz w:val="${size}"/></w:rPr>
+    <w:t>東</w:t><w:br/><w:t>西</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:compat><w:adjustLineHeightInTable/></w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${pair(24, 0)}${pair(24, 1)}
+      <w:tbl><w:tr><w:tc>${pair(30, 0)}${pair(30, 1)}</w:tc></w:tr></w:tbl>
+      <w:sectPr><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc, renderPages, { bundledFonts: false })
+  assert.equal(selected(items), '東西'.repeat(4))
+  const pitches = [0, 2, 4, 6].map((i) => (items[i + 1].y - items[i].y) * 0.75)
+  assert.deepEqual(
+    pitches.map((p) => Math.round(p * 100) / 100),
+    [15.56, 18, 19.45, 36],
+  )
+})
+
 test('Word resolves East Asian theme slots independently of the run language', async (t) => {
   const page = await openPage(t)
   const minor = 'w:eastAsiaTheme="minorEastAsia"'
