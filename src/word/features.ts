@@ -77,6 +77,17 @@ export class FeatureHost {
     this.root = undefined
   }
 
+  // The feature canvas is reused across lines. Match the caller's
+  // direction before measuring neutral glyphs such as paired brackets.
+  private paintContext(settings: string, direction: CanvasDirection) {
+    const src = this.context(settings)
+    if (src && src.direction !== direction) {
+      src.direction = direction
+      this.letterFont = undefined
+    }
+    return src
+  }
+
   // Each fitted Latin span changes only the horizontal scale. Select
   // the face once and keep each glyph at the origin assigned by layout.
   paintLetters(
@@ -88,7 +99,7 @@ export class FeatureHost {
     y: number,
   ) {
     const scale = applyFont(c, font)
-    const src = font.features && this.context(font.features)
+    const src = font.features && this.paintContext(font.features, c.direction)
     if (src) {
       applyFont(src, font)
       // Check each glyph once for the current font. An isolated digit
@@ -115,7 +126,7 @@ export class FeatureHost {
 
   paint(c: CanvasRenderingContext2D, text: string, font: Font, x: number, y: number) {
     const scale = applyFont(c, font)
-    const src = font.features && latin.test(text) && this.context(font.features)
+    const src = font.features && latin.test(text) && this.paintContext(font.features, c.direction)
     if (src) {
       const factor = applyFont(src, font)
       const desired = src.measureText(text)
@@ -179,6 +190,7 @@ export class FeatureHost {
       canvas.width = w
       if (h > canvas.height) canvas.height = h
       prepareText(src, 'alphabetic')
+      src.direction = c.direction
     } else src.clearRect(0, 0, w, h)
     src.fillStyle = c.fillStyle
     src.setTransform(t.a, t.b, t.c, t.d, t.e - x0, t.f - y0)
