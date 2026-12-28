@@ -765,9 +765,51 @@ export function rotationAxes(rotation: number) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
+// Project the available height back along the text axis. Keep words
+// intact where possible and only break inside an oversized word.
+function wrapDiagonal(cell: Cell, sheet: Sheet, room: number) {
+  const c = (context ??= document.createElement('canvas').getContext('2d'))
+  if (!c) return
+  c.save()
+  try {
+    c.fontKerning = 'none'
+    c.letterSpacing = '0px'
+    const advance = rotationFont(c, cell.style, sheetMetrics.get(sheet)?.grid?.aliases)
+    const limit = room * 2 - 2 * Math.ceil(advance('0') / 4)
+    const lines: string[] = []
+    const chars = [...graphemes.segment(cell.text)].map((g) => g.segment)
+    let start = 0,
+      space = 0,
+      width = 0
+    for (let i = 0; i < chars.length; i++) {
+      const w = advance(chars[i])
+      if (chars[i] === ' ') space = i + 1
+      else if (i > start && width + w > limit) {
+        const end = space || i
+        lines.push(chars.slice(start, end).join(''))
+        start = end
+        i = end - 1
+        space = width = 0
+        continue
+      }
+      width += w
+    }
+    lines.push(chars.slice(start).join(''))
+    return lines
+  } finally {
+    c.restore()
+  }
+}
+
 // With only one line of height, consecutive diagonal lines intersect
 // the row at pitch / sin(angle). Rotate each intact grapheme in place.
-export function diagonalLine(cell: Cell, rotation: number, height: number, column: number) {
+export function diagonalLine(
+  cell: Cell,
+  rotation: number,
+  height: number,
+  column: number,
+  sheet: Sheet,
+) {
   if (
     !cell.text ||
     cell.style?.whiteSpace !== 'pre-wrap' ||
@@ -781,49 +823,64 @@ export function diagonalLine(cell: Cell, rotation: number, height: number, colum
   )
     return
   const pitch = parseFloat(cell.style.lineHeight ?? '')
-  if (!pitch || height > pitch + 0.5) return
-  const { sin, angle } = rotationAxes(rotation)
+  if (!pitch) return
+  const tall = height > pitch + 0.5
+  const { sin, cos, angle } = rotationAxes(rotation)
   const entries: { text: string; style?: Cell['style'] }[] = []
   const runs = richCells.get(cell)
   const text = displayText(cell.text)
   if (!text.trim()) return
   const metrics = cellMetrics(cell)
-  let index = 0,
-    end = runs?.[0]?.text.length ?? 0
-  for (const item of graphemes.segment(text)) {
-    while (runs && index + 1 < runs.length && item.index >= end) end += runs[++index].text.length
-    const letter = item.segment
-    const previous = entries.at(-1)
-    // A soft break consumes trailing spaces. Each empty hard line
-    // keeps its own grid position, even with no visible glyph.
-    if (previous && /^\s+$/u.test(letter) && !previous.text.includes('\n')) previous.text += letter
-    else entries.push({ text: letter, style: runs?.[index].style })
+  let breadth = pitch,
+    depth = pitch
+  if (tall) {
+    if (runs || /[\t\n]/.test(text)) return
+    const labels = wrapDiagonal(cell, sheet, (height - 0.5 - pitch * cos) / sin)
+    if (!labels || labels.length < 2) return
+    const w = Math.max(...labels.map((q) => metrics.width(q.trimEnd())))
+    breadth = w * cos + pitch * sin
+    depth = w * sin + pitch * cos
+    for (const text of labels) entries.push({ text })
+  } else {
+    let index = 0,
+      end = runs?.[0]?.text.length ?? 0
+    for (const item of graphemes.segment(text)) {
+      while (runs && index + 1 < runs.length && item.index >= end) end += runs[++index].text.length
+      const letter = item.segment
+      const previous = entries.at(-1)
+      // A soft break consumes trailing spaces. Each empty hard line
+      // keeps its own grid position, even with no visible glyph.
+      if (previous && /^\s+$/u.test(letter) && !previous.text.includes('\n'))
+        previous.text += letter
+      else entries.push({ text: letter, style: runs?.[index].style })
+    }
   }
   const step = pitch / sin
   // Near horizontal, multiple letters still fit on a diagonal. Avoid
   // one pitch per character when the gap exceeds the whole label.
   if (entries.length > 1 && step > column && step > pitch * entries.length) return
-  const width = step * (entries.length - 1) + pitch
+  const width = step * (entries.length - 1) + breadth
   return {
     width: width + metrics.inset,
     paint(label: HTMLElement) {
-      label.style.display = 'flex'
-      // A clockwise turn places the next line to the left.
-      if (angle > 0) label.style.flexDirection = 'row-reverse'
-      label.style.alignSelf = 'center'
-      label.style.alignItems = 'center'
+      label.style.display = 'grid'
+      if (!tall) label.style.alignSelf = 'center'
+      label.style.gridTemplate = '100% / repeat(' + entries.length + ',' + step + 'px)'
+      label.style.placeItems = 'center'
+      label.style.justifyContent = 'center'
       label.style.width = width + 'px'
-      label.style.gap = step - pitch + 'px'
-      label.style.whiteSpace = 'normal'
-      label.style.textAlign = 'center'
+      label.style.height = depth + 'px'
+      label.style.whiteSpace = 'nowrap'
+      let n = entries.length
       for (const { text, style } of entries) {
         const span = document.createElement('span')
         if (style) {
           Object.assign(span.style, style)
           if (style.fontFamily) span.style.fontFamily = readyFont(style.fontFamily)
         }
-        span.style.flex = '0 0 ' + pitch + 'px'
-        span.style.minWidth = '0'
+        // A clockwise turn places the next line to the left.
+        if (angle > 0) span.style.gridArea = '1 / ' + n--
+        span.style.width = 'max-content'
         span.style.transform = 'rotate(' + angle + 'deg)'
         span.textContent = text
         label.append(span)

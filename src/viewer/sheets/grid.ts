@@ -153,7 +153,7 @@ export function sheetReader(
           h = bottom - rows[row]
         const rotation = data && cellRotations.get(data)
         const fit = fittedLabel(data, w)
-        const line = rotation && data ? diagonalLine(data, rotation, h, w) : undefined
+        const line = rotation && data ? diagonalLine(data, rotation, h, w, sheet) : undefined
         const spill = fit
           ? undefined
           : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation, line?.width)
