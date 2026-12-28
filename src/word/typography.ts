@@ -52,7 +52,10 @@ export function displayText(text: string, font: Font) {
   })
 }
 
-const caseRuns = /[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} ]+/gu
+// A nonbreaking space keeps the full em. Isolate it so painting a merged
+// line does not add a second pair adjustment across the boundary.
+const caseRuns = /[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} \u00a0]+|\u00a0\p{M}*/gu
+const capitalLatin = /^[\x20-\x7e\u00a0]+$/
 const reduced = /[\p{Ll} ]/u
 const cellText = /^[\x20-\x7e\u00b7\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
 type CellProfile = {
@@ -476,6 +479,12 @@ export class WordMeasure {
     return Math.max(0, size * cell + spacing * widthScale)
   }
 
+  repeatedSpace(font: Font, asian: Font, average: number) {
+    // Each space carries Latin tracking and half the East Asian tracking.
+    const size = font.caps === 'small' ? this.smallFont(font).size : font.size
+    return Math.max(0, (size * average + font.spacing + asian.spacing / 2) * font.widthScale)
+  }
+
   // The scaled em of a fixed Japanese face rounds in design units.
   // The same cell controls full-width punctuation, spaces and digits.
   fixedAdvance(font: Font) {
@@ -767,7 +776,7 @@ export class WordMeasure {
   // spaces. The adjustment uses the left em, after horizontal scaling.
   private capitalPair(left: string, right: string, font: Font) {
     const face = reduced.test(left) ? this.smallFont(font) : font
-    const pair = (left + right).toUpperCase()
+    const pair = (left + right).toUpperCase().replaceAll('\u00a0', ' ')
     const lookup = face.latinWidths?.classicPair
     if (lookup) return lookup(pair.charCodeAt(0), pair.charCodeAt(1)) * face.size
     const key = 'caps' + pair + face.face
@@ -785,17 +794,17 @@ export class WordMeasure {
   }
 
   // Keep each word intact for the line breaker. Only its ink changes
-  // size. Combining marks follow their base and spaces use the reduced em.
+  // size. Combining marks follow their base and ASCII spaces use the reduced em.
   private smallCaps(text: string, font: Font, spans?: CaseSpan[]) {
     let x = 0
     if (font.capitalMetrics === 'classic') {
       let start = 0,
         prior = ''
       for (const part of capitalPieces(text)) {
-        if (prior && supportedLatin(prior + part)) x += this.capitalPair(prior, part, font)
+        if (prior && capitalLatin.test(prior + part)) x += this.capitalPair(prior, part, font)
         const face = reduced.test(part) ? this.smallFont(font) : font
-        const width = supportedLatin(part)
-          ? this.advance(part.toUpperCase(), this.capitalFont(face))
+        const width = capitalLatin.test(part)
+          ? this.advance(part === '\u00a0' ? ' ' : part.toUpperCase(), this.capitalFont(face))
           : this.glyphWidth(part, face, east.test(part))
         const end = start + part.length
         spans?.push({ start, end, x, font: this.fittedInk(part, face, width) })
@@ -809,9 +818,9 @@ export class WordMeasure {
       const face = reduced.test(part[0]) ? this.smallFont(font) : font
       // Use the same substitute metrics and synthetic weight as full
       // capitals, but measure each span at its own rounded half-point size.
-      if (face.capitalMetrics === 'profile' && !face.vertical && supportedLatin(part[0])) {
+      if (face.capitalMetrics === 'profile' && !face.vertical && capitalLatin.test(part[0])) {
         const plain = this.capitalFont(face)
-        const letters = displayText(part[0], face)
+        const letters = part[0] === '\u00a0' ? ' ' : displayText(part[0], face)
         const selected = this.latinFont(letters, plain)
         // Fitting the entire span obscures differences between the
         // requested and painted advances. Position each ASCII letter
@@ -1069,7 +1078,7 @@ export class WordMeasure {
       )
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
-    if (font.capitalMetrics === 'classic' && source.length === 2 && supportedLatin(source))
+    if (font.capitalMetrics === 'classic' && source.length === 2 && capitalLatin.test(source))
       return /^.\p{M}/u.test(right) ? 0 : this.capitalPair(source[0], source[1], font)
     // At word boundaries keep the substitute's ink face out of
     // the pair adjustment. Modern small caps kern within one size.

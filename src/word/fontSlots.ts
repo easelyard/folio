@@ -159,6 +159,10 @@ export function fontSelector(
   }
 }
 
+export function japaneseSlot(text: string, hint: boolean) {
+  return east.test(text) || (hint && hinted.test(text))
+}
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 // Distinct ASCII and high ANSI requests can share a single shaped run.

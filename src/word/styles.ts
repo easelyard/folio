@@ -32,6 +32,7 @@ import {
 import {
   greekFallback,
   japaneseHan,
+  japaneseSlot,
   fontSelector,
   regionalFace,
   defaultEastFace,
@@ -57,6 +58,7 @@ import {
   type WordAlternates,
 } from '../fonts/family.js'
 import {
+  averageWidthEm,
   asianFamilyCell,
   asianMetrics,
   eastAsianCell,
@@ -140,6 +142,7 @@ export interface Font extends MeasuredFont, LineFont {
   vertical?: boolean
   caps?: 'all' | 'small'
   capitalMetrics?: 'profile' | 'classic'
+  spaceAverage?: number
   symbolGlyph?: string
   ink: string
   underline?: string
@@ -336,6 +339,7 @@ export class WordStyles {
   readonly fonts?: ReadonlyMap<string, string>
   private readonly alternates?: WordAlternates
   private readonly reportPresets: boolean
+  private readonly usedAsian = new WeakMap<Document, Set<string>>()
   private readonly resolver: WordFontResolver
 
   constructor(
@@ -689,6 +693,66 @@ export class WordStyles {
 
   private language(props: NodeRef[]) {
     return setting(props, 'lang', 'eastAsia') ?? this.eastLanguage ?? setting(props, 'lang')
+  }
+
+  // Paired spaces switch to a half cell only for a Japanese face used
+  // by this document. Word counts hidden runs and field instructions.
+  spaceAverage(doc: Document, asian: Font, average: number) {
+    const { family, alias, embedded } = asian.identity
+    if (
+      average === 0.5 ||
+      !asian.japanese ||
+      !asian.eastAsianCell ||
+      !family ||
+      alias ||
+      embedded ||
+      (this.fonts && documentCells(this.fonts).declaredCss(asian.identity.name))
+    )
+      return average
+    let used = this.usedAsian.get(doc)
+    if (!used) {
+      used = new Set()
+      this.usedAsian.set(doc, used)
+      // Walk the XML once without materializing the story string. Charge
+      // for structure as well as text, retaining the Western average if
+      // no matching use is found within the scan budget.
+      const walk = doc.createTreeWalker(doc.documentElement)
+      let budget = 2_000_000,
+        paragraph: Element | undefined,
+        inherited: NodeRef[] = []
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        if (--budget < 0) break
+        if (node.nodeType !== Node.TEXT_NODE && node.nodeType !== Node.CDATA_SECTION_NODE) continue
+        const text = node.nodeValue ?? ''
+        if ((budget -= text.length + 16) < 0) break
+        const t = node.parentElement,
+          r = t?.parentElement
+        if (
+          !t ||
+          (t.localName !== 't' && t.localName !== 'instrText') ||
+          r?.localName !== 'r' ||
+          t.namespaceURI !== doc.documentElement.namespaceURI ||
+          !japaneseSlot(text, true)
+        )
+          continue
+        const p = r.closest('*|p')
+        if (!p) continue
+        if (paragraph !== p) {
+          paragraph = p
+          inherited = this.chain(value(get(p, 'pPr', 'pStyle')), this.normal).map((n) =>
+            get(n, 'rPr'),
+          )
+          inherited.push(this.defaultRun)
+        }
+        if ((budget -= 128) < 0) break
+        const props = this.run(get(r, 'rPr'), inherited)
+        if (!japaneseSlot(text, setting(props, 'rFonts', 'hint') === 'eastAsia')) continue
+        const face = this.fontName(props, 'eastAsia', scriptFor(this.language(props)))
+        const key = face && fontIdentity(face.name).family
+        if (key) used.add(key)
+      }
+    }
+    return used.has(family) ? 0.5 : average
   }
 
   runFonts(props: NodeRef[], link: boolean, rotate: boolean, scope?: number) {
@@ -1474,22 +1538,26 @@ export class WordStyles {
     if (this.reportPresets)
       font.declaredPreset = this.resolver.preset(request, resolved, identity) ?? null
     if (
-      font.caps === 'small' &&
+      (font.caps === 'small' || this.balanceWidths) &&
       direct &&
       !alias &&
       !identity.embedded &&
       !resolved.stack &&
       !documentCells(direct).declaredCss(name)
     ) {
-      if (key?.startsWith('Yu ')) font.capitalMetrics = 'profile'
-      else if (
-        classic &&
-        !registered &&
-        kerning === 'normal' &&
-        /^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(key ?? '')
-      )
-        font.capitalMetrics = 'classic'
-      else if (key === 'Cambria' && font.latinWidths) font.capitalMetrics = 'profile'
+      if (this.balanceWidths && !bold && !italic)
+        font.spaceAverage = averageWidthEm(identity) ?? (key?.startsWith('Yu ') ? 0.5 : undefined)
+      if (font.caps === 'small') {
+        if (key?.startsWith('Yu ')) font.capitalMetrics = 'profile'
+        else if (
+          classic &&
+          !registered &&
+          kerning === 'normal' &&
+          /^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(key ?? '')
+        )
+          font.capitalMetrics = 'classic'
+        else if (key === 'Cambria' && font.latinWidths) font.capitalMetrics = 'profile'
+      }
     }
     return font
   }

@@ -729,7 +729,9 @@ export function lineBuilder(
     const spacePair =
       horizontal &&
       !style.bidi &&
-      (prior === ' ' || text === ' ') &&
+      (prior === ' ' ||
+        text === ' ' ||
+        (font.capitalMetrics === 'classic' && (prior === '\u00a0' || text === '\u00a0'))) &&
       (!!font.identity.embedded?.spacePairs || priorFont === font)
     // Classic East Asian layout preserves kerning inside a Latin word
     // across run boundaries. Simulated bold can share the regular face.

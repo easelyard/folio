@@ -1974,6 +1974,87 @@ test('Word kerns small capitals across size changes in classic layout', async (t
   }
 })
 
+async function paintedCapitals(file) {
+  const canvas = document.createElement('canvas')
+  const size = file.pageSize(0)
+  canvas.width = size.width
+  canvas.height = size.height
+  const ctx = canvas.getContext('2d')
+  const ink = []
+  ctx.fillText = (s, x, y) => ink.push({ s, x: ctx.getTransform().transformPoint({ x, y }).x })
+  return { items: await file.renderPage(0, canvas), ink }
+}
+
+test('Word balances repeated spaces using the current document and the small-cap size', async (t) => {
+  const page = await openPage(t)
+  const line = (text, small = true) => `<w:p><w:r><w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="MS PGothic"/>
+        <w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/><w:kern w:val="0"/>${small ? '<w:smallCaps/>' : ''}
+      </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`
+  const texts = ['x  x', 'x \u00a0x', 'x\u00a0x', 'x  x']
+  const rows = texts.map((text, i) => line(text, i < 3)).join('')
+  const latin = [21.36, 20.52, 16.68, 21.6]
+  const active = [23.28, 21.48, 16.68, 24]
+  const han = line('春', false)
+  const field = han.replace(
+    '<w:t xml:space="preserve">春</w:t>',
+    '<w:fldChar w:fldCharType="begin"/><w:instrText> IF 0 = 1 "春" "x" </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>x</w:t><w:fldChar w:fldCharType="end"/>',
+  )
+  for (const [balance, extra, expected] of [
+    [true, '', latin],
+    [true, han, active],
+    [true, han.replace('<w:rPr>', '<w:rPr><w:vanish/>'), active],
+    [true, han.replace('春', '“'), latin],
+    [true, han.replace('春', '“').replace('<w:rFonts ', '<w:rFonts w:hint="eastAsia" '), active],
+    [true, han.replace('MS PGothic', 'MS Gothic'), latin],
+    [true, field, active],
+    [true, field.replace('MS PGothic', 'SimSun'), latin],
+    [false, '', [18.48, 19.08, 16.68, 18]],
+  ]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+        ${balance ? '<w:balanceSingleByteDoubleByteWidth/>' : ''}
+      </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        ${rows}${extra}
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const lines = textLines(items).slice(0, texts.length)
+    assert.deepEqual(lines.map(selected), texts)
+    for (const [i, row] of lines.entries()) {
+      const width = (row.at(-1).x + row.at(-1).width - row[0].x) * 0.75
+      assert.ok(Math.abs(width - expected[i]) < 0.15)
+    }
+  }
+})
+
+test('Word keeps nonbreaking spaces at full size between small capitals', async (t) => {
+  const page = await openPage(t)
+  const text = 'AvA\u00a0A v. AvA'
+  for (const [mode, offset, width] of [
+    [12, 54, 62.28],
+    [15, 62.76, 71.16],
+  ]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+  <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+ </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ <w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="23"/>
+ <w:smallCaps/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
+ </w:body></w:document>`),
+    })
+    const { items, ink } = await render(page, doc, paintedCapitals)
+    assert.equal(selected(items), text)
+    assert.ok(Math.abs((ink.at(-1).x - ink[0].x) * 0.75 - offset) < 0.2)
+    assert.ok(Math.abs((items.at(-1).x + items.at(-1).width - items[0].x) * 0.75 - width) < 0.2)
+  }
+})
+
 test('Word keeps accents attached when painting classic small capitals', async (t) => {
   const page = await openPage(t)
   const text = 'aVVaVa VaVaV a\u0301'
@@ -1987,16 +2068,7 @@ test('Word keeps accents attached when painting classic small capitals', async (
         <w:smallCaps/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
       </w:body></w:document>`),
   })
-  const { items, ink } = await render(page, doc, async (file) => {
-    const canvas = document.createElement('canvas')
-    const size = file.pageSize(0)
-    canvas.width = size.width
-    canvas.height = size.height
-    const ctx = canvas.getContext('2d')
-    const ink = []
-    ctx.fillText = (s, x, y) => ink.push({ s, x: ctx.getTransform().transformPoint({ x, y }).x })
-    return { items: await file.renderPage(0, canvas), ink }
-  })
+  const { items, ink } = await render(page, doc, paintedCapitals)
   assert.equal(selected(items), text)
   assert.equal(ink.at(-1).s, 'A\u0301')
   assert.ok(Math.abs((ink.at(-1).x - ink[0].x) * 0.75 - 75.36) < 0.2)
@@ -2017,16 +2089,7 @@ test('Word uses the original Yu Mincho face for simulated bold small caps', asyn
         <w:b/><w:smallCaps/><w:kern w:val="2"/><w14:ligatures w14:val="standard"/>
       </w:rPr><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`),
   })
-  const { items, ink } = await render(page, doc, async (file) => {
-    const canvas = document.createElement('canvas')
-    const ctx = canvas.getContext('2d')
-    const ink = []
-    const size = file.pageSize(0)
-    canvas.width = size.width
-    canvas.height = size.height
-    ctx.fillText = (s, x, y) => ink.push({ s, x: ctx.getTransform().transformPoint({ x, y }).x })
-    return { items: await file.renderPage(0, canvas), ink }
-  })
+  const { items, ink } = await render(page, doc, paintedCapitals)
   assert.equal(selected(items), text)
   assert.equal(ink.map(({ s }) => s).join(''), text.toUpperCase())
   // The reduced N follows the kerned OW in the simulated weight.

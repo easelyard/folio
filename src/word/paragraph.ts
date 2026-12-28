@@ -76,6 +76,10 @@ function* linkHyphens(runs: ReturnType<typeof fitRuns>) {
   }
 }
 
+function space(text?: string) {
+  return text === ' ' || text === '\u00a0'
+}
+
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
 // Japanese also balances a space beside any East Asian cell or another
 // space. A single space between Western words keeps its shaped width.
@@ -83,6 +87,9 @@ function balancedSpace(
   measurement: WordMeasure,
   run: Extract<Inline, { kind: 'content' }>,
   base: Font,
+  text: string,
+  doc: Document,
+  styles: WordStyles,
   leading: boolean | 'raisedNote',
   classic: boolean,
   previous?: Item,
@@ -90,7 +97,20 @@ function balancedSpace(
   nextRun?: Extract<Inline, { kind: 'content' }>,
 ) {
   const { latin, asian, latinOnly } = run
-  if (latin.shift || latin.caps === 'small' || latin.identity.alias) return
+  if (latin.shift || latin.identity.alias) return
+  // A nonbreaking space participates in the sequence but keeps its
+  // full-size space glyph in small capitals.
+  if (
+    latin.spaceAverage &&
+    (text === ' ' || latin.caps !== 'small') &&
+    (space(next) || (previous?.kind === 'text' && space(previous.text)))
+  )
+    return measurement.repeatedSpace(
+      latin,
+      asian,
+      styles.spaceAverage(doc, asian, latin.spaceAverage),
+    )
+  if (text !== ' ' || latin.caps === 'small') return
   const custom = latin.spacing || latin.widthScale !== 1
   if (leading) {
     if (custom) return
@@ -358,11 +378,14 @@ export class Layout {
             const within = run.text[token.index + text.length]
             const after = within ?? following?.text[0]
             if (text !== ' ') leading = false
-            else if (balance) {
+            if (balance && space(text)) {
               const width = balancedSpace(
                 this.measurement,
                 run,
                 base,
+                text,
+                p.ownerDocument,
+                this.styles,
                 leading,
                 metrics.vertical || style.wrapping.classicSpaces,
                 cursor.items.at(-1),
