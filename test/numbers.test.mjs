@@ -89,6 +89,14 @@ test('denominator slots wrap at the 16-bit format boundary', () => {
   assert.equal(text(0.125, '# ?/65537'), '0        ')
 })
 
+test('localized date IDs fall back to the short date and honor explicit masks', () => {
+  for (const id of [27, 29, 50, 58])
+    assert.equal(formatNumber('61', id, undefined, false), '3/1/1900')
+  assert.equal(formatNumber('0', 58, undefined, true), '1/1/1904')
+  assert.equal(formatNumber('61', 58, 'yyyy-mm-dd', false), '1900-03-01')
+  assert.equal(formatNumber('61', 31, undefined, false), '1900年3月1日')
+})
+
 test('explicit calendar locales use the serial weekday and retain literal dates', () => {
   assert.equal(text(0, '[$-804]yyyy"年"m"月"d"日" dddd'), '1900年1月0日 星期六')
   assert.equal(text(60, '[$-fr-FR]dddd d mmmm yyyy'), 'mercredi 29 février 1900')

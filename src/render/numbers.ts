@@ -1,7 +1,7 @@
 import type { Cell } from '../api.js'
 import { calendarLocale, calendarName } from './calendarNames.js'
 
-// SpreadsheetML built-in formats. Localized IDs use a stable, unambiguous date order.
+// SpreadsheetML built-in formats.
 export const builtins: Record<number, string> = {
   1: '0',
   2: '0.00',
@@ -231,7 +231,8 @@ export function formatCellNumber(
   if (!raw.trim()) return { text: '' }
   const value = Number(raw)
   if (!Number.isFinite(value)) return { text: raw }
-  const fallback = (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? 'yyyy-mm-dd' : ''
+  // Date IDs without a specific mask share the default short date.
+  const fallback = (id >= 27 && id <= 29) || (id >= 50 && id <= 58) ? builtins[14] : ''
   const format = custom ?? builtins[id] ?? fallback
   // Only stored zeros without a dedicated format section can be hidden.
   let explicitZero = false
