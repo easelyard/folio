@@ -434,14 +434,24 @@ export function* paragraphRuns(
           break
         }
         case 'br':
-        case 'cr':
+        case 'cr': {
+          const type = value(n, 'type')
+          // Inside a DOCX cell, manual page and column breaks have no
+          // effect. An otherwise empty paragraph still takes one line.
+          if (
+            !styles.legacy &&
+            (type === 'page' || type === 'column') &&
+            p.closest(storySelector)?.localName === 'tc'
+          )
+            break
           yield {
             kind: 'break',
             font: latin,
-            page: value(n, 'type') === 'page',
-            column: value(n, 'type') === 'column' || value(n, 'legacyColumn') === '1',
+            page: type === 'page',
+            column: type === 'column' || value(n, 'legacyColumn') === '1',
           }
           break
+        }
         case 'object':
         case 'pict':
         case 'drawing':

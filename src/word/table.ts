@@ -49,7 +49,7 @@ function emptyMark(p: Element) {
     if (['pPr', 'bookmarkStart', 'bookmarkEnd', 'proofErr'].includes(node.localName)) continue
     if (node.localName !== 'r') return false
     for (const part of children(node)) {
-      if (part.localName === 'rPr') continue
+      if (part.localName === 'rPr' || part.localName === 'lastRenderedPageBreak') continue
       if (part.localName !== 't') return false
       const text = part.textContent
       if (!text) continue

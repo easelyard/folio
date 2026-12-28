@@ -1619,6 +1619,29 @@ test('Word shares one border across merged and unmerged rows', async (t) => {
   assert.ok(Math.abs((b.y - a.y) * 0.75 - 13) < 0.01)
 })
 
+test('Word ignores a saved page boundary on the closing mark of a nested table', async (t) => {
+  const page = await openPage(t)
+  const p = (body) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360"
+    w:lineRule="exact"/></w:pPr><w:r>${body}</w:r></w:p>`
+  const row = (body, flags = '') => `<w:tr><w:trPr>${flags}</w:trPr><w:tc>${body}</w:tc></w:tr>`
+  const header = row(p('<w:t>H</w:t>'), '<w:tblHeader/>')
+  const child = `<w:tbl>${row(p([...'abcd'].map((c) => '<w:t>' + c + '</w:t>').join('<w:br/>')))}</w:tbl>`
+  // H and two lines fill each page. Only an authored break leaves
+  // a further line in the cell and repeats H on the final page.
+  for (const [mark, last] of [
+    ['<w:lastRenderedPageBreak/>', 'E'],
+    ['<w:br w:type="page"/>', 'HE'],
+  ]) {
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:tbl>${header}${row(child + p(mark))}</w:tbl>${p('<w:t>E</w:t>')}
+        <w:sectPr><w:pgSz w:w="8640" w:h="2520"/><w:pgMar w:top="720" w:bottom="720"/></w:sectPr>
+        </w:body></w:document>`),
+    })
+    assert.deepEqual((await render(page, doc)).map(selected), ['Hab', 'Hcd', last])
+  }
+})
+
 test('Word AutoFit reserves nested table margins and omits the closing paragraph', async (t) => {
   const page = await openPage(t)
   const paragraph = (
@@ -1828,6 +1851,35 @@ test('Word offsets only the first floating table fragment and wraps beside the l
       assert.ok(Math.abs(x.y - z.y) < 0.1)
       assert.ok(Math.abs(x.x * 0.75 - 313.85) < 0.1)
     }
+  }
+})
+
+test('Word ignores manual page and column breaks in cells but keeps the paragraph mark', async (t) => {
+  const page = await openPage(t)
+  const p = (body) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360"
+    w:lineRule="exact"/></w:pPr><w:r>${body}</w:r></w:p>`
+  const hard = '<w:br w:type="page"/>'
+  const column = '<w:br w:type="column"/>'
+  for (const split of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:splitPgBreakAndParaMark w:val="${Number(split)}"/></w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:tbl><w:tr><w:tc>
+        ${p('<w:t>A</w:t>')}${p(hard)}${p('<w:t>B</w:t>' + hard + '<w:t>C</w:t>')}
+        ${p('<w:t>D</w:t>' + column + '<w:t>E</w:t>')}${p(column + column)}
+        ${p('<w:t>F</w:t><w:br/><w:t>G</w:t>')}
+        </w:tc></w:tr></w:tbl>${p('<w:t>H</w:t>')}
+        </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const lines = textLines(items)
+    assert.deepEqual(lines.map(selected), ['A', 'BC', 'DE', 'F', 'G', 'H'])
+    assert.deepEqual(
+      lines.map(([item]) => Math.round((item.y - items[0].y) / 24)),
+      [0, 2, 3, 5, 6, 7],
+    )
   }
 })
 
