@@ -2,6 +2,7 @@ import { setTextFormat } from './textFormat.js'
 import { SheetLinks } from './links.js'
 import {
   displayText,
+  numericDate,
   indexedLookup,
   richCells,
   setCellRotation,
@@ -310,7 +311,8 @@ export function workbook(pkg: Package, path: string) {
             : type === 'b' || type === 'e'
               ? 'center'
               : undefined
-        cell.style = aligned(xf?.style, align, cell.text)
+        const face = xf?.dateStyle && numericDate(cell) ? xf.dateStyle : xf?.style
+        cell.style = aligned(face, align, cell.text)
         if (xf?.centerAcross) {
           cell.centerAcross = 1
           centers = true
@@ -338,7 +340,7 @@ export function workbook(pkg: Package, path: string) {
           down = Math.max(down, descent)
         }
         if ((text || numeric || storedText) && columnWidth(col)) {
-          if (report && rowHeight(row)) report.cell(text, xf?.style, label?.runs)
+          if (report && rowHeight(row)) report.cell(text, face, label?.runs)
           // A stored height can be a stale automatic measurement in
           // either direction. Measure the final label after merges.
           if (uncached || !xf?.pitch || label?.measurable === false) canShrink = false

@@ -10,6 +10,7 @@ import {
   hasFormatSpacing,
   wrappedFill,
   invalidNumber,
+  numericDate,
   fitColumnText,
   markerGrid,
   textFill,
@@ -225,9 +226,8 @@ export function visibleValue(
   } else if (
     !invalid &&
     sheet &&
-    cell.numberKind === 'number' &&
     Number.isFinite(available) &&
-    /^[0-9][0-9,.]*$/.test(cell.text)
+    ((cell.numberKind === 'number' && /^[0-9][0-9,.]*$/.test(cell.text)) || numericDate(cell))
   ) {
     // General chooses precision from whole digit positions before
     // indentation. Fit the resulting glyphs on the same grid as markers.

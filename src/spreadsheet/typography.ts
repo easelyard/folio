@@ -353,6 +353,12 @@ export function hasFormatSpacing(cell: Cell) {
   return numberSpacing.has(cell)
 }
 
+// Use the worksheet digit grid for numeric dates. Named months and
+// localized text still need the browser's shaping and fallback.
+export function numericDate(cell: Cell) {
+  return cell.numberKind === 'date' && /^\d+\/\d+\/\d+$/.test(cell.text)
+}
+
 // A format overflow, like an invalid date, shows width-dependent markers
 // even when the original value itself would fit.
 export function invalidNumber(cell: Cell) {
@@ -828,10 +834,10 @@ function gridAdvance(style?: Style, aliases?: ReadonlyMap<string, string>, devic
     (family === 'MS Gothic' || family === 'SimSun') &&
     missingAsian(identity, fonts, family, family === 'SimSun' ? '宋体' : 'ＭＳ ゴシック')
   const jp =
-    family === 'Meiryo' &&
+    (family === 'Meiryo' || family === 'Yu Gothic') &&
     fonts &&
     !identity.italic &&
-    missingAsian(identity, fonts, family, 'メイリオ')
+    missingAsian(identity, fonts, family, family === 'Meiryo' ? 'メイリオ' : '游ゴシック')
       ? japaneseWidths.get(family)
       : undefined
   const faceWidths = identity.bold ? jp?.bold : jp

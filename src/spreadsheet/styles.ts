@@ -1,5 +1,5 @@
 import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
-import { substitute, themeFace } from '../fonts/family.js'
+import { japaneseFamily, substitute, themeFace } from '../fonts/family.js'
 import {
   readingOrder,
   cellFamily,
@@ -165,7 +165,7 @@ export function styles(
     if (on(font, 'u') || on(font, 'strike'))
       style.textDecoration =
         (on(font, 'u') ? 'underline ' : '') + (on(font, 'strike') ? 'line-through' : '')
-    const { display, size, box, family, weight } = profile(
+    const { name, display, size, box, family, weight } = profile(
       font,
       normalProfile.name,
       normalProfile.size,
@@ -191,7 +191,7 @@ export function styles(
     if (ink) style.color = ink
     // A color or decoration alone keeps the cell's original metrics.
     const inherits = !named && !sized && !style.fontStyle && !style.fontWeight
-    return { style, display, pitch, below, inherits, estimated: box?.estimated }
+    return { style, name, display, pitch, below, inherits, estimated: box?.estimated }
   }
   const format = indexedLookup(children(get(root, 'cellXfs'), 'xf'), (xf) => {
     const base = bases[num(xf, 'xfId')]
@@ -200,7 +200,7 @@ export function styles(
     const fill = get(fills[index('fillId')], 'patternFill')
     const border = borders[index('borderId')]
     const align = get(xf, 'alignment') ?? get(base, 'alignment')
-    const { style, display, pitch, below, estimated } = fontStyle(font)
+    const { style, name, display, pitch, below, estimated } = fontStyle(font)
     setRowPitch(style, pitch)
     const customInk = !!style.color && !sameInk(get(font, 'color'))
     const bg = color(get(fill, 'fgColor')) ?? color(get(fill, 'bgColor'))
@@ -230,6 +230,23 @@ export function styles(
     const rotation = num(align, 'textRotation')
     if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases, rotation)
     const id = index('numFmtId')
+    // Numeric dates follow the theme's Latin face even when the
+    // stored face supplies Japanese text in the same format.
+    const latin =
+      name !== display && japaneseFamily(display) && !substitute(aliases, display)
+        ? cellFamily(name, aliases, tail)
+        : undefined
+    let dateStyle
+    if (latin || style.borderLeft || style.borderRight) {
+      dateStyle = { ...style }
+      if (latin) dateStyle.fontFamily = latin
+      for (const side of ['Left', 'Right'] as const) {
+        const border = style[`border${side}`]
+        if (border) dateStyle[`padding${side}`] = Math.max(0, 2 - parseFloat(border)) + 'px'
+      }
+      const warning = latin ? name : report?.faces.get(style)
+      if (warning) report?.faces.set(dateStyle, warning)
+    }
     const shrink = !rotation && yes(attr(align, 'shrinkToFit'))
     return {
       centerAcross: ha === 'centerContinuous',
@@ -238,6 +255,7 @@ export function styles(
       rotation,
       shrink,
       style,
+      dateStyle,
       pitch,
       below,
       estimated,
