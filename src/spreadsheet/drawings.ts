@@ -3,7 +3,8 @@ import { refreshFonts } from '../fonts/ready.js'
 import { paintShape, plainPicture, pictureTurn } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
 import { geometry } from '../drawing/presets.js'
-import { fillNode, pictureStroke, type Theme } from '../drawing/style.js'
+import { connectorBounds } from '../drawing/markers.js'
+import { fillNode, pictureStroke, resolveStroke, type Theme } from '../drawing/style.js'
 import type { PaintContext } from '../render/pages.js'
 import type { TextItem, Picture, Sheet } from '../api.js'
 import { diagram } from '../drawing/diagram.js'
@@ -23,6 +24,18 @@ import {
 import { maxRows, maxCols, validIndex } from './grid.js'
 import type { SheetLinks } from './links.js'
 import type { RangeLookup } from '../charts/model.js'
+
+function connector(shape: NodeRef) {
+  const preset = attr(get(shape, 'spPr', 'prstGeom'), 'prst')
+  // Connectors may use either element. Keep a zero axis in their
+  // local geometry while allowing space for the pen on the canvas.
+  return (
+    shape?.localName === 'cxnSp' ||
+    (shape?.localName === 'sp' &&
+      /^(line|lineInv|(?:straight|bent|curved)Connector[1-5])$/.test(preset ?? ''))
+  )
+}
+
 export function drawings(
   pkg: Package,
   root: Element,
@@ -111,26 +124,20 @@ export function drawings(
     const rotation = num(transform, 'rot')
     const turn = pictureTurn(rotation)
     const diagonal = rotation % 5400000 !== 0
-    const enclose = !!framed || diagonal
-    const preset = attr(get(shape, 'spPr', 'prstGeom'), 'prst')
-    // Connectors may use either element. Keep a zero axis in their
-    // local geometry while allowing space for the pen on the canvas.
-    const line =
-      shape?.localName === 'cxnSp' ||
-      (shape?.localName === 'sp' &&
-        /^(line|lineInv|(?:straight|bent|curved)Connector[1-5])$/.test(preset ?? ''))
-    const create = (
-      { x, y, width, height }: PictureBox,
-      geometry: PictureBox,
-    ): Picture | undefined => {
-      if (line && !geometry.width && !geometry.height) return
-      let w = line ? geometry.width : width,
-        h = line ? geometry.height : height
+    const line = connector(shape)
+    const strokes = line || shape?.localName === 'grpSp'
+    const enclose = !!framed || diagonal || strokes
+    const create = ({ x, y, width, height }: PictureBox, box: PictureBox): Picture | undefined => {
+      if (line && !box.width && !box.height) return
+      let w = line ? box.width : width,
+        h = line ? box.height : height
       // Worksheet anchors already include the nearest quarter turn.
       // Recover the local frame only here. Group children have their own
       // unrotated extents in the group's coordinate space.
       if (turn) [w, h] = [h, w]
-      if (enclose) {
+      const cx = x + width / 2,
+        cy = y + height / 2
+      if (framed || diagonal) {
         const angle = (rotation * Math.PI) / 10800000
         const dx = Math.abs(Math.cos(angle)),
           dy = Math.abs(Math.sin(angle))
@@ -146,6 +153,30 @@ export function drawings(
         y -= extraY
         width = outerW
         height = outerH
+      }
+      if (strokes && shape) {
+        let right = x + width,
+          bottom = y + height
+        const origin = new DOMMatrix().translate(cx - w / 2, cy - h / 2)
+        for (const frame of frames(shape, w, h, origin)) {
+          if (!connector(frame.shape)) continue
+          const ln = get(frame.pr, 'ln')
+          const pen = resolveStroke(theme, ln, get(frame.shape, 'style', 'lnRef'), {
+            connector: true,
+          })
+          if (!pen?.width) continue
+          const { paths } = geometry(frame.pr, frame.w, frame.h, { connector: true, trace: true })
+          for (const part of paths)
+            connectorBounds(part, ln, pen, frame.map, (u, v) => {
+              x = Math.min(x, u)
+              y = Math.min(y, v)
+              right = Math.max(right, u)
+              bottom = Math.max(bottom, v)
+            })
+        }
+        width = right - x
+        height = bottom - y
+        if (!(width > 0 && height > 0) || Math.max(width, height) > 50000) return
       }
       const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
       return {
@@ -174,7 +205,7 @@ export function drawings(
             if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
             else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
             else if (drawable) {
-              c.translate((width - w) / 2, (height - h) / 2)
+              c.translate(cx - x - w / 2, cy - y - h / 2)
               await sheetShape(page, images, theme, drawable, w, h)
             }
           } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
@@ -187,21 +218,19 @@ export function drawings(
       end,
       line,
       create,
-      line ? Math.max(2, pictureStroke(theme, shape)) : undefined,
+      line && shape ? Math.max(2, pictureStroke(theme, shape)) : undefined,
     )
     if (!picture) continue
     // Continue from the end marker when a two-cell picture overhangs.
     // Its interior columns and rows have already been measured.
     if (!to) {
-      right = picture.x + picture.width
-      bottom = picture.y + picture.height
+      right = x + width
+      bottom = y + height
     }
     if (enclose) {
-      // Cover both the original anchor and ink extending beyond it.
-      const extraX = (picture.width - width) / 2,
-        extraY = (picture.height - height) / 2
-      right += Math.max(0, to ? extraX : -extraX)
-      bottom += Math.max(0, to ? extraY : -extraY)
+      // A marker can overhang just one side of the anchor.
+      right += Math.max(0, picture.x + picture.width - (x + width))
+      bottom += Math.max(0, picture.y + picture.height - (y + height))
     }
     rows = Math.max(rows, row + 1)
     columns = Math.max(columns, col + 1)
@@ -229,27 +258,33 @@ export function drawings(
   return { pictures, anchors, rows, columns, budget }
 }
 
-export async function sheetShape(
-  page: PaintContext,
-  images: Images,
-  theme: Theme,
+// Layout and paint use the same child frames, including nested
+// rotations and flips. The pen stays in sheet pixels.
+function* frames(
   shape: Element,
   w: number,
   h: number,
+  parent = new DOMMatrix(),
   depth = 0,
   groupFill?: NodeRef,
-) {
+): Generator<{
+  shape: Element
+  pr: NodeRef
+  groupFill: NodeRef
+  map: DOMMatrix
+  w: number
+  h: number
+}> {
   if (depth > 40) throw Error('Too many nested workbook drawings')
   const group = shape.localName === 'grpSp'
   const pr = get(shape, group ? 'grpSpPr' : 'spPr')
   const xf = get(pr, 'xfrm')
   if (yes(attr(get(shape.firstElementChild, 'cNvPr'), 'hidden'))) return
-  const c = page.canvas
-  c.save()
-  c.translate(w / 2, h / 2)
-  c.rotate((num(xf, 'rot') * Math.PI) / 10800000)
-  c.scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
-  c.translate(-w / 2, -h / 2)
+  const map = parent
+    .translate(w / 2, h / 2)
+    .rotate(num(xf, 'rot') / 60000)
+    .scale(yes(attr(xf, 'flipH')) ? -1 : 1, yes(attr(xf, 'flipV')) ? -1 : 1)
+    .translate(-w / 2, -h / 2)
   if (group) {
     const origin = get(xf, 'chOff'),
       extent = get(xf, 'chExt')
@@ -265,15 +300,27 @@ export async function sheetShape(
         const width = num(ext, 'cx') * sx,
           height = num(ext, 'cy') * sy
         if (!off || !ext || Math.max(width, height) > 50000) continue
-        c.save()
-        c.translate(
+        const position = map.translate(
           (num(off, 'x') - num(origin, 'x')) * sx,
           (num(off, 'y') - num(origin, 'y')) * sy,
         )
-        await sheetShape(page, images, theme, child, width, height, depth + 1, fill)
-        c.restore()
+        yield* frames(child, width, height, position, depth + 1, fill)
       }
-  } else {
+  } else yield { shape, pr, groupFill, map, w, h }
+}
+
+export async function sheetShape(
+  page: PaintContext,
+  images: Images,
+  theme: Theme,
+  root: Element,
+  width: number,
+  height: number,
+) {
+  const c = page.canvas
+  for (const { shape, pr, groupFill, map, w, h } of frames(root, width, height)) {
+    c.save()
+    c.transform(map.a, map.b, map.c, map.d, map.e, map.f)
     c.save()
     const [x, y, tw, th] = await paintShape(c, theme, images, undefined, {
       shape,
@@ -282,6 +329,7 @@ export async function sheetShape(
       pr,
       groupFill,
       groupScale: 1,
+      worksheet: shape.namespaceURI?.endsWith('/spreadsheetDrawing'),
       pictureMode: shape.localName === 'pic' ? 'document' : undefined,
       w,
       h,
@@ -327,6 +375,6 @@ export async function sheetShape(
       } else c.translate(x, y)
       text(page, c, theme, [body], [], get(shape, 'style', 'fontRef'), width, height)
     }
+    c.restore()
   }
-  c.restore()
 }

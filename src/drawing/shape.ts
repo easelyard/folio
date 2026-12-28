@@ -64,6 +64,7 @@ interface ShapeFrame {
   // Diagrams supply a projected depth vector or hide the side faces.
   extrude?: false | DOMPoint
   presentation?: boolean
+  worksheet?: boolean
   // Word and Excel place picture borders outside the bitmap.
   // Slides also offset polygon edges and mask shadows with image alpha.
   pictureMode?: 'document' | 'slide'
@@ -241,7 +242,12 @@ export async function paintShape(
   const head = get(line, 'headEnd')
   const tail = get(line, 'tailEnd')
   const heads = [head, tail].some((n) => (attr(n, 'type') ?? 'none') !== 'none')
-  const trace = !!(heads && outline && frame.presentation && !frame.pictureMode)
+  const trace = !!(
+    heads &&
+    outline &&
+    (frame.presentation || (frame.worksheet && connector)) &&
+    !frame.pictureMode
+  )
   const { paths, rect } = shapeGeometry(frame, {
     connector,
     compound: capture || combined || typeof outline === 'string',

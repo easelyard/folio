@@ -52,6 +52,11 @@ function workbook(png, overlong = false) {
     <a:t>Sky</a:t></a:r></a:p></xdr:txBody>`
   const rotations = overlong
     ? [
+        turned(`<xdr:grpSp><xdr:grpSpPr><a:xfrm flipH="1"><a:chOff x="0" y="0"/>
+      <a:chExt cx="2" cy="1"/></a:xfrm></xdr:grpSpPr>
+      <xdr:cxnSp><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2" cy="0"/></a:xfrm>
+      <a:prstGeom prst="line"/><a:ln w="19050"><a:headEnd type="diamond" len="lg"/>
+      <a:tailEnd type="arrow"/></a:ln></xdr:spPr></xdr:cxnSp></xdr:grpSp>`),
         turned(rect('<a:xfrm flipH="1"/>', label())),
         turned(rect('<a:xfrm flipV="1"/>', label())),
         turned(rect('<a:xfrm flipH="1" rot="5400000"/>', label('upright="1"'))),
@@ -59,8 +64,9 @@ function workbook(png, overlong = false) {
       <a:chExt cx="4" cy="2"/></a:xfrm></xdr:grpSpPr>
       ${rect('<a:xfrm><a:off x="0" y="0"/><a:ext cx="2" cy="2"/></a:xfrm>', label())}</xdr:grpSp>`),
         anchor(`<xdr:sp><xdr:spPr><a:xfrm rot="16200000" flipH="1"/>
-      <a:prstGeom prst="bentConnector2"/><a:ln w="19050"><a:solidFill>
-      <a:srgbClr val="000000"/></a:solidFill><a:tailEnd type="arrow"/></a:ln></xdr:spPr></xdr:sp>`),
+      <a:prstGeom prst="bentConnector2"/><a:ln><a:solidFill>
+      <a:srgbClr val="000000"/></a:solidFill><a:tailEnd type="arrow"/></a:ln></xdr:spPr>
+      <xdr:style><a:lnRef idx="2"/></xdr:style></xdr:sp>`),
         turned(
           rect(
             '<a:xfrm rot="5400000"/>',
@@ -79,7 +85,11 @@ function workbook(png, overlong = false) {
     'xl/_rels/workbook.xml.rels': rels(
       ['s', 'worksheet', 'worksheets/sheet1.xml'],
       ['st', 'styles', 'styles.xml'],
+      ['th', 'theme', 'theme/theme1.xml'],
     ),
+    'xl/theme/theme1.xml': `<a:theme xmlns:a="${a}"><a:themeElements><a:fmtScheme>
+      <a:lnStyleLst><a:ln w="6350"/><a:ln w="12700"/></a:lnStyleLst>
+      </a:fmtScheme></a:themeElements></a:theme>`,
     'xl/styles.xml': `<styleSheet xmlns="${main}"><fonts><font><name val="Calibri"/><sz val="11"/></font></fonts>
       <cellXfs><xf/><xf><alignment wrapText="1"/></xf></cellXfs></styleSheet>`,
     'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}" xmlns:r="${r}">
@@ -239,19 +249,40 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
       const w = grid.columnWidth(2),
         h = grid.rowHeight(3)
       const [bend, label, group, diagonal] = grid.pictures.slice(-4)
-      const sample = async (p) => {
+      const sample = async (p, points) => {
         const canvas = document.createElement('canvas')
-        canvas.width = Math.round(p.width * 2)
-        canvas.height = Math.round(p.height * 2)
+        canvas.width = Math.round(p.width * 4)
+        canvas.height = Math.round(p.height * 4)
         await p.render(canvas)
         const c = canvas.getContext('2d')
         const ink = (x, y) => c.getImageData(x, y, 1, 1).data[3]
+        if (points)
+          return points.map(([x, y]) =>
+            ink(((x - p.x) * canvas.width) / p.width, ((y - p.y) * canvas.height) / p.height),
+          )
         return [ink(0, canvas.height / 2), ink(canvas.width / 2, canvas.height - 1)]
       }
-      const corner = await sample(bend)
+      const arrow = (p, growth) => {
+        const end = 6 * w + growth,
+          base = 10 * h
+        return sample(p, [
+          [w - 0.375, 5 * h],
+          [w + 0.375, 5 * h],
+          [3 * w, base - 0.375],
+          [3 * w, base + 0.375],
+          [end - 8, base - 4],
+          [end - 8, base + 4],
+        ])
+      }
+      const grouped = await sample(grid.pictures.at(-9), [
+        [13, 1],
+        [13, 9],
+        [169, 5],
+      ])
+      const corner = await arrow(bend, 0)
       layout.resize(grid, 'column', 4, grid.columnWidth(4) + 48)
       const resized = layout.sizes(grid).pictures.at(-4)
-      const wider = await sample(resized)
+      const wider = await arrow(resized, 48)
       await sample(label)
       const labels = []
       for (const picture of grid.pictures.slice(-8, -4)) {
@@ -272,6 +303,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
       }
       const turns = {
         labels,
+        grouped,
         corner,
         wider,
         growth: resized.width - bend.width,
@@ -334,7 +366,14 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     Array.from({ length: 4 }, () => [result.w, result.h, 5 * result.w, 9 * result.h]),
   )
   const { corner, wider, growth, group, lines, diagonal } = result.turns
-  assert.deepEqual([corner, wider, group], Array(3).fill([255, 255]))
+  // Check the two sides of each shaft and both open wings in sheet
+  // coordinates before and after widening the two-cell anchor.
+  for (const samples of [corner, wider, result.turns.grouped])
+    assert.ok(
+      samples.every((a) => a > 128),
+      String(samples),
+    )
+  assert.deepEqual(group, [255, 255])
   assert.equal(growth, 48)
   assert.deepEqual(lines, ['North', 'East', 'South'])
   // Keep the flipped group's child on the right. Glyphs stay readable,
