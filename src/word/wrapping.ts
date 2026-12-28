@@ -78,7 +78,9 @@ export function lineBuilder(
   // shrink. A justified line can still double their width.
   const rules = lineBreakRules(style)
   const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
-  const balancedPrefix = !classicJapanese && balanceWidths && align === 'both'
+  const distributeWords =
+    compressJapanese && !classicJapanese && balanceWidths && align === 'distribute'
+  const balancedPrefix = !classicJapanese && balanceWidths && (align === 'both' || distributeWords)
   const expandGaps = classicUncompressed && align === 'both'
   const classicGap = (font: Font) => !!(font.chinese && font.markScript)
   const adjustsGap = (font: Font) =>
@@ -144,7 +146,8 @@ export function lineBuilder(
   let savedAt = -1
   let numberStart = -1
   let breakHint = false
-  let prefixShrink = 0,
+  let letterStretch = 0,
+    prefixShrink = 0,
     capacity = 0,
     middleSpace = 0,
     scripts = 0,
@@ -164,7 +167,7 @@ export function lineBuilder(
     | undefined
 
   function resetSpacing() {
-    scripts = stretch = middleSpace = capacity = prefixShrink = 0
+    scripts = stretch = middleSpace = capacity = prefixShrink = letterStretch = 0
     japanese = false
     trailing = undefined
     group = undefined
@@ -225,6 +228,14 @@ export function lineBuilder(
           (item.font.japanese && !legacy
             ? Math.max(0, (item.font.size + item.font.spacing) * item.font.widthScale)
             : item.font.size) / 64
+    }
+    // Distribution can open ordinary letter gaps on the shorter line.
+    if (distributeWords && item.text !== ' ' && !item.font.japanese && !item.font.chinese) {
+      // Combining marks and surrogate pairs share the base's interval.
+      let count = item.text.length
+      if (count > 1 && /[^\x20-\x7e]/.test(item.text))
+        for (const cluster of fixedClusters(item.text)) count -= cluster.length - 1
+      letterStretch += (item.font.size / 64) * count
     }
     // Account for a Western prefix only when testing an Asian cell.
     // Pure Western lines use the ordinary interword fit calculation.
@@ -792,6 +803,7 @@ export function lineBuilder(
         : measurement.pairKerning(prior, text, font)
       : 0
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
+    const afterPrefix = compressJapanese && balancedPrefix && western && prefixShrink > 0
     // Classic Word fits unbalanced spaces between half and all of
     // the Latin average. A balanced space uses a half-em average.
     // Modern Word permits 75–150% of the shaped space.
@@ -892,7 +904,9 @@ export function lineBuilder(
         // The shorter line drops its trailing word space.
         stretch:
           spaces?.stretch ??
-          stretch - (space && prev?.kind === 'text' ? (prev.spaceStretch ?? 0) : 0),
+          stretch +
+            (afterPrefix ? 2 * prefixShrink + letterStretch : 0) -
+            (space && prev?.kind === 'text' ? (prev.spaceStretch ?? 0) : 0),
         tracking:
           western &&
           (!!gap || !!space || middleDot.test(prior) || trailingMark.test(prior) || prior === '-'),
@@ -976,13 +990,13 @@ export function lineBuilder(
         // At a script boundary, the last eighth em is available for
         // tracking after script spaces and punctuation are exhausted.
         const canTrack = western
-          ? group?.tracking && /[a-z0-9]$/i.test(text)
+          ? group?.tracking && !(afterPrefix && prior === ' ') && /[a-z0-9]$/i.test(text)
           : (gap || (balancedPrefix && !japanese && prior === ' ')) && scriptBoundary(text, next)
         const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
         const optional = edge.deferShrink ? 0 : shrink
         const allowance = compressJapanese
           ? capacity +
-            (!japanese ? prefixShrink : 0) +
+            (!japanese || afterPrefix ? prefixShrink : 0) +
             middleSpace +
             optional +
             automatic / 2 +
@@ -1083,8 +1097,11 @@ export function lineBuilder(
       font.widthScale === 1 &&
       prior === ' '
     const latin = ordinary && !japanese && interwordToken(text)
+    // A mixed line already compared both breaks. A second plain
+    // Latin fit would ignore the cost of expanding the shorter line.
     const justifySpace =
-      align === 'both' &&
+      !afterPrefix &&
+      (align === 'both' || distributeWords) &&
       (punctuation ||
         latin ||
         (ordinary && japanese && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))

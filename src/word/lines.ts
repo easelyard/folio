@@ -822,13 +822,18 @@ export function finishLine(
             ? (measurement?.scriptAverage(item.font, true) ?? 0)
             : 0.5
         item.spaceStretch ??=
-          mode === 'modern' ? item.width / 2 : Math.max(0, item.font.size * average - item.width)
+          mode === 'modern' && item.width < item.font.size / 2
+            ? item.width / 2
+            : Math.max(0, item.font.size * average - item.width)
       }
     }
   }
   // A Western prefix can tighten once the line includes Asian text.
   const balancedPrefix =
-    japanese && metrics.balanceWidths && metrics.wordSpacing === 'modern' && align === 'both'
+    japanese &&
+    metrics.balanceWidths &&
+    metrics.wordSpacing === 'modern' &&
+    (align === 'both' || align === 'distribute')
   if ((mixed || balancedPrefix) && used > end) {
     for (let i = start; i < visible; i++) {
       const item = items[i]

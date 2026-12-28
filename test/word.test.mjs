@@ -2976,13 +2976,20 @@ test('Word tightens a Western prefix to fit the first Japanese cell', async (t) 
    </w:rPr></w:rPrDefault></w:docDefaults></w:styles>`),
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
     ${p(93.75)}${p(94)}
+    <w:p><w:pPr><w:jc w:val="distribute"/><w:ind w:right="800"/></w:pPr>
+    <w:r><w:t>w. boat green stone rose “bloom flower” water cloud, dark birds other sun visit till won trees 東road summerhouse and the rain</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="distribute"/><w:ind w:right="820"/></w:pPr>
+    <w:r><w:t>${'w. boat green stone rose a bloom flower water cloud, dark birds other sun visit till won trees'.replace(/[ae]/g, '$&\u0301')} 東road summerhouse and the rain</w:t></w:r></w:p>
     <w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
    </w:body></w:document>`),
   })
   const [items] = await render(page, doc)
-  const [first, second] = items.filter((item) => item.text === '東')
+  const [first, second, distributed] = items.filter((item) => item.text === '東')
   assert.ok(Math.abs(first.x * 0.75 - 36) < 0.05)
   assert.ok(Math.abs(second.x * 0.75 - 119.64) < 0.25)
+  assert.ok(Math.abs(distributed.x * 0.75 - 442.56) < 0.25)
+  // Combining marks do not give the shorter line extra room to stretch.
+  assert.equal(selected(textLines(items).at(-1)), 'the rain')
 })
 
 test('Word can tighten balanced script gaps in modern Chinese text', async (t) => {
