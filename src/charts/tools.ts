@@ -55,6 +55,7 @@ export function explosion(series: Element, point?: Element) {
 
 type TitleFont = {
   eastAsian?: boolean
+  eastFamily?: string
   family?: string
   italic?: boolean
   lang?: string
@@ -173,7 +174,9 @@ export function chartContext(
     const eastCell = !!title?.eastAsian && (!text || !/[\x21-\x7e]/u.test(text))
     const requested =
       (eastCell
-        ? attr(get(style, 'ea'), 'typeface') || attr(get(defaults, 'ea'), 'typeface')
+        ? title?.eastFamily ||
+          attr(get(style, 'ea'), 'typeface') ||
+          attr(get(defaults, 'ea'), 'typeface')
         : undefined) ??
       attr(get(style, 'latin'), 'typeface') ??
       attr(get(defaults, 'latin'), 'typeface') ??

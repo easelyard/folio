@@ -36,7 +36,8 @@ function manualBars(
   cat: NodeRef,
   ticks: ReturnType<typeof classicTicks>,
   right: number,
-  bottom: number,
+  depth: number,
+  high: boolean,
 ) {
   const box = ctx.fixedCategory
   if (!box) return
@@ -46,8 +47,9 @@ function manualBars(
   const edge = 6 * pt
   const side = edge + ticks.sideSpace
   const end = edge + right / 2
-  const below = edge + bottom
-  const firstOnTop = val(get(cat, 'scaling'), 'orientation') === 'maxMin'
+  const axis = edge + depth
+  // Category overhang goes on the edge opposite the numeric ticks.
+  const firstOpposite = (val(get(cat, 'scaling'), 'orientation') === 'maxMin') !== high
   const interval = categoryInterval(cat, count)
   // The end overhang uses the measured width of the equal category
   // slots. The number of rows is bounded by their vertical spacing.
@@ -56,22 +58,22 @@ function manualBars(
     const last = count - 1 - ((count - 1) % step)
     const captions = new Map<number, ReturnType<typeof sideLines>>()
     let left = 0,
-      top = 0
+      overhang = 0
     for (let i = 0; i < count && i / step < 1000; i += step) {
       const text = ctx.category(i)
       const fitted = sideLines(text, span - side, (height * step) / count, ticks)
       if (fitted.lines.length > 1 || fitted.lines[0] !== text) captions.set(i, fitted)
       left = Math.max(left, fitted.width + side)
-      if (i === (firstOnTop ? 0 : last)) {
+      if (i === (firstOpposite ? 0 : last)) {
         // The end caption can extend beyond its half slot.
-        const offset = firstOnTop ? 0.5 : count - last - 0.5
-        top = Math.max(
+        const offset = firstOpposite ? 0.5 : count - last - 0.5
+        overhang = Math.max(
           0,
           edge + (fitted.lines.length * fitted.pitch) / 2 - (across * offset) / count,
         )
       }
     }
-    return { captions, left, top }
+    return { captions, left, top: high ? axis : overhang, bottom: high ? overhang : axis }
   }
   // A factor offsets the centered rectangle. Edge mode is measured
   // from the chart origin instead. Both use chart-relative units.
@@ -81,17 +83,20 @@ function manualBars(
   const x = left - initial.left,
     y = top - initial.top
   const width = Math.min(w, box.width + initial.left + end)
-  const height = Math.min(h, box.height + initial.top + below)
+  const height = Math.min(h, box.height + initial.top + initial.bottom)
   const l = Math.min(w - width, Math.max(0, x))
   const t = Math.min(h - height, Math.max(0, y))
   if (x === l && y === t)
     return { rect: { ...box, x: left, y: top }, captions: initial.captions, length: box.width }
-  const next = measure(width / 2, width, height - below)
+  // Once the outer frame is fixed, a reduced label offset may put
+  // text in the shared margin. Keep its full inset for wrapping.
+  const inset = Math.max(0, 4.5 * pt - ticks.sideSpace)
+  const next = measure(width / 2 - inset, width, height - axis)
   const rect = {
     x: l + next.left,
     y: t + next.top,
     width: width - next.left - end,
-    height: height - next.top - below,
+    height: height - next.top - next.bottom,
   }
   if (rect.width >= 8 && rect.height > 0) return { rect, captions: next.captions, length: width }
 }
@@ -158,6 +163,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   }
   let manual: ReturnType<typeof manualBars>
   let sideCaptions: Map<number, ReturnType<typeof sideLines>> | undefined
+  let numericEnd: { overhang: number; high: boolean } | undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
     const reserveSide = () => {
@@ -175,20 +181,40 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
             )
           : categories.slice(0, 1000)
         const { measure } = catTicks ?? tickText(ctx, cat, catSize)
-        // A side caption can extend one text inset past the midpoint.
+        // Fit a side caption into half the space left by the far
+        // numeric label, allowing one horizontal text inset.
         const wrap =
           ctx.worksheet && flat && !angle && count && !ctx.fixedCategory ? catTicks : undefined
         const available =
           ctx.categoryPlot && catTicks ? (r - l) / 2 + (wrap ? 3 * pt : 0) : w * 0.33
+        const span = numericEnd
+          ? (r - l - numericEnd.overhang - 3 * pt) / 2
+          : available - (wrap?.sideSpace ?? 0)
+        const firstOpposite = numericEnd && reversed !== numericEnd.high
+        const opposite = firstOpposite ? 0 : count - 1 - ((count - 1) % step)
+        let overhang = 0
         let widest = catTicks ? 0 : size * 2
         for (const [i, name] of names.entries()) {
-          const caption = wrap
-            ? sideLines(name, available - wrap.sideSpace, ((b - t) * step) / count, wrap)
-            : undefined
+          const caption = wrap ? sideLines(name, span, ((b - t) * step) / count, wrap) : undefined
           if (caption && (caption.lines.length > 1 || caption.lines[0] !== name))
             (sideCaptions ??= new Map()).set(i * step, caption)
+          if (wrap && caption && numericEnd && i * step === opposite) {
+            // A Han-only category can use the theme's generic East
+            // Asian slot. An explicit face still owns its own cell.
+            const pitch = /^\p{Script=Han}+$/u.test(name)
+              ? catSize *
+                ctx.lineCell(catSize, wrap.bold, wrap.rp, { eastAsian: true, lang: '' }).leading
+              : caption.pitch
+            const offset = firstOpposite ? 0.5 : count - opposite - 0.5
+            overhang = Math.max(
+              0,
+              (caption.lines.length * pitch) / 2 - ((r - l + 12 * pt) * offset) / count,
+            )
+          }
           widest = Math.max(widest, caption?.width ?? measure(name))
         }
+        if (numericEnd?.high) b -= overhang
+        else t += overhang
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
         const projected =
@@ -260,12 +286,11 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       if (horizontal) {
         const height = sin * longest + cos * cell
         const depth = hidden ? 0 : (ticks?.depth(height) ?? height + axisSize * 0.5)
-        // For an unrotated pair with bottom ticks, recover the outer
-        // frame before fitting the horizontal scale.
+        // For an unrotated pair with left categories, recover the
+        // outer frame before fitting the horizontal scale.
         const standardSide =
           !highCategory() &&
           base === 0 &&
-          !high &&
           !hidden &&
           !angle &&
           !axisAngle(cat) &&
@@ -274,7 +299,6 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         if (
           ctx.worksheet &&
           flat &&
-          ctx.fixedCategory &&
           catTicks &&
           ticks &&
           count &&
@@ -284,7 +308,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
           const text = formatted(domain.ticks.at(-1)!, domain.format, epoch)
           const digit = ctx.tickDigit(axisSize, ticks.bold, ticks.rp)
           const end = endpointWidth(ticks, text, digit)
-          manual = manualBars(ctx, cat, catTicks, end, depth)
+          if (ctx.fixedCategory) manual = manualBars(ctx, cat, catTicks, end, depth, high)
+          else numericEnd = { overhang: end / 2, high }
         }
         if (high) t += depth + extra
         else b -= depth + extra

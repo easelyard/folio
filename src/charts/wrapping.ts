@@ -127,7 +127,20 @@ export function wrapCaption(
 ) {
   const anywhere = breakWord && !/\s/u.test(text)
   if (!anywhere && !east.test(text)) return wrapWords(text, width, maxLines, measure)
-  if (maxLines < 2 || text.length > 4096 || measure(text) <= width) return [text]
+  return captionLines(text, width, maxLines, measure, anywhere).map((line) => line.text)
+}
+
+// Keep the original offsets so a soft break can split a styled run,
+// including repeated words and whitespace between identical spans.
+export function captionLines(
+  text: string,
+  width: number,
+  maxLines: number,
+  measure: (s: string, start: number) => number,
+  anywhere = false,
+) {
+  if (maxLines < 2 || text.length > 4096 || measure(text, 0) <= width) return [{ text, start: 0 }]
+  const offset = text.length - text.trimStart().length
   text = text.trim()
   const ends: number[] = []
   let previous = ''
@@ -143,7 +156,7 @@ export function wrapCaption(
     previous = segment
   }
   ends.push(text.length)
-  const lines: string[] = []
+  const lines: { text: string; start: number }[] = []
   // A few searches over legal boundaries avoid measuring every long prefix.
   let start = 0,
     lo = 0
@@ -151,14 +164,14 @@ export function wrapCaption(
     let hi = ends.length
     while (lo + 1 < hi) {
       const mid = Math.floor((lo + hi) / 2)
-      if (measure(text.slice(start, ends[mid]).trimEnd()) <= width) lo = mid
+      if (measure(text.slice(start, ends[mid]).trimEnd(), offset + start) <= width) lo = mid
       else hi = mid
     }
     const end = ends[lo++]
-    lines.push(text.slice(start, end).trim())
+    lines.push({ text: text.slice(start, end).trimEnd(), start: offset + start })
     start = end
   }
-  if (start < text.length) lines.push(text.slice(start).trim())
+  if (start < text.length) lines.push({ text: text.slice(start), start: offset + start })
   return lines
 }
 

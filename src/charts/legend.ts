@@ -1,8 +1,8 @@
 import { east } from '../drawing/typography.js'
 import { slideColor } from '../drawing/colors.js'
 import { radarSeriesStroke } from './radar.js'
-import { flatCategoryPlot, wrapWords, wrapCaption } from './wrapping.js'
-import { attr, children, get, num, px, yes } from '../container/package.js'
+import { flatCategoryPlot, wrapWords, wrapCaption, captionLines } from './wrapping.js'
+import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import { accent, color } from '../drawing/style.js'
 import { flag, title, val, type Group } from './model.js'
 import { classicLine, lineType, pt, type ChartContext, type Bounds } from './tools.js'
@@ -30,8 +30,137 @@ export function chartBounds(ctx: ChartContext): Bounds {
   return arrange(ctx, classic)
 }
 
+function titleStyle(
+  ctx: ChartContext,
+  classic: boolean,
+  paragraph: NodeRef,
+  run: NodeRef,
+  props: NodeRef,
+  text: string,
+) {
+  const { h, size, theme, ink } = ctx
+  // A run can change one attribute without losing the inherited
+  // script face, language or color.
+  const styles = [
+    get(run, 'rPr'),
+    get(paragraph, 'pPr', 'defRPr'),
+    get(props, 'pPr', 'defRPr'),
+    get(props, 'endParaRPr'),
+  ]
+  const rp = styles.find((n) => attr(get(n, 'latin'), 'typeface')) ?? styles.find(Boolean)
+  const fallback = ctx.autoPlot ? size * 1.2 : Math.max(size, Math.min(20, size * 1.4))
+  const source = (key: string) => styles.find((p) => attr(p, key) !== undefined)
+  const property = (key: string) => attr(source(key), key)
+  const plain = classic && !ctx.classic && !!paragraph
+  const family = plain && !rp && !ctx.worksheet ? 'Arial' : undefined
+  const flat = classic && flatCategoryPlot(ctx)
+  const n = Math.min(
+    h / (flat ? 2 : 4),
+    Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
+  )
+  const bold = yes(property('b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
+  const font = {
+    eastAsian: ctx.worksheet && east.test(text),
+    eastFamily: ctx.worksheet
+      ? styles.map((s) => attr(get(s, 'ea'), 'typeface')).find(Boolean)
+      : undefined,
+    family,
+    italic: yes(property('i')),
+    lang: property('lang'),
+    altLang: property('altLang'),
+  }
+  const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
+  const measure = (s: string) => ctx.measure(s, n, bold, rp, font)
+  let pitch = n * (classic && !family ? classicLine : 1.15)
+  let baseline: number | undefined
+  if (classic && ctx.measuredLayout && !family) {
+    const { ascent, leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp, font)
+    pitch = n * (leading + externalLeading)
+    baseline = n * (ascent + externalLeading) - pitch / 2
+  }
+  return { n, bold, rp, font, foreground, measure, pitch, baseline, authored: !!source('sz') }
+}
+
+// A worksheet title wraps as a paragraph, even when a color or a
+// font changes in the middle of a word. Keep hard breaks separately.
+function richRows(
+  ctx: ChartContext,
+  classic: boolean,
+  body: Element,
+  props: NodeRef,
+  width: number,
+  limit: number,
+) {
+  type Style = ReturnType<typeof titleStyle>
+  type Piece = { text: string; span: number; style: Style }
+  const rows: { pieces: Piece[]; span: number; pitch: number; baseline: number }[] = []
+  for (const p of children(body, 'p')) {
+    let line = ''
+    const runs: (Piece & { start: number; end: number })[] = []
+    function finish() {
+      function parts(text: string, offset: number): Piece[] {
+        const end = offset + text.length
+        return runs
+          .filter((r) => r.start < end && r.end > offset)
+          .map((run) => {
+            const { start, end: stop, style } = run
+            if (start >= offset && stop <= end) return run
+            const part = line.slice(Math.max(offset, start), Math.min(end, stop))
+            return { text: part, style, span: style.measure(part) }
+          })
+      }
+      const measure = (text: string, start: number) =>
+        parts(text, start).reduce((sum, r) => sum + r.span, 0)
+      for (const { text, start } of captionLines(line, width, limit, measure)) {
+        const pieces = parts(text, start)
+        if (!pieces.length)
+          pieces.push({
+            text: '',
+            style: titleStyle(ctx, classic, p, undefined, props, line),
+            span: 0,
+          })
+        let span = 0,
+          above = 0,
+          below = 0
+        for (const { style, span: advance } of pieces) {
+          span += advance
+          const ascent = style.pitch / 2 + (style.baseline ?? 0)
+          above = Math.max(above, ascent)
+          below = Math.max(below, style.pitch - ascent)
+        }
+        rows.push({ pieces, span, pitch: above + below, baseline: (above - below) / 2 })
+      }
+      line = ''
+      runs.length = 0
+    }
+    for (const run of children(p)) {
+      if (run.localName === 'br') {
+        finish()
+        continue
+      }
+      const text = get(run, 't')?.textContent
+      if (!text) continue
+      for (const [i, part] of text.split(/\r\n?|\n/).entries()) {
+        if (i) finish()
+        if (!part) continue
+        const style = titleStyle(ctx, classic, p, run, props, part)
+        runs.push({
+          start: line.length,
+          end: line.length + part.length,
+          text: part,
+          style,
+          span: style.measure(part),
+        })
+        line += part
+      }
+    }
+    finish()
+  }
+  return rows
+}
+
 function arrange(ctx: ChartContext, classic: boolean): Bounds {
-  const { w, h, size, chart, lookup, label, theme, ink } = ctx
+  const { w, h, size, chart, lookup, label } = ctx
   const margin = classic
     ? inset
     : ctx.pieInset || (ctx.autoPlot ? Math.min(size * 0.7, w / 12, h / 12) : size)
@@ -51,33 +180,15 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       ? sole || 'Chart Title'
       : '')
   if (caption) {
-    const rich = get(heading, 'tx', 'rich', 'p')
+    const textBody = get(heading, 'tx', 'rich')
+    const rich = get(textBody, 'p')
     const props = get(heading, 'txPr', 'p')
-    // Inherit each property separately. A run may override italic or
-    // weight while retaining the paragraph's theme face and language.
-    const styles = [
-      get(rich, 'r', 'rPr'),
-      get(rich, 'pPr', 'defRPr'),
-      get(props, 'pPr', 'defRPr'),
-      get(props, 'endParaRPr'),
-    ]
-    const rp = styles.find((n) => attr(get(n, 'latin'), 'typeface')) ?? styles.find(Boolean)
-    const fallback = ctx.autoPlot ? size * 1.2 : Math.max(size, Math.min(20, size * 1.4))
-    const source = (key: string) => styles.find((p) => attr(p, key) !== undefined)
-    const property = (key: string) => attr(source(key), key)
-    // An unstyled rich title has its own default run size, independent
-    // of the chart's tick and legend size.
-    const plain = classic && !ctx.classic && !!rich
-    const family = plain && !rp && !ctx.worksheet ? 'Arial' : undefined
+    const main = titleStyle(ctx, classic, rich, get(rich, 'r'), props, caption)
+    const { n, pitch } = main
     const flat = classic && flatCategoryPlot(ctx)
-    const n = Math.min(
-      h / (flat ? 2 : 4),
-      Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
-    )
-    const bold = yes(property('b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
     const body = get(heading, 'tx', 'rich', 'bodyPr')
     const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
-    const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
+    const automatic = ctx.autoPlot && !main.authored && !get(heading, 'layout', 'manualLayout')
     // Leave breathing room at each end of an automatic heading. Keep the
     // wider drawing area available for an unbreakable word or authored size.
     const width = w - 2 * margin
@@ -89,38 +200,43 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
         : automatic
           ? Math.min(width, w * 0.85)
           : width
-    const titleFont = {
-      eastAsian: ctx.worksheet && east.test(caption),
-      family,
-      italic: yes(property('i')),
-      lang: property('lang'),
-      altLang: property('altLang'),
-    }
     const split = classic && ctx.measuredLayout ? wrapCaption : wrapWords
-    const lines = split(
-      caption,
-      fitted,
-      wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
-      (s) => ctx.measure(s, n, bold, rp, titleFont),
-    )
-    const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
-    // The classic title has one padded block, irrespective of line count.
-    let pitch = n * (classic && !family ? classicLine : 1.15)
-    let baseline: number | undefined
-    if (classic && ctx.measuredLayout && !family) {
-      const { ascent, leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp, titleFont)
-      pitch = n * (leading + externalLeading)
-      baseline = n * (ascent + externalLeading) - pitch / 2
-    }
+    const styled =
+      ctx.worksheet &&
+      rich &&
+      (children(textBody, 'p').length > 1 ||
+        children(rich, 'r').length > 1 ||
+        get(rich, 'fld') ||
+        get(rich, 'br') ||
+        /[\n\r]/.test(caption))
+    // The chart bounds the title, even when moving the plot inside
+    // that frame makes the two overlap. Keep the natural line breaks.
+    const room = h / 2 - padding
+    const limit = wrap ? Math.max(1, Math.min(64, Math.floor(room / pitch))) : 1
+    const lines =
+      styled && textBody
+        ? richRows(ctx, classic, textBody, props, fitted, limit)
+        : split(
+            caption,
+            fitted,
+            wrap ? Math.max(1, Math.min(3, Math.floor(h / (4 * n)))) : 1,
+            main.measure,
+          ).map((text) => {
+            const span = main.measure(text)
+            return { pieces: [{ text, span, style: main }], span, pitch, baseline: main.baseline }
+          })
     // A shallow 2-D frame caps the title's reservation at half its height
     // while retaining the requested line cell for painting.
-    const natural = pitch * lines.length + (classic ? padding : 0)
+    const height = lines.reduce((t, line) => t + line.pitch, 0)
+    // Explicit breaks and larger runs can still exceed the row budget.
+    const shrink = styled && room > 0 && height > room ? room / height : 1
+    const natural = height * shrink + (classic ? padding : 0)
     const block = flat ? Math.min(natural, h / 2) : natural
     if (classic && !flat && !ctx.xy && edge + block + inset > (ctx.measuredLayout ? h / 2 : h / 3))
       return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
     const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
-    let center = top + (classic ? (pitch + padding) / 2 : n / 2)
+    let start = top + (classic ? padding / 2 : (n - pitch) / 2)
     let x = w / 2
     // A worksheet keeps the automatic title reservation when the
     // frame moves. Edge positions start at the chart origin, factors
@@ -129,7 +245,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     if (manual) {
       const span = Math.min(
         w,
-        2 * padding + Math.max(...lines.map((line) => ctx.measure(line, n, bold, rp, titleFont))),
+        2 * padding + lines.reduce((m, line) => Math.max(m, line.span * shrink), 0),
       )
       function place(key: 'x' | 'y', origin: number, length: number, extent: number) {
         const offset = num(get(manual, key), 'val') * length
@@ -139,23 +255,32 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       const frameW = num(get(manual, 'w'), 'val') * w
       const frameH = num(get(manual, 'h'), 'val') * h
       x = place('x', (w - span) / 2, w, frameW > 0 ? frameW : span) + span / 2
-      center += place('y', top, h, frameH > 0 ? frameH : natural) - top
+      start += place('y', top, h, frameH > 0 ? frameH : natural) - top
     }
     drawTitle = () => {
-      for (const [i, text] of lines.entries())
-        label(
-          text,
-          x,
-          center + i * pitch,
-          width,
-          'center',
-          n,
-          foreground,
-          bold,
-          rp,
-          titleFont,
-          baseline,
-        )
+      let y = start
+      for (const line of lines) {
+        const scale = Math.min(shrink, width / (line.span || 1))
+        let left = Math.max(0, Math.min(w - line.span * scale, x - (line.span * scale) / 2))
+        for (const { text, style, span } of line.pieces) {
+          const { n, foreground, bold, rp, font } = style
+          label(
+            text,
+            left,
+            y + (line.pitch * shrink) / 2,
+            span * scale,
+            'left',
+            n * shrink,
+            foreground,
+            bold,
+            rp,
+            font,
+            line.baseline === undefined ? undefined : line.baseline * shrink,
+          )
+          left += span * scale
+        }
+        y += line.pitch * shrink
+      }
     }
     if (!flag(heading, 'overlay'))
       t = ctx.autoPlot
