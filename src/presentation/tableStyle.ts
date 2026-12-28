@@ -1,5 +1,5 @@
-import { attr, children, get, yes, type NodeRef } from '../container/package.js'
-import { fillNode } from '../drawing/style.js'
+import { attr, children, get, num, yes, type NodeRef } from '../container/package.js'
+import { fillNode, type Theme } from '../drawing/style.js'
 
 // MS-OE376 §5.1.6.10. Medium Style 2 accent variants often have only
 // a GUID in the package.
@@ -29,11 +29,13 @@ function styleId(id?: string | null) {
 
 // Keep the stock palette separate from cached emphasis in tblStyleLst.
 // PowerPoint can use the former even when a matching entry is present.
-function builtIn(doc: Document, id: string | undefined, options: NodeRef) {
+function builtIn(doc: Document, id: string | undefined, options: NodeRef, theme?: Theme) {
   const medium = medium2.indexOf(id ?? '')
   const dark = dark2.indexOf(id ?? '')
   const light = id === '69012ECD-51FC-41F1-AA8D-1B2483CD663E'
   if (id && !light && medium < 0 && dark < 0) return
+  const pen = light ? get(theme?.root, 'fmtScheme', 'lnStyleLst')?.firstElementChild : undefined
+  const thin = pen?.localName === 'ln' && num(pen, 'w') > 0 && fillNode(pen) ? pen : undefined
   const style = doc.createElement('tblStyle')
   const region = (key: string) => get(style, key) ?? add(style, key)
   function add(parent: Element, name: string, val?: string) {
@@ -46,7 +48,16 @@ function builtIn(doc: Document, id: string | undefined, options: NodeRef) {
     const cell = get(part, 'tcStyle') ?? add(part, 'tcStyle')
     const border = get(cell, 'tcBdr') ?? add(cell, 'tcBdr')
     for (const side of sides) {
-      const line = add(add(border, side), 'ln')
+      const edge = add(border, side)
+      // The light grid takes its pen from the theme. Resolve phClr
+      // here so solid corners can join directly formatted borders.
+      if (thin && key === 'wholeTbl') {
+        const line = edge.appendChild(doc.importNode(thin, true))
+        for (const scheme of line.getElementsByTagNameNS('*', 'schemeClr'))
+          if (attr(scheme, 'val') === 'phClr') scheme.setAttribute('val', ink)
+        continue
+      }
+      const line = add(edge, 'ln')
       line.setAttribute('w', String(width * 12700))
       if (key === 'lastRow' && medium < 0) line.setAttribute('cmpd', 'dbl')
       const solid = add(line, 'solidFill')
@@ -101,7 +112,13 @@ function builtIn(doc: Document, id: string | undefined, options: NodeRef) {
   return style
 }
 
-export function resolveTableStyle(tbl: Element, styles: NodeRef, rows: number, cols: number) {
+export function resolveTableStyle(
+  tbl: Element,
+  styles: NodeRef,
+  rows: number,
+  cols: number,
+  theme: Theme,
+) {
   const doc = tbl.ownerDocument
   const options = get(tbl, 'tblPr')
   // tblStyleLst.def applies to newly created tables only.
@@ -110,7 +127,7 @@ export function resolveTableStyle(tbl: Element, styles: NodeRef, rows: number, c
   const explicit =
     inline ??
     (id ? children(styles, 'tblStyle').find((n) => styleId(attr(n, 'styleId')) === id) : undefined)
-  const stock = inline && !id ? undefined : builtIn(doc, id, options)
+  const stock = inline && !id ? undefined : builtIn(doc, id, options, theme)
   // Retain authored regions as a fallback for styles without a known palette.
   // No Style, No Grid can also appear without its stored style.
   const noGrid = id === '2D5ABB26-0587-4C30-8999-92F81FD0307C'
@@ -180,5 +197,5 @@ export function resolveTableStyle(tbl: Element, styles: NodeRef, rows: number, c
     }
     return result
   }
-  return { at, lastTop, plain: !inline && !id }
+  return { at, lastTop, plain: !inline && !id, stock: !!stock }
 }

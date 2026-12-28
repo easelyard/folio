@@ -87,7 +87,7 @@ export async function table(
   while (cols.length < columns) cols.push(0)
   fillMissing(cols, w)
   fillMissing(heights, h, true)
-  const { at, lastTop, plain } = resolveTableStyle(tbl, styles, rows.length, columns)
+  const { at, lastTop, plain, stock } = resolveTableStyle(tbl, styles, rows.length, columns, theme)
   const regions = grid.map((row, i) => row.map((_, j) => at(i, j)))
   // A merged cell that reaches the final row moves the top rule
   // up to its own top and around the exposed sides.
@@ -161,13 +161,13 @@ export async function table(
         const key = 'ln' + side[0].toUpperCase()
         let direct = !merged ? get(props, key) : undefined
         if (merged) {
-          // The perimeter has no neighbor. If the style has no line,
-          // extend the span's own border across its outer segments.
+          // A stock grid owns the perimeter even when the theme
+          // hides its pen. Open edges use the span's own segments.
           const paired = next
             ? horizontal
               ? lineAt(i + 1, j, 'lnT')
               : lineAt(i, j + 1, 'lnL')
-            : !border || !resolveStroke(theme, get(border, 'ln'), get(border, 'lnRef'))
+            : !border || (!stock && !resolveStroke(theme, get(border, 'ln'), get(border, 'lnRef')))
           if (paired) direct = lineAt(i, j, key)
           else {
             const anchor = anchors[i][j]

@@ -9,7 +9,7 @@ const medium = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'
 const light = '{69012ECD-51FC-41F1-AA8D-1B2483CD663E}'
 const custom = '{6A8DD3AE-71CF-4AB4-BEF6-2157CA6234C2}'
 const solid = (rgb) => `<a:solidFill><a:srgbClr val="${rgb}"/></a:solidFill>`
-function deck(id, stored, merge = false) {
+function deck(id, stored, merge = false, pen = '') {
   const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const p = 'http://schemas.openxmlformats.org/presentationml/2006/main'
   const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -63,7 +63,9 @@ function deck(id, stored, merge = false) {
       'ppt/master.xml': strToU8('<master/>'),
       'ppt/theme.xml': strToU8(`<a:theme xmlns:a="${a}"><a:themeElements>
  <a:clrScheme><a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2></a:clrScheme>
- <a:fmtScheme><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst></a:fmtScheme>
+ <a:fmtScheme><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+ ${pen ? `<a:lnStyleLst><a:ln w="25400">${pen}</a:ln></a:lnStyleLst>` : ''}
+ </a:fmtScheme>
  </a:themeElements></a:theme>`),
       'ppt/s.xml': strToU8(`<p:sld xmlns:p="${p}" xmlns:a="${a}"><p:cSld><p:spTree><p:graphicFrame>
  <p:xfrm><a:off x="381000" y="381000"/><a:ext cx="3048000" cy="1524000"/></p:xfrm>
@@ -190,8 +192,17 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     assert.deepEqual(header.edge, [white, [209, 51, 102], [79, 129, 189]])
     assert.deepEqual(header.runs.B, ['#ffffff', true, stored])
     assert.deepEqual(header.runs.C, ['#00ee11', true, stored])
-    const sparse = await render(deck(light, stored))
+    const pen = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+    const sparse = await render(deck(light, stored, false, pen))
     assert.deepEqual(sparse.colors, [[79, 129, 189], [243, 173, 38], white, white])
+    // Only the outer border and row dividers take the theme pen.
+    const accent = [79, 129, 189]
+    assert.deepEqual(sparse.grid, [accent, white, white])
+    assert.deepEqual(sparse.bottom, [accent, accent])
+    assert.deepEqual(sparse.edge[1], red)
+    const hidden = await render(deck(light, stored, true, '<a:noFill/>'))
+    assert.deepEqual(hidden.grid, [white, white, white])
+    assert.deepEqual(hidden.perimeter, [blue, blue, red, red])
   }
   // The header runs through, the narrow divider stops below the
   // merged cell, and the bottom border reaches the outer corner.
