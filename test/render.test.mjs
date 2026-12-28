@@ -669,7 +669,10 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <row r="4" ht="37.5"><c r="C4" s="3" t="str"><v>1234夏の空（青色3種類別）</v></c></row>
       <row r="5"><c r="D5" s="4" t="str"><v>${referenceMarks}</v></c></row>
       <row r="6"><c r="C6" s="5" t="str"><v>1234夏の空（青色3種類別）</v></c></row>
-      <row r="7"><c r="C7" s="6" t="str"><v>${'0'.repeat(24)}</v></c></row></sheetData>
+      <row r="7"><c r="C7" s="6" t="str"><v>${'0'.repeat(24)}</v></c></row>
+      <row r="8"><c r="D8" s="4" t="str"><v>${'夏'.repeat(28)}&#x3000;&#10;冬</v></c></row>
+      <row r="9"><c r="C9" s="3" t="str"><v>② ${'夏'.repeat(15)}</v></c></row>
+      <row r="10"><c r="C10" s="3" t="str"><v>夏${'①'.repeat(8)}冬</v></c></row></sheetData>
     <mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>`),
     }),
   )
@@ -689,6 +692,14 @@ test('worksheet zero suppression and text formats preserve stored values', async
   // A Western cached name also yields to the applicable theme.
   assert.equal(await at(5, 2).evaluate((el) => el.style.height), '36px')
   assert.equal(await at(6, 2).evaluate((el) => el.style.height), '19px')
+
+  // An ideographic space before a hard break still occupies a cell.
+  // The ordinary space after a circled numeral can break first.
+  assert.equal(await at(7, 3).evaluate((el) => el.style.height), '94px')
+  assert.equal(await at(8, 2).evaluate((el) => el.style.height), '57px')
+
+  // Calibri supplies the circled digits even without ASCII text.
+  assert.equal(await at(9, 2).evaluate((el) => el.style.height), '38px')
 
   // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
   await open(

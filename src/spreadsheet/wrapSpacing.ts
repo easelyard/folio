@@ -49,10 +49,11 @@ function gridRuns(
       : / +|\n|[^ \n]+/g
   for (const match of text.matchAll(labels)) {
     const label = match[0]
-    // Only trailing ideographic spaces hang. Keep interior spaces
-    // separate for emergency breaks inside a long word.
-    const internal = match[1] && /[^ \n]/.test(text[match.index + label.length] ?? '')
-    const blank = internal && label.startsWith('\u3000')
+    // Ideographic spaces hang at the end of the value, but count
+    // before an explicit line break. Keep them individually breakable.
+    const next = text[match.index + label.length]
+    const internal = match[1] && /[^ \n]/.test(next ?? '')
+    const blank = (internal || next === '\n') && label.startsWith('\u3000')
     const half = label[0] >= ' ' && label[0] <= '~' ? options?.half : undefined
 
     // A substitute may reach the negative spacing limit on a narrow
@@ -124,11 +125,11 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
   // A verified Japanese profile also supplies advances for common
   // marks. Unsupported symbols still leave the label to the browser.
-  const label = scaled ? text.replace(/[々〇※…〜□■○●①-⑳★☆]/g, '') : text
+  const label = scaled ? text.replace(/[々〇※…〜□■○●★☆]/g, '') : text
   if (
     (scaled || font.family === 'Calibri' || font.family === 'Cambria') &&
-    /[ぁ-ゖァ-ヺ\u3400-\u9fff０-９]/.test(text) &&
-    /^[ -~ぁ-ゖァ-ヺー・「」、。【】\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
+    /[ぁ-ゖァ-ヺ\u3000\u3400-\u9fff０-９]/.test(text) &&
+    /^[ -~ぁ-ゖァ-ヺー・「」、。【】①-⑳\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
   )
     return 'proportional'
   if (
@@ -141,7 +142,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
     return 'asian'
 }
 
-// Try the Latin theme only on labels with Western text. Keep the
+// Try the Latin theme for Western text and circled numbers. Keep the
 // original Japanese face and wrap allowance unless the grid succeeds.
 export const wrapThemes = new WeakMap<Cell, Cell['style']>()
 
@@ -200,7 +201,7 @@ export function wrapSpacing(
   }
   const space = (cell: Cell, authored?: readonly CellRun[]) => {
     const theme = wrapThemes.get(cell)
-    const style = theme && /[ -~]/.test(cell.text) ? { ...cell.style, ...theme } : cell.style
+    const style = theme && /[ -~①-⑳]/.test(cell.text) ? { ...cell.style, ...theme } : cell.style
     if (
       !track ||
       !style?.fontSize ||
@@ -283,7 +284,7 @@ export function wrapSpacing(
           ? {
               margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
               offset: (ch: string) => {
-                if (full && ch >= '\u3000') return full(ch)
+                if (full && (ch >= '\u3000' || (ch >= '①' && ch <= '⑳'))) return full(ch)
                 if (ch === '、' || ch === '。') return punctuation
                 if (ch >= '\u3000') return wide
                 return ch <= '~' ? (latin?.original(ch) ?? 0) : 0
