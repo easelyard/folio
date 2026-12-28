@@ -109,6 +109,7 @@ for (const family of Object.keys(families) as Family[]) {
     if (id) stockStyles.set(id, { family, accent })
   })
 }
+const noGrid = '2D5ABB26-0587-4C30-8999-92F81FD0307C'
 const tableGrid = '5940675A-B579-460E-94D1-54222C63F5DA'
 
 function styleId(id?: string | null) {
@@ -118,11 +119,11 @@ function styleId(id?: string | null) {
     .toUpperCase()
 }
 
-// Keep the stock palette separate from cached emphasis in tblStyleLst.
-// PowerPoint can use the former even when a matching entry is present.
+// PowerPoint uses the built-in palette and emphasis even when the
+// package caches a conflicting definition with the same stock ID.
 function builtIn(doc: Document, id: string | undefined, options: NodeRef, theme?: Theme) {
   const preset = id ? stockStyles.get(id) : undefined
-  if (id && id !== tableGrid && !preset) return
+  if (id && id !== tableGrid && id !== noGrid && !preset) return
   const style = doc.createElement('tblStyle')
   function add(parent: Element, name: string, val?: string) {
     const node = parent.appendChild(doc.createElement(name))
@@ -197,7 +198,7 @@ function builtIn(doc: Document, id: string | undefined, options: NodeRef, theme?
   const grid = [...box, 'insideH', 'insideV']
   if (!preset) {
     if (id) text('wholeTbl', 'tx1')
-    rule('wholeTbl', 1, id ? 'tx1' : '#000000', ...grid)
+    if (id !== noGrid) rule('wholeTbl', 1, id ? 'tx1' : '#000000', ...grid)
     return style
   }
   const { family, accent } = preset
@@ -331,15 +332,15 @@ export function resolveTableStyle(
   // tblStyleLst.def applies to newly created tables only.
   const inline = get(options, 'tableStyle')
   const id = styleId(attr(inline, 'styleId') ?? get(options, 'tableStyleId')?.textContent)
-  const explicit =
-    inline ??
-    (id ? children(styles, 'tblStyle').find((n) => styleId(attr(n, 'styleId')) === id) : undefined)
   const stock = inline && !id ? undefined : builtIn(doc, id, options, theme)
-  // Retain authored regions as a fallback for styles without a known palette.
-  // No Style, No Grid can also appear without its stored style.
-  const noGrid = id === '2D5ABB26-0587-4C30-8999-92F81FD0307C'
+  // Preserve user-defined styles, including inline styles with no ID.
   const style =
-    stock ?? explicit ?? (noGrid ? doc.createElement('tblStyle') : builtIn(doc, undefined, options))
+    stock ??
+    inline ??
+    (id
+      ? children(styles, 'tblStyle').find((n) => styleId(attr(n, 'styleId')) === id)
+      : undefined) ??
+    builtIn(doc, undefined, options)
   const on = (key: string) => yes(attr(options, key))
   const firstRow = on('firstRow'),
     firstCol = on('firstCol')
@@ -350,14 +351,14 @@ export function resolveTableStyle(
   function resolve(names: string[]) {
     const regions = names.map((k) => get(style, k))
     const cells = regions.map((n) => get(n, 'tcStyle'))
-    const ink = regions
-      .map((n) => get(n, 'tcTxStyle'))
-      .find((n) => fillNode(n) || children(n).some((c) => c.localName.endsWith('Clr')))
+    const text = regions.map((n) => get(n, 'tcTxStyle'))
+    const ink = text.find(
+      (n) => fillNode(n) || children(n).some((c) => c.localName.endsWith('Clr')),
+    )
     const tx = (ink?.cloneNode(true) as Element | undefined) ?? doc.createElement('tcTxStyle')
     // Weight and slant cascade independently of the chosen ink.
-    const flags = names.map((k) => get(explicit ?? style, k, 'tcTxStyle'))
     for (const k of ['b', 'i']) {
-      const v = flags.map((n) => attr(n, k)).find((s) => s && s !== 'def')
+      const v = text.map((n) => attr(n, k)).find((s) => s && s !== 'def')
       if (v) tx.setAttribute(k, v)
       else tx.removeAttribute(k)
     }

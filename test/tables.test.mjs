@@ -17,21 +17,17 @@ function deck(id, stored, merge = false, pen = '') {
     `<Relationship Id="${type}" Type="${r}/${type}" Target="${target}"/>`
   const links = (...values) => strToU8(`<Relationships>${values.join('')}</Relationships>`)
   const cell = (name, fill = '', span = '', props = '') => `<a:tc ${span}>
- <a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1200">${name === 'C' ? solid('00EE11') : ''}</a:rPr>
+ <a:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1200" ${name === 'C' ? 'b="0" i="1"' : ''}>${name === 'C' ? solid('00EE11') : ''}</a:rPr>
  <a:t>${name}</a:t></a:r></a:p></a:txBody><a:tcPr ${props}>${fill}</a:tcPr></a:tc>`
   const row = (...items) => `<a:tr h="508000">${items.join('')}</a:tr>`
-  const style =
-    stored && id === noGrid
-      ? `<a:tblStyle styleId="${noGrid}" styleName="Open"><a:wholeTbl><a:tcStyle><a:tcBdr>
-       <a:left><a:ln><a:noFill/></a:ln></a:left>
-       </a:tcBdr></a:tcStyle></a:wholeTbl></a:tblStyle>`
-      : stored
-        ? `<a:tblStyle styleId="${id || medium}" styleName="Harbor">
+  const style = stored
+    ? `<a:tblStyle styleId="${id || medium}" styleName="Harbor">
  <a:wholeTbl><a:tcTxStyle b="on"><a:srgbClr val="330022"/></a:tcTxStyle>
- <a:tcStyle><a:fill>${solid('FFEE77')}</a:fill></a:tcStyle></a:wholeTbl>
+ <a:tcStyle><a:tcBdr><a:left><a:ln w="25400">${solid('D13366')}</a:ln></a:left></a:tcBdr>
+ <a:fill>${solid('FFEE77')}</a:fill></a:tcStyle></a:wholeTbl>
  <a:firstRow><a:tcTxStyle i="on"/><a:tcStyle><a:fillRef idx="1"><a:schemeClr val="accent2"/></a:fillRef></a:tcStyle></a:firstRow>
  </a:tblStyle>`
-        : ''
+    : ''
   const placeholder = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
   const line = `<a:lnB w="25400">${solid('D13366')}</a:lnB>`
   const side =
@@ -177,6 +173,8 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     assert.deepEqual(open.left, [blue, blue])
     assert.deepEqual(open.perimeter, [blue, blue, red, blue])
     assert.deepEqual(open.grid, [white, white, white])
+    assert.deepEqual(open.colors[0], white)
+    assert.deepEqual(open.runs.A, ['#000000', false, false])
     const across = await render(deck('', stored, 'across'))
     assert.deepEqual(across.perimeter[0], blue)
     assert.deepEqual(across.bottom, [red, red])
@@ -192,8 +190,10 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
       [233, 237, 244],
     ])
     assert.deepEqual(header.edge, [white, [209, 51, 102], [79, 129, 189]])
-    assert.deepEqual(header.runs.B, ['#ffffff', true, stored])
-    assert.deepEqual(header.runs.C, ['#00ee11', true, stored])
+    // Cached table styles cannot override stock emphasis. Run formatting can.
+    assert.deepEqual(header.runs.B, ['#ffffff', true, false])
+    assert.deepEqual(header.runs.C, ['#00ee11', false, true])
+    assert.deepEqual(header.runs.D, ['#000000', false, false])
     const pen = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
     const sparse = await render(deck(light, stored, false, pen))
     assert.deepEqual(sparse.colors, [[79, 129, 189], [243, 173, 38], white, white])
@@ -242,4 +242,5 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     [255, 238, 119],
   ])
   assert.deepEqual(regional.runs.A, ['#330022', true, true])
+  assert.deepEqual(regional.grid[0], [209, 51, 102])
 })
