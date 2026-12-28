@@ -5,6 +5,7 @@ import { type PaintContext } from '../render/pages.js'
 import { attr, children, get, num, px, yes, type NodeRef } from '../container/package.js'
 import {
   color,
+  dashPattern,
   fillNode,
   matrix,
   paint,
@@ -16,10 +17,39 @@ import {
 import { text } from '../drawing/text.js'
 import { resolveTableStyle } from './tableStyle.js'
 
-type Rule = { ink: string; width: number; direct: boolean; start: number; end: number }
+type Rule = {
+  ink: string
+  width: number
+  direct: boolean
+  start: number
+  end: number
+  dash?: string
+  head?: Rule
+  span?: number
+}
 type Junction = { left?: Rule; right?: Rule; up?: Rule; down?: Rule; skip?: boolean }
 
 function joinRules({ left, right, up, down, skip }: Junction) {
+  // Draw one continuous dash pattern across consecutive matching
+  // borders. At a break the wider pen reaches across the crossing.
+  function dashes(a?: Rule, b?: Rule, c?: Rule, d?: Rule) {
+    if (!a?.dash && !b?.dash) return
+    if (a?.dash && a.dash === b?.dash && a.ink === b.ink && a.width === b.width) {
+      const head = a.head ?? a
+      head.span = (head.span ?? 1) + 1
+      b.head = head
+      return
+    }
+    const edge =
+      (Math.sign((b?.width ?? 0) - (a?.width ?? 0)) * Math.max(c?.width ?? 0, d?.width ?? 0)) / 2
+    if (a?.dash) (a.head ?? a).end = -edge
+    if (b?.dash) b.start = edge
+  }
+  if (left?.dash || right?.dash || up?.dash || down?.dash) {
+    dashes(left, right, up, down)
+    dashes(up, down, left, right)
+    return
+  }
   if (skip || !(left?.direct || right?.direct || up?.direct || down?.direct)) return
   // At a T, stop the perpendicular rule at the near edge of the
   // continuous one. Overlap its two halves across the seam.
@@ -107,14 +137,10 @@ export async function table(
   // Find each merge anchor in the occupied grid, regardless of the
   // declared span on malformed input.
   const anchors: Element[][] = []
-  let joins = false
   for (const [i, row] of grid.entries()) {
     const current: Element[] = []
     anchors.push(current)
     for (const [j, tc] of row.entries()) {
-      joins ||= children(get(tc, 'tcPr') ?? tc).some(
-        (n) => n.localName.startsWith('ln') && get(n, 'solidFill'),
-      )
       const anchor = yes(attr(tc, 'hMerge'))
         ? current[j - 1]
         : yes(attr(tc, 'vMerge'))
@@ -200,36 +226,36 @@ export async function table(
         if (!line && !ref) return
         if (shadow) pen = Math.max(pen, resolveStroke(theme, line, ref)?.width ?? 0)
         let rule: Rule | undefined
-        if (joins) {
-          const axisRow = horizontal && !start ? bottom : top
-          const col = j + Number(!horizontal && !start)
-          const from = (axisRow[col] ??= {})
-          const to = horizontal ? (axisRow[col + 1] ??= {}) : (bottom[col] ??= {})
-          const fill = get(line, 'solidFill')
-          const ink = fill && color(fill, theme, '')
-          const width = px(num(line, 'w'))
-          if (
-            !ref &&
-            width > 0 &&
-            ink?.endsWith('ff') &&
-            (attr(line, 'cap') ?? 'flat') === 'flat' &&
-            (attr(line, 'cmpd') ?? 'sng') === 'sng' &&
-            (attr(get(line, 'prstDash'), 'val') ?? 'solid') === 'solid' &&
-            !get(line, 'custDash')
-          ) {
-            rule = { ink, width, direct: !!direct, start: 0, end: 0 }
-            from[horizontal ? 'right' : 'down'] = to[horizontal ? 'left' : 'up'] = rule
-          } else if (!get(line, 'noFill')) from.skip = to.skip = true
-        }
+        const axisRow = horizontal && !start ? bottom : top
+        const col = j + Number(!horizontal && !start)
+        const from = (axisRow[col] ??= {})
+        const to = horizontal ? (axisRow[col + 1] ??= {}) : (bottom[col] ??= {})
+
+        const ruleLine = line ?? matrix(theme, ref, true)
+        const fill = get(ruleLine, 'solidFill')
+        const ink = fill && color(fill, theme, ref ? color(ref, theme) : '')
+        const pattern = attr(get(ruleLine, 'prstDash'), 'val') ?? 'solid'
+        const cap = attr(ruleLine, 'cap') ?? 'flat'
+        const width = px(num(ruleLine, 'w', 9525))
+        if (width > 0 && ink?.endsWith('ff')) {
+          const simple = (attr(ruleLine, 'cmpd') ?? 'sng') === 'sng' && !get(ruleLine, 'custDash')
+          if (ref || !num(ruleLine, 'w') || cap !== 'flat' || !simple || pattern !== 'solid')
+            from.skip = to.skip = true
+          rule = { ink, width, direct: !!direct, start: 0, end: 0 }
+          if (simple && pattern !== 'solid' && dashPattern(pattern, width).length)
+            rule.dash = pattern + ':' + cap
+          from[horizontal ? 'right' : 'down'] = to[horizontal ? 'left' : 'up'] = rule
+        } else if (!get(line, 'noFill')) from.skip = to.skip = true
         lines[i].push((c) => {
-          const a = cols[j],
-            b = heights[i]
+          if (rule?.head) return
+          const a = horizontal && rule?.span ? sum(cols.slice(j, j + rule.span)) : cols[j],
+            b = !horizontal && rule?.span ? sum(heights.slice(i, i + rule.span)) : heights[i]
           const x1 = left + (!horizontal && !start ? a : 0),
             y1 = horizontal && !start ? b : 0
           const before = rule?.start ?? 0,
             after = rule?.end ?? 0
           if (rule && (horizontal ? a : b) + before + after <= 0) return
-          const outline = stroke(c, theme, a, b, line, ref)
+          const outline = stroke(c, theme, a, b, line, ref, { table: true })
           if (outline)
             outlineSegment(
               c,

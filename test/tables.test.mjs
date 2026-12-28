@@ -155,6 +155,7 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
         left: [rgb(60, 180), rgb(60, 260)],
         corner: [rgb(325, 60), rgb(485, 60), rgb(540, 96)],
         joins: [rgb(380, 141), rgb(220, 221), rgb(384, 221)],
+        dashes: [rgb(59, 75), rgb(59, 224), rgb(59, 232), rgb(224, 299), rgb(232, 299)],
       }
     }, bytes)
   const white = [255, 255, 255],
@@ -227,6 +228,12 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     assert.deepEqual(result.colors, colors, id)
     assert.equal(result.runs.A[1], true, id)
   }
+  // A 4 px pen starts half a width before the grid. Neither a
+  // row nor a column boundary restarts its 16-on, 12-off pattern.
+  const dash = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="dash"/>'
+  const dashed = await render(deck(light, false, false, dash))
+  assert.deepEqual(dashed.dashes, [white, white, accent, white, accent])
+  assert.deepEqual(dashed.edge[1], [209, 51, 102])
   const regional = await render(deck(custom, true))
   assert.deepEqual(regional.colors, [
     [192, 80, 77],

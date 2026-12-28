@@ -274,6 +274,7 @@ interface StrokeOptions {
   placeholder?: string
   picture?: boolean
   slideShape?: boolean
+  table?: boolean
   text?: boolean
 }
 
@@ -352,7 +353,9 @@ export function stroke(
   c.lineCap = cap === 'rnd' ? 'round' : cap === 'sq' ? 'square' : 'butt'
   lineJoin(c, chain, options?.geometry ?? line?.parentElement)
   const pattern = dashPattern(dash, width)
-  if (options?.picture && c.lineCap !== 'butt') {
+  // Individual dashes on a square-ended table rule have flat ends.
+  if (options?.table && pattern.length && c.lineCap === 'square') c.lineCap = 'butt'
+  if ((options?.picture || options?.table) && c.lineCap !== 'butt') {
     // A projecting cap contributes half a pen width at each end.
     for (let i = 0; i < pattern.length; i++) pattern[i] += i % 2 ? width : -width
   }
