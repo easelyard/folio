@@ -673,15 +673,25 @@ test('PowerPoint table kana inherit only the matching master kerning threshold',
         { ...node('t'), textContent: 'し' },
       ),
     )
+  const local = node('defRPr', { kern: '0' })
+  local.parentElement = node('defPPr', {}, local)
+  const list = node(
+    'lstStyle',
+    {},
+    local.parentElement,
+    node('lvl4pPr', {}, node('defRPr', { kern: '1200' })),
+  )
   const body = node(
     'txBody',
     {},
+    list,
     paragraph('0'),
     paragraph('1'),
     paragraph('2'),
     paragraph('1', '0'),
     paragraph('1', undefined, '0'),
     paragraph('2', '1200'),
+    paragraph('3'),
   )
   const { rows } = layoutText(
     {
@@ -698,7 +708,7 @@ test('PowerPoint table kana inherit only the matching master kerning threshold',
   )
   assert.deepEqual(
     rows.map((row) => !!row.runs[0].kernFace),
-    [false, true, false, false, false, true],
+    [false, true, false, false, false, true, true],
   )
   assert.equal(rows[1].left, 0)
   assert.equal(rows[1].runs[0].font.identity.bold, false)

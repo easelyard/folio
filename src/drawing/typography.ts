@@ -469,16 +469,25 @@ export function runFormat(
   const local = level < 0 ? defs : defs.slice(0, 1 + 2 * (level + 1))
   const refInk = color(ref, theme, '')
   const defaultInk = refInk || slideColor(theme, 'tx1')
-  const inheritedInk = (level >= 0 && refInk ? local : cell ? [...defs, ref] : defs).find((n) =>
-    fillNode(n),
-  )
+  const inherited = cell ? [...defs, ref] : defs
+  const inheritedInk = (level >= 0 && refInk ? local : inherited).find((n) => fillNode(n))
   const role = attr(ref, 'idx')
   const worksheet = isWorksheetText(frame)
   // Use Office’s thousandths of a percent to avoid floating-point drift at ties.
   const pptScale = presentation && frame.fit && scale < 1 ? Math.round(scale * 100000) : undefined
-  const inheritedSize = number(cell ? [...defs, ref] : defs, 'sz', title ? 3200 : 1800)
+  const inheritedSize = number(inherited, 'sz', title ? 3200 : 1800)
+  // As for slide Latin kerning, only the paragraph and matching levels
+  // contribute a threshold. defPPr still supplies other run attributes.
+  const inheritedKana =
+    cell && slideMetrics
+      ? number(
+          inherited.filter((n) => n?.parentElement?.localName !== 'defPPr'),
+          'kern',
+          cellKern,
+        )
+      : 0
   return (rp: NodeRef, ea: boolean): Run => {
-    const rs = cell ? [rp, ...defs, ref] : [rp, ...defs]
+    const rs = [rp, ...inherited]
     const raw = num(rp, 'sz', inheritedSize)
     // PowerPoint shrinks whole-point sizes to the nearest point. Retain
     // the existing half-point precision for fractional sources and other hosts.
@@ -544,7 +553,11 @@ export function runFormat(
       !identity.alias &&
       (notoJapanese || identity.family === 'Noto Sans SC')
     const kanaThreshold =
-      kernFace && (presentation || cell) ? number(rs, 'kern', explicitKana ? cellKern : 1200) : 0
+      !kernFace || !(presentation || cell)
+        ? 0
+        : explicitKana
+          ? num(rp, 'kern', inheritedKana)
+          : number(rs, 'kern', 1200)
     const ink = fillNode(rp) ? rp : inheritedInk
     const link = get(rp, 'hlinkClick')
     const fill = fillNode(ink)
