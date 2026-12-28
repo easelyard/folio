@@ -3352,6 +3352,55 @@ test('Word uses independent complex-script size and emphasis for run text and in
   }
 })
 
+test('Word selects Arabic italic fallback by run direction and keeps the original space', async (t) => {
+  const page = await openPage(t)
+  const arabic = 'مرحبا بالعالم'
+  const p = (props, text = arabic, cs = 'Arial') => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr>
+   <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="${cs}"/>
+   <w:i/><w:iCs/><w:sz w:val="24"/><w:szCs w:val="24"/>${props}
+   </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('<w:rtl/><w:cs/>')}${p('<w:bCs/><w:rtl/>')}${p('<w:cs/>')}${p('')}${p('<w:bCs/><w:cs/>')}
+    ${p('<w:cs/>', 'שלום עולם')}${p('<w:rtl/>', arabic, 'Tahoma')}
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [...Array(5).fill(arabic), 'שלום עולם', arabic])
+  // Tahoma supplies the Arabic letters outside explicitly RTL runs.
+  // Only the explicit Tahoma face on the last line also supplies the space.
+  const expected = [48.16, 49.01, 61.37, 61.37, 70.72, 49.41, 61.78]
+  for (const [i, line] of lines.entries()) {
+    const width = line.reduce((sum, item) => sum + item.width, 0) * 0.75
+    assert.ok(Math.abs(width - expected[i]) < 0.15, `Line ${i} measured ${width} pt`)
+  }
+})
+
+test('Word preserves Arabic space kerning across a color change', async (t) => {
+  const page = await openPage(t)
+  const p = (...words) =>
+    `<w:p><w:pPr><w:bidi/></w:pPr>${words
+      .map(
+        (s, i) => `<w:r><w:rPr>
+   <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:rtl/>
+   <w:szCs w:val="24"/><w:bCs/><w:iCs/><w:color w:val="${i ? '335566' : '000000'}"/>
+   </w:rPr><w:t xml:space="preserve">${s}</w:t></w:r>`,
+      )
+      .join('')}</w:p>`
+  const text = 'مرحبا بالعالم'
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p(text)}${p('مرحبا', ' بالعالم')}${p('مرحبا', ' ', 'بالعالم')}
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, text, text])
+  const widths = lines.map((line) => line.reduce((sum, item) => sum + item.width, 0))
+  for (const width of widths.slice(1)) assert.ok(Math.abs(width - widths[0]) < 0.05)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

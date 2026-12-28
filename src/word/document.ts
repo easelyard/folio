@@ -161,10 +161,13 @@ function drawRun(
     c.fillStyle = font.ink
     const inkX = x + (item.inkOffset ?? 0)
     const rtl = item.rtl ?? font.rtl
-    const scoped = font.noLigatures || rtl
+    const scoped = font.noLigatures || rtl || font.syntheticItalic
     if (scoped) c.save()
     try {
       if (rtl) c.direction = 'rtl'
+      // Word's simulated italic moves the top of the outline to the
+      // right by one third of its height. Keep the baseline fixed.
+      if (font.syntheticItalic) c.transform(1, 0, -1 / 3, 1, (y + offset) / 3, 0)
       if (font.noLigatures) c.textRendering = 'optimizeSpeed'
       if (text === '\t') {
         drawLeaders(paint, item, x, y + offset, w)

@@ -1,3 +1,4 @@
+import { documentCells } from '../fonts/fallback.js'
 import { greekAccents } from '../fonts/latinWidths.js'
 import type { Font } from './styles.js'
 
@@ -139,6 +140,69 @@ export function regionalFace(family: string, latinOnly = false) {
 }
 
 const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
+
+export function directScriptFont(font: Font) {
+  const { alias, embedded, missingName } = font.identity
+  return !alias && !embedded && !missingName && !font.registeredLatin
+}
+
+// Word links the Hebrew and Arabic glyphs of these Windows faces
+// separately. Spaces, Western numbers and surrounding punctuation
+// keep the authored face. Resolve a target only if its script occurs.
+export function linkedScripts(
+  font: Font,
+  fonts: ReadonlyMap<string, string>,
+  make: (name: string) => Font,
+) {
+  if (!directScriptFont(font)) return
+  const { name, italic } = font.identity
+  const face = name.trim()
+  const serif = /^(?:Cambria|Georgia)$/i.test(face)
+  const sans =
+    /^(?:Aptos|Verdana|Arial Narrow)$/i.test(face) || (italic && /^Segoe UI$/i.test(face))
+  let hebrew: string | undefined, arabic: string
+  if (serif || sans) {
+    hebrew = serif ? 'Times New Roman' : 'Arial'
+    arabic = italic ? 'Tahoma' : hebrew
+  } else {
+    // These italic cuts lack Arabic. Segoe UI Semibold Italic
+    // also lacks Hebrew. Explicit RTL runs use the upright cut.
+    if (!italic) return
+    if (/^Segoe UI Semibold$/i.test(face)) hebrew = font.rtl ? face : 'Arial'
+    else if (!/^(?:Arial|Calibri(?: Light)?|Courier New|Times New Roman)$/i.test(face)) return
+    arabic = font.rtl ? face : 'Tahoma'
+  }
+  const link = (target: string) => {
+    const cells = documentCells(fonts)
+    if (fonts.has(target.toLowerCase()) || cells.declaredCss(face) || cells.declaredCss(target))
+      return font
+    // These italic cuts lack the requested script. CSS fallback can
+    // silently switch to another family or lose the bold weight.
+    if (target === face)
+      return !font.bidiUnits && cells.localFamily(face)
+        ? { ...font, face: font.face.replace(/^italic /, ''), syntheticItalic: true }
+        : font
+    // Respect an inconclusive family probe. A known missing source can
+    // still link to a local face or its verified design advances.
+    if (!cells.localFamily(face) && !cells.missingLatin(font.identity)) return font
+    const linked = make(target)
+    if (
+      linked.identity.name !== target ||
+      !directScriptFont(linked) ||
+      (!linked.bidiUnits && !cells.localFamily(target))
+    )
+      return font
+    const { ink, underline, underlineColor, border, declaredPreset } = font
+    return Object.assign(linked, { ink, underline, underlineColor, border, declaredPreset })
+  }
+  let arabicFont: Font | undefined, hebrewFont: Font | undefined
+  return (segment: string) => {
+    const n = segment.charCodeAt(0)
+    if (n >= 0x0600 && n <= 0x06ff) return (arabicFont ??= link(arabic))
+    if (hebrew && n >= 0x0590 && n <= 0x05ff) return (hebrewFont ??= link(hebrew))
+    return font
+  }
+}
 
 export function fontSelector(
   latin: Font,

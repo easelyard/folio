@@ -1,4 +1,3 @@
-import { arialBidiUnits } from '../fonts/arialBidi.js'
 import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
 import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
@@ -931,8 +930,8 @@ export class WordMeasure {
 
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
-    if (font.arialBidi && hebrewOrArabic.test(text)) {
-      const units = arialBidiUnits(text, font.identity.bold)
+    if (font.bidiUnits && hebrewOrArabic.test(text)) {
+      const units = font.bidiUnits(text, font.identity.bold)
       if (units !== undefined) return (units * font.size * font.widthScale) / 2048
     }
     const profile = this.cellProfile(font, text)
@@ -1229,7 +1228,7 @@ export class WordMeasure {
   // Match small-size ink to the resolved advance, including fractional
   // ems and browser-dependent synthetic bold expansion.
   private fittedInk(text: string, font: Font, width: number) {
-    this.activate(font, false, !font.arialBidi || latin.test(text))
+    this.activate(font, false, !font.bidiUnits || !hebrewOrArabic.test(text))
     const natural = measureAdvance(this.c, displayText(text, font), font, undefined, this.fontScale)
     return natural.advance > 0 && natural.advance !== width
       ? { ...font, widthScale: (font.widthScale * width) / natural.advance }
@@ -1280,7 +1279,7 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
-    if (font.arialBidi && !item.fitted && hebrewOrArabic.test(text)) {
+    if (font.bidiUnits && !item.fitted && hebrewOrArabic.test(text)) {
       this.fitBidi(item)
       if (font.declaredPreset)
         item.font = {

@@ -12,11 +12,12 @@ import { rubyItem } from './ruby.js'
 import { gridTail } from './lines.js'
 import { latinToken } from './wordBreaks.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
-import { fontParts, spaceFollower } from './fontSlots.js'
+import { directScriptFont, fontParts, spaceFollower } from './fontSlots.js'
 import { ascent, cellHeight } from './characters.js'
 import { projectSymbols } from './slotProjection.js'
 import { paragraphBox } from './borders.js'
 import { formula } from '../drawing/math.js'
+import { documentCells } from '../fonts/fallback.js'
 import { averageWidthEm } from '../fonts/metrics.js'
 import { get, type NodeRef } from '../container/package.js'
 import { runSize, value, type Font, type WordStyles } from './styles.js'
@@ -80,6 +81,47 @@ function* linkHyphens(runs: ReturnType<typeof fitRuns>) {
 
 function space(text?: string) {
   return text === ' ' || text === '\u00a0'
+}
+
+function kernedScriptFace(font: Font) {
+  if (font.kerning === 'normal' && !font.spacing && !font.bidiUnits && directScriptFont(font))
+    return font.identity
+}
+
+// An LTR base can separate a trailing space from Arabic text
+// during shaping. Preserve its pair adjustment only for the same
+// local face. A linked script slot leaves spaces in the original face.
+function arabicSpace(
+  previous: Item | undefined,
+  font: Font,
+  styles: WordStyles,
+  measurement: WordMeasure,
+) {
+  if (previous?.kind !== 'text' || previous.fitted || !/\p{Script=Arabic}$/u.test(previous.text))
+    return
+  const left = previous.font
+  // Ink and decoration can change across runs. Compare the requested
+  // cuts, including a synthesized italic's original style.
+  const a = kernedScriptFace(left),
+    b = kernedScriptFace(font)
+  if (
+    styles.legacy ||
+    !styles.fonts ||
+    !a ||
+    !b ||
+    left.size !== font.size ||
+    left.widthScale !== font.widthScale ||
+    a.bold !== b.bold ||
+    a.italic !== b.italic ||
+    a.name.toLowerCase() !== b.name.toLowerCase() ||
+    !documentCells(styles.fonts).localFamily(b.name)
+  )
+    return
+  const word = previous.joinedText ?? previous.text
+  const width = measurement.joinedAdvance(word + ' ', left) - previous.width
+  const natural = measurement.measure(' ', font)
+  const delta = Math.abs(width - natural)
+  if (delta > 0.001 && delta < natural / 2) return width
 }
 
 const spaceSlot = (font?: Font) => font?.pictographSlot ?? font
@@ -442,7 +484,12 @@ export class Layout {
                   (style.wrapping.compress && !style.wrapping.classicJapanese))
               )
                 font = closingQuote(font, asian, cursor.items.at(-1), style.wrapping.compress)
-              addToken(text, font, after, asian.japanese)
+              const length =
+                text === ' ' &&
+                !metrics.vertical &&
+                arabicSpace(cursor.items.at(-1), font, this.styles, this.measurement)
+              if (length) add(text, font, { length, next: after, japaneseRun: asian.japanese })
+              else addToken(text, font, after, asian.japanese)
               continue
             }
             // Font substitution can split a word at a punctuation mark or

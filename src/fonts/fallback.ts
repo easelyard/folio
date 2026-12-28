@@ -706,7 +706,6 @@ class DocumentCells {
       !identity.alias &&
       !identity.embedded &&
       !identity.missingName &&
-      !identity.italic &&
       !this.declaredCss(identity.name) &&
       !this.declaredCss('Liberation Sans') &&
       (this.missingLatin(identity) || this.liberationSymbol(identity, 'אש'))

@@ -1,4 +1,5 @@
 import type { Edge } from './model.js'
+import { arialBidiUnits, tahomaBidiUnits } from '../fonts/arialBidi.js'
 import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,
@@ -32,6 +33,7 @@ import {
 } from '../fonts/wordSymbols.js'
 import {
   greekFallback,
+  linkedScripts,
   japaneseHan,
   japaneseSlot,
   fontSelector,
@@ -143,6 +145,7 @@ const highlights = new Map(
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   rtl?: boolean
+  syntheticItalic?: boolean
   vertical?: boolean
   caps?: 'all' | 'small'
   capitalMetrics?: 'profile' | 'classic'
@@ -173,7 +176,7 @@ export interface Font extends MeasuredFont, LineFont {
   registeredLatin?: boolean
   measuredMarks?: LatinWidths
   cambriaScripts?: LatinWidths
-  arialBidi?: boolean
+  bidiUnits?: typeof arialBidiUnits
   wordSymbol?: LatinWidths['symbols']
   markSource?: Font
   measuredAsian?: MeasuredAsian
@@ -631,6 +634,7 @@ export class WordStyles {
       localLatin: undefined,
       partialLatin: undefined,
       cambriaScripts: undefined,
+      bidiUnits: undefined,
       measuredAsian: undefined,
       fixedJapanese: false,
       pgothic: false,
@@ -781,13 +785,18 @@ export class WordStyles {
         font.underlineScope = scope
       return font
     }
-    if (complex) {
-      const latin = make(this.fontName(props, 'cs', script))
-      return { latin, asian: latin, latinOnly: true }
-    }
-    const ascii = this.fontName(props, 'ascii', script)
-    const east = this.fontName(props, 'eastAsia', script)
+    const ascii = this.fontName(props, complex ? 'cs' : 'ascii', script)
     const latin = make(ascii)
+    const linked =
+      !this.legacy &&
+      !rotate &&
+      this.fonts &&
+      ascii.name === latin.identity.name &&
+      !substitute(this.alternates?.names, ascii.name)
+        ? linkedScripts(latin, this.fonts, (name) => make({ name, declared: false }))
+        : undefined
+    if (complex) return { latin, asian: latin, latinOnly: true, slot: linked }
+    const east = this.fontName(props, 'eastAsia', script)
     let asian = make(east, true)
     if (this.legacy) {
       const latinOnly =
@@ -815,7 +824,7 @@ export class WordStyles {
         !regionalFace(id.family, true) ||
         cells.declaredCss(id.name)
       )
-        return { latin, asian: latin, latinOnly: true }
+        return { latin, asian: latin, latinOnly: true, slot: linked }
       latin.latinOnly = true
       asian = latin
     }
@@ -940,6 +949,7 @@ export class WordStyles {
     // Resolve the whole grapheme before selecting its paint face and pitch.
     let pictographs: Map<string | number, Font> | undefined
     const slot = (segment: string) => {
+      if (linked && /[\u0590-\u06ff]/u.test(segment[0])) return linked(segment)
       const source = ordinarySlot(segment)
       if (!this.fonts || rotate || source.identity.missingName) return source
       // East Asian hints can split a keycap or BMP modifier sequence
@@ -1600,18 +1610,29 @@ export class WordStyles {
     )
       font.cambriaScripts = cambriaScriptWidths(identity, modern)
     if (
-      key === 'Arial' &&
       direct &&
       (modern || classic) &&
       !stack &&
       !registered &&
       !font.caps &&
       !font.spacing &&
-      !font.shift &&
-      !direct.has('liberation sans') &&
-      documentCells(direct).missingArialBidi(identity)
-    )
-      font.arialBidi = true
+      !font.shift
+    ) {
+      if (
+        key === 'Arial' &&
+        !direct.has('liberation sans') &&
+        documentCells(direct).missingArialBidi(identity)
+      )
+        font.bidiUnits = arialBidiUnits
+      else if (
+        /^Tahoma$/i.test(name.trim()) &&
+        !alias &&
+        !identity.embedded &&
+        !identity.missingName &&
+        documentCells(direct).missingLatin(identity)
+      )
+        font.bidiUnits = tahomaBidiUnits
+    }
     if (measure) return this.resolver.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.
