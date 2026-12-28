@@ -1126,6 +1126,7 @@ export class WordStyles {
           (key === 'Yu Mincho Light' ||
             key === 'Yu Gothic' ||
             key === 'Yu Gothic Light' ||
+            key === 'Yu Gothic Medium' ||
             key === 'Yu Gothic Bold'))) &&
       documentCells(direct).localFamily(name)
     )

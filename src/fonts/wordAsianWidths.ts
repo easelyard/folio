@@ -5,6 +5,7 @@ import {
   bizMono,
   deviceJapaneseWidths,
   japaneseAdvance,
+  ligatures,
   type JapaneseWidths,
 } from './japaneseWidths.js'
 import { sourceMetrics, type DesignCell, type FontIdentity, type MeasuredFont } from './metrics.js'
@@ -186,6 +187,7 @@ const yuMedium: MeasuredAsian = {
   em: 2048,
   fractional: true,
   simulatedBold: true,
+  ligatures: ligatures(1346, 1247, 1245, 1890, 1888),
   // prettier-ignore
   ascii: [
     /* U+0020 */  584,  688,  840, 1188, 1190, 1647, 1470,  455,  778,  778,  981, 1479,  530,  877,  530,  985,
@@ -327,7 +329,7 @@ export function measuredAsianWidths(
   const key = family ?? (/^(?:PMingLiU|新細明體)$/i.test(name) ? 'PMingLiU' : undefined)
   if (!key) return
   const entry = cuts.get(key)
-  if (!entry || (italic && entry[1] !== ming)) return
+  if (!entry || (italic && entry[1] !== ming && (entry[1] !== yuMedium || bold))) return
   const [localized, plain, heavy] = entry
   const cut: MeasuredAsian = bold ? (heavy ?? plain.bold ?? plain) : plain
   // Synthetic bold adds a design unit even when the original cut

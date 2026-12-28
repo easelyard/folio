@@ -1827,7 +1827,7 @@ test('Word respects the OpenType switch for Latin kerning in Yu Mincho', async (
   assert.deepEqual(lines.map(selected), [text, text, text])
   const [plain, classic, modern] = lines.map((line) => line.at(-1).x + line.at(-1).width)
   assert.ok(Math.abs(classic - plain) < 0.1)
-  assert.ok(modern <= plain + 0.1)
+  assert.ok(modern < plain - 1)
 })
 
 test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {

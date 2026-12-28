@@ -568,7 +568,7 @@ const gothic = {
 
 // Standard ligature advances, measured as a unit with kerning off.
 // Meiryo UI exposes no Latin ligature substitutions.
-function ligatures(ff: number, fi: number, fl: number, ffi: number, ffl: number) {
+export function ligatures(ff: number, fi: number, fl: number, ffi: number, ffl: number) {
   return new Map([
     ['ff', ff],
     ['fi', fi],
@@ -635,6 +635,42 @@ export const japaneseWidths: ReadonlyMap<string, JapaneseWidths> = new Map<strin
       em: 2048,
       fractional: true,
       ligatures: ligatures(1280, 1182, 1165, 1780, 1763),
+    },
+  ],
+  // Measured at 512px with kerning off. Bold on the base Mincho family
+  // uses regular advances. Only the named cut takes Demibold widths.
+  [
+    'Yu Mincho Demibold',
+    {
+      em: 2048,
+      fractional: true,
+      ligatures: ligatures(1323, 1206, 1188, 1788, 1776),
+      // prettier-ignore
+      ascii: [
+         682,  627,  889, 1260, 1069, 1894, 1563,  532,  791,  791,  889, 1413,  528,  754,  528,  866,
+        1069, 1069, 1069, 1069, 1069, 1069, 1069, 1069, 1069, 1069,  602,  602, 1393, 1393, 1393, 1036,
+        1765, 1470, 1462, 1503, 1757, 1348, 1282, 1667, 1767,  799,  801, 1513, 1335, 2064, 1692, 1784,
+        1401, 1786, 1477, 1208, 1509, 1708, 1473, 2034, 1386, 1352, 1370,  791, 1376,  791, 1075, 1024,
+        1024,  995, 1165,  942, 1159, 1014,  713, 1059, 1174,  594,  588, 1055,  553, 1774, 1196, 1124,
+        1190, 1163,  803,  864,  721, 1151, 1016, 1516,  987, 1020,  958,  791,  733,  791, 1325,
+      ],
+    },
+  ],
+  [
+    'Yu Mincho Light',
+    {
+      em: 2048,
+      fractional: true,
+      ligatures: ligatures(1245, 1147, 1135, 1751, 1739),
+      // prettier-ignore
+      ascii: [
+         682,  492,  707, 1206, 1024, 1778, 1468,  395,  758,  758,  819, 1372,  481,  696,  481,  840,
+        1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1024,  502,  502, 1372, 1372, 1372,  950,
+        1741, 1380, 1352, 1442, 1647, 1274, 1190, 1587, 1634,  678,  698, 1397, 1280, 1923, 1632, 1671,
+        1294, 1671, 1337, 1122, 1452, 1614, 1389, 1948, 1313, 1274, 1298,  758, 1288,  758, 1024, 1024,
+        1024,  940, 1094,  918, 1116,  956,  641,  999, 1126,  559,  524,  961,  514, 1700, 1145, 1053,
+        1124, 1096,  735,  827,  662, 1120,  946, 1450,  928,  956,  899,  758,  696,  758, 1290,
+      ],
     },
   ],
   ['MS PGothic', { ...gothic, symbols: { ...gothic.symbols, '“': 128, '”': 128 } }],

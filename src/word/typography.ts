@@ -1,6 +1,6 @@
 import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
 import { readyFont } from '../fonts/ready.js'
-import { kanaFamily } from '../fonts/japaneseKerning.js'
+import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
 import { punctuationMark } from './japanese.js'
@@ -293,6 +293,31 @@ export class WordMeasure {
         return resolved
       }
     }
+    // The Japanese substitute already positions each Latin glyph. Apply
+    // the source pairs only to words fully covered by its width table.
+    if (
+      font.modernKerning &&
+      font.kerning === 'normal' &&
+      !font.caps &&
+      family?.startsWith('Yu ') &&
+      supportedLatin(text) &&
+      this.cellProfile(font, text)?.substitute
+    ) {
+      const pair = yuLatinPair(font.identity, font.openTypePairs)
+      if (pair) {
+        let selected = this.pairFonts.get(font)
+        if (!selected) {
+          selected = {
+            ...font,
+            kerning: 'none',
+            classicPair: pair,
+            pairSize: font.size * font.widthScale,
+          }
+          this.pairFonts.set(font, selected)
+        }
+        return selected
+      }
+    }
     // Word does not use the legacy kern pairs in these Latin slots
     // even when the run meets the kerning threshold.
     const unkerned =
@@ -579,7 +604,19 @@ export class WordMeasure {
       )
         return
       if (profile.table) {
-        for (const ch of text) if (!japaneseAdvance(ch, profile.table)) return
+        for (const ch of text) {
+          if (japaneseAdvance(ch, profile.table)) continue
+          // Yu's accented Latin letters normally keep the base advance.
+          // Preserve each combining sequence for selection and painting.
+          if (
+            !profile.substitute ||
+            !/^Yu (Gothic|Mincho)(?: (?:Light|Medium|Bold|Demibold))?$/.test(family)
+          )
+            return
+          const bases = text.replace(/([A-Za-z])[\u0300-\u036f]+/gu, '$1')
+          if (bases === text || !/^[A-Za-z ]+$/.test(bases)) return
+          return { ...profile, bases, ligatures: undefined }
+        }
       } else if (!korean && !fullCell(text, font)) {
         if (!profile.substitute || !font.fixedJapanese) return
         // The nonbreaking space also occupies a half cell in fixed
