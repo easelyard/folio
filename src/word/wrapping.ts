@@ -75,6 +75,7 @@ export function lineBuilder(
   // shrink. A justified line can still double their width.
   const rules = lineBreakRules(style)
   const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
+  const balancedPrefix = !classicJapanese && balanceWidths && align === 'both'
   const expandGaps = classicUncompressed && align === 'both'
   const classicGap = (font: Font) => !!(font.chinese && font.markScript)
   const adjustsGap = (font: Font) =>
@@ -225,7 +226,8 @@ export function lineBuilder(
     // Account for a Western prefix only when testing an Asian cell.
     // Pure Western lines use the ordinary interword fit calculation.
     if (japanese || mixedWords || cellWords(item.font)) stretch += item.spaceStretch ?? 0
-    if (mixedWords && !japanese && item.spaceStretch) prefixShrink += item.spaceStretch / 2
+    if ((mixedWords || (compressJapanese && balancedPrefix)) && !japanese && item.spaceStretch)
+      prefixShrink += item.spaceStretch / 2
     if (!item.shrink) return
     if (!compressJapanese && (item.text !== ' ' || (!cellWords(item.font) && !mixedWords))) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
@@ -788,8 +790,7 @@ export function lineBuilder(
     // the Latin average. A balanced space uses a half-em average.
     // Modern Word permits 75–150% of the shaped space.
     let spaceStretch: number | undefined
-    const prefixSpace =
-      !japanese && japaneseRun && !classicJapanese && balanceWidths && align === 'both'
+    const prefixSpace = !japanese && japaneseRun && balancedPrefix
     if (
       text === ' ' &&
       ((compressJapanese && (japanese || prefixSpace)) || cellWords(font) || mixedWords) &&
@@ -970,11 +971,16 @@ export function lineBuilder(
         // tracking after script spaces and punctuation are exhausted.
         const canTrack = western
           ? group?.tracking && /[a-z0-9]$/i.test(text)
-          : gap && scriptBoundary(text, next)
+          : (gap || (balancedPrefix && !japanese && prior === ' ')) && scriptBoundary(text, next)
         const tracking = !classicJapanese && canTrack ? font.size / 8 : 0
         const optional = edge.deferShrink ? 0 : shrink
         const allowance = compressJapanese
-          ? capacity + middleSpace + optional + automatic / 2 + tracking
+          ? capacity +
+            (!japanese ? prefixShrink : 0) +
+            middleSpace +
+            optional +
+            automatic / 2 +
+            tracking
           : mandatory +
             (adjustJapanese ? automatic / 2 : 0) +
             (mixedWords ? capacity + prefixShrink : 0)

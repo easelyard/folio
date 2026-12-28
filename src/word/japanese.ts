@@ -247,10 +247,12 @@ export function adjustJapaneseLine(
     tail.shrink === 0 &&
     tail.font.chinese &&
     bearingSide(tail.text, tail.font) === 'center'
+  const previous = items[visible - 2]
+  const afterSpace = previous?.kind === 'text' && previous.text === ' '
   const tracking =
     need > 0.01 &&
     tail.kind === 'text' &&
-    (!tail.font.japanese || tail.autoGap) &&
+    (!tail.font.japanese || tail.autoGap || afterSpace) &&
     need <= tail.font.size / (centered ? 4 : 8) + 0.01
       ? need / (visible - start)
       : 0

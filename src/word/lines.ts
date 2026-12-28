@@ -792,7 +792,9 @@ export function finishLine(
     }
   }
   // A Western prefix can tighten once the line includes Asian text.
-  if (mixed && used > end) {
+  const balancedPrefix =
+    japanese && metrics.balanceWidths && metrics.wordSpacing === 'modern' && align === 'both'
+  if ((mixed || balancedPrefix) && used > end) {
     for (let i = start; i < visible; i++) {
       const item = items[i]
       if (item.kind === 'text' && item.text === ' ' && item.spaceStretch)
