@@ -27,6 +27,7 @@ import {
   digitWidth,
   cellProfile,
   alignmentStyles,
+  resolveCenters,
   readingOrder,
   validIndex,
   indexed,
@@ -34,7 +35,14 @@ import {
 } from '../grid.js'
 
 type Style = Partial<CSSStyleDeclaration>
-type XF = { style: Style; format: number; pitch?: number; rotation: number; shrink: boolean }
+type XF = {
+  centerAcross: boolean
+  style: Style
+  format: number
+  pitch?: number
+  rotation: number
+  shrink: boolean
+}
 type Label = {
   text: string
   formats?: Uint16Array
@@ -321,7 +329,7 @@ function xfStyle(
   const rotation = xf.u8(7)
   if (alignment & 8) wrapCell(style, name, mdw, aliases, rotation)
   const shrink = !rotation && !!(xf.u8(8) & 16)
-  return { style, format: xf.u16(2), pitch, rotation, shrink }
+  return { style, format: xf.u16(2), pitch, rotation, shrink, centerAcross: (alignment & 7) === 6 }
 }
 
 const float = new DataView(new ArrayBuffer(8))
@@ -447,6 +455,7 @@ export function binaryWorkbook(
     if (offsets.has(offset) || book.u16(offset) !== 0x809) throw Error('Invalid worksheet offset')
     offsets.add(offset)
     const cells = new Map<number, Cell>()
+    let centers = false
     const columnStyles = new Map<number, Style>()
     const fixed = new Set<number>()
     const heights = new Map<number, number>(),
@@ -499,6 +508,10 @@ export function binaryWorkbook(
       if (report && rowHeight(row) && columnWidth(col)) report.cell(cell.text, style, label?.runs)
       const align = typeof value === 'number' ? 'right' : typeof value === 'boolean' ? 'center' : ''
       cell.style = aligned(style, align, cell.text)
+      if (xf?.centerAcross) {
+        cell.centerAcross = 1
+        centers = true
+      }
       setCellRotation(cell, xf?.rotation)
       if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
@@ -673,6 +686,7 @@ export function binaryWorkbook(
         continue
       if (rowHeight(row) && rowHeight(row) < pitch) heights.set(row, pitch)
     }
+    if (centers) resolveCenters(cells, 256, columnWidth)
     wrapped.fit(cells, heights, fixed, rowHeight, columnWidth)
     const media = sheetPictures(drawing, picture, rowHeight, columnWidth, aliases)
     rows = Math.max(rows, media.rows)

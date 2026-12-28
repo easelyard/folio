@@ -31,6 +31,7 @@ import {
   basePixels,
   columnPixels,
   alignmentStyles,
+  resolveCenters,
   maxRows,
   maxCols,
   validIndex,
@@ -184,6 +185,7 @@ export function workbook(pkg: Package, path: string) {
     const singleLines = new Map<number, number>()
     const exceptions = new Map<number, number>()
     const cells = new Map<number, Cell>()
+    let centers = false
     const values: Value[] = []
     const hiddenDefault = yes(attr(defaults, 'zeroHeight'))
     const rowHeight = (i: number) => heights.get(i) ?? (hiddenDefault ? 0 : defaultHeight)
@@ -303,6 +305,10 @@ export function workbook(pkg: Package, path: string) {
               ? 'center'
               : undefined
         cell.style = aligned(xf?.style, align, cell.text)
+        if (xf?.centerAcross) {
+          cell.centerAcross = 1
+          centers = true
+        }
         setCellRotation(cell, xf?.rotation)
         if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
         if (active.length) {
@@ -407,6 +413,7 @@ export function workbook(pkg: Package, path: string) {
       const floor = exceptions.get(row) ?? automatic
       if (rowHeight(row) > floor) heights.set(row, Math.max(floor, rowHeight(row) - margin))
     }
+    if (centers) resolveCenters(cells, maxCols, columnWidth)
     wrapped.fit(cells, heights, fixed, rowHeight, columnWidth, reflow, guarded)
     for (const [row, margin] of extra) {
       heights.set(row, Math.min(1000, rowHeight(row) + margin))

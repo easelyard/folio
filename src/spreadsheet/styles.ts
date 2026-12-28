@@ -202,6 +202,7 @@ export function styles(
       va = attr(align, 'vertical')
     readingOrder(style, num(align, 'readingOrder'))
     if (ha && ['center', 'left', 'right', 'justify'].includes(ha)) style.textAlign = ha
+    if (ha === 'centerContinuous') style.textAlign = 'center'
     if (va && ['top', 'center', 'bottom'].includes(va))
       style.verticalAlign = va === 'center' ? 'middle' : va
     if (num(align, 'indent') > 0) style.paddingLeft = Math.min(100, num(align, 'indent')) + 'em'
@@ -225,6 +226,7 @@ export function styles(
     const id = index('numFmtId')
     const shrink = !rotation && yes(attr(align, 'shrinkToFit'))
     return {
+      centerAcross: ha === 'centerContinuous',
       measurable: !rotation && !shrink,
       rotation,
       shrink,

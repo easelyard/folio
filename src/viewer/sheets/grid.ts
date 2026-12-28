@@ -192,17 +192,25 @@ export function sheetReader(
           bottom = rows[row + (data?.rowSpan ?? 1)]
         const w = right - cols[col],
           h = bottom - rows[row]
+        const across =
+          data?.centerAcross && data.centerAcross > 1
+            ? cols[col + data.centerAcross] - cols[col]
+            : 0
+        const available = across || w
         const rotation = data && cellRotations.get(data)
-        const fit = fittedLabel(data, w)
-        const line = rotation && data ? diagonalLine(data, rotation, h, w, sheet) : undefined
-        const spill = fit
-          ? undefined
-          : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation, line?.width)
-        if (spill) occupied = cols[col + 1] + spill.after
+        const fit = fittedLabel(data, available)
+        const line =
+          rotation && data ? diagonalLine(data, rotation, h, available, sheet) : undefined
+        const spill =
+          fit || across
+            ? undefined
+            : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation, line?.width)
+        if (across) occupied = cols[col] + across
+        else if (spill) occupied = cols[col + 1] + spill.after
         if (
           col >= fx &&
           (cols[col] - (spill?.before ?? 0) >= dx + width ||
-            right + (spill?.after ?? 0) <= dx + cols[fx])
+            cols[col] + available + (spill?.after ?? 0) <= dx + cols[fx])
         )
           continue
         const modelSize = !!rotation || !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
@@ -220,9 +228,21 @@ export function sheetReader(
         if (alignment)
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
-        let label: HTMLElement = el
-        if (rotation && data) label = orientLabel(el, rotation, w, h, data, diagonals, line)
-        else if (fit?.scale) label = scaledLabel(el, fit.scale)
+        const box = across ? document.createElement('span') : el
+        let label: HTMLElement = box
+        if (across) {
+          el.classList.add('across')
+          Object.assign(box.style, data?.style)
+          box.className = 'center-label'
+          box.style.alignContent = el.style.alignContent || 'end'
+          box.style.width = across + 'px'
+          box.style[edge] = '0'
+          box.style.borderColor = box.style.background = 'transparent'
+          el.append(box)
+        }
+        if (rotation && data)
+          label = orientLabel(box, rotation, available, h, data, diagonals, line)
+        else if (fit?.scale) label = scaledLabel(box, fit.scale)
         if (spill) {
           const clip = document.createElement('span')
           const left = sheet.rightToLeft ? spill.after : spill.before
@@ -247,20 +267,57 @@ export function sheetReader(
           paintCellText(
             label,
             data,
-            fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el, sheet),
+            fit?.text ?? visibleValue(data, fit?.scale ? Infinity : available, box, sheet),
           )
           if (data?.text) embedField(label, data.style?.direction)
         }
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
-        if (!spill && !fit && data?.text && occupied > cols[col] && col >= fx && row >= fy) {
+        if (
+          !across &&
+          !spill &&
+          !fit &&
+          data?.text &&
+          occupied > cols[col] &&
+          col >= fx &&
+          row >= fy
+        ) {
           // The next value paints over the diagonal in column order.
           // Its background stays on the grid's original layer.
           const text = document.createElement('span')
           text.style.zIndex = '1'
           text.append(...el.childNodes)
           el.append(text)
-        } else el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
+        } else
+          el.style.zIndex = String(
+            (col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill || across ? 1 : 0),
+          )
+        // Keep one interactive cell and split only the ink at a frozen edge.
+        if (across && col < fx && dx && cols[col] + across > cols[fx]) {
+          const cut = cols[fx] - cols[col]
+          const clip = document.createElement('span')
+          clip.className = 'center-clip'
+          clip.style[edge] = '0'
+          clip.style.width = cut + 'px'
+          el.replaceChildren(clip)
+          clip.append(box)
+          if (cut + dx < across) {
+            const part = cell(
+              'center-clip',
+              gutter + cols[fx] + dx,
+              top + rows[row] + (row < fy ? dy : 0),
+              across - cut - dx,
+              h,
+              '',
+              modelSize,
+            )
+            part.setAttribute('aria-hidden', 'true')
+            part.style.zIndex = row < fy ? '5' : '1'
+            const copy = box.cloneNode(true) as HTMLElement
+            copy.style[edge] = -(cut + dx) + 'px'
+            part.append(copy)
+          }
+        }
         el.title = original?.text ?? ''
         const isSelected = selected?.row === row && selected.col === col
         if (isSelected) el.classList.add('selected')
@@ -375,18 +432,25 @@ export function sheetReader(
     showValue()
     if (scroll) {
       const owner = data?.covered ? sheet.cell(selected.row, selected.col) : data
+      const fixed = frozenColumns()
+      const view = stage.clientWidth / scale - gutter
+      const count = owner?.centerAcross
+      let x = offsetFor(
+        cols,
+        col,
+        fixed,
+        horizontal(stage.scrollLeft) / scale,
+        view,
+        selected.col,
+        count ?? owner?.colSpan,
+      )
+      // For a wide search hit the source can be visible while its ink is far outside.
+      if (count && count > 1 && found?.index === active && found.row === row && found.col === col) {
+        const center = (cols[col] + cols[col + count]) / 2
+        if (center - x >= view) x = center - (cols[fixed] + view) / 2
+      }
       stage.scrollTo(
-        horizontal(
-          offsetFor(
-            cols,
-            col,
-            frozenColumns(),
-            horizontal(stage.scrollLeft) / scale,
-            stage.clientWidth / scale - gutter,
-            selected.col,
-            owner?.colSpan,
-          ),
-        ) * scale,
+        horizontal(x) * scale,
         offsetFor(
           rows,
           row,

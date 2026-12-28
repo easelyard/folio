@@ -650,6 +650,77 @@ test('worksheet direction keeps cell reading order and physical alignment indepe
   assert.equal(await at(2, 1).textContent(), '12.75')
 })
 
+test('Center Across Selection keeps its neighbors independently selectable', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const html = await readFile(new URL('../dist/folio.html', import.meta.url), 'utf8')
+  const at = (col, row = 1) => page.locator('.cell[data-row="' + row + '"][data-col="' + col + '"]')
+  const check = async (name, bytes, key) => {
+    await page.setContent(html)
+    await page.setInputFiles('#picker', {
+      name,
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(bytes),
+    })
+    await at(2).waitFor()
+    // Three visible columns put the label at the center of D2.
+    const deviation = () =>
+      page.evaluate(() => {
+        const source = document.querySelector('.cell[data-col="2"][data-row="1"]')
+        const neighbor = document.querySelector('.cell[data-col="3"][data-row="1"]')
+        const range = document.createRange()
+        range.selectNodeContents(document.createTreeWalker(source, NodeFilter.SHOW_TEXT).nextNode())
+        const ink = range.getBoundingClientRect(),
+          box = neighbor.getBoundingClientRect()
+        return Math.abs(ink.left + ink.width / 2 - box.left - box.width / 2)
+      })
+    assert.ok((await deviation()) < 2)
+    await page.locator('.column[data-index="3"]').press(key)
+    assert.ok((await deviation()) < 2)
+    await at(2).click()
+    assert.equal(await page.locator('#cell-value').textContent(), await at(2).textContent())
+    await page.keyboard.press(key)
+    assert.equal(await page.locator('#address').textContent(), 'D2')
+    assert.equal(await page.locator('#cell-value').textContent(), '')
+    await at(3).click()
+    assert.equal(await page.locator('#address').textContent(), 'D2')
+  }
+  await check(
+    'span.xlsx',
+    zipSync({
+      'xl/workbook.xml': strToU8(
+        `<workbook xmlns:r="${rel}"><sheets><sheet name="Span" r:id="s"/></sheets></workbook>`,
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(`<Relationships>
+      <Relationship Id="s" Type="${rel}/worksheet" Target="a.xml"/>
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`),
+      'xl/styles.xml': strToU8(
+        '<styleSheet><cellXfs><xf/><xf><alignment horizontal="centerContinuous"/></xf></cellXfs></styleSheet>',
+      ),
+      'xl/a.xml':
+        strToU8(`<worksheet><sheetViews><sheetView rightToLeft="1"><pane state="frozen" xSplit="3"/></sheetView></sheetViews>
+      <cols><col min="5" max="5" hidden="1"/></cols><sheetData><row r="2">
+      <c r="C2" t="str" s="1"><v>Plan</v></c><c r="D2" s="1"/>
+      <c r="E2"><v>1</v></c><c r="F2" s="1"/>
+      <c r="G2" t="str" s="1"><f>""</f><v/></c><c r="H2" s="1"/>
+      </row></sheetData></worksheet>`),
+    }),
+    'ArrowLeft',
+  )
+  const legacy = legacyWorkbook()
+  const book = legacy.subarray(1536)
+  book.copyWithin(59, 35, 81)
+  book.writeUInt32LE(63, 24)
+  book.fill(0, 35, 59)
+  book.write('e0001400', 35, 'hex') // XF, horizontal alignment 6
+  book[45] = 0x26
+  book.write('01020600010003000000010206000100040000000a000000', 101, 'hex') // Blank D2, E2, EOF
+  await check('span.xls', legacy, 'ArrowRight')
+})
+
 test('isometric solids light the fill and pen without covering the background', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

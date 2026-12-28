@@ -1,3 +1,4 @@
+import type { Cell } from '../api.js'
 import { bidiScript } from '../render/bidi.js'
 import { readyFont } from '../fonts/ready.js'
 import {
@@ -171,6 +172,40 @@ export function wrapCell(
 }
 
 export const validIndex = (i: number, limit: number) => Number.isInteger(i) && i >= 0 && i < limit
+
+// Only adjacent blank cells with Center Across Selection extend a label.
+// Resolve after merges, ignoring hidden columns even if they contain data.
+// Remember hidden runs so a wide hidden region is walked only once.
+export function resolveCenters(
+  cells: Map<number, Cell>,
+  stride: number,
+  width: (col: number) => number,
+) {
+  const skip = new Map<number, number>()
+  for (const [index, cell] of cells) {
+    if (!cell.centerAcross) continue
+    const first = index % stride
+    if (cell.colSpan || !width(first)) {
+      delete cell.centerAcross
+      continue
+    }
+    if (cell.blank) continue
+    let next = first + 1
+    while (next < stride) {
+      if (!width(next)) {
+        const start = next
+        next = skip.get(start) ?? start + 1
+        while (next < stride && !width(next)) next++
+        skip.set(start, next)
+        continue
+      }
+      const candidate = cells.get(index + next - first)
+      if (!candidate?.blank || !candidate.centerAcross || candidate.colSpan) break
+      next++
+      cell.centerAcross = next - first
+    }
+  }
+}
 
 // SpreadsheetML readingOrder and the BIFF8 XF use the same values.
 export function readingOrder(style: Partial<CSSStyleDeclaration>, order: number) {

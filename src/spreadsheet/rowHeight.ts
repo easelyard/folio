@@ -162,6 +162,7 @@ export class WrappedRows {
     const ordinary = pending.length
     if (rotations.length) pending.push(...rotations)
     const measured = new Set<number>()
+    const widths = [0]
     const boxes: {
       row: number
       box: HTMLElement
@@ -181,7 +182,14 @@ export class WrappedRows {
       const rotation = cell && cellRotations.get(cell)
       if (rotated !== !!rotation) continue
       const budget = rotation ? this.oriented : wrap ? this.growth : this.siblings
-      const width = columnWidth(index % this.stride)
+      const col = index % this.stride
+      let width = columnWidth(col)
+      // Reuse cumulative widths across rows, including long hidden runs.
+      if (cell?.centerAcross && cell.centerAcross > 1) {
+        const end = col + cell.centerAcross
+        for (let i = widths.length - 1; i < end; i++) widths.push(widths[i] + columnWidth(i))
+        width = widths[end] - widths[col]
+      }
       // Merged content has no independent row height. Other unmerged
       // cells in that row can still supply a reliable wrap measurement.
       if (cell?.colSpan || cell?.rowSpan || cell?.covered) continue

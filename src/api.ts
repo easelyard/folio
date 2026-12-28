@@ -119,6 +119,8 @@ export interface Cell {
   general?: true
   numberKind?: 'number' | 'date' | 'invalid-date'
   style?: Partial<CSSStyleDeclaration>
+  /** Center the label over this many columns in sheet order. Cells stay independent. */
+  centerAcross?: number
   rowSpan?: number
   colSpan?: number
   covered?: boolean

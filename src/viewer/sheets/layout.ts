@@ -331,7 +331,7 @@ export function autoFit(
       if (index < first || index >= end || hiddenZeros.has(source)) continue
       const cell = gridCell(source)
       if (!cell.text) continue
-      const width = cols[col + (cell.colSpan ?? 1)] - cols[col]
+      const width = cols[col + (cell.centerAcross ?? cell.colSpan ?? 1)] - cols[col]
       const height = rows[row + (cell.rowSpan ?? 1)] - rows[row]
       if (!width || !height) continue
       const sizes = axis === 'row' ? rows : cols

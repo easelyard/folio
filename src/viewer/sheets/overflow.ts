@@ -35,7 +35,7 @@ export function overflowColumns(sheet: Sheet, cols: Float64Array) {
     const end = columns.at(-1) ?? frozen - 1
     return (row: number) => {
       const gaps: Gap[] = []
-      const blank = (i: number) => cols[i] < cols[i + 1] && unoccupied(sheet.cell(row, i))
+      const blank = (i: number) => cols[i] === cols[i + 1] || unoccupied(sheet.cell(row, i))
       function neighbor(edge: number, left: boolean) {
         if (edge < frozen || (!left && edge === sheet.columns - 1)) return []
         if (left && edge === frozen) return []
