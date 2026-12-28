@@ -1,4 +1,4 @@
-import { besideTables, floatingStory, type Exclusion } from './floatingTables.js'
+import { besideTables, floatingStory, floatingFrame, type Exclusion } from './floatingTables.js'
 import { paragraphFrames, placeFrame, type TextFrame } from './frames.js'
 import { drawingArea, drawingBands, drawingDepth, precedingText } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
@@ -252,7 +252,7 @@ function paginateBody(
     const vertical =
       !layout.styles.legacy && !columns && value(get(section.props, 'textDirection')) === 'tbRl'
     const textFrames = hasFrames && !columns ? paragraphFrames(section.content) : undefined
-    const wrapBody = !columns && (!!wrapped || vertical || !!hasFrames)
+    let wrapBody = !columns && (!!wrapped || vertical || !!hasFrames)
     const preservePictureSize = !columns && !vertical && !layout.styles.legacy
     const flow = { wrapBody, vertical, preservePictureSize }
     let frames = columns?.frames
@@ -698,7 +698,7 @@ function paginateBody(
       }
     }
 
-    function print(line: Line, offset = 0, paragraph = false) {
+    function print(line: Line, offset = 0, paragraph = false, shift = 0) {
       if (line.pageBreak) {
         // A continued note can already have opened the following page.
         if (y > page.start || !page.notes.length) advance(line.pageBreak !== 'column', true)
@@ -738,7 +738,7 @@ function paginateBody(
       }
       if (vertical && paragraph) lastColumn = { page, line, top: y, index: page.items.length }
       const placed = paragraph ? undefined : { items: page.items, start: page.items.length }
-      place(page, line.items, columnLeft() + (move?.x ?? 0), y + offset)
+      place(page, line.items, columnLeft() + shift + (move?.x ?? 0), y + offset)
       y += line.gridTail ? line.height : Math.min(line.height, full())
       reserve(notes.lines)
       const rest = continuations.get(line)
@@ -1121,14 +1121,20 @@ function paginateBody(
         (page.exclusions?.length ?? 0) >= 96
       )
         return false
-      // Keep the normal fragment and note machinery for tables that
-      // cannot float intact at their text anchor on this page.
       const top = y + (y > page.start ? after : 0)
-      let height = 0
-      for (const row of rows) {
-        height += row.height
-        if (row.breakHint || height + top > page.end - page.noteHeight) return false
+      const frame = floatingFrame(props, rows, sheet)
+      if (!frame) return false
+      const height = rows.reduce((sum, row) => sum + row.height, 0)
+      if (height + Math.max(top, frame.top(top)) > columnEnd() + 0.01) {
+        table(rows, frame)
+        if (block === section.content.at(-1) && !next) {
+          // A final floating table still needs an anchor paragraph.
+          const mark = layout.paragraph(block.ownerDocument.createElement('p'), content, pitch)
+          for (const line of mark.lines) print(line, 0, true)
+        }
+        return true
       }
+      if (rows.some((row) => row.breakHint)) return false
       const lines = rows.flatMap((row) => Array.from(splitRow(row, Infinity)))
       if (lines.some((line) => line.items.some((item) => item.kind === 'text' && item.note)))
         return false
@@ -1176,7 +1182,7 @@ function paginateBody(
       return true
     }
 
-    function table(rows: TableRow[]) {
+    function table(rows: TableRow[], frame?: ReturnType<typeof floatingFrame>) {
       if (y > page.start) y += after
       if (page.floatBottom) y = Math.max(y, page.floatBottom)
       after = 0
@@ -1191,19 +1197,30 @@ function paginateBody(
           for (const header of headers) {
             remaining -= header.items.length
             if (remaining < 0) throw Error('Document layout too large')
-            const { items, start } = print(header)!
+            const { items, start } = print(header, 0, false, frame?.x)!
             boundary(items, start, header.frameCount, true)
           }
       }
       // Keep the leading header block with the first legal body fragment.
-      if (!legacy && rows[0]?.header && y > page.start) {
+      if (!legacy && (frame || (rows[0]?.header && y > page.start))) {
         let need = 0
         for (const row of rows) {
           need += row.header ? row.height : rowStart(row, full() - need)
           if (!row.header) break
         }
-        if (need > available() + 0.01) advance()
+        if (frame) {
+          // Only the first fragment is displaced. If it cannot start at
+          // its anchor, retry the offset from the new page's text area.
+          let top = frame.top(y)
+          if (y > page.start && (top < y - 0.01 || top + need > columnEnd() + 0.01)) {
+            advance()
+            top = frame.top(y)
+          }
+          if (top + need <= columnEnd() + 0.01) y = Math.max(0, top)
+        } else if (need > available() + 0.01) advance()
       }
+      const firstPage = page,
+        firstTop = y
       let leading = true
       for (const row of rows) {
         leading &&= row.header
@@ -1233,7 +1250,7 @@ function paginateBody(
               line.height += overhang
             }
           }
-          const { items, start } = print(line)!
+          const { items, start } = print(line, 0, false, frame?.x)!
           boundary(items, start, line.frameCount)
           if (leading) {
             headers.push(line)
@@ -1242,6 +1259,20 @@ function paginateBody(
           fragment = fragments.next(full() - repeatHeight())
           if (!fragment.done) next(fragment.value.height)
         }
+      }
+      if (frame) {
+        // Text can wrap beside the final fragment. Reuse the paragraph
+        // band fitter where there is a full quarter inch for text.
+        const top = firstPage === page ? firstTop : page.start
+        const box = frame.finish(top, y)
+        ;(page.exclusions ??= []).push(box)
+        if (Math.max(box.left, content - box.right) > 24 && (page.drawings?.length ?? 0) < 96) {
+          ;(page.drawings ??= []).push(box)
+          wrapBody = flow.wrapBody = true
+          layout.columnStyles ??= new WeakMap()
+        }
+        page.floatBottom = Math.max(page.floatBottom ?? 0, box.bottom)
+        y = top
       }
     }
 

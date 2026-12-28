@@ -1790,6 +1790,47 @@ test('Word wraps hyphens across formatted runs in paragraphs and table cells', a
   }
 })
 
+test('Word offsets only the first floating table fragment and wraps beside the last', async (t) => {
+  const page = await openPage(t)
+  const p = (text) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
+    w:line="360" w:lineRule="exact"/></w:pPr>
+    <w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
+  // Ten lines per page. The 10 pt offset after Z leaves seven lines
+  // below H. Its continuation can hold nine and fills the second page.
+  for (const [width, tail] of [
+    [5400, p('X')],
+    [10800, p('X')],
+    [10800, ''],
+  ]) {
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p('Z')}<w:tbl><w:tblPr>
+        <w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="200" w:rightFromText="142"/>
+        <w:tblW w:type="dxa" w:w="${width}"/><w:tblLayout w:type="fixed"/>
+      </w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>
+      <w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc>${p('H')}</w:tc></w:tr>
+      <w:tr><w:tc>${p('abcdefghijklmnop')}</w:tc></w:tr></w:tbl>${tail}
+      <w:sectPr><w:pgSz w:w="12240" w:h="5040"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+    })
+    const pages = await render(page, doc)
+    const narrow = width === 5400
+    assert.deepEqual(pages.map(selected), [
+      'ZHabcdefg',
+      ...(narrow ? ['HhijklmnopX'] : ['Hhijklmnop', tail ? 'X' : '']),
+    ])
+    const [z, h] = pages[0]
+    assert.ok(Math.abs((h.y - z.y) * 0.75 - 28) < 0.1)
+    assert.ok(Math.abs(pages[1][0].y - z.y) < 0.1)
+    if (narrow) {
+      const x = pages[1].at(-1)
+      assert.ok(Math.abs(x.y - z.y) < 0.1)
+      assert.ok(Math.abs(x.x * 0.75 - 313.85) < 0.1)
+    }
+  }
+})
+
 test('Word paints complete table rules at page breaks and below repeated headers', async (t) => {
   const page = await openPage(t)
   const rules = ['top', 'bottom', 'insideH']

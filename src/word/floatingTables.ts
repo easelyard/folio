@@ -1,4 +1,5 @@
 import type { Item, Line } from './model.js'
+import type { TableRow } from './table.js'
 import { twips, value } from './styles.js'
 
 export interface FloatingTable {
@@ -67,6 +68,63 @@ export function besideTables(line: Line, y: number, width: number, areas: Exclus
   }
 }
 
+function floatingBounds(props: Element, left: number, right: number, sheet: Sheet, wrap = true) {
+  const page = value(props, 'horzAnchor') === 'page'
+  // Older decorations align their outside text margins, while the
+  // body still avoids the full table, including those margins.
+  const inset = wrap ? 0 : Math.max(0, -left)
+  const edge = left + inset
+  const room = (page ? sheet.width : sheet.content) - (right - left) + (wrap ? -1 : 2 * inset)
+  const align = value(props, 'tblpXSpec')
+  const x =
+    (page ? -sheet.left : 0) -
+    edge +
+    (align === 'center'
+      ? room / 2
+      : align === 'right'
+        ? room
+        : align === 'left'
+          ? 0
+          : twips(value(props, 'tblpX'), edge))
+  // Word includes an outer pixel in the horizontal wrapping frame.
+  const box = {
+    left: left + x - twips(value(props, 'leftFromText')),
+    // Even a zero right gutter leaves half a point before the text.
+    right: right + x + 1 + Math.max(10 / 15, twips(value(props, 'rightFromText'))),
+    top: 0,
+    bottom: 0,
+  }
+  return { x, box }
+}
+
+// Keep the same horizontal position for all fragments. A row may
+// skip some grid columns, so use the union of the outer cells.
+export function floatingFrame(props: Element, rows: TableRow[], sheet: Sheet) {
+  let left = Infinity,
+    right = -Infinity
+  for (const row of rows) {
+    const first = row.cells[0],
+      last = row.cells.at(-1)
+    if (first && last) {
+      left = Math.min(left, first.x)
+      right = Math.max(right, last.x + last.width)
+    }
+  }
+  if (right <= left) return
+  const { box, x } = floatingBounds(props, left, right, sheet)
+  if (box.right <= 0 || box.left >= sheet.content) return
+  const anchor = value(props, 'vertAnchor'),
+    offset = twips(value(props, 'tblpY'))
+  const top = (cursor: number) =>
+    (anchor === 'page' ? 0 : anchor === 'margin' ? sheet.top : cursor) + offset
+  const finish = (start: number, end: number) => {
+    box.top = start - twips(value(props, 'topFromText'))
+    box.bottom = end + twips(value(props, 'bottomFromText'))
+    return box
+  }
+  return { x, top, finish }
+}
+
 export function floatingStory(
   lines: Line[],
   tables: FloatingTable[],
@@ -90,34 +148,10 @@ export function floatingStory(
       height += row.height
     }
     if (right < left) left = right = 0
-    const page = value(props, 'horzAnchor') === 'page'
-    // Older decorations align their outside text margins, while the
-    // body still avoids the full table, including those margins.
-    const inset = wrap ? 0 : Math.max(0, -left)
-    const edge = left + inset
-    const room = (page ? sheet.width : sheet.content) - (right - left) + (wrap ? -1 : 2 * inset)
-    const align = value(props, 'tblpXSpec')
-    const x =
-      (page ? -sheet.left : 0) -
-      edge +
-      (align === 'center'
-        ? room / 2
-        : align === 'right'
-          ? room
-          : align === 'left'
-            ? 0
-            : twips(value(props, 'tblpX'), edge))
+    const { x, box } = floatingBounds(props, left, right, sheet, wrap)
     const anchor = value(props, 'vertAnchor')
     const offset = twips(value(props, 'tblpY'))
     const nominal = starts[at] + offset
-    // Word includes an outer pixel in the horizontal wrapping frame.
-    const box = {
-      left: left + x - twips(value(props, 'leftFromText')),
-      // Even a zero right gutter leaves half a point before the text.
-      right: right + x + 1 + Math.max(10 / 15, twips(value(props, 'rightFromText'))),
-      top: 0,
-      bottom: 0,
-    }
     return { props, rows, x, height, box, anchor, nominal, offset, at, y: 0 }
   })
   // Before Word 2013 the decoration can overprint its surrounding text.
