@@ -235,6 +235,34 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
       at('June').x,
       at('3.95').x + at('3.95').width - at('4').x - at('4').width / 2,
     ]
+    // The numeric labels would fall below the chart. Once the
+    // outer rectangle moves, the long category gets a smaller budget.
+    const long = '公園と観光施設'.repeat(6)
+    const inner = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">
+      <chart><plotArea><layout><manualLayout><layoutTarget val="inner"/><xMode val="edge"/><yMode val="edge"/>
+      <x val=".7"/><y val=".135"/><w val=".275"/><h val=".84"/></manualLayout></layout>
+      <barChart><barDir val="bar"/><ser>
+      <cat><strLit><pt idx="0"><v>${long}</v></pt><pt idx="1"><v>北</v></pt></strLit></cat>
+      <val><numLit><pt idx="0"><v>170</v></pt><pt idx="1"><v>75</v></pt></numLit></val></ser>
+      <axId val="1"/><axId val="2"/></barChart>
+      <catAx><axId val="1"/><scaling><orientation val="maxMin"/></scaling><majorTickMark val="none"/>
+      <txPr><p><pPr><defRPr sz="1100"><latin typeface="Noto Sans JP"/></defRPr></pPr></p></txPr></catAx>
+      <valAx><axId val="2"/><majorTickMark val="none"/><tickLblPos val="high"/>
+      <txPr><p><pPr><defRPr sz="1200"><latin typeface="Noto Sans JP"/></defRPr></pPr></p></txPr></valAx>
+      </plotArea></chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    page.items = []
+    await drawChart(page, {}, inner, {}, 840, 480, {}, undefined, 'worksheet')
+    const corner = [at('0').x + at('0').width / 2, at('0').y, !!at('180'), !!at(long.slice(0, 21))]
+    // Factor offsets are relative to a centered inner rectangle.
+    inner.querySelector('xMode').setAttribute('val', 'factor')
+    inner.querySelector('x').setAttribute('val', '.2')
+    inner.querySelector('y').setAttribute('val', '.04')
+    page.items = []
+    await drawChart(page, {}, inner, {}, 840, 480, {}, undefined, 'worksheet')
+    const relative = at('0').x + at('0').width / 2
     const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
@@ -250,6 +278,8 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
         side,
         clipped,
         crossing,
+        corner,
+        relative,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -265,6 +295,12 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
     tickY > 250 && categoryX > 500 && Math.abs(labelEnd + 8) < 0.1,
     legend.crossing.join(', '),
   )
+  const [start, bottom, refit, wrapped] = legend.corner
+  assert.ok(
+    Math.abs(start - 500) < 0.5 && bottom < 470 && refit && wrapped,
+    legend.corner.join(', '),
+  )
+  assert.ok(Math.abs(legend.relative - 840 * (0.2 + (1 - 0.275) / 2)) < 0.1)
   assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)

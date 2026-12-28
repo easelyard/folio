@@ -227,17 +227,12 @@ export function valueAxes(
     ) {
       // Horizontal axes fit the authored inner width. Vertical axes keep
       // the density selected before the manual rectangle is applied.
-      const fit = numericIntervals(
-        ctx,
-        group.axis,
-        axisSize,
-        horizontal ? (ctx.fixedCategory?.width ?? width) : height,
-        horizontal,
-      )
-      axes.set(
-        group.axis,
-        scale(group.axis, values, { format, percent, slide: { fit, category: true } }),
-      )
+      const plan = (span: number) => {
+        const fit = numericIntervals(ctx, group.axis, axisSize, span, horizontal)
+        return scale(group.axis, values, { format, percent, slide: { fit, category: true } })
+      }
+      axes.set(group.axis, plan(horizontal ? (ctx.fixedCategory?.width ?? width) : height))
+      if (ctx.worksheet && ctx.fixedCategory && horizontal) refit.set(group.axis, plan)
       continue
     }
     if (automatic && (ctx.autoPlot || related.every((g) => g.type === 'scatter'))) {

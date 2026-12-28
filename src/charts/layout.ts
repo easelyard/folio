@@ -21,6 +21,81 @@ function outsideDepth(depth: number, length: number, cross: number) {
   return cross === 1 ? 0 : Math.max(0, (depth - (length + 6 * pt) * cross) / (1 - cross))
 }
 
+// Keep endpoint margins consistent with the digit width used for
+// the major unit, including when a fallback font is wider.
+function endpointWidth(ticks: ReturnType<typeof classicTicks>, text: string, digit?: number) {
+  const rest = digit ? text.replace(/\d/g, '') : text
+  return ticks.measure(rest) + (digit ?? 0) * (text.length - rest.length)
+}
+
+// An authored inner bar plot can still overrun the chart once the
+// axis labels are included. First infer that outer rectangle. When
+// the frame must move, fit the axes again against the adjusted width.
+function manualBars(
+  ctx: ChartContext,
+  cat: NodeRef,
+  ticks: ReturnType<typeof classicTicks>,
+  right: number,
+  bottom: number,
+) {
+  const box = ctx.fixedCategory
+  if (!box) return
+  const authored = get(ctx.chart, 'plotArea', 'layout', 'manualLayout')
+  if (val(authored, 'wMode') === 'edge' || val(authored, 'hMode') === 'edge') return
+  const { w, h, count } = ctx
+  const edge = 6 * pt
+  const side = edge + ticks.sideSpace
+  const end = edge + right / 2
+  const below = edge + bottom
+  const firstOnTop = val(get(cat, 'scaling'), 'orientation') === 'maxMin'
+  const interval = categoryInterval(cat, count)
+  // The end overhang uses the measured width of the equal category
+  // slots. The number of rows is bounded by their vertical spacing.
+  function measure(span: number, across: number, height: number) {
+    const step = interval.fit(height, ticks.cell)
+    const last = count - 1 - ((count - 1) % step)
+    const captions = new Map<number, ReturnType<typeof sideLines>>()
+    let left = 0,
+      top = 0
+    for (let i = 0; i < count && i / step < 1000; i += step) {
+      const text = ctx.category(i)
+      const fitted = sideLines(text, span - side, (height * step) / count, ticks)
+      if (fitted.lines.length > 1 || fitted.lines[0] !== text) captions.set(i, fitted)
+      left = Math.max(left, fitted.width + side)
+      if (i === (firstOnTop ? 0 : last)) {
+        // The end caption can extend beyond its half slot.
+        const offset = firstOnTop ? 0.5 : count - last - 0.5
+        top = Math.max(
+          0,
+          edge + (fitted.lines.length * fitted.pitch) / 2 - (across * offset) / count,
+        )
+      }
+    }
+    return { captions, left, top }
+  }
+  // A factor offsets the centered rectangle. Edge mode is measured
+  // from the chart origin instead. Both use chart-relative units.
+  const left = box.x + (val(authored, 'xMode') === 'edge' ? 0 : (w - box.width) / 2)
+  const top = box.y + (val(authored, 'yMode') === 'edge' ? 0 : (h - box.height) / 2)
+  const initial = measure(Math.min(left, w / 2), box.width, box.height)
+  const x = left - initial.left,
+    y = top - initial.top
+  const width = Math.min(w, box.width + initial.left + end)
+  const height = Math.min(h, box.height + initial.top + below)
+  const l = Math.min(w - width, Math.max(0, x))
+  const t = Math.min(h - height, Math.max(0, y))
+  if (x === l && y === t)
+    return { rect: { ...box, x: left, y: top }, captions: initial.captions, length: box.width }
+  const next = measure(width / 2, width, height - below)
+  const rect = {
+    x: l + next.left,
+    y: t + next.top,
+    width: width - next.left - end,
+    height: height - next.top - below,
+  }
+  if (rect.width >= 8 && rect.height > 0) return { rect, captions: next.captions, length: width }
+}
+
 export type Plot = NonNullable<ReturnType<typeof layoutPlot>>
 export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const { groups, size, textSize, c, categories, w, h, epoch, chart, theme, count } = ctx
@@ -81,6 +156,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     if (reversed && axis === first?.axis) return val(cat, 'crosses') !== 'max'
     return val(axis, 'axPos') === (horizontal ? 't' : 'r')
   }
+  let manual: ReturnType<typeof manualBars>
   let sideCaptions: Map<number, ReturnType<typeof sideLines>> | undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
@@ -184,6 +260,32 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       if (horizontal) {
         const height = sin * longest + cos * cell
         const depth = hidden ? 0 : (ticks?.depth(height) ?? height + axisSize * 0.5)
+        // For an unrotated pair with bottom ticks, recover the outer
+        // frame before fitting the horizontal scale.
+        const standardSide =
+          !highCategory() &&
+          base === 0 &&
+          !high &&
+          !hidden &&
+          !angle &&
+          !axisAngle(cat) &&
+          !catTitle &&
+          !extra
+        if (
+          ctx.worksheet &&
+          flat &&
+          ctx.fixedCategory &&
+          catTicks &&
+          ticks &&
+          count &&
+          axes.size === 1 &&
+          standardSide
+        ) {
+          const text = formatted(domain.ticks.at(-1)!, domain.format, epoch)
+          const digit = ctx.tickDigit(axisSize, ticks.bold, ticks.rp)
+          const end = endpointWidth(ticks, text, digit)
+          manual = manualBars(ctx, cat, catTicks, end, depth)
+        }
         if (high) t += depth + extra
         else b -= depth + extra
       } else if (high) r -= span + extra
@@ -192,7 +294,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         l += outsideDepth(span, r - l, cross) + extra
       }
     }
-    if (horizontal) reserveSide()
+    if (manual) sideCaptions = manual.captions
+    else if (horizontal) reserveSide()
   }
   const crossing = val(first?.axis, 'crossBetween')
   // Dates on a classic line axis use the endpoint ticks. A column
@@ -273,7 +376,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       b -= Math.max(0, (labels.depth - base * (b - t)) / (1 - base))
     } else if (!inward || base !== 1 || catPos !== 'nextTo') b -= labels.depth
   }
-  const rect = ctx.fixedCategory ?? ctx.innerPlot?.({ l, r, t, b })
+  const rect = manual?.rect ?? ctx.fixedCategory ?? ctx.innerPlot?.({ l, r, t, b })
   if (rect) {
     l = rect.x
     t = rect.y
@@ -305,7 +408,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   if (r - l < 8 || (!compact && b - t < 8)) return
   let width = r - l,
     height = Math.max(0, b - t)
-  for (const [axis, plan] of refit) axes.set(axis, plan(horizontal ? width : height))
+  for (const [axis, plan] of refit)
+    axes.set(axis, plan(horizontal ? (manual?.length ?? width) : height))
   if (first && refit.has(first.axis)) base = crossingBase()
   for (const g of cartesian)
     if (g.numeric && !xDomain.has(g.category)) {
@@ -350,8 +454,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       const slot = (alongX ? width : height) / Math.max(2, slots)
       // Keep the same fallback digit width used to choose the major unit.
       const text = formatted(value, domain.format, epoch)
-      const rest = digit ? text.replace(/\d/g, '') : text
-      const measured = ticks.measure(rest) + (digit ?? 0) * (text.length - rest.length)
+      const measured = endpointWidth(ticks, text, digit)
       const length = ctx.xy ? measured : Math.min(slot, measured)
       if (alongX) {
         // A tilted XY label reserves a cell at the start of the

@@ -67,6 +67,14 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
     cell,
     pitch:
       ctx.worksheet && category ? size * ctx.lineCell(size, text.bold, text.rp, {}).leading : cell,
+    // A rounded CSS font size can add a whole extra glyph at the
+    // wrap threshold. Measure long Asian captions at an integral em.
+    captionWidth: (textValue: string) =>
+      (ctx.measure(textValue, 512, text.bold, text.rp) * size) / 512,
+    asianPitch:
+      ctx.worksheet && category
+        ? size * ctx.lineCell(size, text.bold, text.rp, { eastAsian: true }).leading
+        : cell,
     baseline: size * ascent - cell / 2,
     gap,
     side,
@@ -162,7 +170,9 @@ export function sideLines(
   height: number,
   ticks: ReturnType<typeof classicTicks>,
 ) {
-  const { measure, pitch } = ticks
+  const asian = east.test(text)
+  const measure = asian ? ticks.captionWidth : ticks.measure
+  const pitch = asian ? ticks.asianPitch : ticks.pitch
   const max = Math.max(1, Math.min(64, Math.floor(height / pitch)))
   const authored = text.split(/\r\n?|\n/, max + 1)
   let extra = max - authored.length
@@ -176,10 +186,15 @@ export function sideLines(
   if (trim) {
     const tail = lines[last]
     lines.length = last + 1
-    const span = width - measure('…')
-    lines[last] = wrapCaption(tail, span, 2, measure, true)[0] + '…'
+    const span = width - (asian ? ticks.size : measure('…'))
+    lines[last] = (span > 0 ? wrapCaption(tail, span, 2, measure, true)[0] : '') + '…'
   }
   const widest = Math.max(...lines.map(measure))
+  // A single clipped row can extend its ellipsis into the gap.
+  if (trim && lines.length === 1) {
+    const body = measure(lines[0].slice(0, -1))
+    return { lines, pitch, anchor: 2 * body - widest, width: body }
+  }
   const anchor = trim ? measure(lines[0]) : widest
   return { lines, pitch, anchor, width: (widest + anchor) / 2 }
 }
