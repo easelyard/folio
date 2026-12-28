@@ -1,5 +1,5 @@
 import type { Picture, SheetTarget } from '../../api.js'
-import { paneBox, spans, type Span, type Viewport } from './panes.js'
+import { paneBox, spans, type Pane, type Span, type Viewport } from './panes.js'
 
 interface Piece {
   canvas: HTMLCanvasElement
@@ -108,26 +108,31 @@ export function pictureLayer(
   }
 
   function draw(
-    nodes: DocumentFragment,
+    pane: Pane,
     pictures: Picture[],
     cols: Float64Array,
     rows: Float64Array,
     viewport: Viewport,
     hit?: Picture,
   ) {
-    const { edge, dx, dy, width, height, gutter, top, frozenWidth, frozenHeight } = viewport
+    const { edge, gutter, top, frozenWidth, frozenHeight } = viewport
     visible.clear()
     for (const pic of pictures) {
       const left = cols[pic.col] + pic.x,
         upper = rows[pic.row] + pic.y
-      const horizontal = spans(left, pic.width, frozenWidth, dx, width - gutter)
-      if (!horizontal) continue
-      const vertical = spans(upper, pic.height, frozenHeight, dy, height - top)
-      if (!vertical) continue
+      if (
+        left >= viewport.right ||
+        upper >= viewport.bottom ||
+        (left >= frozenWidth && left + pic.width <= viewport.left) ||
+        (upper >= frozenHeight && upper + pic.height <= viewport.upper)
+      )
+        continue
+      const horizontal = spans(left, pic.width, frozenWidth)
+      const vertical = spans(upper, pic.height, frozenHeight)
       visible.add(pic)
       const view = load(pic)
       if (view.failed) continue
-      // Scrolling to the origin or disabling a pane can change the crop.
+      // Zoom or a smaller viewport can disable a frozen pane.
       const split =
         (horizontal[0].size < pic.width ? 1 : 0) + (vertical[0].size < pic.height ? 2 : 0)
       if (view.split !== split) {
@@ -142,15 +147,15 @@ export function pictureLayer(
           // A translated full-size canvas would extend the scroll range.
           // Keep a single unwrapped canvas for uncropped pictures.
           let element: HTMLElement = canvas
-          if (split || x.clip || y.clip) {
+          if (split) {
             element = paneBox('picture-clip', x, y)
-            canvas.style[edge] = piece.left - x.clip + 'px'
-            canvas.style.top = piece.top - y.clip + 'px'
+            canvas.style[edge] = piece.left + 'px'
+            canvas.style.top = piece.top + 'px'
             element.append(canvas)
           }
-          element.style[edge] = gutter + left + x.offset + x.shift + x.clip + 'px'
-          element.style.top = top + upper + y.offset + y.shift + y.clip + 'px'
-          nodes.append(element)
+          element.style[edge] = gutter + left + x.offset + 'px'
+          element.style.top = top + upper + y.offset + 'px'
+          pane(left + x.offset < frozenWidth, upper + y.offset < frozenHeight).append(element)
         }
     }
     // A drawing can scroll out of view while its labels are still loading.

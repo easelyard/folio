@@ -526,13 +526,36 @@ nav {
   direction: ltr;
   text-align: left;
   position: relative;
+  display: grid;
+  grid-template: 100% / 100%;
   font:
     14px/1.2 Arial,
     'Microsoft YaHei',
     sans-serif;
   color: black;
 }
-.grid > *,
+.pane {
+  grid-area: 1 / 1;
+  position: sticky;
+  background: white;
+}
+.pane.fixed-x {
+  left: 0;
+  width: var(--fixed-width);
+  justify-self: start;
+}
+.sheet[dir='rtl'] .fixed-x {
+  left: auto;
+  right: 0;
+  justify-self: end;
+}
+.pane.fixed-y {
+  top: 0;
+  height: var(--fixed-height);
+  align-self: start;
+}
+.pane > *,
+.grid.measure > *,
 .merge-clip > .cell {
   position: absolute;
   overflow: hidden;
@@ -598,9 +621,6 @@ nav {
   place-items: center;
   color: #55617b;
   user-select: none;
-}
-.grid .axis.pinned {
-  z-index: 9;
 }
 .grid.no-lines .cell:not(.hit) {
   box-shadow: none;

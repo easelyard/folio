@@ -19,7 +19,7 @@ import {
   type Axis,
 } from './layout.js'
 import { overflowColumns, textOverflow } from './overflow.js'
-import { clipMerge, type Viewport } from './panes.js'
+import { bufferedView, clipMerge, sheetPanes, type Viewport } from './panes.js'
 import { pictureLayer } from './pictures.js'
 import { separator } from './resize.js'
 import { fitDiagonals, orientLabel, type Diagonal } from './orientation.js'
@@ -92,6 +92,7 @@ export function sheetReader(
   grid.className = 'grid'
   grid.setAttribute('role', 'grid')
   stage.replaceChildren(grid)
+  const { pane, commit } = sheetPanes(grid)
   let sheet: Sheet,
     drawings: Sheet['pictures'],
     rows: Float64Array,
@@ -100,7 +101,6 @@ export function sheetReader(
     scale = 1,
     active = 0,
     selected: { row: number; col: number } | undefined,
-    frame = 0,
     found: CellHit | undefined
   const gutter = 51,
     top = 29
@@ -121,30 +121,33 @@ export function sheetReader(
   // from zero, so convert only when reading or writing the viewport.
   const horizontal = (x: number) => (sheet.rightToLeft ? -x : x)
   const pictures = pictureLayer(targetLabel, follow)
-  const draw = (sameSheet = true) => {
+  let painted: Viewport | undefined
+  function draw(reason: 'scroll' | 'switch' | 'update' = 'update') {
     const dx = horizontal(stage.scrollLeft) / scale,
       dy = stage.scrollTop / scale
-    const width = stage.clientWidth / scale,
-      height = stage.clientHeight / scale
     const fx = frozenColumns()
     const fy = frozenRows()
-    const x = range(cols, fx, dx, width)
-    const y = range(rows, fy, dy, height)
     const edge = sheet.rightToLeft ? 'right' : 'left'
-    const viewport: Viewport = {
-      edge,
-      dx,
-      dy,
-      width,
-      height,
-      gutter,
-      top,
-      frozenWidth: cols[fx],
-      frozenHeight: rows[fy],
-    }
-    const nodes = document.createDocumentFragment()
+    const viewport = bufferedView(
+      {
+        edge,
+        gutter,
+        top,
+        frozenWidth: cols[fx],
+        frozenHeight: rows[fy],
+        left: dx + cols[fx],
+        upper: dy + rows[fy],
+        right: dx + Math.max(0, stage.clientWidth / scale - gutter),
+        bottom: dy + Math.max(0, stage.clientHeight / scale - top),
+      },
+      reason === 'scroll' ? painted : undefined,
+    )
+    if (!viewport) return
+    const x = range(cols, fx, viewport.left, viewport.right)
+    const y = range(rows, fy, viewport.upper, viewport.bottom)
     const diagonals: Diagonal[] = []
     const cell = (
+      nodes: DocumentFragment,
       kind: string,
       l: number,
       t: number,
@@ -210,15 +213,16 @@ export function sheetReader(
         else if (spill) occupied = cols[col + 1] + spill.after
         if (
           col >= fx &&
-          (cols[col] - (spill?.before ?? 0) >= dx + width ||
-            cols[col] + available + (spill?.after ?? 0) <= dx + cols[fx])
+          (cols[col] - (spill?.before ?? 0) >= viewport.right ||
+            cols[col] + available + (spill?.after ?? 0) <= viewport.left)
         )
           continue
         const modelSize = !!rotation || !!fit?.scale || data?.style?.whiteSpace === 'pre-wrap'
         const el = cell(
+          pane(col < fx, row < fy),
           'cell',
-          gutter + cols[col] + (col < fx ? dx : 0),
-          top + rows[row] + (row < fy ? dy : 0),
+          gutter + cols[col],
+          top + rows[row],
           w,
           h,
           '',
@@ -291,12 +295,9 @@ export function sheetReader(
           text.style.zIndex = '1'
           text.append(...el.childNodes)
           el.append(text)
-        } else
-          el.style.zIndex = String(
-            (col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill || across ? 1 : 0),
-          )
+        } else if (spill || across) el.style.zIndex = '1'
         // Keep one interactive cell and split only the ink at a frozen edge.
-        if (across && col < fx && dx && cols[col] + across > cols[fx]) {
+        if (across && col < fx && cols[col] + across > cols[fx]) {
           const cut = cols[fx] - cols[col]
           const clip = document.createElement('span')
           clip.className = 'center-clip'
@@ -304,22 +305,21 @@ export function sheetReader(
           clip.style.width = cut + 'px'
           el.replaceChildren(clip)
           clip.append(box)
-          if (cut + dx < across) {
-            const part = cell(
-              'center-clip',
-              gutter + cols[fx] + dx,
-              top + rows[row] + (row < fy ? dy : 0),
-              across - cut - dx,
-              h,
-              '',
-              modelSize,
-            )
-            part.setAttribute('aria-hidden', 'true')
-            part.style.zIndex = row < fy ? '5' : '1'
-            const copy = box.cloneNode(true) as HTMLElement
-            copy.style[edge] = -(cut + dx) + 'px'
-            part.append(copy)
-          }
+          const part = cell(
+            pane(false, row < fy),
+            'center-clip',
+            gutter + cols[fx],
+            top + rows[row],
+            across - cut,
+            h,
+            '',
+            modelSize,
+          )
+          part.setAttribute('aria-hidden', 'true')
+          part.style.zIndex = '1'
+          const copy = box.cloneNode(true) as HTMLElement
+          copy.style[edge] = -cut + 'px'
+          part.append(copy)
         }
         el.title = original?.text ?? ''
         const isSelected = selected?.row === row && selected.col === col
@@ -327,11 +327,11 @@ export function sheetReader(
         if (found?.index === active && found.row === row && found.col === col)
           el.classList.add('hit')
         if (
-          (dx && col < fx && right > viewport.frozenWidth) ||
-          (dy && row < fy && bottom > viewport.frozenHeight)
+          (col < fx && right > viewport.frozenWidth) ||
+          (row < fy && bottom > viewport.frozenHeight)
         )
           clipMerge(
-            nodes,
+            pane,
             el,
             { row, col, left: cols[col], upper: rows[row], w, h },
             viewport,
@@ -346,9 +346,10 @@ export function sheetReader(
         if (isSelected) el.setAttribute('aria-selected', 'true')
       }
     }
-    let focused = sameSheet && grid.contains(document.activeElement) ? document.activeElement : null
+    let focused =
+      reason !== 'switch' && grid.contains(document.activeElement) ? document.activeElement : null
     pictures.draw(
-      nodes,
+      pane,
       drawings,
       cols,
       rows,
@@ -357,31 +358,34 @@ export function sheetReader(
     )
     for (const r of y)
       cell(
-        'axis' + (r < fy ? ' pinned' : ''),
-        dx,
-        top + rows[r] + (r < fy ? dy : 0),
+        pane(true, r < fy),
+        'axis',
+        0,
+        top + rows[r],
         gutter,
         rows[r + 1] - rows[r],
         r + 1,
       ).append(separator('row', r, rows[r + 1] - rows[r], scale, resizeAxis))
     for (const c of x)
       cell(
-        'axis' + (c < fx ? ' pinned' : ''),
-        gutter + cols[c] + (c < fx ? dx : 0),
-        dy,
+        pane(c < fx, true),
+        'axis',
+        gutter + cols[c],
+        0,
         cols[c + 1] - cols[c],
         top,
         columnName(c),
       ).append(separator('column', c, cols[c + 1] - cols[c], scale, resizeAxis, sheet.rightToLeft))
-    cell('axis corner', dx, dy, gutter, top, '')
+    cell(pane(true, true), 'axis corner', 0, 0, gutter, top, '')
+    commit(viewport)
+    painted = viewport
     // Pictures reuse their canvas. Separators are recreated for the current size.
     if (focused instanceof HTMLElement && focused.classList.contains('divider-handle')) {
       const axis = focused.classList.contains('column') ? 'column' : 'row'
-      focused = nodes.querySelector(
+      focused = grid.querySelector(
         '.divider-handle.' + axis + '[data-index="' + Number(focused.dataset.index) + '"]',
       )
     }
-    grid.replaceChildren(nodes)
     fitDiagonals(diagonals)
     if (focused instanceof HTMLElement && grid.contains(focused))
       focused.focus({ preventScroll: true })
@@ -401,7 +405,7 @@ export function sheetReader(
     showValue()
     measure()
     stage.scrollTo(0, 0)
-    draw(sameSheet)
+    draw(sameSheet ? 'update' : 'switch')
     onZoom(active, scale)
   }
   function measure() {
@@ -505,17 +509,14 @@ export function sheetReader(
   }
   open(doc.activeSheet ?? 0)
   // Replacing a captured handle would discard the rest of its drag.
-  const refresh = () => {
+  function refresh(event?: Event) {
     const handle = grid.querySelector('.divider-handle.dragging')
     if (handle) handle.addEventListener('lostpointercapture', refresh, { once: true })
-    else draw()
+    else draw(event?.type === 'scroll' ? 'scroll' : 'update')
   }
-  const resize = new ResizeObserver(refresh)
+  const resize = new ResizeObserver(() => refresh())
   resize.observe(stage)
-  stage.onscroll = () => {
-    cancelAnimationFrame(frame)
-    frame = requestAnimationFrame(refresh)
-  }
+  stage.onscroll = refresh
   return {
     go: open,
     zoom(value) {
@@ -546,7 +547,6 @@ export function sheetReader(
       select(hit.row, hit.col, !picture)
     },
     destroy() {
-      cancelAnimationFrame(frame)
       resize.disconnect()
       stage.classList.remove('sheet')
       if (originalDirection === null) stage.removeAttribute('dir')

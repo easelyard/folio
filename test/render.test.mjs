@@ -962,13 +962,13 @@ test('worksheet direction keeps cell reading order and physical alignment indepe
         '<styleSheet><cellXfs><xf/><xf><alignment readingOrder="1"/></xf><xf><alignment readingOrder="2"/></xf></cellXfs></styleSheet>',
       ),
       'xl/a.xml':
-        strToU8(`<worksheet><sheetViews><sheetView rightToLeft="1"><pane state="frozen" xSplit="1"/></sheetView></sheetViews>
+        strToU8(`<worksheet><sheetViews><sheetView rightToLeft="1"><pane state="frozen" xSplit="1" ySplit="1"/></sheetView></sheetViews>
       <sheetData><row r="1">
       <c r="A1" t="str" s="2"><v>A אב</v></c>
       <c r="B1" t="str" s="1"><v>אב A</v></c>
       <c r="C1" t="str"><v>אב A</v></c>
       <c r="D1" t="str"><v>١٢٣ مثال</v></c>
-      <c r="Z1"><v>42</v></c></row></sheetData></worksheet>`),
+      <c r="Z1"><v>42</v></c></row><row r="80"><c r="Z80"><v>80</v></c></row></sheetData></worksheet>`),
     }),
   )
   assert.deepEqual(await style(at(0)), ['rtl', 'left'])
@@ -984,9 +984,26 @@ test('worksheet direction keeps cell reading order and physical alignment indepe
   await page.locator('.column[data-index="0"]').press('ArrowLeft')
   const wider = await box(0)
   assert.ok(wider.width > start.width && wider.x < start.x)
-  await page.locator('#stage').evaluate((stage) => {
-    stage.scrollLeft = -300
+  // Check both axes synchronously, before a scroll listener can repaint.
+  const stage = page.locator('#stage')
+  const pinned = await stage.evaluate((stage) => {
+    const cell = stage.querySelector('.cell[data-col="0"][data-row="0"]')
+    const header = stage.querySelector('.corner')
+    const positions = () =>
+      [cell, header].map((el) => {
+        const { x, y } = el.getBoundingClientRect()
+        return [x, y]
+      })
+    const before = positions()
+    stage.scrollTo(-300, 240)
+    return { before, after: positions(), x: stage.scrollLeft, y: stage.scrollTop }
   })
+  assert.equal(pinned.x, -300)
+  assert.equal(pinned.y, 240)
+  assert.deepEqual(pinned.after, pinned.before)
+  // B1 can remain buffered just outside the viewport, but not at the far end.
+  await stage.evaluate((stage) => stage.scrollTo(-stage.scrollWidth, stage.scrollHeight))
+  await at(25, 79).waitFor()
   await page.waitForFunction(() => document.querySelector('.cell[data-col="1"]') === null)
   assert.equal((await box(0)).x, wider.x)
 

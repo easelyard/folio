@@ -12,17 +12,17 @@ export function offsets(length: number, size: (index: number) => number) {
 }
 
 // Collect visible and frozen cells without expanding a sparse sheet to a DOM table.
-export function range(offsets: Float64Array, fixed: number, start: number, extent: number) {
+export function range(offsets: Float64Array, fixed: number, start: number, end: number) {
   let lo = fixed,
     hi = offsets.length - 1
   while (lo < hi) {
     const m = (lo + hi) >> 1
-    if (offsets[m + 1] <= start + offsets[fixed]) lo = m + 1
+    if (offsets[m + 1] <= start) lo = m + 1
     else hi = m
   }
   const result: number[] = []
   for (let i = 0; i < fixed; i++) if (offsets[i + 1] > offsets[i]) result.push(i)
-  for (let i = lo; i < offsets.length - 1 && offsets[i] < start + extent; i++) {
+  for (let i = lo; i < offsets.length - 1 && offsets[i] < end; i++) {
     if (offsets[i + 1] > offsets[i]) result.push(i)
   }
   return result
