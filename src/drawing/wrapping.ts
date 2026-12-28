@@ -273,6 +273,8 @@ export function lineBuilder(
   const fit = (span: number) => Math.ceil(span * 6 - 1e-9) / 6
   const exceeds = (length: number, limit: number, precise?: boolean) =>
     diagram && !precise ? Math.round(length * 6) > Math.round(limit * 6) : length > limit + 1e-9
+  const align = slideBidi && prop(ps, 'algn')
+  const justifyStops = align === 'just' || align === 'dist'
   const splitLatin = yes(prop(ps, 'latinLnBrk'))
   const makeRow = (x: number): Row => ({ runs: [], left: x, width: 0, height: 0, top: 0 })
   const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
@@ -472,6 +474,10 @@ export function lineBuilder(
         !!approximate,
         !script && (style === latin || style.numericKern) ? widths : undefined,
       )
+      // Justified and distributed Noto paragraphs leave stops unkerned,
+      // including on the final line. Preserve other kana pair adjustments.
+      if (justifyStops && measured.stopFace && (token === '、' || token === '。'))
+        measured.kernFace = undefined
       if (style.displayText) {
         measured.displayText = style.displayText
         measured.text = token

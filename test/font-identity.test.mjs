@@ -638,6 +638,66 @@ test('PowerPoint zero disables inherited kana kerning but keeps stop handling', 
   )
 })
 
+test('PowerPoint respects kana language boundaries and leaves justified stops unkerned', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const node = slideNode
+  const c = {
+    fontKerning: 'auto',
+    textRendering: 'auto',
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      const paired = this.fontKerning === 'normal' && ['して', 'て、', 'て。'].includes(text)
+      return { width: size * (text.length - (paired ? 0.2 : 0)) }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const run = (text, altLang, lang = 'ja-JP') =>
+    node(
+      'r',
+      {},
+      node(
+        'rPr',
+        { lang, altLang, sz: '1000', kern: '100' },
+        node('ea', { typeface: 'Noto Sans JP' }),
+      ),
+      { ...node('t'), textContent: text },
+    )
+  const layout = (algn, ...runs) => {
+    const body = node('txBody', {}, node('p', {}, node('pPr', { algn }), ...runs))
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    const cell = {
+      ...node('tcPr'),
+      ownerDocument: {
+        documentElement: {
+          namespaceURI: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+        },
+      },
+    }
+    const { rows } = layoutText(
+      { c, theme: { fonts: new Map() }, bodies: [body], styles: [], cell, width: 52, wrap: true },
+      1,
+    )
+    return rows.map((row) => row.runs.map((run) => run.text).join(''))
+  }
+  // Four 10 pt glyphs fit in 39 pt only with the 2 pt pair adjustment.
+  assert.deepEqual(layout('l', run('青し'), run('て空')), ['青して空'])
+  assert.deepEqual(layout('l', run('青し', 'en-US'), run('て空')), ['青して', '空'])
+  assert.deepEqual(layout('l', run('青し', 'en-US'), run('て空', 'en-US')), ['青して空'])
+  assert.deepEqual(layout('l', run('青し', 'en-US'), run('て空', 'en-GB')), ['青して', '空'])
+  assert.deepEqual(layout('l', run('青し'), run('て空', undefined, 'ja')), ['青して', '空'])
+  assert.deepEqual(layout('just', run('青して空')), ['青して空'])
+  for (const stop of ['、', '。']) {
+    assert.deepEqual(layout('l', run('青て' + stop + '空')), ['青て' + stop + '空'])
+    for (const algn of ['just', 'dist'])
+      assert.deepEqual(layout(algn, run('青て' + stop + '空')), ['青て' + stop, '空'])
+  }
+})
+
 test('PowerPoint table kana inherit only the matching master kerning threshold', async (t) => {
   const { host, layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 16 * text.length }) }

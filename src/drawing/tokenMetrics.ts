@@ -530,6 +530,7 @@ export function kanaKerning(frame: TextFrame, left: Run, right: Run) {
     !left.kernFace ||
     simulation(frame.c, left.font) ||
     left.kernFace !== right.kernFace ||
+    left.kanaLanguage !== right.kanaLanguage ||
     left.font.face !== right.font.face ||
     !/^[ぁ-ゖゝゞァ-ヺーヽヾ]$/u.test(left.text) ||
     !/^[ぁ-ゖゝゞァ-ヺーヽヾ、。]$/u.test(right.text)

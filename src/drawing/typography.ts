@@ -62,6 +62,7 @@ export type Run = {
   eastScript?: string
   japaneseBreaks?: boolean
   kernFace?: string
+  kanaLanguage?: string
   stopFace?: string
   meiryoUI?: boolean
   meiryoLatin?: boolean
@@ -559,6 +560,7 @@ export function runFormat(
         : explicitKana
           ? num(rp, 'kern', inheritedKana)
           : number(rs, 'kern', 1200)
+    const kanaFace = kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined
     const ink = fillNode(rp) ? rp : inheritedInk
     const link = get(rp, 'hlinkClick')
     const fill = fillNode(ink)
@@ -624,7 +626,13 @@ export function runFormat(
       characterGaps: cell && !!eastLanguage(prop(rs, 'lang')),
       eastScript: ea ? script : undefined,
       stopFace: notoJapanese ? kernFace : undefined,
-      kernFace: kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined,
+      kernFace: kanaFace,
+      // A change to either inherited language ends a kana pair, even
+      // when both runs resolve to the same Japanese font and script.
+      kanaLanguage:
+        kanaFace && slideMetrics
+          ? ((prop(rs, 'lang') ?? '') + '|' + (prop(rs, 'altLang') ?? '')).toLowerCase()
+          : undefined,
       meiryoUI,
       meiryoLatin: meiryoLatin && !shift,
       meiryoDigits: meiryoLatin && !shift && !link,
