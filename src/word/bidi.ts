@@ -2,7 +2,7 @@ import type { TextItem } from './characters.js'
 import type { Item } from './model.js'
 import type { Font } from './styles.js'
 import type { WordMeasure } from './typography.js'
-import { bidiWord } from './wordBreaks.js'
+import { bidiWord, plainText } from './wordBreaks.js'
 
 export const bidiScript =
   /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
@@ -17,6 +17,31 @@ function mirror(items: Item[], start: number, end: number) {
     const item = items[i]
     item.x = axis - item.x - item.width
   }
+}
+
+// A number and a touching sign may land on opposite sides of the
+// line. A single span's left bound cannot express both positions.
+// Split only measured clusters, after the line break has been chosen.
+function separateNumbers(items: Item[], start: number, end: number, measurement: WordMeasure) {
+  for (let i = start; i < end && items.length <= 256; i++) {
+    const item = items[i]
+    if (
+      !plainText(item) ||
+      item.field ||
+      item.ruby ||
+      item.text.length > 64 ||
+      !/^(?=.*\p{Nd})[\p{Nd}\p{P}\p{Sc}\p{Sm}]{2,}$/u.test(item.text) ||
+      /^\p{Nd}.*\p{Nd}$/u.test(item.text)
+    )
+      continue
+    const parts: Item[] = []
+    const count = measurement.splitWord(item, parts)
+    if (count <= 1) continue
+    items.splice(i, 1, ...parts)
+    end += count - 1
+    i += count - 1
+  }
+  return end
 }
 
 // The browser can resolve mixed scripts, embedding controls and neutral
@@ -65,6 +90,7 @@ function nativeOrder(words: TextItem[], rtl: boolean, measurement?: WordMeasure)
 // the actual glyphs, joining, paired punctuation and controls inside a run.
 function words(items: Item[], start: number, end: number, rtl: boolean) {
   const base = rtl ? 1 : 0
+  let arabic = false
   let strong = base,
     previous = base,
     pending = start
@@ -75,18 +101,27 @@ function words(items: Item[], start: number, end: number, rtl: boolean) {
       const { text } = items[i] as TextItem
       const letter = text.match(/[\p{L}\p{N}\u200e\u200f\u061c]/u)?.[0]
       if (!letter) {
+        // W2 precedes W5. Arabic letters convert European digits
+        // to AN, so adjacent currency and percent signs stay neutral.
+        const next = i + 1 < end ? (items[i + 1] as TextItem).text : ''
         if (
-          i === start ||
-          levels[i - 1 - start] !== 2 ||
-          !/^[.,:/\u066b\u066c]$/u.test(text) ||
-          i + 1 === end ||
-          !/^\p{N}/u.test((items[i + 1] as TextItem).text)
+          !arabic &&
+          /^[%#‰‱\p{Sc}]$/u.test(text) &&
+          ((i > start && /\d$/.test((items[i - 1] as TextItem).text)) || /^\d/.test(next))
         )
-          continue
-        level = 2
+          level = strong || base ? 2 : 0
+        else if (
+          i > start &&
+          levels[i - 1 - start] === 2 &&
+          /^[.,:/\u066b\u066c]$/u.test(text) &&
+          /^\p{N}/u.test(next)
+        )
+          level = 2
+        else continue
       } else if (/\p{N}/u.test(letter)) {
         level = strong || base || bidiScript.test(letter) ? 2 : 0
       } else {
+        arabic = /[\p{Script=Arabic}\u061c]/u.test(letter)
         strong = bidiScript.test(letter) && letter !== '\u200e' ? 1 : 0
         level = strong || base * 2
       }
@@ -168,7 +203,7 @@ export function positionBidi(
     const last = items[i - 1]
     const shift = width === undefined ? 0 : width - first.x - last.x - last.width
     if (multiple) {
-      const group = items.slice(start, i) as TextItem[]
+      let group = items.slice(start, i) as TextItem[]
       const right = group.some((item) => bidiScript.test(item.text))
       const mixed =
         right &&
@@ -177,6 +212,10 @@ export function positionBidi(
             /[\p{N}\p{Bidi_Control}]/u.test(item.text) ||
             (!bidiScript.test(item.text) && /\p{L}/u.test(item.text)),
         )
+      if (mixed && measurement) {
+        i = separateNumbers(items, start, i, measurement)
+        if (i - start !== group.length) group = items.slice(start, i) as TextItem[]
+      }
       if ((rtl || right) && !(mixed && nativeOrder(group, !!rtl, measurement)))
         words(items, start, i, !!rtl)
     }

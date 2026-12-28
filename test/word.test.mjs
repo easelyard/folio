@@ -3037,10 +3037,14 @@ test('Word lays out bidirectional runs across style changes in logical reading o
   const arabic = r('مرحبا بالعالم')
   const mixed = r('שלום ') + r('Test ', false) + r('42', false) + r(' עולם')
   const split = r('שלום') + r(' (') + r('ID') + r('-') + r('42') + r(') ') + r('עולם')
+  const percent = (left, right, dir) =>
+    [left, ' 12', '.', '34% ', right].map((text) => r(text, dir)).join('')
   const doc = zipSync({
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
  ${p(arabic)}${p(arabic, 'end')}${p(arabic, 'center')}
  ${p(mixed)}${p(mixed, '', false)}${p(split)}${p(r('(לימוד) 7.25%'))}
+ ${p(percent('שלום', 'עולם', true))}${p(percent('مرحبا', 'بالعالم', true))}
+ ${p(percent('مرحبا', 'بالعالم', false))}
  <w:sectPr><w:pgSz w:w="5840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
  </w:body></w:document>`),
   })
@@ -3060,6 +3064,9 @@ test('Word lays out bidirectional runs across style changes in logical reading o
     'שלום Test 42 עולם',
     'שלום (ID-42) עולם',
     '(לימוד) 7.25%',
+    'שלום 12.34% עולם',
+    'مرحبا 12.34% بالعالم',
+    'مرحبا 12.34% بالعالم',
   ])
   const [[start], [end], [center], rtl, ltr, styled] = lines
   // The 220 pt text area has a 35 pt start indent on the first line
@@ -3071,6 +3078,8 @@ test('Word lays out bidirectional runs across style changes in logical reading o
   assert.equal(visual(rtl), ' עולםTest 42שלום ')
   assert.equal(visual(ltr), 'שלום Test 42 עולם')
   assert.equal(visual(styled), 'עולם) ID-42 (שלום')
+  const numbers = lines.slice(7).map((line) => visual(line).replaceAll(/[^0-9.%]/g, ''))
+  assert.deepEqual(numbers, ['12.34%', '%12.34', '%12.34'])
   assert.ok(
     ink.some(([s, dir, align]) => s === '(לימוד) 7.25%' && dir === 'rtl' && align === 'left'),
   )

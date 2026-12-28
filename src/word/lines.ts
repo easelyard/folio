@@ -167,8 +167,8 @@ export function finishLine(
       !prev.field &&
       item.text !== '\t' &&
       prev.text !== '\t' &&
-      (Math.abs(prev.x + prev.width - item.x) < 0.001 ||
-        (bidi && Math.abs(item.x + item.width - prev.x) < 0.001))
+      ((item.rtl !== true && Math.abs(prev.x + prev.width - item.x) < 0.001) ||
+        (bidi && item.rtl !== false && Math.abs(item.x + item.width - prev.x) < 0.001))
     ) {
       // Fallback punctuation may be proportional or acquire contextual
       // half-width forms. Preserve measured origins inside the selection.
