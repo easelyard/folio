@@ -210,11 +210,17 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run, asian = false
   const compressed =
     bold &&
     /^(?:Yu Mincho(?: Light)?|Yu Gothic (?:Medium|Light|UI (?:Light|Semilight)))$/.test(family)
+  const cut = Number(identity.italic)
+  // Some hosts group Yu Mincho Demibold under the base family.
+  // Verify both cuts before reusing the base design for bold.
   const verified =
     local &&
     compressed &&
     table &&
-    cells.matchesAscii(name, 2 + Number(identity.italic), table, true) &&
+    (cells.matchesAscii(name, 2 + cut, table, true) ||
+      (family === 'Yu Mincho' &&
+        cells.matchesAscii(name, cut, table, true) &&
+        cells.matchesAscii(name, 2 + cut, japaneseWidths.get('Yu Mincho Demibold')!))) &&
     cells.coversCjk(identity)
   if (local && !verified) run.slideWidths = new Map()
   else {

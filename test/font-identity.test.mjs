@@ -15,6 +15,7 @@ async function loadFonts() {
                  export { layoutText } from '../drawing/lines.ts'
                  export { runFormat } from '../drawing/typography.ts'
                  export { documentCells, fontWarnings } from './fallback.ts'
+                 export { japaneseWidths } from './japaneseWidths.ts'
                  export { prepareRomanWidths } from '../drawing/tokenMetrics.ts'
                  export { wordSymbolFace, wordSymbolSlot } from './wordSymbols.ts'
                  export { fontParts } from '../word/fontSlots.ts'
@@ -617,12 +618,22 @@ test('worksheet marks use the last run size and the mark face', async () => {
 })
 
 test('worksheet Japanese advances survive substitution and hanging respects line rules', async (t) => {
-  const { host, layoutText } = await loadFonts()
+  const { host, layoutText, japaneseWidths } = await loadFonts()
+  let grouped = false
+  let changed = false
   const c = {
     save() {},
     restore() {},
     measureText(text) {
       const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      if (grouped && this.font.includes('"Yu Mincho"')) {
+        const bold = this.font.startsWith('bold')
+        const cut = japaneseWidths.get(bold ? 'Yu Mincho Demibold' : 'Yu Mincho')
+        const units = Array.from(text, (ch) =>
+          !bold && changed && ch === '~' ? 0 : (cut.ascii[ch.charCodeAt(0) - 32] ?? cut.em),
+        )
+        return { width: (units.reduce((sum, x) => sum + x, 0) * size) / cut.em }
+      }
       // Simulate a missing local face. The CJK fallback occupies a full em.
       const alternate = this.font.endsWith('monospace') || this.font.endsWith('JP", serif')
       return { width: size * text.length * (alternate ? 0.75 : 1) }
@@ -714,6 +725,12 @@ test('worksheet Japanese advances survive substitution and hanging respects line
   }
   assert.equal(mixed('Yu Mincho'), 16.73)
   assert.equal(mixed('Yu Mincho Demibold'), 16.89)
+  // A grouped heavy face must match both designs. One unrelated
+  // advance in the regular cut leaves the local bold face intact.
+  grouped = true
+  assert.deepEqual(widths('Yu Mincho', true), [49.05, 50.87])
+  changed = true
+  assert.deepEqual(widths('Yu Mincho', true), [50, 52.01])
 })
 
 test('worksheet labels use missing Latin advances and warn once per authored face', async (t) => {
