@@ -154,6 +154,13 @@ function simpleLatin(text: string, font: Font) {
   return latin.test(text) || (!!font.measuredMarks && supportedLatin(text, font.measuredMarks))
 }
 
+// A decomposed vowel retains the advance of its base in these cuts.
+// Other combining sequences still require the browser's full shaper.
+const vowelMark = /([aeiouy])[\u0300-\u0303\u0308]/giu
+function latinBases(text: string) {
+  return text.replace(vowelMark, '$1')
+}
+
 function supportedLatin(text: string, widths?: Font['latinWidths']) {
   if (/^[\x20-\x7e]+$/.test(text)) return true
   if (!widths?.symbols || !text) return false
@@ -187,6 +194,24 @@ function glyphs(text: string, ligatures?: CellProfile['ligatures'], table?: Japa
   return text.match(pattern) ?? []
 }
 
+// Split substitutions at marked vowels. Calibri can keep the mark on
+// the final letter of a ligature. Other cuts shape that vowel separately.
+function* markedGlyphs(text: string, profile: CellProfile) {
+  let start = 0
+  for (const { index } of text.matchAll(vowelMark)) {
+    const join = profile.ink.identity.family === 'Calibri'
+    const end = index + Number(join)
+    let cursor = start
+    for (const glyph of glyphs(text.slice(start, end), profile.ligatures)) {
+      cursor += glyph.length
+      yield join && cursor === end ? glyph + text[end] : glyph
+    }
+    if (!join) yield text.slice(index, index + 2)
+    start = index + 2
+  }
+  yield* glyphs(text.slice(start), profile.ligatures)
+}
+
 function classicText(text: string, font: Font) {
   return (
     !font.caps &&
@@ -195,7 +220,10 @@ function classicText(text: string, font: Font) {
     (!font.eastAsianCell || !!font.latinWidths) &&
     !font.pgothic &&
     !font.fixedJapanese &&
-    supportedLatin(text, font.latinWidths ?? font.localLatin)
+    supportedLatin(
+      font.latinWidths && /[\u0300-\u0303\u0308]/u.test(text) ? latinBases(text) : text,
+      font.latinWidths ?? font.localLatin,
+    )
   )
 }
 
@@ -632,7 +660,12 @@ export class WordMeasure {
       // Retain browser shaping for any unsupported cluster. Keep a distinct
       // ink font so adjacent non-ASCII text cannot absorb a measured span.
       if (!text || font.caps || font.vertical) return
-      if (!supportedLatin(text, latin)) return
+      const bases =
+        /[\u0300-\u0303\u0308]/u.test(text) &&
+        (latin.ligatures || font.identity.family === 'Cambria')
+          ? latinBases(text)
+          : undefined
+      if (!supportedLatin(bases ?? text, latin)) return
       let profile = this.cells.get(font)
       if (!profile) {
         profile = {
@@ -647,7 +680,7 @@ export class WordMeasure {
         }
         this.rememberCell(font, profile)
       }
-      return profile
+      return bases ? { ...profile, bases } : profile
     }
     const { name, alias, embedded } = font.identity
     const family = font.identity.family ?? (font.measuredAsian && name.trim())
@@ -971,6 +1004,7 @@ export class WordMeasure {
       if (units !== undefined) return (units * font.size * font.widthScale) / 2048
     }
     const profile = this.cellProfile(font, text)
+    const original = text
     text = displayText(profile?.bases ?? text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
     // round individual glyphs even at whole sizes. Use design precision
@@ -978,8 +1012,12 @@ export class WordMeasure {
     const simple = simpleLatin(text, font)
     if (profile?.substitute) {
       let width = 0
-      for (const ch of glyphs(text, profile.ligatures))
-        width += this.substituteWidth(ch, font, profile)
+      if (profile.latin && profile.bases) {
+        for (const ch of markedGlyphs(original, profile))
+          width += this.substituteWidth(latinBases(ch), font, profile)
+      } else
+        for (const ch of glyphs(text, profile.ligatures))
+          width += this.substituteWidth(ch, font, profile)
       return this.classicAdvance(text, font, width)
     }
     // At small sizes a fractional CSS em can accumulate rounding
@@ -1074,7 +1112,10 @@ export class WordMeasure {
     let prior = ''
     for (const part of parts) {
       const pair = prior + part
-      if (standardLigatures.has(pair)) {
+      if (
+        standardLigatures.has(pair) ||
+        (part.length === 2 && standardLigatures.has(latinBases(pair)))
+      ) {
         let merge = checked.get(pair)
         if (merge === undefined) {
           merge =
@@ -1434,16 +1475,21 @@ export class WordMeasure {
         const spans: CaseSpan[] = []
         let x = 0,
           start = 0
-        const keys = font.classicPair ? kerningText(text, font) : text
+        const keys = font.classicPair ? kerningText(profile.bases ?? text, font) : text
         const parts = profile.bases
-          ? fixedClusters(text)
+          ? profile.latin
+            ? markedGlyphs(text, profile)
+            : fixedClusters(text)
           : glyphs(text, profile.ligatures, profile.table)
+        let key = 0
         for (const ch of parts) {
-          if (start && font.classicPair)
+          if (key && font.classicPair)
             x +=
-              font.classicPair(keys.charCodeAt(start - 1), keys.charCodeAt(start)) *
+              font.classicPair(keys.charCodeAt(key - 1), keys.charCodeAt(key)) *
               (font.pairSize ?? font.size)
-          const length = this.substituteWidth(profile.bases ? ch[0] : ch, font, profile)
+          const base = profile.bases ? (profile.latin ? latinBases(ch) : ch[0]) : ch
+          const length = this.substituteWidth(base, font, profile)
+          key += base.length
           // Only the supported Latin glyphs share the bounded ink cache.
           // Its pair spacing moves the pen independently of the glyph fit.
           let ink = profile.letters?.get(ch)

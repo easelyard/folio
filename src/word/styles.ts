@@ -1596,7 +1596,8 @@ export class WordStyles {
         missingLatin ||
         noto ||
         local === 'fallback' ||
-        (local === 'verified' && (kerning === 'normal' || widthScale !== 1))
+        (local === 'verified' &&
+          (kerning === 'normal' || widthScale !== 1 || (!noLigatures && !!widths.ligatures)))
       ) {
         if (local === 'verified') font.localLatin = widths
         else font.latinWidths = missingLatin ? wordSubstituteWidths(widths) : widths

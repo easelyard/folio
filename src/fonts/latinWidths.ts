@@ -908,6 +908,15 @@ export function officeStyle(
     if (symbols.length) return { symbols, widths }
     return
   }
+  // A matching Aptos cut has equal-width ligatures even without kerning.
+  if (
+    !kern &&
+    modern &&
+    widths.ligatures &&
+    identity.family?.startsWith('Aptos') &&
+    documentCells(fonts).matchesOffice(identity, widths)
+  )
+    return 'verified'
   if ((!identity.italic && !kern && !scaled) || widths.office === 'mono') return
   // Binary and older Word runs use unkerned Nirmala advances.
   // For modern kerning verify both the cut and its pair positions.
