@@ -177,6 +177,27 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     canvas.clearRect(0, 0, 600, 300)
     await drawChart(page, {}, titled, { root: theme }, 600, 300, {}, undefined, 'presentation')
     const edge = canvas.getImageData(20, 0, 1, 300).data
+    // Point indices survive sparse caches and deletion. Rich runs mix
+    // localized field markers with literal punctuation and spaces.
+    const labels = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:x="http://schemas.microsoft.com/office/drawing/2012/chart"><chart>
+    <plotArea><barChart><barDir val="bar"/><ser>
+    <dLbls><dLbl><idx val="0"/><delete val="1"/></dLbl>
+    <dLbl><idx val="1"/><tx><rich><p>
+      <fld type="CELLRANGE"><t>[CELLRANGE]</t></fld><r><t>,  </t></r><fld type="VALUE"><t>[値]</t></fld>
+    </p></rich></tx></dLbl><numFmt formatCode="0.00"/><dLblPos val="ctr"/>
+    <showVal val="1"/><extLst><ext><x:showDataLabelsRange val="1"/></ext></extLst></dLbls>
+    <val><numLit><pt idx="0"><v>12</v></pt><pt idx="1"><v>7</v></pt></numLit></val>
+    <extLst><ext/><ext><x:datalabelsRange><x:dlblRangeCache>
+    <pt idx="1"><v>35%</v></pt></x:dlblRangeCache></x:datalabelsRange></ext></extLst>
+    </ser><axId val="1"/><axId val="2"/></barChart>
+    <catAx><axId val="1"/><delete val="1"/></catAx><valAx><axId val="2"/><delete val="1"/></valAx>
+    </plotArea></chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    page.items = []
+    await drawChart(page, {}, labels, {}, 600, 300, {}, undefined, 'presentation')
+    const fields = page.items.map((i) => i.text)
     const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
@@ -188,6 +209,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
         key: name.x - (green[0] + green.at(-1) + 1) / 2,
         themed,
         plotTop,
+        fields,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -195,6 +217,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
   assert.ok(gaps[0] > 0 && Math.abs(gaps[1] - gaps[0]) < 0.5)
   assert.ok(legend.key > 9 && legend.key < 11)
   assert.ok(legend.themed)
+  assert.deepEqual(legend.fields, ['35%,  7.00'])
   assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)

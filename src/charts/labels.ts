@@ -3,6 +3,7 @@ import { color } from '../drawing/style.js'
 import {
   flag,
   formatted,
+  labelExtension,
   percentFormat,
   title,
   type Group,
@@ -29,7 +30,11 @@ function properties(g: Group, s: Series, p: Point) {
       settings.find((n) => get(n, name)),
       name,
     )
-  return { point, settings, show, pick }
+  const visibility =
+    s.labelRange && settings.map((n) => labelExtension(n, 'showDataLabelsRange')).find(Boolean)
+  const showRange = visibility ? yes(attr(visibility, 'val') ?? '1') : !!get(point, 'tx', 'rich')
+  const range = showRange ? s.labelRange?.get(p.index) : undefined
+  return { point, settings, show, pick, range }
 }
 
 // A visible best-fit or outside label reserves a band around the
@@ -41,7 +46,7 @@ export function outsidePieLabels(g: Group) {
     if (!defaults && !get(s.node, 'dLbls')) return false
     return s.points.some((p) => {
       if (!p?.raw) return false
-      const { point, pick, show } = properties(g, s, p)
+      const { point, pick, show, range } = properties(g, s, p)
       const position = attr(pick('dLblPos'), 'val') ?? 'bestFit'
       if (
         (position !== 'bestFit' && position !== 'outEnd') ||
@@ -50,6 +55,7 @@ export function outsidePieLabels(g: Group) {
       )
         return false
       return (
+        !!range ||
         !!title(point) ||
         ['showSerName', 'showCatName', 'showVal', 'showPercent', 'showBubbleSize'].some(show)
       )
@@ -92,20 +98,23 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     slice?: { outer: Position; portion: number },
   ) {
     if (labels.length >= limit) return
-    const { point, settings, show, pick } = properties(g, s, p)
+    const { point, settings, show, pick, range } = properties(g, s, p)
     if (!settings.some(Boolean)) return
     if (show('delete')) return
     const pieces: string[] = []
     if (show('showSerName')) pieces.push(s.name)
-    if (show('showCatName')) pieces.push(g.numeric ? formatted(p.x) : category(p.index))
+    const name = g.numeric ? formatted(p.x) : category(p.index)
+    if (show('showCatName')) pieces.push(name)
+    if (range) pieces.push(range)
     const fmt = attr(pick('numFmt'), 'formatCode')
     const share = show('showPercent') && percent != null
     // When both fields are present the percentage mask belongs to the
     // computed share. The raw number keeps the source series format.
     const percentMask = percentFormat(fmt)
-    if (show('showVal'))
-      pieces.push(formatted(p.raw, share && percentMask ? s.format : (fmt ?? s.format), epoch))
-    if (share) pieces.push(formatted(percent, percentMask ? fmt : '0%'))
+    const value = formatted(p.raw, share && percentMask ? s.format : (fmt ?? s.format), epoch)
+    const portion = percent != null ? formatted(percent, percentMask ? fmt : '0%') : ''
+    if (show('showVal')) pieces.push(value)
+    if (share) pieces.push(portion)
     if (show('showBubbleSize')) pieces.push(String(p.size))
     const flat =
       !!slice &&
@@ -117,7 +126,20 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     // empty separator also requests that default in slide charts.
     const separator = pick('separator')?.textContent
     const stacked = flat && !separator && share && pieces.length === 2 && show('showCatName')
-    const text = title(point) || pieces.join(stacked ? '\n' : (separator ?? ', '))
+    const rich =
+      point &&
+      title(
+        point,
+        new Map([
+          ['CELLRANGE', range ?? ''],
+          ['VALUE', value],
+          ['CATEGORYNAME', name],
+          ['SERIESNAME', s.name],
+          ['PERCENTAGE', portion],
+          ['BUBBLESIZE', String(p.size)],
+        ]),
+      )
+    const text = rich || pieces.join(stacked ? '\n' : (separator ?? ', '))
     const rp = settings.map((n) => get(n, 'txPr', 'p', 'pPr', 'defRPr')).find(Boolean)
     if (!text || (!slice && (x < l - size || x > r + size || y < t - size || y > b + size))) return
     const n = num(rp, 'sz', Math.min(12, size) * 75) / 75

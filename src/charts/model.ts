@@ -6,15 +6,24 @@ export const val = (n: NodeRef, tag: string) => attr(get(n, tag), 'val')
 export const flag = (n: NodeRef, tag: string, fallback = false) =>
   get(n, tag) ? yes(val(n, tag) ?? '1') : fallback
 
-export function title(node: NodeRef) {
+export function title(node: NodeRef, fields?: ReadonlyMap<string, string>) {
   const tx = get(node, 'tx')
   const rich = children(get(tx, 'rich'), 'p')
     .map((p) =>
       children(p)
-        .map((r) => get(r, 't')?.textContent ?? '')
+        .map((r) => {
+          // Field placeholders are localized. Use the type, preserving
+          // authored text around the fields and unknown field results.
+          if (fields && r.localName === 'br') return '\n'
+          if (fields && r.localName === 'fld') {
+            const value = fields.get((attr(r, 'type') ?? '').toUpperCase())
+            if (value !== undefined) return value
+          }
+          return get(r, 't')?.textContent ?? ''
+        })
         .join(''),
     )
-    .join(' ')
+    .join(fields ? '\n' : ' ')
   return (
     rich || get(tx, 'v')?.textContent || get(tx, 'strRef', 'strCache', 'pt', 'v')?.textContent || ''
   )
@@ -32,7 +41,7 @@ export function formatted(value: number, format?: string, epoch = false) {
 
 // ECMA-376 §21.2.2: idx is a position, not a sequence number. Keep holes
 // in the cache even when ptCount exceeds the number of serialized points.
-export type RangeLookup = (formula: string) => string[]
+export type RangeLookup = (formula: string, labelCount?: number) => string[]
 function cache(source: NodeRef, lookup?: RangeLookup) {
   const ref = children(source)[0]
   const node = ref?.localName.endsWith('Ref')
@@ -65,6 +74,36 @@ function cache(source: NodeRef, lookup?: RangeLookup) {
   return { points, count, format, unresolved: !!formula && !node && !points.size }
 }
 
+// [MS-ODRAWXML] data label extensions may occur alongside other
+// extensions. Match their element names independently of the prefix.
+export function labelExtension(node: NodeRef, name: string) {
+  for (const ext of children(get(node, 'extLst'), 'ext')) {
+    const field = get(ext, name)
+    if (field?.namespaceURI === 'http://schemas.microsoft.com/office/drawing/2012/chart')
+      return field
+  }
+}
+
+// The series range is independent of label order, point visibility and
+// the category cache. Its values are already formatted display strings.
+function labelRange(ser: Element, count: number, lookup?: RangeLookup) {
+  const range = labelExtension(ser, 'datalabelsRange')
+  if (!range || !count) return
+  const cells = new Map<number, string>()
+  const stored = get(range, 'dlblRangeCache')
+  for (const point of children(stored, 'pt')) {
+    const index = num(point, 'idx', -1)
+    if (Number.isInteger(index) && index >= 0 && index < count)
+      cells.set(index, get(point, 'v')?.textContent ?? '')
+  }
+  const formula = get(range, 'f')?.textContent
+  if (!cells.size && formula && lookup)
+    lookup(formula, count).forEach((value, i) => {
+      if (i < count) cells.set(i, value)
+    })
+  return cells
+}
+
 export function chartColor(node: NodeRef, theme: Theme, fallback: string, line = false) {
   const pr = get(node, 'spPr')
   const shape = line ? get(pr, 'ln') : pr
@@ -91,6 +130,7 @@ export interface Series {
   points: (Point | undefined)[]
   format?: string
   labels: Map<number, Element>
+  labelRange?: Map<number, string>
 }
 export interface Group {
   node: Element
@@ -224,6 +264,7 @@ export function readChart(chart: Element, theme: Theme, epoch: boolean, lookup?:
         line,
         points,
         format: values.format,
+        labelRange: labelRange(ser, length, lookup),
         labels: get(ser, 'dLbls')
           ? new Map(children(get(ser, 'dLbls'), 'dLbl').map((n) => [num(get(n, 'idx'), 'val'), n]))
           : sharedLabels,

@@ -115,6 +115,7 @@ export function workbook(pkg: Package, path: string) {
   const links = new SheetLinks()
   const wrapped = new WrappedRows(maxCols, mdw, pkg.fonts)
   const rawNumbers = new WeakMap<Cell, number>()
+  const uncachedFormulas = new WeakSet<Cell>()
   // Excel can serialize an uncached chart through a hidden defined
   // name. Resolve one such reference, respecting the worksheet scope.
   const ranges = new Map<string, string>()
@@ -128,7 +129,7 @@ export function workbook(pkg: Package, path: string) {
   }
   // For charts with no serialized cache, accept only local, one-dimensional
   // A1 references. Never evaluate a formula or follow a workbook link.
-  function lookup(formula: string, current: string, index: number) {
+  function lookup(formula: string, current: string, index: number, labelCount?: number) {
     if (formula.length <= 255 && !formula.includes('!')) {
       const key = ':' + formula.toLowerCase()
       formula = ranges.get(index + key) ?? ranges.get(key) ?? formula
@@ -145,9 +146,12 @@ export function workbook(pkg: Package, path: string) {
     if (!sheet || !a || !b || (a.row !== b.row && a.col !== b.col)) return []
     const length = Math.max(b.row - a.row, b.col - a.col) + 1
     if (length > 100000 || length < 1) return []
-    return Array.from({ length }, (_, i) => {
+    // Label ranges use the displayed string, bounded by the series length.
+    return Array.from({ length: Math.min(length, labelCount ?? length) }, (_, i) => {
       const cell = sheet.cell(a.row + (a.row === b.row ? 0 : i), a.col + (a.col === b.col ? 0 : i))
-      return cell ? String(rawNumbers.get(cell) ?? cell.text) : ''
+      if (!cell) return ''
+      if (labelCount != null) return uncachedFormulas.has(cell) ? '' : cell.text
+      return String(rawNumbers.get(cell) ?? cell.text)
     })
   }
   let budget = 2_000_000
@@ -325,8 +329,10 @@ export function workbook(pkg: Package, path: string) {
         // Empty shared formulas and cached empty strings still carry content.
         if (type === 'n' && !expression && !cached && !get(node, 'is')) cell.blank = true
         let label
-        if (uncached) cell.text = '=' + formula
-        else if (type === 'inlineStr' || type === 's') {
+        if (uncached) {
+          uncachedFormulas.add(cell)
+          cell.text = '=' + formula
+        } else if (type === 'inlineStr' || type === 's') {
           label =
             type === 'inlineStr'
               ? richString(get(node, 'is'), bookStyles)
@@ -496,7 +502,7 @@ export function workbook(pkg: Package, path: string) {
       root,
       images,
       part('theme'),
-      (formula) => lookup(formula, name, index),
+      (formula, labelCount) => lookup(formula, name, index, labelCount),
       { name, rows, columns, rowHeight, columnWidth },
       links,
       budget,
