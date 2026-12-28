@@ -633,8 +633,14 @@ test('worksheet Japanese advances survive substitution and hanging respects line
     delete host.createElement
   })
   const node = slideNode
-  const name = 'MS PGothic'
-  const layout = (text, width, flags = {}, fonts = new Map(), bold = false) => {
+  const layout = (
+    text,
+    width,
+    flags = {},
+    fonts = new Map(),
+    bold = false,
+    name = 'MS PGothic',
+  ) => {
     const rp = node(
       'rPr',
       { sz: '1000', lang: 'ja-JP', b: bold ? '1' : '0' },
@@ -670,6 +676,15 @@ test('worksheet Japanese advances survive substitution and hanging respects line
   assert.equal(pt(layout('きょう', 90, {}, new Map(), true)[0].width), 22.89)
   const aliases = new Map([['ms pgothic', 'Private']])
   assert.equal(pt(layout('きょう', 90, {}, aliases)[0].width), 30)
+  // UI families have proportional kana and separate bold advances.
+  const widths = (family, bold) =>
+    ['かなのカナ', 'Green 1208'].map((text) =>
+      pt(layout(text, 90, {}, new Map(), bold, family)[0].width),
+    )
+  assert.deepEqual(widths('Yu Gothic UI', false), [39.82, 50.755])
+  assert.deepEqual(widths('游ゴシック UI', true), [40.8, 50.565])
+  assert.deepEqual(widths('Meiryo UI', false), [40.045, 57.37])
+  assert.deepEqual(widths('メイリオ UI', true), [43.07, 62.045])
 })
 
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {

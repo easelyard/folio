@@ -4,8 +4,8 @@ import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { wordMathWidths } from '../fonts/wordSymbols.js'
 import { documentCells } from '../fonts/fallback.js'
-import { deviceAsianWidths } from '../fonts/wordAsianWidths.js'
-import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
+import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
+import { deviceJapaneseWidths, japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
 import {
   applyFont,
@@ -72,9 +72,9 @@ function prepareDeviceWidths(
   }
 }
 
-// Excel isolates unkerned Latin glyphs and Japanese bitmap faces.
-// Measure installed faces at design size. Retain native positions for
-// missing MS Japanese faces, including the design unit added for bold.
+// Excel isolates unkerned Latin glyphs and Japanese glyphs. Measure
+// installed faces at design size. Missing UI families have distinct
+// bold cuts. The bitmap faces add one design unit for synthetic bold.
 export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
   const { identity } = run.font
   const { family, alias, embedded, bold, name } = identity
@@ -93,11 +93,17 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
       run.slideWidths = new Map()
     return
   }
-  if (family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') return
+  const ui = family === 'Yu Gothic UI' || family === 'Meiryo UI'
+  if (!ui && family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') return
   if (cells.localFamily(name)) run.slideWidths = new Map()
   else {
-    if (!cells.missingCjk(identity)) return
-    const table = japaneseWidths.get(family)
+    if (ui) {
+      if (!missingAsian(identity, fonts, family, japaneseFamily(family)![1])) return
+    } else if (!cells.missingCjk(identity)) return
+    const regular =
+      family === 'Yu Gothic UI' ? deviceJapaneseWidths.get(family)![1] : japaneseWidths.get(family)
+    const table = (bold && regular?.bold) || regular
+    const extra = Number(bold && !regular?.bold)
     run.substituteWidths = {
       nominal(ch) {
         let units = 0
@@ -105,11 +111,12 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
         else if (/^[ -~]$/.test(ch)) units = 128
         else if (/^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u.test(ch))
           units = 256
-        return units && (units + Number(bold)) / 256
+        return units && (units + extra) / 256
       },
       steps: new Map(),
     }
   }
+  if (ui) run.meiryoUI = run.meiryoDigits = run.meiryoLatin = false
   run.worksheetWidths = true
 }
 
