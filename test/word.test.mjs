@@ -1266,6 +1266,38 @@ test('Word fits runs with automatic spacing around numbers', async (t) => {
   )
 })
 
+test('Word spaces display ellipses and retains the original dots for selection', async (t) => {
+  const page = await openPage(t)
+  const text = 'K=……+u⋮=Z'
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"
+      xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+      <w:body><w:p><m:oMathPara><m:oMath>
+        <m:r><w:rPr><w:sz w:val="36"/></w:rPr><m:t>${text}</m:t></m:r>
+      </m:oMath></m:oMathPara></w:p></w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const ink = []
+    canvas.getContext('2d').fillText = (s) => ink.push(s)
+    return { items: await file.renderPage(0, canvas), ink }
+  })
+  assert.equal(selected(items), text)
+  assert.deepEqual(
+    ink.filter((s) => /[⋯…⋮]/.test(s)),
+    ['⋯', '…', '⋮'],
+  )
+  const gap = (i) => (items[i + 1].x - items[i].x - items[i].width) * 0.75
+  for (const [index, points] of [
+    [1, 5],
+    [2, 3],
+    [3, 3],
+    [4, 4],
+    [6, 0],
+  ])
+    assert.ok(Math.abs(gap(index) - points) < 0.1)
+})
+
 test('Word centers circled operators in a common cell and keeps the rings round', async (t) => {
   const page = await openPage(t)
   const doc = zipSync({

@@ -85,9 +85,12 @@ const functions =
 const relations = '=≤≥≠≈<>∈∉∋∌→←↔⇒⇐⇔↦≡∼≃≅≉≢≔∝≪≫≲≳⊂⊃⊆⊇⊊⊋⊄⊅⊈⊉⊥∥∣∤⊢⊨≺≻≼≽'
 const binary = '+−±×÷∓*∗⋅·⊕⊖⊗⊘⊙⊚⊛⊞⊟⊠⊡∘∙∧∨∩∪∖⊓⊔-'
 const operators = relations + binary
+const additive = /^[+−±∓-]$/
 const tokensPattern = new RegExp('([' + operators + ']|[a-zA-Zα-ωΑ-Ωϵϑϰϕϱϖ]+)', 'u')
 const displayTokens = new RegExp(tokensPattern.source + '|(:)', 'u')
-const wordTokens = new RegExp(displayTokens.source + '|([.,;]| +)', 'u')
+// Vertical and diagonal repeats share one selection box. Horizontal
+// ellipses need separate bearings, even within a single math run.
+const wordTokens = new RegExp(displayTokens.source + '|([.,;⋯…]|⋮+|⋰+|⋱+| +)', 'u')
 
 // Word consumes one space after a comma or period. Exactly two spaces
 // after a comma span two control ems, including across run boundaries.
@@ -553,7 +556,7 @@ export function symbols(
           ? context(e, tokens, i, 1)
           : (tokens[i + 1] ?? neighbor(e.nextElementSibling))
         const variable = !name && (!!control || !functions.test(token))
-        const display =
+        let display =
           token === '-'
             ? '−'
             : token === '*'
@@ -561,6 +564,16 @@ export function symbols(
               : Array.from(token, (ch) => variant(ch, script, bold, variable && italic, word)).join(
                   '',
                 )
+        // Relations and additive signs center a following ellipsis.
+        // Selection retains the authored character.
+        const preceding = before.slice(-1)
+        if (
+          punctuate &&
+          token === '…' &&
+          preceding &&
+          (relations.includes(preceding) || additive.test(preceding))
+        )
+          display = '⋯'
         // Optical script bearings apply when the control and run sizes agree.
         const box = glyph(token, run, {
           display,
@@ -577,6 +590,16 @@ export function symbols(
             : undefined,
         })
         if (punctuate || grouped) {
+          if (punctuate && ellipses.has(token[0])) {
+            const horizontal = token === '…' || token === '⋯'
+            const gap = horizontal ? inherited / 6 : (5 * inherited) / 18
+            const left = /[a-zA-Z0-9α-ωΑ-Ω]$/.test(before) ? gap : 0
+            const spaceAfter = horizontal
+              ? after && !relations.includes(after[0])
+              : /^[a-zA-Z0-9α-ωΑ-Ω]/.test(after) || additive.test(after[0])
+            const right = spaceAfter ? gap : 0
+            return combine(left + box.width + right, [[box, left, 0]])
+          }
           if (punctuate && after && /^[.,:;]$/.test(token)) {
             // Keep decimal points and thousands separators inside a number.
             const decimal =
@@ -591,6 +614,7 @@ export function symbols(
           if (correctItalic && /^[A-Za-zα-ωΑ-Ω]+$/u.test(token)) {
             const terminal = after
               ? operators.includes(after[0]) ||
+                (punctuate && ellipses.has(after[0])) ||
                 (wordPreset && after[0] === '&') ||
                 '.,:;/()[]{}\ufffc'.includes(after[0])
               : !/^s(?:Sub|Sup|Pre)/.test(e.parentElement?.parentElement?.localName ?? '')
@@ -637,6 +661,19 @@ export function symbols(
             if (relation) left = 0
             else right = 0
           }
+
+          // Vertical and diagonal ellipses act as relations.
+          // Adjacent additive signs become unary.
+          const sign = additive.test(token)
+          if (/^[⋮⋰⋱]/.test(after)) {
+            right = 0
+            if (sign) left = 0
+          }
+          if (/[⋮⋰⋱]$/.test(before)) {
+            left = 0
+            if (sign) right = 0
+          }
+          if (!relation && /[⋯…]$/.test(before)) left = 0
           if (/[.,:;]$/.test(before)) left = 0
           if (/^[.,:;]/.test(after) && !/^[.,]\d/.test(after)) right = 0
         }
