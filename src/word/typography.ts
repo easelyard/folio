@@ -17,6 +17,7 @@ import type { paragraphStyle } from './paragraphStyle.js'
 import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
+const hebrewOrArabic = /[\u0590-\u06ff]/u
 const standardLigatures = new Set([...clusters, ...joinedClusters, 'fﬁ', 'fﬂ'])
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
@@ -930,7 +931,7 @@ export class WordMeasure {
 
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
-    if (font.arialBidi && /[\u0590-\u06ff]/u.test(text)) {
+    if (font.arialBidi && hebrewOrArabic.test(text)) {
       const units = arialBidiUnits(text, font.identity.bold)
       if (units !== undefined) return (units * font.size * font.widthScale) / 2048
     }
@@ -1235,6 +1236,17 @@ export class WordMeasure {
       : font
   }
 
+  // A compact, single-direction run keeps its logical order. Its
+  // word origins for both paint and decoration start at the right.
+  private rtlWords({ text, rtl, font, joinedText }: TextItem) {
+    return (
+      !joinedText &&
+      text.includes(' ') &&
+      ((rtl ?? font.rtl) || text.trim() === text) &&
+      /^[ \u05d0-\u05ea\u0621-\u063a\u0640-\u064a]+(?:\d+)?$/u.test(text)
+    )
+  }
+
   // Scaling a line uniformly can move individual words by several
   // points. Keep their measured origins without detaching any letters
   // or exposing a different logical string. Mixed punctuation stays
@@ -1242,12 +1254,7 @@ export class WordMeasure {
   private fitBidi(item: TextItem) {
     const { text, width, font } = item
     const rtl = item.rtl ?? font.rtl
-    if (
-      !item.joinedText &&
-      text.includes(' ') &&
-      (rtl || text.trim() === text) &&
-      /^[ \u05d0-\u05ea\u0621-\u063a\u0640-\u064a]+(?:\d+)?$/u.test(text)
-    ) {
+    if (this.rtlWords(item)) {
       const spans: CaseSpan[] = []
       let x = width
       for (const { 0: part, index: start } of text.matchAll(/ +|[^ ]+/gu)) {
@@ -1273,7 +1280,7 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
-    if (font.arialBidi && !item.fitted && /[\u0590-\u06ff]/u.test(text)) {
+    if (font.arialBidi && !item.fitted && hebrewOrArabic.test(text)) {
       this.fitBidi(item)
       if (font.declaredPreset)
         item.font = {
@@ -1534,6 +1541,12 @@ export class WordMeasure {
       item.caseSpans = spans
     }
     if (font.underline !== 'words' || item.underlineSpans) return
+    // A joining control changes the width of the outer letter.
+    if (item.joinedText) {
+      item.underlineSpans = [[0, item.width]]
+      return
+    }
+    const rtl = hebrewOrArabic.test(item.text) && this.rtlWords(item)
     // Each word and intervening gap is measured once, even on a long line.
     const spans: [number, number][] = []
     let end = 0,
@@ -1545,7 +1558,7 @@ export class WordMeasure {
         x += this.advance(gap, font) + this.pairKerning(gap, word[0], font)
       }
       const width = this.advance(word[0], font)
-      spans.push([x, width])
+      spans.push([rtl ? item.width - x - width : x, width])
       x += width
       end = word.index + word[0].length
     }

@@ -3221,6 +3221,47 @@ test('Word tightens interword spaces on a justified right-to-left line', async (
   assert.ok(Math.abs(first[0].x + first[0].width - 48 - width / 15) < 0.05)
 })
 
+test('Word underlines RTL words at their visual positions and joined widths', async (t) => {
+  const page = await openPage(t)
+  const p = (...parts) =>
+    `<w:p><w:pPr><w:bidi/></w:pPr>${parts
+      .map(
+        (text, i) => `<w:r><w:rPr>
+    <w:rFonts w:cs="Arial"/><w:rtl/><w:szCs w:val="24"/>
+    <w:color w:val="${i ? '106020' : '602010'}"/><w:u w:val="words" w:color="993399"/>
+    </w:rPr><w:t>${text}</w:t></w:r>`,
+      )
+      .join('')}</w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('ים אחרונים')}${p('م', 'رحبا')}
+    </w:body></w:document>`),
+  })
+  const { items, rules } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d')
+    const rules = []
+    let start
+    c.moveTo = (x) => {
+      start = x
+    }
+    c.lineTo = (x) => {
+      if (c.strokeStyle === '#993399') rules.push([start, x])
+    }
+    return { items: await file.renderPage(0, canvas), rules }
+  })
+  const [[words], [first]] = textLines(items)
+  assert.equal(rules.length, 4)
+  const [left, right] = rules.slice(0, 2).toSorted((a, b) => a[0] - b[0])
+  assert.ok(left[1] - left[0] > right[1] - right[0])
+  assert.ok(Math.abs(left[0] - words.x) < 0.05 && Math.abs(right[1] - words.x - words.width) < 0.05)
+  assert.ok(
+    rules
+      .slice(2)
+      .some(([a, b]) => Math.abs(a - first.x) < 0.05 && Math.abs(b - a - first.width) < 0.05),
+  )
+})
+
 test('Word keeps contextual Arabic forms across color changes', async (t) => {
   const page = await openPage(t)
   const p = (...parts) =>
