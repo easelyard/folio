@@ -3,11 +3,12 @@ import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds, syntheticBold } from './probe.js'
 import { invokeWarning } from '../warnings.js'
 import type { LatinWidths } from './latinWidths.js'
-import { aptosDisplay, aptosDisplayBold } from './latinWidthData.js'
+import { aptosDisplay, aptosDisplayBold, arialAscii } from './latinWidthData.js'
 import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
 import {
   fontIdentity,
   metricFace,
+  sourceMetrics,
   textCell,
   type FontIdentity,
   type MeasuredFont,
@@ -1105,6 +1106,8 @@ export function documentCells(fonts: Fonts) {
   return state
 }
 
+const courierAscii = Array<number>(95).fill(sourceMetrics['Courier New'].averageWidth * 2048)
+
 // Office hosts share these missing Latin family substitutions.
 // Keep the original request for diagnostics and select the substitute
 // once, so ink, advances and line metrics use the same face.
@@ -1143,10 +1146,25 @@ export function officeSubstitute(
   if (
     fonts.has(target.toLowerCase()) ||
     cells.declaredCss(name) ||
-    (worksheet && cells.declaredCss(target)) ||
-    !cells.missingLatin(identity)
+    (worksheet && cells.declaredCss(target))
   )
     return identity
+  // A local mapper may supply the compatible cut directly. Keep the
+  // requested paint face and accept its cell only after all printable
+  // ASCII advances agree with the corresponding Office cut.
+  if (worksheet && /^(Helvetica|Liberation Sans|Courier)$/i.test(name) && cells.localFamily(name)) {
+    const family = target === 'Arial' ? 'Arial' : 'Courier New'
+    const ascii = family === 'Arial' ? arialAscii[Number(identity.bold)] : courierAscii
+    return cells.matchesAscii(
+      name,
+      2 * Number(identity.bold) + Number(identity.italic),
+      { em: 2048, ascii },
+      true,
+    )
+      ? { ...identity, family }
+      : identity
+  }
+  if (!cells.missingLatin(identity)) return identity
   return { ...fontIdentity(target, fonts, identity.bold, identity.italic), missingName: name }
 }
 

@@ -689,11 +689,14 @@ test('worksheet Japanese advances survive substitution and hanging respects line
 
 test('worksheet labels use missing Latin advances and warn once per authored face', async (t) => {
   const { host, layoutText, documentCells } = await loadFonts()
+  let courier = 0
   const c = {
     save() {},
     restore() {},
     measureText(text) {
       const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      if (courier && /px "?Courier"?(?:,|$)/.test(this.font))
+        return { width: (size * text.length * courier) / 2048 }
       const alternate = this.font.endsWith('monospace') && !this.font.includes('Local Test')
       return { width: size * text.length * (alternate ? 0.75 : 1) }
     },
@@ -743,6 +746,13 @@ test('worksheet labels use missing Latin advances and warn once per authored fac
   )
   assert.deepEqual(layout('Helvetica'), ['Arial', 76.15, 11.5])
   assert.deepEqual(layout('Courier'), ['Courier New', 90, 11.33])
+  // Local Courier keeps its own name, including when it matches the
+  // complete monospaced cut. A different local design stays untouched.
+  courier = 1229
+  assert.deepEqual(layout('Courier'), ['Courier', 90, 11.33])
+  courier = 1024
+  assert.deepEqual(layout('Courier'), ['Courier', 75, 12])
+  courier = 0
   assert.deepEqual(layout('MS Sans Serif', new Map(), true), [
     'Microsoft Sans Serif',
     75.975,

@@ -496,6 +496,10 @@ export function runFormat(
       face
     const metrics = { identity, face: font, size: fontSize, spacing, widthScale: 1 }
     const threshold = (reduced || worksheet) && !ea ? number(rs, 'kern') : 0
+    const latinName =
+      identity.family === 'Arial' || identity.family === 'Courier New'
+        ? identity.family
+        : identity.name.trim()
     const worksheetKern = worksheet && !ea && threshold > 0 && scaled >= threshold
     const worksheetPairs =
       worksheetKern && /^(Aptos|Segoe UI|Palatino Linotype)$/i.test(identity.name.trim())
@@ -535,11 +539,9 @@ export function runFormat(
         worksheet &&
         !ea &&
         (worksheetPairs ||
-          /^(Courier New|Microsoft Sans Serif)$/i.test(identity.name.trim()) ||
+          /^(Courier New|Microsoft Sans Serif)$/i.test(latinName) ||
           (!worksheetKern &&
-            /^(Calibri|Arial|Times New Roman|Aptos|Segoe UI|Palatino Linotype)$/i.test(
-              identity.name.trim(),
-            ))),
+            /^(Calibri|Arial|Times New Roman|Aptos|Segoe UI|Palatino Linotype)$/i.test(latinName))),
       kernAscii: worksheetPairs,
       font: metrics,
       reduced: reduced
