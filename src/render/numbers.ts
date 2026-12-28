@@ -167,8 +167,6 @@ function calendar(
   )
 }
 
-const decimalFormats = new Map<number, Intl.NumberFormat>()
-
 export function formatNumber(
   raw: string,
   id: number,
@@ -351,9 +349,9 @@ function alignment(
 }
 
 // A variable denominator uses the last continued-fraction convergent
-// that fits its slots. Question marks keep the slash and digits aligned.
-function fractionText(n: number, top: number, bottom: number, whole?: string) {
-  const limit = 10 ** Math.min(bottom, 6) - 1
+// that fits its slots.
+function variableDenominator(n: number, slots: number) {
+  const limit = 10 ** Math.min(slots, 6) - 1
   let previous = 0,
     denominator = 1
   for (let f = n % 1; f > 0; ) {
@@ -365,22 +363,85 @@ function fractionText(n: number, top: number, bottom: number, whole?: string) {
     denominator = next
     f = inverse - term
   }
-  const numerator = Math.round(n * denominator)
-  const units = whole ? Math.floor(numerator / denominator) : 0
+  return denominator
+}
+
+function fractionText(n: number, top: string, bottom: string, whole?: string) {
+  // A numeric denominator is fixed. Round to its units before separating
+  // the integer part and leave the resulting fraction unreduced.
+  const fixed = Number(bottom)
+  const denominator = fixed || variableDenominator(n, bottom.length)
+  const total = Math.round(n * denominator)
+  if (!Number.isSafeInteger(denominator) || !Number.isFinite(total)) return
+  const units = whole ? Math.floor(total / denominator) : 0
+  const numerator = total - units * denominator
+  const hide = whole && !numerator && !top.includes('0')
   let prefix = ''
-  if (whole && (units || denominator === 1 || whole.includes('0'))) {
-    prefix = String(units).padStart(whole.replace(/[^0]/g, '').length, '0')
+  if (whole) {
+    const digits = units || hide ? String(units) : ''
+    prefix = fillDigits(whole.replaceAll(',', ''), digits)
     if (whole.includes(',')) prefix = prefix.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-    if (denominator === 1) return prefix + ' '.repeat(top + bottom + 2)
-    prefix += ' '
+    if (hide) {
+      const width = top.includes('?') || bottom.includes('?') ? top.length + bottom.length + 2 : 0
+      return { text: prefix + ' '.repeat(width), suppressSign: false }
+    }
+    if (prefix || top.includes('?')) prefix += ' '
   }
-  const digits = String(numerator - units * denominator).padStart(top, ' ')
-  return prefix + digits + '/' + String(denominator).padEnd(bottom, ' ')
+  // Missing numerator digits align right, optional denominator digits left.
+  let divisor = String(denominator)
+  if (!fixed && divisor.length < bottom.length) {
+    const spare = unusedDigits(bottom.slice(0, bottom.length - divisor.length))
+    divisor = spare.replaceAll(' ', '') + divisor + spare.replaceAll('0', '')
+  }
+  const text = prefix + fillDigits(top, String(numerator)) + '/' + divisor
+  // Only a standalone fraction suppresses its automatic minus at zero.
+  return { text, suppressSign: !whole && !numerator }
 }
 
 // Unoccupied slots retain a required zero, disappear (#), or reserve a digit (?).
 function unusedDigits(slots: string) {
   return slots.replaceAll('#', '').replaceAll('?', ' ')
+}
+
+function fillDigits(slots: string, digits: string) {
+  return digits.length < slots.length
+    ? unusedDigits(slots.slice(0, slots.length - digits.length)) + digits
+    : digits
+}
+
+// Integer placeholders on both sides of a literal share one number.
+// Fill from the right and keep excess digits before the first slot.
+function integerField(digits: string, whole: string, pattern: string, offset: number) {
+  if (!/[^0#?,]/.test(whole)) {
+    const text = fillDigits(whole.replaceAll(',', ''), digits)
+    return whole.replace(/,+$/, '').includes(',')
+      ? text.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+      : text
+  }
+  let end = digits.length,
+    text = ''
+  for (let i = whole.length - 1; i >= 0; i--) {
+    const ch = whole[i]
+    if (/[0#?]/.test(ch)) text = (end ? digits[--end] : unusedDigits(ch)) + text
+    else if (ch !== ',') text = pattern[offset + i] + text
+  }
+  return digits.slice(0, end) + text.replaceAll('"', '')
+}
+
+const decimalFormats = new Map<number, Intl.NumberFormat>()
+
+function decimalDigits(n: number, precision: number) {
+  // Decimal rounding avoids binary ties such as 1.005 rounding down to 1.00.
+  let formatter = decimalFormats.get(precision)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      useGrouping: false,
+      minimumFractionDigits: precision,
+      maximumFractionDigits: precision,
+    })
+    decimalFormats.set(precision, formatter)
+  }
+  return formatter.format(Number(n.toPrecision(15))).split('.')
 }
 
 function numericMask(
@@ -394,7 +455,10 @@ function numericMask(
   // Spaces outside quotes are also literals, including those between
   // a numeric field and its unit. Alignment tokens are handled separately.
   const literal = (v: string) => v.replaceAll('"', '')
-  const match = /[0#?][0#?,]*(?:\.[0#?]+)?(?:E[+-]0+)?,*/i.exec(mask)
+  const match =
+    /(?:[0#?][0#?,]*(?:[ ()+-]+[0#?][0#?,]*)*(?:\.[0#?]*)?|\.[0#?]+)(?:,*E[+-][0#?]+)?,*/i.exec(
+      mask,
+    )
   if (!match) {
     if (mask.includes('@')) return raw
     const text = literal(pattern)
@@ -403,52 +467,61 @@ function numericMask(
   const code = match[0].replace(/,+$/, '')
   const prefix = literal(pattern.slice(0, match.index))
   const suffix = literal(pattern.slice(match.index + match[0].length))
-  const n =
-    (Math.abs(value) * (mask.includes('%') ? 100 : 1)) / 1000 ** (match[0].length - code.length)
-  const ratio = /^(?:([0#,]+) +)?(\?+)\/(\?+)/.exec(mask.slice(match.index))
+  const [field, exponent] = code.split(/[Ee]/)
+  const mantissa = exponent ? field.replace(/,+$/, '') : field
+  const [whole, fraction = ''] = mantissa.split('.')
+  // A scientific exponent supplies the entire scale. Decimal formats
+  // allow thousands scaling immediately before or after the decimal part.
+  let n = Math.abs(value)
+  if (!exponent) {
+    const percents = mask.match(/%/g)?.length ?? 0
+    const commas = match[0].length - code.length + (whole.match(/,+$/)?.[0].length ?? 0)
+    n = (n * 100 ** percents) / 1000 ** commas
+  }
+  if (!Number.isFinite(n)) return raw
+  const ratio = /^(?:([0#?,]+) +)?([0#?]+)\/(\d*[1-9]\d*|[0#?]+)/.exec(mask.slice(match.index))
   if (ratio) {
     const after = literal(pattern.slice(match.index + ratio[0].length))
-    return sign + prefix + fractionText(n, ratio[2].length, ratio[3].length, ratio[1]) + after
+    const fraction = fractionText(n, ratio[2], ratio[3], ratio[1])
+    if (!fraction) return raw
+    return (fraction.suppressSign ? '' : sign) + prefix + fraction.text + after
   }
-  const [whole, fraction = ''] = code.split(/[Ee]/)[0].split('.')
+  const slots = exponent ? whole.replace(/[^0#?]/g, '').length : 0
   const precision = Math.min(20, fraction.length)
-  let body: string
-  if (/E/i.test(code)) {
-    body = n
-      .toExponential(precision)
-      .replace(
-        /e([+-])(\d+)/,
-        (_, sign, exp) => 'E' + sign + exp.padStart(code.split(/[+-]/)[1].length, '0'),
-      )
-  } else {
-    // Decimal rounding avoids binary ties such as 1.005 rounding down to 1.00.
-    let formatter = decimalFormats.get(precision)
-    if (!formatter) {
-      formatter = new Intl.NumberFormat('en-US', {
-        useGrouping: false,
-        minimumFractionDigits: precision,
-        maximumFractionDigits: precision,
-      })
-      decimalFormats.set(precision, formatter)
-    }
-    let [a, b = ''] = formatter.format(Number(n.toPrecision(15))).split('.')
-    // Fit rounded digits against the decimal point, including when
-    // rounding left the entire field empty.
-    if (a === '0') a = ''
-    const slots = whole.replaceAll(',', '')
-    if (a.length < slots.length) a = unusedDigits(slots.slice(0, slots.length - a.length)) + a
-    if (whole.replace(/,+$/, '').includes(',')) a = a.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-    if (b.endsWith('0')) {
-      b = b.replace(/0+$/, '')
-      b += unusedDigits(fraction.slice(b.length, precision))
-    }
-    body = a + (fraction ? '.' + b : '')
-    if (spacing && body.endsWith(' ') && (!suffix || suffix === ' ')) {
-      spacing.right = '0'.repeat(body.length - body.trimEnd().length)
-    }
-    // Suppress an automatic minus only when the scaled decimal
-    // rounds to zero. An authored prefix or suffix still applies.
-    if (sign && !/[1-9]/.test(body)) sign = ''
+  let power = 0,
+    amount = n
+  if (exponent && n) {
+    // Engineering formats group exponents by the number of integer slots.
+    // Shift the decimal exponent directly, including for subnormal numbers.
+    const [coefficient, order] = n.toExponential().split('e')
+    // With no integer slot, the leading significant digit follows the point.
+    power = slots ? Math.floor(Number(order) / slots) * slots : Number(order) + 1
+    amount = Number(coefficient + 'e' + (Number(order) - power))
+    if (!Number.isFinite(amount)) return raw
+  }
+  let [a, b = ''] = decimalDigits(amount, precision)
+  // Rounding can carry into a new exponent group.
+  if (exponent && a !== '0' && a.length > slots) {
+    power += slots || 1
+    a = slots ? '1' : ''
+    if (!slots) b = '1'.padEnd(precision, '0')
+  }
+  // Fit rounded digits against the decimal point, including when
+  // rounding left the entire field empty.
+  if (a === '0') a = exponent ? '0'.repeat(slots) : ''
+  // Ignore digits in literals when suppressing a rounded negative zero.
+  if (!exponent && sign && !a && !/[1-9]/.test(b)) sign = ''
+  a = integerField(a, whole, pattern, match.index)
+  if (b.endsWith('0')) {
+    b = b.replace(/0+$/, '')
+    b += unusedDigits(fraction.slice(b.length, precision))
+  }
+  let body = a + (mantissa.includes('.') ? '.' + b : '')
+  if (exponent) {
+    const direction = power < 0 ? '-' : exponent[0] === '+' ? '+' : ''
+    body += 'E' + direction + fillDigits(exponent.slice(1), String(Math.abs(power)))
+  } else if (spacing && body.endsWith(' ') && (!suffix || suffix === ' ')) {
+    spacing.right = '0'.repeat(body.length - body.trimEnd().length)
   }
   return sign + prefix + body + suffix
 }

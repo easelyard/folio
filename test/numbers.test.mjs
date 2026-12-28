@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/render/numbers.ts', import.meta.url))],
+  bundle: true,
+  format: 'esm',
+  write: false,
+})
+const { formatNumber } = await import(
+  'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
+)
+const text = (value, format) => formatNumber(String(value), 0, format, false)
+
+test('scientific formats group exponents and round the mantissa before carry', () => {
+  assert.equal(formatNumber('0', 48, undefined, false), '000.0E+0')
+  assert.equal(formatNumber('999.95', 48, undefined, false), '1.0E+3')
+  assert.equal(text(0.00001, '##0.0E+0'), '10.0E-6')
+  assert.equal(text(1.005, '00.00E-0'), '01.01E0')
+  assert.equal(text(-0.125, '0.##E-00'), '-1.25E-01')
+  assert.equal(text(100, '0.##E-00'), '1.E02')
+  assert.equal(text(0.25, '0.0E+##%'), '2.5E-1%')
+  assert.equal(text(15.5, '.00E+0'), '.16E+2')
+  assert.equal(text(0.15, '0.E+0'), '2.E-1')
+  assert.equal(text(12345.67, '0.0,E+00'), '1.2E+04')
+})
+
+test('each unquoted percent sign scales the selected numeric section', () => {
+  assert.equal(text(-0.001, '0.0%%'), '-10.0%%')
+  assert.equal(text(0.125, '0.0%"%"'), '12.5%%')
+})
+
+test('mixed fractions preserve fixed denominators, carry and reserved digit widths', () => {
+  assert.equal(text(1.5, '# ?/8'), '1 4/8')
+  assert.equal(text(1.0625, '# ??/16'), '1  1/16')
+  assert.equal(text(0.999, '# ?/8'), '1    ')
+  assert.equal(text(0.25, '# ??/??'), '  1/4 ')
+  assert.equal(text(0.25, '# #/#'), '1/4')
+  assert.equal(text(1, '# 00/00'), '1 00/01')
+  assert.equal(text(-0.001, '?/8'), '0/8')
+  assert.equal(text(-0.001, '# ?/8'), '-0    ')
+  assert.equal(text(2.625, '?/8'), '21/8')
+})
+
+test('quoted and unquoted separators share a rounded integer field', () => {
+  assert.equal(text(123456789, '(000) 000-0000'), '(012) 345-6789')
+  assert.equal(text(12345, '0"-"00'), '123-45')
+  assert.equal(text(0.9999, '000-000.00'), '000-001.00')
+  assert.equal(text(-2.99, '##-###'), '--3')
+  assert.equal(text(-0.001, '0"1"0'), '010')
+})
