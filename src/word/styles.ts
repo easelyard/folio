@@ -793,7 +793,12 @@ export class WordStyles {
       this.fonts &&
       ascii.name === latin.identity.name &&
       !substitute(this.alternates?.names, ascii.name)
-        ? linkedScripts(latin, this.fonts, (name) => make({ name, declared: false }))
+        ? linkedScripts(
+            latin,
+            this.fonts,
+            (name) => make({ name, declared: false }),
+            complex === 'rtl' ? setting(props, 'lang', 'bidi') : undefined,
+          )
         : undefined
     if (complex) return { latin, asian: latin, latinOnly: true, slot: linked }
     const east = this.fontName(props, 'eastAsia', script)

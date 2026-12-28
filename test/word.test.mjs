@@ -3361,16 +3361,18 @@ test('Word selects Arabic italic fallback by run direction and keeps the origina
    </w:rPr><w:t>${text}</w:t></w:r></w:p>`
   const doc = zipSync({
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
-    ${p('<w:rtl/><w:cs/>')}${p('<w:bCs/><w:rtl/>')}${p('<w:cs/>')}${p('')}${p('<w:bCs/><w:cs/>')}
+    ${p('<w:rtl/><w:cs/>')}${p('<w:bCs/><w:rtl/>')}${p('<w:rtl/><w:lang w:bidi="he-IL"/>')}
+    ${p('<w:cs/>')}${p('')}${p('<w:bCs/><w:cs/>')}
     ${p('<w:cs/>', 'שלום עולם')}${p('<w:rtl/>', arabic, 'Tahoma')}
    </w:body></w:document>`),
   })
   const [items] = await render(page, doc)
   const lines = textLines(items)
-  assert.deepEqual(lines.map(selected), [...Array(5).fill(arabic), 'שלום עולם', arabic])
-  // Tahoma supplies the Arabic letters outside explicitly RTL runs.
+  assert.deepEqual(lines.map(selected), [...Array(6).fill(arabic), 'שלום עולם', arabic])
+  // A Hebrew language keeps Arial Italic and links Arabic to Tahoma,
+  // as do runs without explicit RTL.
   // Only the explicit Tahoma face on the last line also supplies the space.
-  const expected = [48.16, 49.01, 61.37, 61.37, 70.72, 49.41, 61.78]
+  const expected = [48.16, 49.01, 61.37, 61.37, 61.37, 70.72, 49.41, 61.78]
   for (const [i, line] of lines.entries()) {
     const width = line.reduce((sum, item) => sum + item.width, 0) * 0.75
     assert.ok(Math.abs(width - expected[i]) < 0.15, `Line ${i} measured ${width} pt`)

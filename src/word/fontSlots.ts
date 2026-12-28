@@ -147,12 +147,12 @@ export function directScriptFont(font: Font) {
 }
 
 // Word links the Hebrew and Arabic glyphs of these Windows faces
-// separately. Spaces, Western numbers and surrounding punctuation
-// keep the authored face. Resolve a target only if its script occurs.
+// separately. Resolve a linked face only if its script occurs.
 export function linkedScripts(
   font: Font,
   fonts: ReadonlyMap<string, string>,
   make: (name: string) => Font,
+  bidiLanguage?: string,
 ) {
   if (!directScriptFont(font)) return
   const { name, italic } = font.identity
@@ -165,23 +165,30 @@ export function linkedScripts(
     hebrew = serif ? 'Times New Roman' : 'Arial'
     arabic = italic ? 'Tahoma' : hebrew
   } else {
-    // These italic cuts lack Arabic. Segoe UI Semibold Italic
-    // also lacks Hebrew. Explicit RTL runs use the upright cut.
     if (!italic) return
-    if (/^Segoe UI Semibold$/i.test(face)) hebrew = font.rtl ? face : 'Arial'
-    else if (!/^(?:Arial|Calibri(?: Light)?|Courier New|Times New Roman)$/i.test(face)) return
-    arabic = font.rtl ? face : 'Tahoma'
+    const semibold = /^Segoe UI Semibold$/i.test(face)
+    if (!semibold && !/^(?:Arial|Calibri(?: Light)?|Courier New|Times New Roman)$/i.test(face))
+      return
+    // Explicit RTL chooses an italic cut for the entire run, including
+    // Western text. These faces lack Arabic italic. A Hebrew language
+    // keeps the true italic cut, except Semibold also lacks Hebrew.
+    if (font.rtl && (semibold || !/^he(?:-|$)/i.test(bidiLanguage ?? ''))) {
+      if (
+        font.bidiUnits ||
+        fonts.has(face.toLowerCase()) ||
+        !documentCells(fonts).localFamily(face)
+      )
+        return
+      const simulated = { ...font, face: font.face.replace(/^italic /, ''), syntheticItalic: true }
+      return () => simulated
+    }
+    if (semibold) hebrew = 'Arial'
+    arabic = 'Tahoma'
   }
   const link = (target: string) => {
     const cells = documentCells(fonts)
     if (fonts.has(target.toLowerCase()) || cells.declaredCss(face) || cells.declaredCss(target))
       return font
-    // These italic cuts lack the requested script. CSS fallback can
-    // silently switch to another family or lose the bold weight.
-    if (target === face)
-      return !font.bidiUnits && cells.localFamily(face)
-        ? { ...font, face: font.face.replace(/^italic /, ''), syntheticItalic: true }
-        : font
     // Respect an inconclusive family probe. A known missing source can
     // still link to a local face or its verified design advances.
     if (!cells.localFamily(face) && !cells.missingLatin(font.identity)) return font
