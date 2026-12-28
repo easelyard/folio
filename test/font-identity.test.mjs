@@ -589,6 +589,62 @@ test('worksheet shapes use scaled font cells and independent list margins', asyn
   assert.equal(pt(first.shift), 3)
 })
 
+test('worksheet Japanese advances survive substitution and hanging respects line rules', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      // Simulate a missing local face. The CJK fallback occupies a full em.
+      const alternate = this.font.endsWith('monospace') || this.font.endsWith('JP", serif')
+      return { width: size * text.length * (alternate ? 0.75 : 1) }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const node = slideNode
+  const name = 'MS PGothic'
+  const layout = (text, width, flags = {}, fonts = new Map(), bold = false) => {
+    const rp = node(
+      'rPr',
+      { sz: '1000', lang: 'ja-JP', b: bold ? '1' : '0' },
+      node('latin', { typeface: name }),
+      node('ea', { typeface: name }),
+    )
+    const pp = node(
+      'pPr',
+      flags,
+      ...(flags.lvl ? [node('buAutoNum', { type: 'arabicPeriod' })] : []),
+    )
+    const body = node(
+      'txBody',
+      {},
+      node('p', {}, pp, node('r', {}, rp, { ...node('t'), textContent: text })),
+    )
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+    return layoutText(
+      { c, theme: { fonts }, bodies: [body], styles: [], width: width / 0.75, wrap: true },
+      1,
+    ).rows
+  }
+  const lengths = (rows) => rows.map((r) => r.runs.map((v) => v.text).join(''))
+  const pt = (n) => Number((0.75 * n).toFixed(3))
+  const phrase = '東西南北春夏秋。冬'
+  assert.deepEqual(lengths(layout(phrase, 70)), ['東西南北春夏秋。', '冬'])
+  assert.deepEqual(lengths(layout(phrase, 70, { hangingPunct: '0' })), ['東西南北春夏', '秋。冬'])
+  assert.deepEqual(lengths(layout(phrase, 70, { eaLnBrk: '0' })), ['東西南北春夏秋', '。冬'])
+  const first = layout('きょう', 90, { lvl: '1' })[0]
+  assert.equal(pt(first.left), 43.03)
+  assert.equal(pt(first.width), 22.775)
+  assert.equal(pt(first.runs[0].measured.inkAdvance), 8.44)
+  assert.equal(pt(layout('きょう', 90, {}, new Map(), true)[0].width), 22.89)
+  const aliases = new Map([['ms pgothic', 'Private']])
+  assert.equal(pt(layout('きょう', 90, {}, aliases)[0].width), 30)
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

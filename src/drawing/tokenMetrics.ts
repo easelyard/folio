@@ -1,4 +1,4 @@
-import { japaneseFamily } from '../fonts/family.js'
+import { bundledFamilies, japaneseFamily } from '../fonts/family.js'
 import { century, deviceLatinWidths, deviceProfile } from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
@@ -70,6 +70,47 @@ function prepareDeviceWidths(
     steps: new Map(),
     pairs: pair || positioned ? { get: adjustment } : undefined,
   }
+}
+
+// Excel isolates unkerned Latin glyphs and Japanese bitmap faces.
+// Measure installed faces at design size. Retain native positions for
+// missing MS Japanese faces, including the design unit added for bold.
+export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
+  const { identity } = run.font
+  const { family, alias, embedded, bold, name } = identity
+  const fonts = frame.theme.fonts
+  if (!fonts || alias || embedded || run.upright || run.caps === 'small' || !family) return
+  const cells = documentCells(fonts)
+  if (run.worksheetWidths && (family === 'Calibri' || family === 'Arial')) {
+    if (
+      cells.localLatin(identity) ||
+      (family === 'Calibri' &&
+        cells.missingLatin(identity) &&
+        !fonts.has('carlito') &&
+        !cells.declaredCss('Carlito') &&
+        (bundledFamilies.has(fonts) || cells.localFamily('Carlito')))
+    )
+      run.slideWidths = new Map()
+    return
+  }
+  if (family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') return
+  if (cells.localFamily(name)) run.slideWidths = new Map()
+  else {
+    if (!cells.missingCjk(identity)) return
+    const table = japaneseWidths.get(family)
+    run.substituteWidths = {
+      nominal(ch) {
+        let units = 0
+        if (table) units = japaneseAdvance(ch, table)
+        else if (/^[ -~]$/.test(ch)) units = 128
+        else if (/^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u.test(ch))
+          units = 256
+        return units && (units + Number(bold)) / 256
+      },
+      steps: new Map(),
+    }
+  }
+  run.worksheetWidths = true
 }
 
 // PowerPoint rounds the nominal advances before adding tracking and
@@ -251,6 +292,7 @@ function substituteGlyph(
   ch: string,
   font: MeasuredFont,
   profile: NonNullable<Run['substituteWidths']>,
+  grid = 6,
 ) {
   let em = profile.nominal(ch)
   // One uncovered mark can use the actual fallback without discarding
@@ -260,7 +302,7 @@ function substituteGlyph(
     em = measureAdvance(c, ch, probe).advance / probe.size
   }
   if (!em) return
-  const nominal = masterUnits(em * (font.size * 6)) / 6
+  const nominal = masterUnits(em * (font.size * grid)) / grid
   const advance = (nominal + font.spacing) * font.widthScale
   if (advance <= 0) return
   const measured = measureAdvance(c, ch, font, { maxWidth: advance })
@@ -278,8 +320,8 @@ export function pairOffset(run: Run, a: string, b: string) {
   return (run.meiryoPairs ?? run.substituteWidths?.pairs)?.get(a + b) ?? 0
 }
 
-// DrawingML places each glyph on an eighth-point grid. Tracking follows
-// the rounding. Keep complex clusters on the original shaping path.
+// Tracking follows host-specific rounding of each nominal glyph.
+// Keep complex clusters on the original shaping path.
 function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
   const { substituteWidths: profile, font } = style
   if (!profile || (!profile.latin && text.length !== 1 && !/^[\x20-\x7e]+$/.test(text))) return
@@ -289,7 +331,7 @@ function substituteAdvance(c: TextFrame['c'], text: string, style: Run) {
   for (const ch of text) {
     let step = steps.get(ch)
     if (!step) {
-      step = substituteGlyph(c, ch, font, profile)
+      step = substituteGlyph(c, ch, font, profile, style.worksheetWidths ? 150 : 6)
       if (!step) return
       // Cache only the fixed Latin repertoire or ASCII in Japanese runs.
       if (profile.latin || ch.charCodeAt(0) <= 126) steps.set(ch, step)
@@ -567,7 +609,7 @@ function roundedAdvance(
   const measure = (s: string) => measureAdvance(c, s, probe, undefined, scale).advance
   const ratio = font.size / probe.size
   // Scale before rounding to keep exact half steps from slipping below the tie.
-  const grid = style.latinLayout === 'diagram' ? 150 : 6
+  const grid = style.worksheetWidths || style.latinLayout === 'diagram' ? 150 : 6
   const toUnits = ratio * grid
   let units = 0,
     natural = 0,

@@ -64,6 +64,8 @@ export type Run = {
   meiryoUI?: boolean
   meiryoLatin?: boolean
   meiryoDigits?: boolean
+  // Worksheet shapes resolve nominal glyph advances in 1/200 pt.
+  worksheetWidths?: boolean
   slideWidths?: GlyphWidths
   fullEm?: number
   // Eighth-point positions in the run, before tracking and pair adjustments.
@@ -487,7 +489,7 @@ export function runFormat(
       'px ' +
       face
     const metrics = { identity, face: font, size: fontSize, spacing, widthScale: 1 }
-    const threshold = reduced && !ea ? number(rs, 'kern') : 0
+    const threshold = (reduced || worksheet) && !ea ? number(rs, 'kern') : 0
     // An explicit zero disables kana kerning, even over a positive inherited threshold.
     const kanaThreshold = kernFace && (presentation || cell) ? number(rs, 'kern', 1200) : 0
     const ink = fillNode(rp) ? rp : inheritedInk
@@ -520,6 +522,11 @@ export function runFormat(
       text: '',
       rtlLanguage,
       caps,
+      worksheetWidths:
+        worksheet &&
+        !ea &&
+        !(threshold > 0 && scaled >= threshold) &&
+        /^(Calibri|Arial)$/i.test(identity.name.trim()),
       font: metrics,
       reduced: reduced
         ? {
@@ -616,12 +623,16 @@ export function listLayout(
   // edge. Wrap in logical coordinates, then place each line physically.
   const margin = px(number(ps, 'marL')) + (rtl && !reverse ? 0 : step)
   const right = px(number(ps, 'marR')) + (rtl && !reverse ? step : 0)
-  function attach(row: Row, latin: Run, asian: Run, first: string) {
+  function attach(row: Row, latin: Run, asian: Run, first: string, adjust?: (marker: Run) => Run) {
     if (!marker) return
     // A follow-text bullet selects the run's font slot by its own glyph.
     const glyph = character ? (attr(bullet, 'char') ?? '•') : first
     const base = east.test(glyph) ? asian : latin
-    const b = measureBullet(frame, bullet, ps, level, counters, base, asian.eastScript)
+    const measured = measureBullet(frame, bullet, ps, level, counters, base, asian.eastScript)
+    const b: ReturnType<typeof measureBullet> =
+      adjust && !measured.symbolHeight && !measured.displayText && bullet.localName === 'buAutoNum'
+        ? adjust(measured)
+        : measured
     if (character && !b.symbolHeight) b.width = Math.round(b.width * 6) / 6
     let offset = indent < 0 ? indent : -b.width - b.size * 0.25
     if (rtl && !reverse) {

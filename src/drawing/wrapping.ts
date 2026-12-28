@@ -13,6 +13,7 @@ import {
   measureToken,
   meiryoWidths,
   prepareEastAsianWidths,
+  prepareWorksheetWidths,
   recoverTracking,
   splitWidth,
   tokenKerning,
@@ -22,6 +23,7 @@ import {
   child,
   east,
   isDiagramText,
+  isWorksheetText,
   number,
   prop,
   type GlyphWidths,
@@ -223,7 +225,8 @@ export function lineBuilder(
   // horizontal line rules in both their measurement and paint passes.
   const horizontal = !vertical || vertical === 'horz'
   const slideHorizontal = (presentation || !!frame.cell) && horizontal
-  const japaneseLineRules = slideHorizontal
+  const worksheet = isWorksheetText(frame)
+  const japaneseLineRules = slideHorizontal || worksheet
   const eastHang = yes(
     prop(
       ps.filter((n) => n?.localName !== 'defPPr'),
@@ -253,7 +256,7 @@ export function lineBuilder(
     lines.push(row)
   }
   function breakBefore(token: string, len: number, kinsoku: boolean) {
-    const tail = kinsoku ? carryRuns(frame, row, token, len, room, slideHorizontal) : undefined
+    const tail = kinsoku ? carryRuns(frame, row, token, len, room, japaneseLineRules) : undefined
     newline()
     if (tail) {
       row.runs = tail.runs
@@ -304,6 +307,12 @@ export function lineBuilder(
   }
   let inAddress = false
   let elastic = false
+  function worksheetMarker(marker: Run) {
+    prepareWorksheetWidths(frame, marker)
+    return marker.slideWidths || marker.substituteWidths
+      ? measureToken(c, marker.text, marker, false, false)
+      : marker
+  }
   function addText(
     content: string,
     latin: Run,
@@ -321,7 +330,7 @@ export function lineBuilder(
     const chinese =
       presentation && horizontal && (asian.eastScript === 'Hans' || asian.eastScript === 'Hant')
     if (marker && !lines[0].bullet && content.trim())
-      list.attach(lines[0], latin, asian, content[0])
+      list.attach(lines[0], latin, asian, content[0], worksheet ? worksheetMarker : undefined)
     if (widths) content = notoGlyphs(frame, latin, content, widths)
     // A missing custom sans may also reach the private Calibri fallback.
     const fonts = frame.theme.fonts
@@ -352,6 +361,9 @@ export function lineBuilder(
       if (widths && latin.meiryoPairs && latin.slideWidths && widths.size + 95 < 256)
         latin.slideWidths = widths
       if (east.test(content)) prepareEastAsianWidths(frame, asian, false)
+    } else if (worksheet) {
+      if (/[ -~]/.test(content)) prepareWorksheetWidths(frame, latin)
+      if (east.test(content)) prepareWorksheetWidths(frame, asian)
     }
     if (latin.meiryoLatin) {
       if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
@@ -431,11 +443,12 @@ export function lineBuilder(
         let canHang = hang && /^[，。！？、：；）】》」』,.!?]$/.test(token)
         if (chinese && east.test(token))
           canHang = eastHang && fits && /^[，。．、！？：；）】》」』〕〉］｝]$/u.test(token)
-        else if (slideHorizontal && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')) {
+        else if (japaneseLineRules && (japanese || row.runs.at(-1)?.eastScript === 'Jpan')) {
           // Japanese Noto faces keep a full punctuation cell. A table
           // stop can borrow the right inset only at paragraph end.
           canHang =
             eastHang &&
+            (!worksheet || eastBreaks) &&
             fits &&
             (token === '。' || token === '、') &&
             !(eastBreaks && (keepPunctuation ??= keepStop(c, measured))) &&
@@ -535,7 +548,7 @@ export function lineBuilder(
         if (i < count) newline()
       }
     }
-    const japaneseBreaks = (slideHorizontal || vertical === 'eaVert') && !!kinsoku
+    const japaneseBreaks = (japaneseLineRules || vertical === 'eaVert') && !!kinsoku
     const segments = tokens(content, japaneseBreaks)
     for (const token of slots ? separateSymbols(segments, slots) : segments) {
       offset += token.length
