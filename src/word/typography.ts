@@ -931,7 +931,11 @@ export class WordMeasure {
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
     if (font.bidiUnits && hebrewOrArabic.test(text)) {
-      const units = font.bidiUnits(text, font.identity.bold)
+      const units = font.bidiUnits(
+        text,
+        font.identity.bold,
+        font.identity.italic && !font.syntheticItalic,
+      )
       if (units !== undefined) return (units * font.size * font.widthScale) / 2048
     }
     const profile = this.cellProfile(font, text)
@@ -1255,17 +1259,26 @@ export class WordMeasure {
     const rtl = item.rtl ?? font.rtl
     if (this.rtlWords(item)) {
       const spans: CaseSpan[] = []
-      let x = width
+      let x = width,
+        word = '',
+        prior = 0
       for (const { 0: part, index: start } of text.matchAll(/ +|[^ ]+/gu)) {
-        const amount = this.advance(part, font)
+        // Match Arabic trailing-space positioning from line fitting.
+        const amount =
+          part === ' ' && /\p{Script=Arabic}$/u.test(word)
+            ? this.advance(word + part, font) - prior
+            : this.advance(part, font)
         x -= amount
-        if (part[0] !== ' ')
+        if (part[0] !== ' ') {
+          word = part
+          prior = amount
           spans.push({
             start,
             end: start + part.length,
             x,
             font: this.fittedInk(part, font, amount),
           })
+        }
       }
       if (Math.abs(x) < 0.01 && spans.length) {
         item.caseSpans = spans

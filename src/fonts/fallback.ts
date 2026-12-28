@@ -109,6 +109,11 @@ function measure(c: CanvasRenderingContext2D | null | undefined, font: string) {
   return normal
 }
 
+function liberationFace(family: FontIdentity['family']) {
+  if (family === 'Arial') return 'Liberation Sans'
+  if (family === 'Times New Roman') return 'Liberation Serif'
+}
+
 function validFamily(name: string) {
   return name.length > 0 && name.length <= 256 && !/["\\\p{Cc}]/u.test(name)
 }
@@ -682,34 +687,38 @@ class DocumentCells {
     return same
   }
 
-  // Arial and Times can resolve to compatible Latin substitutes
-  // whose double arrows differ from the Windows repertoire.
-  private liberationSymbol({ name, family, bold, italic }: FontIdentity, ch: string) {
-    const serif = family === 'Times New Roman'
-    if ((!serif && family !== 'Arial') || !this.localFamily(name)) return false
-    const other = serif ? 'Liberation Serif' : 'Liberation Sans'
-    if (!this.localFamily(other)) return false
-    // Require the same Latin cut, a one-em double arrow and the
-    // actual mark. An uncertain measurement keeps native shaping.
+  // Some fontconfig substitutions provide compatible Latin widths but
+  // a different Hebrew or Arabic repertoire. Require the Latin cut,
+  // the double arrow and each requested script probe to agree.
+  private liberationSymbol(
+    { name, family, bold, italic }: FontIdentity,
+    ch: string,
+    other = liberationFace(family),
+  ) {
+    if (!other || !this.localFamily(name) || !this.localFamily(other)) return false
     const chars = 'Wim03⇔' + ch
     const a = this.sampleAdvances(name, bold, italic, chars)
-    if (a?.[5] !== 1) return false
+    if (a?.[5] !== (family === 'Courier New' ? 1229 / 2048 : 1)) return false
     const b = this.sampleAdvances(other, bold, italic, chars)
     return !!b && a.every((v, i) => Number.isFinite(v) && v > 0 && v === b[i])
   }
 
-  // A fontconfig substitution can advertise Arial while matching
-  // Liberation Sans on both the Latin probe and Hebrew letters.
-  missingArialBidi(identity: FontIdentity) {
+  missingBidi(identity: FontIdentity, fonts?: Fonts) {
+    const other =
+      identity.family === 'Courier New' ? 'Liberation Mono' : liberationFace(identity.family)
     return (
-      identity.family === 'Arial' &&
       !identity.alias &&
       !identity.embedded &&
       !identity.missingName &&
+      !fonts?.has(identity.name.trim().toLowerCase()) &&
       !this.declaredCss(identity.name) &&
-      !this.declaredCss('Liberation Sans') &&
-      (this.missingLatin(identity) || this.liberationSymbol(identity, 'אש'))
+      (!other || (!fonts?.has(other.toLowerCase()) && !this.declaredCss(other))) &&
+      (this.missingLatin(identity) || (!!other && this.liberationSymbol(identity, 'אשاب', other)))
     )
+  }
+
+  missingArialBidi(identity: FontIdentity) {
+    return identity.family === 'Arial' && this.missingBidi(identity)
   }
 
   private readonly symbolFallbacks = new Map<string, boolean>()

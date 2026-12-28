@@ -84,13 +84,12 @@ function space(text?: string) {
 }
 
 function kernedScriptFace(font: Font) {
-  if (font.kerning === 'normal' && !font.spacing && !font.bidiUnits && directScriptFont(font))
-    return font.identity
+  if (font.kerning === 'normal' && !font.spacing && directScriptFont(font)) return font.identity
 }
 
 // An LTR base can separate a trailing space from Arabic text
 // during shaping. Preserve its pair adjustment only for the same
-// local face. A linked script slot leaves spaces in the original face.
+// direct cut. A linked script slot leaves spaces in the original face.
 function arabicSpace(
   previous: Item | undefined,
   font: Font,
@@ -114,7 +113,8 @@ function arabicSpace(
     a.bold !== b.bold ||
     a.italic !== b.italic ||
     a.name.toLowerCase() !== b.name.toLowerCase() ||
-    !documentCells(styles.fonts).localFamily(b.name)
+    left.bidiUnits !== font.bidiUnits ||
+    (!left.bidiUnits && !documentCells(styles.fonts).localFamily(b.name))
   )
     return
   const word = previous.joinedText ?? previous.text

@@ -1,4 +1,11 @@
-import { arialAscii, tahoma, tahomaBold } from './latinWidthData.js'
+import {
+  arialAscii,
+  tahoma,
+  tahomaBold,
+  segoeUI,
+  segoeUIBold,
+  timesAscii,
+} from './latinWidthData.js'
 
 // Arabic joining types for the core alphabet. A right-joining letter
 // such as alef can connect only to its logical predecessor.
@@ -30,7 +37,9 @@ const hebrew = [
 // Isolated, initial, final and medial forms in regular and bold.
 // The substitute shapes its own ink. Only the advances are shared.
 // prettier-ignore
-const forms: [string, ...number[]][] = [
+const arialForms: [string, ...number[]][] = [
+  ['ﻻﻷﻹ', 1114, 1114, 1230, 1230, 996, 996, 1108, 1108],
+  ['ﻵ', 1114, 1114, 1230, 1230, 1108, 1108, 1220, 1220],
   ['ء',  845,  845,  845,  845,  960,  960,  960,  960],
   ['آ',  424,  424,  470,  470,  488,  488,  519,  519],
   ['أإا',  424,  424,  470,  470,  444,  444,  480,  480],
@@ -57,6 +66,7 @@ const forms: [string, ...number[]][] = [
 ]
 // prettier-ignore
 const tahomaForms: [string, ...number[]][] = [
+  ['ﻻﻷﻹﻵ', 1247, 1247, 1454, 1454, 1399, 1399, 1493, 1493],
   ['ء',  782,  782,  782,  782,  866,  866,  866,  866],
   ['آأإا',  494,  494,  606,  606,  627,  627,  698,  698],
   ['ؤو',  854,  854,  909,  909, 1083, 1083, 1157, 1157],
@@ -80,89 +90,599 @@ const tahomaForms: [string, ...number[]][] = [
   ['ه',  965, 1376, 1176, 1126, 1114, 1593, 1362, 1186],
   ['ي', 1786,  573, 2042,  719, 1991,  698, 2345,  793],
 ]
-const arabic = [forms, tahomaForms].map((rows) => {
+
+const arabic = alphabet(arialForms)
+const tahomaArabic = alphabet(tahomaForms)
+
+const punctuation = '،؛٫٬٪٭؟'
+const lamAlef = 'ﻵﻷﻹﻻ'
+
+function alphabet(rows: [string, ...number[]][]) {
   const map = new Map<string, number[]>()
   for (const [keys, ...row] of rows) for (const ch of keys) map.set(ch, row)
   return map
-})
-const ascii = [...arialAscii, tahoma.widths, tahomaBold.widths]
-const digits = [1077, 1150, 1171, 1253]
-const lamAlef = [
-  [1114, 1230],
-  [996, 1108],
-  [1247, 1454],
-  [1399, 1493],
-]
-const allah = [
-  [1624, 1262],
-  [1744, 1440],
-  [2444, 1987],
-  [3027, 2486],
-]
-const punctuation = '،؛٫٬٪٭؟'
-const marks = [
-  [653, 653, 653, 653, 1077, 1077, 730],
-  [653, 653, 653, 653, 1077, 1077, 730],
-  [725, 725, 725, 725, 1171, 1118, 971],
-  [743, 743, 743, 725, 1497, 1204, 1160],
-]
-export function arialBidiUnits(text: string, bold: boolean) {
-  return bidiUnits(text, bold, 0)
 }
-export function tahomaBidiUnits(text: string, bold: boolean) {
-  return bidiUnits(text, bold, 1)
+
+// In a pair, the outside joins can change either glyph. Mask bits
+// cover neither, following, preceding, or both joins respectively.
+// Rows list the mask, consecutive two-character pairs, then deltas
+// in design units. Unspecified cuts reuse the regular adjustment.
+function positioning(first: string[], second: string[], rows: [number, string, ...number[]][]) {
+  // The two sides have independent classes. The first character
+  // of each class stands for all its members in the pair rows.
+  function classes(groups: string[]) {
+    const map = new Map<string, string>()
+    for (const group of groups) for (const ch of group) map.set(ch, group[0])
+    return map
+  }
+  const left = classes(first),
+    right = classes(second)
+  let cache: Map<string, number[]>[] | undefined
+  return (a: string, b: string, form: number, cut: number) => {
+    if (!cache) {
+      cache = [new Map(), new Map(), new Map(), new Map()]
+      for (const [mask, chars, ...values] of rows)
+        for (let i = 0; i < chars.length; i += 2) {
+          const pair = chars.slice(i, i + 2)
+          for (let j = 0; j < 4; j++) if (mask & (1 << j)) cache[j].set(pair, values)
+        }
+    }
+    const values = cache[form].get((left.get(a) ?? a) + (right.get(b) ?? b))
+    return values?.[cut] ?? values?.[0] ?? 0
+  }
+}
+
+interface Cut {
+  letters: Map<string, number[]>
+  weight: number
+  hebrew: number[]
+  ascii: readonly number[]
+  digits: number[]
+  marks: number[]
+  allah: number[]
+  hebrewWeight?: number
+  pairs?: ReturnType<typeof positioning>
+}
+
+function advances(regular: Cut, bold = regular, italic = regular, boldItalic = bold) {
+  const cuts = [regular, bold, italic, boldItalic]
+  return (text: string, heavy: boolean, slant = false) =>
+    bidiUnits(text, cuts[Number(heavy) + 2 * Number(slant)])
+}
+
+const arial = {
+  letters: arabic,
+  weight: 0,
+  hebrew: hebrew[0],
+  ascii: arialAscii[0],
+  digits: [1077],
+  marks: [653, 653, 653, 653, 1077, 1077, 730],
+  allah: [1624, 1262],
+}
+const arialBold = {
+  ...arial,
+  weight: 1,
+  hebrew: hebrew[1],
+  ascii: arialAscii[1],
+  digits: [1150],
+  allah: [1744, 1440],
+}
+export const arialBidiUnits = advances(arial, arialBold)
+export const tahomaBidiUnits = advances(
+  {
+    letters: tahomaArabic,
+    weight: 0,
+    hebrew: hebrew[2],
+    ascii: tahoma.widths,
+    digits: [1171],
+    marks: [725, 725, 725, 725, 1171, 1118, 971],
+    allah: [2444, 1987],
+  },
+  {
+    letters: tahomaArabic,
+    weight: 1,
+    hebrew: hebrew[3],
+    ascii: tahomaBold.widths,
+    digits: [1253, 1253, 1253, 1303, 1303, 1303, 1303, 1303, 1303, 1303],
+    marks: [743, 743, 743, 725, 1497, 1204, 1160],
+    allah: [3027, 2486],
+  },
+)
+
+// Segoe UI shares the main Arabic widths across the regular,
+// bold and semibold menu faces. Their Hebrew letters differ.
+// prettier-ignore
+const segoeForms = alphabet([
+  ['ءرز', 855, 855, 855, 855],
+  ['آأإا', 513, 513, 513, 513],
+  ['ؤةدذو', 1026, 1026, 1026, 1026],
+  ['ئىي', 1539, 684, 1710, 684],
+  ['بتث', 1881, 684, 1881, 684],
+  ['جحخﻻﻷﻹﻵ', 1197, 1197, 1197, 1197],
+  ['سش', 2394, 1710, 2394, 1710],
+  ['صض', 2737, 2052, 2736, 2052],
+  ['طظ', 1710, 1710, 1710, 1710],
+  ['عغ', 1026, 1198, 1197, 1197],
+  ['ـ', 342, 342, 342, 342],
+  ['ف', 2052, 1026, 2052, 1026],
+  ['ق', 1539, 1026, 1539, 1026],
+  ['ك', 1710, 1026, 1710, 1026],
+  ['لن', 1368, 684, 1368, 684],
+  ['م', 1197, 1198, 1197, 1197],
+  ['ه', 1026, 1368, 1026, 1026],
+])
+// prettier-ignore
+const segoePairs = positioning(
+  ['ؤو', 'سشصض', 'ﻷﻵ', 'דל', 'טיכס', 'עץק'],
+  ['ءؤاةدذسشصضطظفمهوﻻﻷﻹﻵ', 'ئى', 'تث', 'جحخ', 'رز', 'عغ', 'قلن', 'דלעק', 'החםמנףת', 'טכ', 'ספ'],
+  [
+    [5, 'سئسي', -513],
+    [5, 'ربريزبزي', -171],
+    [10, 'رعرقزعزق', -171],
+    [13, 'زت', -171],
+    [15, 'رءرآرأرئرتررركزءزآزأزئزرزكسر', -171],
+    [5, 'ؤجؤعإعرجرعزجزع', 171],
+    [10, 'ؤيريزيﻷك', 171],
+    [15, 'آأأآﻷأ', 171],
+    [15, 'آآﻷآ', 342],
+    [15, 'דבדגדה', -50],
+    [15, 'דטדס', -40],
+    [15, 'זגטגצסשגתש', -30],
+    [15, 'אדאשגדגיגשזהשבשהשטשס', -20],
+    [15, 'דץזזזץעז', 20],
+    [15, 'דז', 40],
+  ],
+)
+// prettier-ignore
+const segoeHebrew = [
+  [1304, 1168, 898, 985, 1388, 549, 690, 1381, 1394, 549, 1144, 1116, 1128, 1421,
+   1381, 549, 818, 1384, 1238, 1252, 1292, 1157, 1199, 1359, 1145, 1607, 1487, 819,
+   413, 444, 469, 772],
+  [1485, 1250, 1031, 1088, 1410, 622, 760, 1420, 1464, 622, 1195, 1213, 1190, 1459,
+   1405, 627, 874, 1474, 1294, 1381, 1385, 1204, 1309, 1420, 1195, 1658, 1531, 828,
+   545, 710, 594, 1010],
+  [1347, 1231, 948, 1078, 1372, 564, 700, 1386, 1435, 564, 1156, 1189, 1163, 1426,
+   1405, 569, 830, 1446, 1238, 1303, 1341, 1176, 1240, 1354, 1138, 1620, 1499, 823,
+   483, 710, 594, 1010],
+]
+const segoe = {
+  letters: segoeForms,
+  weight: 0,
+  pairs: segoePairs,
+  hebrew: segoeHebrew[0],
+  ascii: segoeUI.widths,
+  digits: [
+    854, 513, 1026, 1197, 855, 1026, 1026, 1197, 1197, 1026, 854, 513, 1026, 1197, 1026, 1198, 1026,
+    1197, 1197, 1026,
+  ],
+  marks: [513, 513, 513, 513, 1198, 797, 1026],
+  allah: [2565, 2052],
+}
+const segoeUnits = advances(segoe, {
+  ...segoe,
+  hebrew: segoeHebrew[1],
+  ascii: segoeUIBold.widths,
+  marks: [513, 684, 513, 513, 1198, 956, 1026],
+})
+const semiboldUnits = advances({
+  ...segoe,
+  hebrew: segoeHebrew[2],
+  ascii: [563],
+  digits: [855, ...segoe.digits.slice(1)],
+  marks: [513, 684, 513, 513, 1198, 916, 1026],
+})
+
+// Calibri columns are regular, bold and light. Hebrew widths and
+// pair rows continue in that order for the three italic cuts.
+// prettier-ignore
+const calibriForms = alphabet([
+  ['ء', 769, 769, 769, 769, 780, 780, 780, 780, 763, 763, 763, 763],
+  ['آ', 630, 630, 478, 478, 634, 634, 470, 470, 628, 628, 483, 483],
+  ['أ', 377, 377, 477, 477, 394, 394, 469, 469, 368, 368, 482, 482],
+  ['ؤو', 890, 890, 971, 971, 923, 923, 1016, 1016, 872, 872, 948, 948],
+  ['إا', 389, 389, 478, 478, 386, 386, 470, 470, 391, 391, 483, 483],
+  ['ئ', 1371, 502, 1175, 593, 1373, 536, 1119, 641, 1370, 484, 1174, 567],
+  ['بتث', 1641, 502, 1762, 593, 1668, 536, 1816, 641, 1627, 484, 1734, 567],
+  ['ة', 710, 710, 888, 888, 737, 737, 963, 963, 696, 696, 848, 848],
+  ['جحخ', 1226, 1221, 1210, 1309, 1264, 1306, 1255, 1380, 1205, 1176, 1186, 1271],
+  ['دذ', 839, 839, 1009, 1009, 895, 895, 1038, 1038, 809, 809, 994, 994],
+  ['رز', 856, 856, 937, 937, 882, 882, 961, 961, 842, 842, 924, 924],
+  ['سش', 1835, 1287, 1937, 1382, 1906, 1373, 2023, 1458, 1798, 1242, 1891, 1342],
+  ['صض', 2118, 1558, 2149, 1594, 2168, 1589, 2210, 1633, 2091, 1541, 2116, 1573],
+  ['طظ', 1564, 1237, 1595, 1268, 1618, 1282, 1671, 1331, 1535, 1213, 1555, 1234],
+  ['عغ', 1205, 991, 1025, 910, 1229, 1007, 1043, 943, 1193, 982, 1015, 893],
+  ['ـ', 95, 95, 95, 95, 106, 106, 106, 106, 89, 89, 89, 89],
+  ['ف', 1736, 731, 1839, 849, 1790, 766, 1878, 889, 1707, 713, 1817, 828],
+  ['ق', 1273, 731, 1286, 849, 1302, 766, 1338, 889, 1258, 713, 1259, 828],
+  ['ك', 1366, 957, 1589, 954, 1443, 990, 1628, 956, 1325, 940, 1568, 953],
+  ['ل', 1119, 461, 1197, 524, 1150, 502, 1202, 547, 1103, 439, 1194, 512],
+  ['م', 878, 815, 1044, 914, 928, 851, 1105, 954, 852, 795, 1011, 893],
+  ['ن', 1115, 502, 1173, 593, 1140, 536, 1210, 641, 1102, 484, 1153, 567],
+  ['ه', 1316, 1039, 888, 830, 1380, 1097, 963, 874, 1282, 1008, 848, 807],
+  ['ىي', 1371, 502, 1175, 593, 1373, 536, 1178, 641, 1370, 484, 1174, 567],
+  ['ﻻﻹ', 1112, 1112, 1266, 1266, 1187, 1187, 1281, 1281, 1073, 1073, 1258, 1258],
+  ['ﻷﻵ', 1082, 1082, 1236, 1236, 1141, 1141, 1253, 1253, 1050, 1050, 1227, 1227],
+])
+// prettier-ignore
+const calibriPairs = positioning(
+  ['ؤو', 'إا', 'ئبتثنىي', 'جحخ', 'دذ', 'رز', 'سش', 'صض', 'طظ', 'عغ', 'فق', 'ﻻﻹ', 'דךר', 'כנ'],
+  ['أا', 'ؤو', 'تث', 'جحخ', 'دذ', 'رز', 'سش', 'صضطظ', 'عغ', 'ﻻﻷﻹﻵ', 'החךםנףרת', 'כמפ', 'לק'],
+  [
+    [5, 'ره', -894, -871, -874],
+    [5, 'ؤه', -702, -733, -682],
+    [5, 'ءهآهأهإهةهدهﻻهﻷهﻵه', -606, -643, -586],
+    [1, 'فىفي', -564, -587, -553],
+    [1, 'فئ', -564, -528, -553],
+    [10, 'رك', -550, -520],
+    [1, 'كىكي', -541, -542],
+    [1, 'كئ', -541, -483],
+    [4, 'كىكي', -522, -517, -525],
+    [4, 'كئ', -522, -458, -525],
+    [4, 'رع', -504, -436, -503],
+    [4, 'ؤع', -468, -402, -472],
+    [1, 'رع', -450, -420],
+    [1, 'مىمي', -431, -386, -455],
+    [1, 'مئ', -431, -327, -455],
+    [15, 'رآ', -420, -400],
+    [4, 'عىعي', -418, -356, -452],
+    [4, 'عئ', -418, -297, -452],
+    [4, 'رج', -404, -376, -403],
+    [1, 'ؤع', -400, -340],
+    [1, 'جىجي', -390, -428, -370],
+    [1, 'جئ', -390, -369, -370],
+    [4, 'جىجي', -385, -428, -362],
+    [4, 'جئ', -385, -369, -362],
+    [10, 'ؤك', -350],
+    [1, 'رج', -350, -320],
+    [5, 'دع', -350, -320],
+    [4, 'فىفي', -340, -292, -367],
+    [4, 'فئ', -340, -233, -367],
+    [1, 'ئىئي', -330, -359, -316],
+    [1, 'ئئ', -330, -300, -316],
+    [1, 'عىعي', -315, -301, -322],
+    [1, 'عئ', -315, -242, -322],
+    [10, 'رج', -300, -280],
+    [15, 'رء', -300, -270],
+    [5, 'ﻻعﻷعﻵع', -300, -200],
+    [1, 'هىهي', -299, -287, -305],
+    [1, 'هئ', -299, -228, -305],
+    [4, 'ؤج', -298, -262, -302],
+    [3, 'رإ', -296, -276],
+    [15, 'رأ', -296, -276],
+    [5, 'ربرك', -288, -258],
+    [10, 'رئرعرقرلرنرى', -288, -258],
+    [15, 'رتردرسرصرفرمرﻻ', -288, -258],
+    [2, 'ربري', -288, -243],
+    [10, 'ره', -288, -228],
+    [15, 'رة', -288, -228],
+    [5, 'آع', -280, -260],
+    [1, 'لىلي', -269, -305, -251],
+    [1, 'لئ', -269, -246, -251],
+    [12, 'رإ', -264, -266, -263],
+    [1, 'رئرقرلرنرىري', -263],
+    [4, 'رئرقرلرنرىري', -263, -243],
+    [4, 'صىصي', -258, -244, -308],
+    [4, 'صئ', -258, -185, -308],
+    [8, 'ربري', -254, -226, -253],
+    [5, 'ءع', -250, -210],
+    [4, 'ئىئي', -241, -272, -224],
+    [4, 'ئئ', -241, -213, -224],
+    [12, 'ﻷآ', -241, -208, -237],
+    [15, 'ﻵآ', -241, -208, -237],
+    [15, 'ؤآ', -240],
+    [1, 'سىسي', -231, -227, -235],
+    [1, 'سئ', -231, -168, -235],
+    [1, 'ؤج', -230, -200],
+    [5, 'أعإع', -230, -180],
+    [1, 'صىصي', -228, -213, -236],
+    [1, 'صئ', -228, -154, -236],
+    [3, 'كآكأكإكككلكمكﻻ', -225, -184, -247],
+    [10, 'إك', -224, -191, -221],
+    [4, 'مىمي', -206, -142, -240],
+    [4, 'مئ', -206, -83, -240],
+    [8, 'ﻻجﻷجﻵج', -200, -160],
+    [12, 'كآكأكإكككلكمكﻻ', -199, -161, -220],
+    [12, 'ئر', -195, -194],
+    [4, 'سىسي', -188, -147, -211],
+    [4, 'سئ', -188, -88, -211],
+    [12, 'رؤ', -185, -145],
+    [5, 'دج', -180, -160],
+    [10, 'ءك', -180, -150],
+    [15, 'آ ', -170],
+    [3, 'سر', -169, -148, -181],
+    [12, 'سر', -169, -145, -182],
+    [12, 'رر', -165, -125],
+    [8, 'ؤبؤي', -164, -152, -168],
+    [12, 'ؤإ', -164, -152, -168],
+    [3, 'ﻷآ', -161, -168, -157],
+    [5, 'ءج', -160, -40],
+    [4, 'ئن', -158, -168, -151],
+    [4, 'لىلي', -151, -134, -161],
+    [4, 'لئ', -151, -75, -161],
+    [10, 'دك', -150],
+    [15, 'ؤ ر ', -150],
+    [15, 'ؤء', -150, -130],
+    [2, 'ﻻجﻷجﻵج', -150, -70],
+    [2, 'ﻻك', -144, -131, -141],
+    [15, 'ءآإآدآ', -140],
+    [15, 'آء', -140, -120],
+    [4, 'ﻻجﻷجﻵج', -140, -110],
+    [12, 'ﻻآ', -140, -110],
+    [3, 'ﻻآ', -140, -100],
+    [12, 'ﻷءﻵء', -140, -100],
+    [15, 'ﻻء', -140, -100],
+    [3, 'صر', -135, -122, -142],
+    [12, 'صر', -134, -120, -140],
+    [4, 'طىطي', -123, -90, -140],
+    [4, 'طئ', -123, -31, -140],
+    [1, 'طىطي', -122, -94, -137],
+    [1, 'طئ', -122, -35, -137],
+    [10, 'ؤج', -120, -100],
+    [5, 'آج', -120, -100, -80],
+    [3, 'ﻷءﻵء', -120, -80],
+    [3, 'رؤ', -118, -108],
+    [15, 'ؤؤ', -118, -100],
+    [5, 'ؤئؤقؤلؤنؤىؤي', -113, -100],
+    [2, 'ﻵك', -104, -111, -101],
+    [3, 'ﻻد', -100, -70, -140],
+    [12, 'ﻻدﻷدﻵد', -100, -70],
+    [3, 'ﻷدﻵد', -100, -40],
+    [10, 'ؤق', -96],
+    [15, 'ؤف', -96],
+    [2, 'ؤي', -96, -90],
+    [3, 'ؤإ', -96, -90],
+    [5, 'ؤك', -96, -90],
+    [7, 'ؤب', -96, -90],
+    [10, 'ؤئؤعؤلؤنؤهؤى', -96, -90],
+    [15, 'ؤأؤةؤتؤدؤرؤسؤصؤمؤﻻ', -96, -90],
+    [1, 'ﻻجﻷجﻵج', -90, -70],
+    [3, 'رر', -88, -80],
+    [5, 'أجإج', -80, -40],
+    [10, 'ﻻبﻻىﻻيﻷبﻷىﻷيﻵبﻵىﻵي', -80, -40],
+    [10, 'آك', -74, -81, -71],
+    [10, 'أك', -74, -61, -71],
+    [15, 'أ إ ', -70],
+    [8, 'ﻻك', -64, -131, -61],
+    [8, 'ﻷكﻵك', -64, -111, -61],
+    [2, 'ﻷك', -64, -71, -61],
+    [10, 'ﻻئﻻنﻷئﻷنﻵئﻵن', -60, -40],
+    [12, 'ﻷؤ', -60, -30],
+    [15, 'ﻻؤﻵؤ', -60, -30],
+    [5, 'ﻻبﻻتﻷبﻷتﻵبﻵت', -60, -20],
+    [10, 'ﻻعﻷعﻵع', -60, -20],
+    [15, 'ﻻسﻻصﻻمﻷسﻷصﻷمﻵسﻵصﻵم', -60, -20],
+    [4, 'هىهي', -55, 4, -87],
+    [4, 'هئ', -55, 63, -87],
+    [12, 'ﻷ ', -50],
+    [15, 'ءﻻدﻻد ﻻ ﻵ ', -50],
+    [15, 'أءإء', -40, -20],
+    [8, 'ﻷت', -35, -15],
+    [10, 'ﻻتﻵت', -35, -15],
+    [12, 'ئس', -30, -51, -18],
+    [3, 'ئس', 5, -1, 8],
+    [15, 'دء', 30],
+    [15, 'أآ', 70],
+    [15, 'דב', -117, -111, -120, -127, -121, -130],
+    [15, 'לב', -94, -100, -90, -85, -94, -80],
+    [15, 'דה', -90, -70, -100, -86, -68, -96],
+    [15, 'דג', -83, -70, -90, -90, -90, -90],
+    [15, 'לה', -73, -60, -80, -77, -70, -80],
+    [15, 'דכ', -71, -55, -80, -76, -58, -86],
+    [15, 'לכ', -65, -55, -70, -67, -60, -70],
+    [15, 'לס', -57, -50, -60, -58, -55, -60],
+    [15, 'גל', -54, -42, -60, -54, -42, -60],
+    [15, 'לג', -47, -51, -44, -48, -62, -40],
+    [15, 'בט', -47, -40, -50, -47, -40, -50],
+    [15, 'דס', -43, -30, -50, -61, -45, -70],
+    [15, 'יבכס', -38, -35, -40, -38, -35, -40],
+    [15, 'דט', -33, -21, -40, -36, -23, -44],
+    [15, 'גי', -30],
+    [15, 'בס', -29, -27, -30, -29, -27, -30],
+    [15, 'גט', -28, -25, -30, -28, -25, -30],
+    [15, 'יג', -27, -20, -30, -28, -25, -30],
+    [15, 'בלצט', -20],
+    [15, 'יה', -20, -20, -20, -18, -15],
+    [15, 'כל', -19, -18, -20, -20, -19, -20],
+    [15, 'בכ', -18, -15, -20, -18, -15, -20],
+    [15, 'לט', -18, -15, -20, 0, 0, 0],
+    [15, 'שב', -13, -18, -10, -13, -19, -10],
+    [15, 'סב', -13, -15, -11, -13, -15, -11],
+    [15, 'זכ', -12, -15, -10, -20, -20, -20],
+    [15, 'ץה', -12, -15, -10, -12, -15, -10],
+    [15, 'ףג', -10, -10, -10, -37, -30, -40],
+    [15, 'לל', -10, -10, -10, -28, -24, -30],
+    [15, 'גשזהלצתס', -10],
+    [15, 'צי', -10, -10, -10, 0, 0, 0],
+    [15, 'יכ', -9, -8, -10, -9, -8, -10],
+    [15, 'לא', -9, -6, -10, -9, -6, -10],
+    [15, 'אלבי', -5, -7, -4, -5, -7, -4],
+    [15, 'כי', -2, -4, -1, -2, -4, -1],
+    [15, 'ככ', -1],
+    [15, 'אדדל', 3, 5, 1, 0, 0, 0],
+    [15, 'תא', 4, 8, 1, 4, 8, 1],
+    [15, 'בג', 5, 11, 2, 5, 11, 2],
+    [15, 'סד', 9, 13, 7, 9, 13, 7],
+    [15, 'זעכבתב', 10],
+    [15, 'עב', 11, 18, 7, 11, 18, 7],
+    [15, 'צד', 12, 15, 10, 4, 10, 1],
+    [15, 'בבסזשד', 12, 15, 10, 12, 15, 10],
+    [15, 'תז', 20, 20, 20, 20, 19],
+    [15, 'גבתד', 20],
+    [15, 'דדעג', 22, 25, 20, 22, 25, 20],
+    [15, 'לז', 26, 20, 30, 26, 20, 30],
+    [15, 'דז', 40],
+    [15, 'זדזז', 46, 40, 50, 46, 40, 50],
+    [15, 'צז', 48, 45, 50, 48, 43, 50],
+    [15, 'לד', 55, 45, 60, 55, 45, 60],
+  ],
+)
+// prettier-ignore
+const calibriHebrew = [
+  [1099, 1011, 755, 911, 1167, 474, 595, 1181, 1134, 474, 912, 974, 888, 1198,
+   1189, 474, 747, 1163, 1073, 1063, 1108, 890, 994, 1099, 912, 1420, 1239, 627,
+   478, 548, 511, 857],
+  [1125, 1019, 776, 924, 1177, 511, 633, 1195, 1160, 511, 914, 975, 896, 1211,
+   1208, 511, 764, 1200, 1103, 1088, 1127, 946, 1034, 1146, 914, 1480, 1257, 627,
+   504, 565, 528, 891],
+  [1085, 1007, 744, 904, 1161, 454, 574, 1173, 1120, 454, 910, 973, 883, 1191,
+   1179, 454, 737, 1142, 1057, 1050, 1098, 859, 972, 1074, 910, 1387, 1229, 627,
+   463, 538, 501, 838],
+  [1089, 1011, 755, 911, 1167, 474, 595, 1181, 1134, 474, 912, 974, 888, 1198,
+   1189, 474, 747, 1163, 1073, 1063, 1108, 890, 977, 1099, 912, 1420, 1239, 627,
+   478, 548, 511, 857],
+  [1111, 1019, 776, 924, 1177, 511, 633, 1195, 1160, 511, 914, 975, 896, 1211,
+   1208, 511, 764, 1200, 1103, 1088, 1127, 946, 1010, 1146, 914, 1480, 1257, 627,
+   504, 565, 528, 891],
+  [1077, 1007, 744, 904, 1161, 454, 574, 1173, 1120, 454, 910, 973, 883, 1191,
+   1179, 454, 737, 1142, 1057, 1050, 1098, 859, 959, 1074, 910, 1387, 1229, 627,
+   463, 538, 501, 838],
+]
+const calibriCuts = [
+  {
+    letters: calibriForms,
+    pairs: calibriPairs,
+    weight: 0,
+    hebrew: calibriHebrew[0],
+    ascii: [463],
+    digits: [1040],
+    marks: [614, 614, 547, 579, 1395, 832, 970],
+    allah: [2212, 1836],
+  },
+  {
+    letters: calibriForms,
+    pairs: calibriPairs,
+    weight: 1,
+    hebrew: calibriHebrew[1],
+    ascii: [463],
+    digits: [1040],
+    marks: [643, 643, 572, 607, 1291, 832, 970],
+    allah: [2379, 1958],
+  },
+  {
+    letters: calibriForms,
+    pairs: calibriPairs,
+    weight: 2,
+    hebrew: calibriHebrew[2],
+    ascii: [463],
+    digits: [1040],
+    marks: [598, 598, 534, 564, 1450, 832, 970],
+    allah: [2123, 1771],
+  },
+]
+const italicCuts = calibriCuts.map((cut, i) => ({
+  ...cut,
+  hebrew: calibriHebrew[i + 3],
+  hebrewWeight: i + 3,
+}))
+const calibriUnits = advances(calibriCuts[0], calibriCuts[1], italicCuts[0], italicCuts[1])
+const lightUnits = advances(calibriCuts[2], calibriCuts[2], italicCuts[2], italicCuts[2])
+
+// Times shares its main Arabic widths with Arial, but has four
+// distinct Hebrew cuts and its own lam-lam-heh ligature.
+// prettier-ignore
+const timesHebrew = [
+  [986, 932, 687, 858, 965, 571, 586, 976, 974, 546, 926, 886, 884, 1039,
+   994, 562, 624, 973, 930, 930, 902, 988, 942, 970, 960, 1250, 1024, 729,
+   596, 569, 428, 761],
+  [1079, 940, 751, 951, 1049, 611, 650, 1033, 1084, 636, 937, 914, 891, 1047,
+   1092, 667, 647, 979, 1039, 1009, 936, 1156, 1054, 989, 950, 1410, 1061, 744,
+   682, 682, 523, 942],
+  [979, 895, 657, 855, 974, 540, 520, 964, 979, 495, 896, 841, 880, 968,
+   963, 523, 572, 945, 899, 882, 878, 912, 919, 910, 917, 1269, 971, 759,
+   682, 682, 390, 753],
+  [1060, 957, 773, 899, 1049, 632, 659, 1048, 1056, 574, 916, 902, 908, 986,
+   1077, 624, 658, 934, 1040, 999, 929, 1128, 997, 929, 960, 1386, 1031, 768,
+   682, 682, 467, 886],
+]
+const times = { ...arial, hebrew: timesHebrew[0], ascii: timesAscii[0], allah: [1624, 1271] }
+const timesBold = { ...arialBold, hebrew: timesHebrew[1], ascii: timesAscii[2] }
+const timesUnits = advances(
+  times,
+  timesBold,
+  { ...times, hebrew: timesHebrew[2], ascii: timesAscii[1] },
+  { ...timesBold, hebrew: timesHebrew[3], ascii: timesAscii[3] },
+)
+
+// Courier keeps one cell even for contextual forms and ligatures.
+const fixed = Array<number>(95).fill(1229)
+const courierUnits = advances({
+  letters: new Map(Array.from(arabic.keys(), (key) => [key, fixed])),
+  weight: 0,
+  hebrew: fixed,
+  ascii: fixed,
+  digits: fixed,
+  marks: fixed,
+  allah: fixed,
+})
+
+// Require normal pair positioning for faces whose design advances
+// include kerning. Keep unmeasured cuts on the browser path.
+export function menuBidiUnits(name: string, italic: boolean, kerned: boolean) {
+  if (/^Arial$/i.test(name)) return arialBidiUnits
+  if (/^Tahoma$/i.test(name)) return tahomaBidiUnits
+  if (/^Times New Roman$/i.test(name)) return timesUnits
+  if (/^Courier New$/i.test(name)) return courierUnits
+  if (!kerned) return
+  if (/^Segoe UI Semibold$/i.test(name)) return semiboldUnits
+  if (!italic && /^Segoe UI$/i.test(name)) return segoeUnits
+  if (/^Calibri$/i.test(name)) return calibriUnits
+  if (/^Calibri Light$/i.test(name)) return lightUnits
 }
 
 // Return no estimate for an unsupported cluster. The entire token
 // then retains browser shaping, including its marks and punctuation.
-function bidiUnits(text: string, bold: boolean, family: 0 | 1) {
-  const weight = Number(bold)
-  const cut = family * 2 + weight
-  const alphabet = arabic[family]
+function bidiUnits(text: string, cut: Cut) {
+  const { weight, letters, hebrew, digits, pairs } = cut
   let sum = 0,
-    previous = false
+    previous = false,
+    before = false,
+    last = ''
   for (let i = 0; i < text.length; i++) {
-    const c = text[i],
-      n = text.charCodeAt(i)
-    const next = text[i + 1] ?? ''
-    if (c === '\u200d') {
-      previous = true
+    let c = text[i]
+    const n = text.charCodeAt(i),
+      next = text[i + 1] ?? ''
+    if (c === '\u200d' || c === '\u200c') {
+      previous = c === '\u200d'
+      last = ''
       continue
     }
-    if (c === '\u200c') {
-      previous = false
-      continue
+    // Use the isolated lam-alef code points only as internal keys.
+    if (c === 'ل' && /[آأإا]/u.test(next)) {
+      c = lamAlef['آأإا'.indexOf(next)]
+      i++
     }
-    const row = alphabet.get(c)
+    const row = letters.get(c)
+    const after = dual.test(c) && joinsFollowing(next)
     if (row) {
-      if (c === 'ل' && /[آأإا]/u.test(next)) {
-        sum += lamAlef[cut][Number(previous)] + (cut === 1 && next === 'آ' ? 112 : 0)
-        previous = false
-        i++
-        continue
-      }
       // Final Allah ligature (U+FDF2) and the corresponding lam-lam-heh form.
       if (!previous && (c === 'ا' || c === 'ل')) {
         const fragment = c === 'ا' ? 'الله' : 'لله'
         if (text.startsWith(fragment, i) && !joinsFollowing(text[i + fragment.length])) {
-          sum += allah[cut][Number(c === 'ل')]
-          previous = false
+          sum += cut.allah[Number(c === 'ل')]
           i += fragment.length - 1
+          last = ''
           continue
         }
       }
-      const after = dual.test(c) && joinsFollowing(next)
       sum += row[weight * 4 + Number(previous) * 2 + Number(after)]
-      previous = after
-      continue
-    }
-    previous = false
-    if (n >= 0x05d0 && n <= 0x05ea) sum += hebrew[cut][n - 0x05d0]
-    else if ('־׀׃׳״'.includes(c)) sum += hebrew[cut][27 + '־׀׃׳״'.indexOf(c)]
-    else if (/[٠-٩۰-۹]/u.test(c)) sum += cut === 3 && /[٣-٩۳-۹]/u.test(c) ? 1303 : digits[cut]
-    else if (punctuation.includes(c)) sum += marks[cut][punctuation.indexOf(c)]
-    else if (n >= 32 && n <= 126 && !/[a-z]/i.test(c)) sum += ascii[cut][n - 32]
+    } else if (n >= 0x05d0 && n <= 0x05ea) sum += hebrew[n - 0x05d0]
+    else if ('־׀׃׳״'.includes(c)) sum += hebrew[27 + '־׀׃׳״'.indexOf(c)]
+    else if (/[٠-٩۰-۹]/u.test(c))
+      sum += digits[(n % 16) + (n >= 0x06f0 ? 10 : 0)] ?? digits[n % 16] ?? digits[0]
+    else if (punctuation.includes(c)) sum += cut.marks[punctuation.indexOf(c)]
+    else if (n >= 32 && n <= 126 && !/[a-z]/i.test(c) && cut.ascii[n - 32] !== undefined)
+      sum += cut.ascii[n - 32]
     else return
+    if (pairs && last)
+      sum += pairs(
+        last,
+        c,
+        Number(before) * 2 + Number(after),
+        n < 0x0600 ? (cut.hebrewWeight ?? weight) : weight,
+      )
+    last = c
+    before = previous
+    previous = after
   }
   return sum
 }

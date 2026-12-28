@@ -1,5 +1,5 @@
 import type { Edge } from './model.js'
-import { arialBidiUnits, tahomaBidiUnits } from '../fonts/bidiMetrics.js'
+import { menuBidiUnits } from '../fonts/bidiMetrics.js'
 import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,
@@ -176,7 +176,7 @@ export interface Font extends MeasuredFont, LineFont {
   registeredLatin?: boolean
   measuredMarks?: LatinWidths
   cambriaScripts?: LatinWidths
-  bidiUnits?: typeof arialBidiUnits
+  bidiUnits?: ReturnType<typeof menuBidiUnits>
   wordSymbol?: LatinWidths['symbols']
   markSource?: Font
   measuredAsian?: MeasuredAsian
@@ -1623,20 +1623,8 @@ export class WordStyles {
       !font.spacing &&
       !font.shift
     ) {
-      if (
-        key === 'Arial' &&
-        !direct.has('liberation sans') &&
-        documentCells(direct).missingArialBidi(identity)
-      )
-        font.bidiUnits = arialBidiUnits
-      else if (
-        /^Tahoma$/i.test(name.trim()) &&
-        !alias &&
-        !identity.embedded &&
-        !identity.missingName &&
-        documentCells(direct).missingLatin(identity)
-      )
-        font.bidiUnits = tahomaBidiUnits
+      const units = menuBidiUnits(name.trim(), italic, font.kerning === 'normal')
+      if (units && documentCells(direct).missingBidi(identity, direct)) font.bidiUnits = units
     }
     if (measure) return this.resolver.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or

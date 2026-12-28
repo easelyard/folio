@@ -173,12 +173,9 @@ export function linkedScripts(
     // Western text. These faces lack Arabic italic. A Hebrew language
     // keeps the true italic cut, except Semibold also lacks Hebrew.
     if (font.rtl && (semibold || !/^he(?:-|$)/i.test(bidiLanguage ?? ''))) {
-      if (
-        font.bidiUnits ||
-        fonts.has(face.toLowerCase()) ||
-        !documentCells(fonts).localFamily(face)
-      )
-        return
+      if (fonts.has(face.toLowerCase()) || !documentCells(fonts).localFamily(face)) return
+      // A verified Latin-compatible substitute also has an upright
+      // cut. Its script advances are independent of the paint stack.
       const simulated = { ...font, face: font.face.replace(/^italic /, ''), syntheticItalic: true }
       return () => simulated
     }

@@ -3400,6 +3400,8 @@ test('Word preserves Arabic space kerning across a color change', async (t) => {
   const lines = textLines(items)
   assert.deepEqual(lines.map(selected), [text, text, text])
   const widths = lines.map((line) => line.reduce((sum, item) => sum + item.width, 0))
+  // The bold Arabic cut includes positional pairs and a kerned space.
+  assert.ok(Math.abs(widths[0] * 0.75 - 51.973) < 0.15)
   for (const width of widths.slice(1)) assert.ok(Math.abs(width - widths[0]) < 0.05)
 })
 
