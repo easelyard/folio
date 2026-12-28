@@ -675,6 +675,35 @@ test('Word resolves list number width from the level, paragraph mark and style',
   assert.ok(Math.abs(level / full - 0.8) < 0.01)
 })
 
+test('Word combines the marker ascent with the body descent in Japanese lists', async (t) => {
+  const page = await openPage(t)
+  const p = (rule, line, snap = 1) =>
+    `<w:p><w:pPr>
+    <w:numPr><w:numId w:val="1"/></w:numPr><w:snapToGrid w:val="${snap}"/>
+    <w:spacing w:line="${line}" w:lineRule="${rule}" w:after="0"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS PMincho"/><w:sz w:val="24"/></w:rPr>
+    <w:t>東</w:t></w:r></w:p>`.repeat(2)
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('numbering'),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+    <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0">
+    <w:numFmt w:val="bullet"/><w:lvlText w:val="・"/>
+    <w:rPr><w:rFonts w:eastAsia="Yu Gothic Light"/><w:sz w:val="24"/></w:rPr>
+    </w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+   </w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('atLeast', 0)}${p('atLeast', 320)}${p('atLeast', 400)}
+    ${p('auto', 240, 0)}${p('exact', 360, 0)}
+    <w:sectPr><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc, renderPages, { bundledFonts: false })
+  assert.equal(selected(items), '・東'.repeat(10))
+  const text = items.filter((x) => x.text === '東')
+  const pitch = [0, 2, 4, 6, 8].map((i) => Math.round((text[i + 1].y - text[i].y) * 75) / 100)
+  assert.deepEqual(pitch, [17.65, 18, 20, 17.65, 18])
+})
+
 test('Word resolves Japanese list fonts from the level, paragraph mark and style', async (t) => {
   const page = await openPage(t)
   const fixed = '<w:rFonts w:eastAsia="MS Gothic"/>'

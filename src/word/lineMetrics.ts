@@ -65,27 +65,29 @@ function raisedLabel(items: Item[], marker: Font, metrics: LineMetrics) {
 
 function labelAscent(items: Item[], marker: Font, metrics: LineMetrics) {
   const { rule, grid } = metrics
-  // Keep the marker's em out of the automatic body pitch. The marker
-  // shares the first baseline and can require additional room above it.
-  return !metrics.vertical &&
-    !marker.shift &&
-    rule === 'auto' &&
-    items.length > 1 &&
-    items[0].kind === 'text' &&
-    items[0].font === marker &&
-    items.every(
-      (item) =>
-        item.kind === 'text' &&
-        !item.font.vertical &&
-        (grid > 0 || (!item.font.eastAsianCell && !item.font.japanese)),
-    ) &&
-    (!grid ||
-      items.some(
-        (item, i) =>
-          i > 0 && item.kind === 'text' && item.font.ascent !== undefined && item.text.trim(),
-      ))
-    ? markerAscent(marker)
-    : undefined
+  const minimum = rule === 'atLeast' && !metrics.legacy
+  if (
+    metrics.vertical ||
+    marker.shift ||
+    (!minimum && rule !== 'auto') ||
+    items.length < 2 ||
+    items[0].kind !== 'text' ||
+    items[0].font !== marker
+  )
+    return
+  // The label can raise the shared baseline, but the body supplies
+  // the descent. A measured body cell is needed for grid and minimum
+  // spacing, and for East Asian text outside the legacy layout.
+  let measured = false,
+    asian = false
+  for (const [i, item] of items.entries()) {
+    if (item.kind !== 'text' || item.font.vertical) return
+    if (item.font.eastAsianCell || item.font.japanese) asian = true
+    if (!measured && i && item.font.ascent !== undefined && item.text.trim()) measured = true
+  }
+  if (!grid && metrics.legacy && asian) return
+  if ((grid || minimum || asian) && !measured) return
+  return markerAscent(marker)
 }
 
 export function measureLine(
