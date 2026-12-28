@@ -168,7 +168,6 @@ export interface Font extends MeasuredFont, LineFont {
   chinese?: boolean
   fullWidthSymbols?: boolean
   markScript?: string
-  keepMarkOrigin?: boolean
   latinOnly?: boolean
   regional?: boolean
   yenSign?: boolean
@@ -1009,13 +1008,8 @@ export class WordStyles {
     const registered = cells?.declaredCss(name)
     if (chinese && !latinOnly && cells && !registered) asian.chinese = true
     // The language also selects hanging marks without compression.
-    if (this.useFELayout && !latinOnly && (asian.chinese || asian.japanese)) {
+    if (this.useFELayout && !latinOnly && (asian.chinese || asian.japanese))
       asian.markScript = script
-      // Japanese punctuation moves with its trimmed bearing even
-      // when the document has no explicit run defaults.
-      asian.keepMarkOrigin =
-        !asian.japanese && this.compatibilityMode >= 15 && !this.authoredRunDefaults
-    }
     if (registered) return { latin, asian, slot }
     const fallback = regionalFace(family, latinOnly)
     // Hinted Pinyin vowels in these Western cuts take the Chinese slot.
@@ -1077,7 +1071,6 @@ export class WordStyles {
         regional: westernSlot,
         chinese: asian.chinese,
         markScript: asian.markScript,
-        keepMarkOrigin: asian.keepMarkOrigin,
         ...(latinOnly ? { japanese: false } : {}),
         ink,
         underline,

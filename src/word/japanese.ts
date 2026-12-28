@@ -117,7 +117,8 @@ export function trimMark(item: TextItem, amount: number, atStart = false) {
   item.naturalWidth ??= item.width
   item.width -= amount
   item.shrink = undefined
-  if (item.font.keepMarkOrigin) return
+  // Trimming the leading bearing moves the ink within its layout
+  // cell even when the document omits its run defaults.
   const side = bearingSide(item.text, item.font)
   if (side === 'left') item.inkOffset = -amount
   else if (!atStart && side === 'center') item.inkOffset = -amount / 2
@@ -127,7 +128,13 @@ export function trimMark(item: TextItem, amount: number, atStart = false) {
 // deeper cut Word shares the excess across all marks. If this leaves
 // part of the right bearing unused it is spread in printer dots,
 // including one interval for the stop itself.
-export function balanceCenteredStop(items: Item[], tail: TextItem, excess: number, total: number) {
+export function balanceCenteredStop(
+  items: Item[],
+  tail: TextItem,
+  excess: number,
+  total: number,
+  modernHang?: boolean,
+) {
   if (
     !tail.shrink ||
     total < tail.shrink ||
@@ -140,6 +147,21 @@ export function balanceCenteredStop(items: Item[], tail: TextItem, excess: numbe
   )
     return 0
   const right = tail.shrink / 2
+  if (modernHang !== undefined) {
+    // In modern Traditional Chinese only the leading quarter-em
+    // shares the pressure with internal marks. The trailing quarter
+    // stays intact when those bearings can cover a larger excess.
+    const keep = excess > right + 0.01 && excess <= total - right + 0.01
+    const trailing = modernHang ? (keep ? 0 : right) : Math.min(right, excess)
+    const leading = Math.min(right, (Math.max(0, excess - trailing) * right) / (total - right))
+    trimMark(tail, trailing + leading, true)
+    if (leading) tail.inkOffset = -leading
+    if (trailing > excess) {
+      const spread = printerSpacing(trailing - excess, items.length - 1)
+      for (let i = 1; i < items.length; i++) items[i].x += spread(i)
+    }
+    return Math.min(excess, trailing + leading)
+  }
   if (excess <= right + 0.01) {
     trimMark(tail, excess, true)
     return excess
@@ -152,7 +174,7 @@ export function balanceCenteredStop(items: Item[], tail: TextItem, excess: numbe
     cut += spread(items.length - 1)
   }
   trimMark(tail, cut, true)
-  if (!tail.font.keepMarkOrigin && share > right) tail.inkOffset = right - share
+  if (share > right) tail.inkOffset = right - share
   return share
 }
 
@@ -342,8 +364,7 @@ export function adjustJapaneseLine(
         const dot = middleDot.test(item.text)
         const endDot = item === tail && item.font.japanese && dot
         trimMark(item, trim, (item === tail && !!edge.overhang) || (dot && i === start) || endDot)
-        if (endDot && trim > edge.trim && !item.font.keepMarkOrigin)
-          item.inkOffset = edge.trim - trim
+        if (endDot && trim > edge.trim) item.inkOffset = edge.trim - trim
       }
       shift += trim
     }

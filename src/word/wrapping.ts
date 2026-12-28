@@ -411,18 +411,29 @@ export function lineBuilder(
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
+    // Resolve a centered stop's trailing and leading bearings before
+    // distributing the rest of the compression across the line.
     if (
-      classicJapanese &&
       compressJapanese &&
       !metrics.vertical &&
       !scripts &&
       cursor.x > end + 0.01 &&
       tail?.kind === 'text' &&
       tail.shrink &&
-      ((tail.font.japanese && middleDot.test(tail.text) && align === 'both') ||
-        rules.fixedStop(tail.text, tail.font))
+      (classicJapanese
+        ? (tail.font.japanese && middleDot.test(tail.text) && align === 'both') ||
+          rules.fixedStop(tail.text, tail.font)
+        : tail.font.chinese &&
+          tail.font.markScript === 'Hant' &&
+          bearingSide(tail.text, tail.font) === 'center')
     )
-      cursor.x -= balanceCenteredStop(cursor.items, tail, cursor.x - end, capacity + middleSpace)
+      cursor.x -= balanceCenteredStop(
+        cursor.items,
+        tail,
+        cursor.x - end,
+        capacity + middleSpace,
+        classicJapanese ? undefined : hangClosing,
+      )
     // Classic Chinese text can fill even a ragged line by shortening a
     // closing mark. A centered stop has only a quarter em on the right.
     if (
@@ -467,7 +478,7 @@ export function lineBuilder(
         // across all marks and use the right bearing first.
         const cut = Math.min(tail.shrink, (excess * tail.shrink) / total)
         trimMark(tail, cut, true)
-        if (!tail.font.keepMarkOrigin) tail.inkOffset = right - cut
+        tail.inkOffset = right - cut
         cursor.x -= cut
       } else if (excess <= tail.shrink + 0.01) {
         const anchored = excess <= right + 0.01
