@@ -591,7 +591,11 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
   const pad = cell && numberSpacing.get(cell)
   if (pad && (cell?.numberKind || (pad !== 'overflow' && pad.fill && text !== cell?.text)))
     box.style.whiteSpace = 'pre'
-  const runs = cell && displayRuns(cell, text)
+  // A terminal LF starts an empty worksheet line. Give that line
+  // an inline box without inserting a character into the stored value.
+  const trailing = box.style.whiteSpace === 'pre-wrap' && text.endsWith('\n')
+  let runs = cell && displayRuns(cell, text)
+  if (trailing && !runs) runs = [{ text, style: {} }]
   if (!runs) {
     if (cell && box.style.height && paintSubstitute(box, cell, text)) return
     box.textContent = text
@@ -619,8 +623,10 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
       inline.append(newline)
       label = label.slice(1)
     }
-    if (label) {
+    const last = trailing && run === runs[runs.length - 1]
+    if (label || last) {
       span.textContent = label
+      if (last) span.append(document.createElement('br'))
       if (rules && run.join) span.dataset.join = ''
       if (rules && run.hyphen) {
         span.dataset.hyphen = ''

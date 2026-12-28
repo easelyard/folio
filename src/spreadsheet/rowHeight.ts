@@ -211,7 +211,7 @@ export class WrappedRows {
       if (lang) box.lang = lang
       // Only retain labels with measured wrap adjustments, after checking
       // the shared run and character budgets.
-      const adjust = wrap && !runs && (!hasFormatSpacing(cell) || wrappedFill(cell))
+      const adjust = wrap && (!hasFormatSpacing(cell) || (!runs && wrappedFill(cell)))
       if (adjust && source && source !== cell) measuredLabels.set(source, cell)
       const substitute = adjust ? this.spacing(cell) : undefined
       measureBox(box, cell, width)
@@ -272,9 +272,9 @@ export class WrappedRows {
         if (!box.firstElementChild) {
           const content = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
           if (Math.round(content / pitch) < 2) continue
-        } else {
-          // A single rich line can exceed the cell pitch. Compare run
-          // centers and pitch in the same transformed coordinates.
+        } else if (!/[\r\n]$/.test(cell.text)) {
+          // A terminal break guarantees another line even when its range
+          // has no ink. Otherwise a single tall run can mimic two lines.
           range.selectNodeContents(box.firstElementChild)
           const rects = range.getClientRects()
           if (rects.length < 2) continue

@@ -525,7 +525,11 @@ test('worksheet zero suppression and text formats preserve stored values', async
     </styleSheet>`),
       'xl/worksheets/a.xml':
         strToU8(`<worksheet><cols><col min="1" max="1" width="9.7109375"/></cols>
-    <sheetData>${[0, 1, 2].map((i) => `<row><c s="${i}" t="str"><v>${mixed}</v></c></row>`).join('')}</sheetData>
+    <sheetData>${[0, 1, 2].map((i) => `<row><c s="${i}" t="str"><v>${mixed}</v></c></row>`).join('')}
+    <row><c s="1" t="inlineStr"><is>
+     <r><rPr><color rgb="FFAA1100"/></rPr><t>春&#10;</t></r>
+     <r><rPr><rFont val="MS PGothic"/><sz val="10"/></rPr><t>${mixed}&#10;</t></r>
+    </is></c></row></sheetData>
     </worksheet>`),
     }),
   )
@@ -533,6 +537,16 @@ test('worksheet zero suppression and text formats preserve stored values', async
     assert.equal(await at(i, 0).evaluate((el) => el.style.height), '64px')
     assert.equal(await at(i, 0).textContent(), mixed)
   }
+
+  // Rich runs retain their own ink on the same wrap grid.
+  const richCell = at(3, 0)
+  assert.equal(await richCell.evaluate((el) => el.style.height), '96px')
+  assert.equal(
+    await richCell.evaluate((el) => el.querySelector('span span').style.color),
+    'rgb(170, 17, 0)',
+  )
+  await richCell.click()
+  assert.equal(await copy(), '春\n' + mixed + '\n')
 
   // The text section controls the label. AutoFit still wraps the unfilled text.
   await open(
@@ -554,13 +568,16 @@ test('worksheet zero suppression and text formats preserve stored values', async
        [164, 3],
      ]
        .map(([id, font]) => `<xf fontId="${font}" numFmtId="${id}"><alignment wrapText="1"/></xf>`)
-       .join('')}</cellXfs>
+       .join('')}<xf><alignment wrapText="1"/></xf></cellXfs>
      </styleSheet>`),
       'xl/worksheets/a.xml':
         strToU8(`<worksheet><cols><col min="1" max="1" width="10.6"/><col min="2" max="2" width="9.125"/></cols><sheetData>
       ${[1, 2, 3].map((s) => `<row r="${s}"><c r="A${s}" s="${s}" t="str"><v>tender report</v></c></row>`).join('')}
       <row r="4"><c r="A4" s="4" t="str"><v>off</v></c><c r="B4" s="5" t="str"><v>ABC DEF GHI</v></c></row>
       <row r="5"><c r="B5" s="6" t="str"><v>off</v></c></row>
+      <row r="6"><c r="A6" s="7" t="str"><v>A&#10;</v></c></row>
+      <row r="7"><c r="A7" s="7" t="inlineStr"><is><r><rPr><b/></rPr><t>A</t></r><r><t>&#10;&#10;</t></r></is></c></row>
+      <row r="8"><c r="A8" s="7" t="str"><v>&#10;</v></c></row>
      </sheetData></worksheet>`),
     }),
   )
@@ -575,6 +592,17 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(3, 0).textContent(), 'off...............')
   assert.equal(await at(3, 1).textContent(), '#######')
   assert.equal(await at(4, 1).textContent(), 'off........')
+  // Trailing line breaks reserve blank lines without adding copied text.
+  for (const [i, value] of ['A\n', 'A\n\n', '\n'].entries()) {
+    const cell = at(5 + i, 0)
+    assert.equal(
+      await cell.evaluate((el) => parseFloat(el.style.height)),
+      19 * value.split('\n').length,
+    )
+    assert.equal(await cell.textContent(), value)
+    await cell.click()
+    assert.equal(await copy(), value)
+  }
 
   // The theme uses Calibri for ASCII dates. An explicit Yu Gothic
   // date needs a wider column and still fits at the grid boundary.
@@ -644,15 +672,26 @@ test('worksheet zero suppression and text formats preserve stored values', async
       'xl/styles.xml': strToU8(`<styleSheet>
     <fonts><font><name val="Calibri"/><sz val="11"/></font>
       <font><name val="Calibri"/><sz val="16"/></font></fonts>
-    <cellXfs><xf/><xf fontId="1"/></cellXfs></styleSheet>`),
+    <cellXfs><xf/><xf fontId="1"/><xf fontId="1"><alignment wrapText="1"/></xf></cellXfs></styleSheet>`),
       'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>
     <row r="1" ht="27"><c r="A1" t="str"><v>Group</v></c><c r="B1" s="1"><v>12</v></c></row>
     <row r="2" ht="9"><c r="B2" s="1"/></row>
     <row r="3" ht="27" thickBot="1"><c r="A3" s="1"/><c r="B3"><v>12</v></c></row>
     <row r="4" ht="27" customHeight="1"><c r="B4" s="1"><v>12</v></c></row>
-    </sheetData><mergeCells><mergeCell ref="A1:A3"/></mergeCells></worksheet>`),
+    <row r="5" ht="27"><c r="A5" s="2" t="str"><v>A&#10;B</v></c><c r="B5"/></row>
+    <row r="6"><c r="A6" s="1" t="str"><v>A</v></c><c r="B6"/></row>
+    <row r="7"><c r="A7" s="2" t="str"><v>A</v></c><c r="B7" s="1"/></row>
+    <row r="8"><c r="A8" s="2"/><c r="B8"/></row>
+    <row r="9" ht="27"><c r="A9" s="2" t="str"><v/></c><c r="B9"/></row>
+    </sheetData><mergeCells><mergeCell ref="A1:A3"/><mergeCell ref="A5:B5"/>
+      <mergeCell ref="A6:B6"/><mergeCell ref="A7:B7"/>
+      <mergeCell ref="A8:B8"/><mergeCell ref="A9:B9"/></mergeCells></worksheet>`),
     }),
   )
+  // In a horizontal merge the unwrapped anchor and formatted blanks
+  // set the baseline. A wrapped value (even an empty string) is clipped.
+  for (const [i, height] of [19, 28, 28, 28, 19].entries())
+    assert.equal(await at(i + 4, 0).evaluate((el) => parseFloat(el.style.height)), height)
   for (const [row, height] of [28, 28, 19.5, 36].entries())
     assert.equal(await at(row, 1).evaluate((el) => parseFloat(el.style.height)), height)
 

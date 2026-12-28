@@ -138,7 +138,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
     return font.family === 'Calibri' ? 'proportional' : 'asian'
 }
 
-// Called within the workbook's bounded plain-text row fitting pass.
+// Called within the workbook's bounded row fitting pass.
 // Preserve the original strings and let CSS choose the line breaks.
 export function wrapSpacing(
   mdw: number,
@@ -156,7 +156,42 @@ export function wrapSpacing(
   const measure = gridMetrics(mdw, aliases)
   const halfWidths = new Map<string, boolean>()
   let canvas: CanvasRenderingContext2D | null | undefined
-  const space = (cell: Cell) => {
+  // The cell wrap allowance scales inherited text. An explicit run
+  // keeps its authored em. Only combine verified cuts at the same size.
+  function styledRuns(
+    c: CanvasRenderingContext2D,
+    cell: CellRun['style'],
+    label: string,
+    authored: readonly CellRun[],
+    japanese: 'words' | 'cells',
+  ) {
+    const parts: CellRun[] = []
+    let start = 0
+    for (const { text, style } of authored) {
+      if (
+        !label.startsWith(text, start) ||
+        style.verticalAlign ||
+        style.letterSpacing ||
+        (style.fontFamily && style.fontFamily !== cell.fontFamily) ||
+        (style.fontSize && parseFloat(style.fontSize) * wrapScale(mdw) + 'pt' !== cell.fontSize)
+      )
+        return
+      const font = cellFont({ ...cell, ...style })
+      const { design } = measure(c, font, true, false, !style.fontSize)
+      if (!design) return
+      const runs = gridRuns(text, design.offset, Math.min(budget, perCell) - parts.length, 0.125, {
+        japanese,
+      })
+      if (!runs) return
+      for (const run of runs) {
+        run.style = { ...style, ...run.style }
+        parts.push(run)
+      }
+      start += text.length
+    }
+    if (start === label.length && parts.length) return parts
+  }
+  const space = (cell: Cell, authored?: readonly CellRun[]) => {
     const { style } = cell
     if (
       !track ||
@@ -186,6 +221,7 @@ export function wrapSpacing(
     const asian = kind === 'asian'
     if (meiryo && asian) return
     const mixed = kind === 'proportional'
+    if (authored && (!mixed || !scaled || text.includes('-'))) return
     const japanese = !mixed && !asian && kind !== 'latin'
     const cells = mixed
       ? /[ -]/.test(text)
@@ -253,19 +289,21 @@ export function wrapSpacing(
       let useDevice = !!metrics?.device && (deviceBudget >= limit || budget < perCell)
       let generated: CellRun[] | undefined
       const runs =
-        device &&
-        gridRuns(
-          label,
-          device.offset,
-          Math.min(limit, useDevice ? deviceBudget : budget),
-          cells ? 0.125 : hyphen && hangingOffset ? undefined : precision,
-          {
-            room: mixed ? undefined : (design?.room ?? metrics?.room),
-            japanese: cells,
-            half: half?.spacing,
-            hyphen: dash,
-          },
-        )
+        authored && cells
+          ? styledRuns(canvas, style, label, authored, cells)
+          : device &&
+            gridRuns(
+              label,
+              device.offset,
+              Math.min(limit, useDevice ? deviceBudget : budget),
+              cells ? 0.125 : hyphen && hangingOffset ? undefined : precision,
+              {
+                room: mixed ? undefined : (design?.room ?? metrics?.room),
+                japanese: cells,
+                half: half?.spacing,
+                hyphen: dash,
+              },
+            )
       if (
         cells === 'words' &&
         runs?.some((r) => r.join || r.hyphen) &&
@@ -276,6 +314,7 @@ export function wrapSpacing(
         margin = device.margin
         const first = runs[0].style.letterSpacing
         if (
+          !authored &&
           half === undefined &&
           !fitted &&
           runs.every(
@@ -396,7 +435,9 @@ export function wrapSpacing(
   // Local device pitches may leave accents above the CSS line box.
   // Defer actual ink measurement to visible labels only.
   return (cell: Cell) => {
-    const substitute = space(cell)
+    const authored = richCells.get(cell)
+    const substitute = space(cell, authored)
+    if (authored) return
     if (substitute || !cell.style?.fontFamily || cell.text.length > 4096 || cell.numberKind)
       return substitute
     const { identity, size } = cellFont(cell.style)

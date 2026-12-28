@@ -183,7 +183,6 @@ export function workbook(pkg: Package, path: string) {
     const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, format, true)
     const automatic = above.height + below.height
     const defaultHeight = yes(attr(defaults, 'customHeight')) ? storedHeight : automatic
-    const singleLines = new Map<number, number>()
     const exceptions = new Map<number, number>()
     const cells = new Map<number, Cell>()
     let centers = false
@@ -228,6 +227,7 @@ export function workbook(pkg: Package, path: string) {
       (attr(merge, 'ref') ?? '').split(':', 2).map(position),
     )
     const vertical = new Set<number>()
+    const horizontal = new Set<number>()
     for (const [a, b] of merges) {
       if (!a || !b || a.row > b.row || a.col > b.col) continue
       if ((budget -= (b.row - a.row + 1) * (b.col - a.col + 1)) < 0)
@@ -235,6 +235,7 @@ export function workbook(pkg: Package, path: string) {
       if (a.row !== b.row)
         for (let y = a.row; y <= b.row; y++)
           for (let x = a.col; x <= b.col; x++) vertical.add(key(y, x))
+      else if (a.col !== b.col) horizontal.add(key(a.row, a.col))
     }
     const wrappedCells = new Map<Cell, number>()
     for (const [i, line] of lines.entries()) {
@@ -331,7 +332,11 @@ export function workbook(pkg: Package, path: string) {
         const numeric = cell.numberKind !== undefined
         const descent = label?.down ?? xf?.below ?? 0
         if (xf?.estimated) canShrink = false
-        if (xf?.pitch && xf.measurable && !vertical.has(index)) {
+        // A wrapped horizontal anchor with a value cannot size the row.
+        // Styled blanks still contribute, including under the merge.
+        const wraps = xf?.style.whiteSpace === 'pre-wrap'
+        const excluded = vertical.has(index) || (wraps && !cell.blank && horizontal.has(index))
+        if (xf?.pitch && xf.measurable && !excluded) {
           if (!rowStyle) {
             above.replace(col)
             below.replace(col)
@@ -348,7 +353,7 @@ export function workbook(pkg: Package, path: string) {
             if (wrapped.considerRotation(index, cell)) hasRotation = true
             else canShrink = false
           } else if (!xf?.measurable) canShrink = false
-          if (!uncached && xf?.measurable && !numeric && xf.style.whiteSpace === 'pre-wrap') {
+          if (!uncached && xf?.measurable && !numeric && wraps && !excluded) {
             if (resize) {
               hasWrap = true
               if (!wrapped.consider(index)) canShrink = false
@@ -388,7 +393,7 @@ export function workbook(pkg: Package, path: string) {
           ((hasRich || hasRotation) && floor > rowHeight(row)) ||
           (!hasWrap && !hasRotation && canShrink)
         )
-          singleLines.set(row, floor)
+          heights.set(row, floor)
         else if ((hasRotation || hasWrap) && canShrink && rowHeight(row) > floor) {
           reflow.set(row, floor)
           if (hasDrawings && !hasRotation && !extra.has(row)) guarded.add(row)
@@ -396,6 +401,7 @@ export function workbook(pkg: Package, path: string) {
       }
     }
     vertical.clear()
+    horizontal.clear()
     conditional(rules, values, bookStyles, rightToLeft, date1904, rawNumbers, zeros)
     if (zeros) hideZeros(zeros)
     for (const [a, b] of merges) {
@@ -403,7 +409,6 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
-        if (a.row === b.row) singleLines.delete(y)
         for (let x = a.col; x <= b.col; x++) {
           const k = key(y, x)
           if (y === a.row && x === a.col) {
@@ -414,7 +419,6 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
-    for (const [row, height] of singleLines) heights.set(row, height)
     // Cached row heights include any thick edges. Reapply those margins
     // only once, after comparing the available text height with the fit.
     for (const [row, margin] of extra) {
