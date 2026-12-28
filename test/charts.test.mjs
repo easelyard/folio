@@ -254,6 +254,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   const sample = (files, kind, data, preview = image) => {
     const flow = kind === 'waterfall'
     const tree = kind === 'treemap'
+    const funnel = kind === 'funnel'
     const labels =
       '<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels>'
     const tag = flow ? 'fmtOvr' : 'dataPt'
@@ -272,11 +273,11 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     <plot:numDim type="${tree ? 'size' : 'val'}">${data}</plot:numDim></plot:data></plot:chartData>
     <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx>${flow ? '<plot:txPr><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr sz="1350"/></a:r></a:p></plot:txPr>' : ''}<plot:offset left="0.125" top="0"/></plot:title>
      <plot:plotArea><plot:plotAreaRegion><plot:series layoutId="sunburst" hidden="1"/>
-     <plot:series layoutId="${kind}">${flow ? '' : fills}${tree ? '<plot:dataLabels/>' : labels}<plot:dataId val="4"/>
+     <plot:series layoutId="${kind}">${funnel ? '<plot:tx><plot:txData><plot:v>Trials</plot:v></plot:txData></plot:tx>' : ''}${flow ? '' : fills}${tree ? '<plot:dataLabels/>' : labels}<plot:dataId val="4"/>
        ${flow ? '<plot:layoutPr><plot:subtotals><plot:idx val="2"/></plot:subtotals></plot:layoutPr>' : ''}
      </plot:series></plot:plotAreaRegion>
      ${flow ? '<plot:axis id="1"><plot:valScaling min="0" max="8" majorUnit="2"/><plot:units unit="hundreds"/><plot:tickLabels/></plot:axis>' : ''}
-    </plot:plotArea></plot:chart>
+    </plot:plotArea>${funnel ? '<plot:legend pos="b"/>' : ''}</plot:chart>
     ${flow ? '<plot:fmtOvrs>' + fills + '</plot:fmtOvrs>' : ''}</plot:chartSpace>`),
         'green.png': preview,
         ...(files === word
@@ -287,7 +288,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
  <Relationship Id="style" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style.xml"/>
  </Relationships>`),
               'style.xml': strToU8(
-                '<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"><cs:title><cs:defRPr sz="1800"/></cs:title></cs:chartStyle>',
+                '<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"><cs:title><cs:defRPr sz="1800"/></cs:title><cs:legend><cs:defRPr sz="1200"/></cs:legend></cs:chartStyle>',
               ),
               'saved.png': image,
             }),
@@ -336,6 +337,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
           boxes,
           text: items.map((i) => i.text),
           heading: items.find((i) => i.text === 'Harbor')?.height,
+          legend: items.find((i) => i.text === 'Trials'),
         })
         doc.dispose?.()
       }
@@ -356,6 +358,9 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   assert.ok(Math.abs(start.top - cost.top) <= 1 && Math.abs(start.bottom - total.bottom) <= 1)
   assert.ok(Math.abs(total.top - cost.bottom) <= 2)
   const [wide, narrow] = funnel.boxes
+  assert.equal(funnel.legend.height, 16)
+  const gap = funnel.legend.y - narrow.bottom
+  assert.ok(gap > 0 && gap < 1.5 * funnel.legend.height)
   assert.ok(funnel.text.includes('8') && wide.top < narrow.top)
   assert.ok(Math.abs(wide.left + wide.right - narrow.left - narrow.right) <= 2)
   assert.ok(Math.abs(wide.right - wide.left - 2 * (narrow.right - narrow.left)) < 4)

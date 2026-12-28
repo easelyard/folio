@@ -37,7 +37,7 @@ function elementText(
   const fonts = [
     get(rich, 'r', 'rPr'),
     get(rich, 'pPr', 'defRPr'),
-    get(para, 'r', 'rPr'),
+    key === 'title' ? get(para, 'r', 'rPr') : undefined,
     get(para, 'pPr', 'defRPr'),
     get(para, 'endParaRPr'),
     defaults,
@@ -48,8 +48,23 @@ function elementText(
   const n = Math.max(5, Math.min(120, num(sz, 'sz', fallback * 75) / 75))
   const bold = yes(attr(source('b'), 'b'))
   const fill = fonts.map((f) => get(f, 'solidFill')).find(Boolean)
-  const text = color(fill, ctx.theme, color(get(entry, 'fontRef'), ctx.theme, ctx.ink))
-  return { rp, n, bold, text }
+  const ref = get(entry, 'fontRef')
+  const index = attr(ref, 'idx')
+  const font =
+    index === 'major' || index === 'minor'
+      ? { family: index === 'major' ? '+mj-lt' : '+mn-lt' }
+      : undefined
+  const text = color(fill, ctx.theme, color(ref, ctx.theme, ctx.ink))
+  const measure = (s: string, size = n) => ctx.measure(s, size, bold, rp, font)
+  const draw = (
+    s: string,
+    x: number,
+    y: number,
+    limit: number,
+    align: 'left' | 'right' | 'center',
+    size = n,
+  ) => ctx.label(s, x, y, limit, align, size, text, bold, rp, font)
+  return { rp, n, bold, text, fill, font, measure, draw }
 }
 
 function aligned(n: Element, room: number) {
@@ -65,27 +80,24 @@ function bounds(
   style: NodeRef,
   front: (() => void)[],
 ) {
-  const { w, h, size, chart, label, c, measure } = ctx
-  const margin = Math.min(size * 0.6, w / 12, h / 12)
+  const { w, h, size, chart, c } = ctx
+  // The chart frame keeps a six-point inset even on slides with
+  // enlarged default text. Small frames still need room for the data.
+  const margin = Math.min(8, size * 0.6, w / 12, h / 12)
   let l = margin,
     r = w - margin,
     t = margin,
     b = h - margin
   const title = get(chart, 'title')
   if (title && plot.heading) {
-    const {
-      rp,
-      n: point,
-      bold,
-      text,
-    } = elementText(ctx, style, 'title', title, Math.min((14 * 4) / 3, size * 1.4))
-    const n = Math.min(h / 4, point)
+    const heading = elementText(ctx, style, 'title', title, Math.min((14 * 4) / 3, size * 1.4))
+    const n = Math.min(h / 4, heading.n)
     const bottom = attr(title, 'pos') === 'b'
-    const width = Math.min(r - l, measure(plot.heading, n, bold, rp))
+    const width = Math.min(r - l, heading.measure(plot.heading, n))
     const move = shift(title)
     const x = l + aligned(title, r - l - width) + move.x
     const y = (bottom ? b - n * 0.6 : t + n * 0.6) + move.y
-    const draw = () => label(plot.heading, x, y, width, 'left', n, text, bold, rp)
+    const draw = () => heading.draw(plot.heading, x, y, width, 'left', n)
     const overlay = yes(attr(title, 'overlay'))
     if (overlay || move.x || move.y) front.push(draw)
     else draw()
@@ -104,11 +116,16 @@ function bounds(
         : plot.groups
   const side = attr(legend, 'pos') ?? 'r'
   const vertical = side === 'r' || side === 'l'
-  const { rp, n, bold, text } = elementText(ctx, style, 'legend', legend, Math.min(size, 16))
+  const legendText = elementText(ctx, style, 'legend', legend, Math.min(size, 16))
+  const n = legendText.n
   const available = vertical ? b - t : r - l
   const pitch = available / entries.length
   if (pitch < n) return { l, r, t, b }
-  const widths = entries.map((s) => measure(s, n, bold, rp) + 2 * n)
+  // Legend swatches have their own size. Leave the same gap between
+  // a key and its label when an element style enlarges the font.
+  const key = Math.min(8, n * 0.8)
+  const gap = Math.min(5, n * 0.4)
+  const widths = entries.map((s) => legendText.measure(s) + key + 3 * gap)
   const span = vertical ? Math.min(n * 1.4, pitch) : 0
   const width = Math.min(Math.max(...widths), 0.4 * (r - l))
   const totalWidth = widths.reduce((sum, entry) => sum + entry, 0)
@@ -118,7 +135,10 @@ function bounds(
     available - (vertical ? span * entries.length : totalWidth * factor),
   )
   const move = shift(legend)
-  const top = side === 't' ? t + n * 0.8 : b - n * 1.8
+  // A top legend sits between the heading and data. At the bottom
+  // allow one text row plus padding around the swatch.
+  const strip = side === 't' ? n * 3.2 : Math.max(n * 1.8, key * 4.5)
+  const center = side === 't' ? t + n * 1.3 : b - strip * 0.42
   const left = side === 'l' ? l : r - width
   const origin = l
   const draw = () => {
@@ -126,10 +146,10 @@ function bounds(
     for (const [i, name] of entries.entries()) {
       const length = vertical ? width : widths[i] * factor
       const x = (vertical ? left : origin + pos) + move.x
-      const y = (vertical ? t + pos + span / 2 : top + n / 2) + move.y
+      const y = (vertical ? t + pos + span / 2 : center) + move.y
       c.fillStyle = colors[i % colors.length]
-      c.fillRect(x, y - n * 0.4, n * 0.8, n * 0.8)
-      label(name, x + n * 1.2, y, length - n * 1.3, 'left', n, text, bold, rp)
+      c.fillRect(x, y - key / 2, key, key)
+      legendText.draw(name, x + key + gap, y, length - key - gap - 1, 'left')
       pos += vertical ? span : length
     }
   }
@@ -137,8 +157,8 @@ function bounds(
   if (overlay || move.x || move.y) front.push(draw)
   else draw()
   if (!overlay) {
-    if (side === 't') t += n * 3.2
-    else if (side === 'b') b -= n * 3.2
+    if (side === 't') t += strip
+    else if (side === 'b') b -= strip
     else if (side === 'l') l += width + 4
     else r -= width + 4
   }
@@ -222,7 +242,7 @@ function drawPlot(
   styles: NodeRef,
   box: Bounds,
 ) {
-  const { theme, c, size, measure } = ctx
+  const { theme, c, size } = ctx
   const { points, count, cat, value, props } = plot
   const { r } = box
   let { l, t, b } = box
@@ -249,11 +269,7 @@ function drawPlot(
     const style = textStyle(p.item)
     const n = Math.min(120, Math.max(5, num(style, 'sz', base.n * 75) / 75))
     if (height < n || width < n / 2) return
-    const fill = color(
-      get(style, 'solidFill') ?? get(textStyle(plot.labels), 'solidFill'),
-      theme,
-      inner ? '#fff' : base.text,
-    )
+    const fill = color(get(style, 'solidFill') ?? base.fill, theme, inner ? '#fff' : base.text)
     const corner =
       plot.layout === 'treemap' &&
       (attr(p.item, 'pos') ?? attr(plot.labels, 'pos') ?? 'inEnd') === 'inEnd'
@@ -273,22 +289,19 @@ function drawPlot(
       fill,
       attr(style, 'b') === undefined ? base.bold : yes(attr(style, 'b')),
       style ?? base.rp,
+      base.font,
     )
   }
   if (plot.layout === 'treemap') return treeMap(ctx, plot, box, bar, label)
   const gap = Math.min(5, Math.max(0, num(get(cat, 'catScaling'), 'gapWidth', 0.25)))
   const category = visible(cat)
-  const {
-    rp: catStyle,
-    n,
-    bold,
-    text: catInk,
-  } = elementText(ctx, styles, 'categoryAxis', cat, Math.min(size, 16))
+  const categories = elementText(ctx, styles, 'categoryAxis', cat, Math.min(size, 16))
+  const n = categories.n
   if (plot.layout === 'funnel') {
     if (category) {
       const widest = points
         .slice(0, 512)
-        .reduce((max, p) => Math.max(max, measure(p.category, n, bold, catStyle)), 0)
+        .reduce((max, p) => Math.max(max, categories.measure(p.category)), 0)
       l += Math.min((r - l) * 0.35, widest + n * 0.7)
     }
     if (category) ctx.line(l, t, l, b, chartColor(cat, theme, '#d9d9d9', true))
@@ -299,8 +312,7 @@ function drawPlot(
       const y = t + stride * (p.i + 0.5)
       const width = (r - l) * (Math.abs(p.raw) / max)
       bar(p, 0, (l + r - width) / 2, y - h / 2, width, h)
-      if (category && stride >= n)
-        ctx.label(p.category, l - 5, y, l - 6, 'right', n, catInk, bold, catStyle)
+      if (category && stride >= n) categories.draw(p.category, l - 5, y, l - 6, 'right')
       label(p, (l + r) / 2, y, width - 2, h, true)
     }
     return
@@ -313,12 +325,8 @@ function drawPlot(
   })
   const limits = steps.flatMap((step) => [step.start, step.end])
   if (category) b -= n * 1.9
-  const {
-    rp: valueStyle,
-    n: tickSize,
-    bold: tickBold,
-    text: valueInk,
-  } = elementText(ctx, styles, 'valueAxis', value, Math.min(size, 16))
+  const numbers = elementText(ctx, styles, 'valueAxis', value, Math.min(size, 16))
+  const tickSize = numbers.n
   const showValues = visible(value)
   if (showValues) t += tickSize * 0.5
   if (!(l < r && t < b)) return
@@ -339,8 +347,7 @@ function drawPlot(
   if (showValues)
     l += Math.min(
       (r - l) / 3,
-      Math.max(0, ...domain.ticks.map((v) => measure(tick(v), tickSize, tickBold, valueStyle))) +
-        tickSize * 0.7,
+      Math.max(0, ...domain.ticks.map((v) => numbers.measure(tick(v)))) + tickSize * 0.7,
     )
   if (!(l < r && t < b)) return
   const y = (v: number) => b - (b - t) * Math.max(0, Math.min(1, domain.ratio(v)))
@@ -348,8 +355,7 @@ function drawPlot(
   for (const v of domain.ticks) {
     if (grid && !yes(attr(value, 'hidden')))
       ctx.line(l, y(v), r, y(v), chartColor(grid, theme, '#ddd', true))
-    if (showValues)
-      ctx.label(tick(v), l - 5, y(v), l - 6, 'right', tickSize, valueInk, tickBold, valueStyle)
+    if (showValues) numbers.draw(tick(v), l - 5, y(v), l - 6, 'right')
   }
   const stride = (r - l) / count
   const width = stride / (1 + gap)
@@ -363,8 +369,7 @@ function drawPlot(
     bar(p, p.total ? 2 : p.raw < 0 ? 1 : 0, x - width / 2, top, width, height)
     if (connector && p.i + 1 < count)
       ctx.line(x + width / 2, high, x + stride - width / 2, high, '#999')
-    if (category && stride >= n)
-      ctx.label(p.category, x, b + n * 1.3, stride - 2, 'center', n, catInk, bold, catStyle)
+    if (category && stride >= n) categories.draw(p.category, x, b + n * 1.3, stride - 2, 'center')
     const pos = attr(p.item, 'pos') ?? attr(plot.labels, 'pos')
     const inside = pos === 'ctr' || pos === 'inBase' || pos === 'inEnd'
     const offset = (p.raw < 0 ? -1 : 1) * base.n * 0.65
