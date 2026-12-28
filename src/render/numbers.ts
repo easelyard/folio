@@ -208,7 +208,7 @@ function matches(test: ReturnType<typeof condition>, value: number) {
 // Width-independent display instructions. A chart or a clipboard consumer
 // only needs the original text, even when the grid repeats a character.
 type Spacing = { left: string; right: string; fill: string; at?: number }
-export const numberSpacing = new WeakMap<Cell, Spacing>()
+export const numberSpacing = new WeakMap<Cell, Spacing | 'overflow'>()
 type Pad = { section: number; pos: number; token: string }
 const unsafePad = /[\p{C}\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}]/u
 
@@ -308,8 +308,13 @@ export function formatCellNumber(
       ? { left: '', right: '', fill: '' }
       : undefined
   const text = numericMask(raw, value, pattern, mask, sign, spacing)
-  const cell: Cell = { text, numberKind: 'number' }
-  if (spacing && text && (pads ? alignment(spacing, part, pads, index, sign, text) : spacing.right))
+  const cell: Cell = { text: text ?? raw, numberKind: 'number' }
+  if (text === undefined) numberSpacing.set(cell, 'overflow')
+  else if (
+    spacing &&
+    text &&
+    (pads ? alignment(spacing, part, pads, index, sign, text) : spacing.right)
+  )
     numberSpacing.set(cell, spacing)
   return formatted(cell)
 }
@@ -351,7 +356,7 @@ function alignment(
 // A variable denominator uses the last continued-fraction convergent
 // that fits its slots.
 function variableDenominator(n: number, slots: number) {
-  const limit = 10 ** Math.min(slots, 6) - 1
+  const limit = 10 ** Math.min(slots, 7) - 1
   let previous = 0,
     denominator = 1
   for (let f = n % 1; f > 0; ) {
@@ -369,10 +374,18 @@ function variableDenominator(n: number, slots: number) {
 function fractionText(n: number, top: string, bottom: string, whole?: string) {
   // A numeric denominator is fixed. Round to its units before separating
   // the integer part and leave the resulting fraction unreduced.
-  const fixed = Number(bottom)
-  const denominator = fixed || variableDenominator(n, bottom.length)
+  // The denominator behaves as a 16-bit field. Above 32768 its complement
+  // gives the number of variable denominator slots.
+  const literal = Number(bottom) || 0
+  if (!Number.isSafeInteger(literal)) return
+  const field = literal % 65536
+  const fixed = field <= 32768 ? field : 0
+  const denominator = fixed || variableDenominator(n, literal ? 65536 - field : bottom.length)
   const total = Math.round(n * denominator)
-  if (!Number.isSafeInteger(denominator) || !Number.isFinite(total)) return
+  if (!Number.isFinite(total)) return
+  // Fixed fractions overflow above 32767. Check the numerator
+  // before carrying a rounded mixed fraction into its whole part.
+  if (fixed && total - (whole ? Math.floor(n) * denominator : 0) > 32767) return
   const units = whole ? Math.floor(total / denominator) : 0
   const numerator = total - units * denominator
   const hide = whole && !numerator && !top.includes('0')
@@ -389,7 +402,9 @@ function fractionText(n: number, top: string, bottom: string, whole?: string) {
   }
   // Missing numerator digits align right, optional denominator digits left.
   let divisor = String(denominator)
-  if (!fixed && divisor.length < bottom.length) {
+  // A fixed mask prints its original digits up to the computed width.
+  if (literal) divisor = bottom.slice(0, divisor.length).padEnd(bottom.length, ' ')
+  else if (divisor.length < bottom.length) {
     const spare = unusedDigits(bottom.slice(0, bottom.length - divisor.length))
     divisor = spare.replaceAll(' ', '') + divisor + spare.replaceAll('0', '')
   }
@@ -483,7 +498,7 @@ function numericMask(
   if (ratio) {
     const after = literal(pattern.slice(match.index + ratio[0].length))
     const fraction = fractionText(n, ratio[2], ratio[3], ratio[1])
-    if (!fraction) return raw
+    if (!fraction) return
     return (fraction.suppressSign ? '' : sign) + prefix + fraction.text + after
   }
   const slots = exponent ? whole.replace(/[^0#?]/g, '').length : 0

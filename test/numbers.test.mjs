@@ -9,7 +9,7 @@ const { outputFiles } = await build({
   format: 'esm',
   write: false,
 })
-const { formatNumber } = await import(
+const { formatNumber, formatCellNumber, numberSpacing } = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
 )
 const text = (value, format) => formatNumber(String(value), 0, format, false)
@@ -50,4 +50,20 @@ test('quoted and unquoted separators share a rounded integer field', () => {
   assert.equal(text(0.9999, '000-000.00'), '000-001.00')
   assert.equal(text(-2.99, '##-###'), '--3')
   assert.equal(text(-0.001, '0"1"0'), '010')
+})
+
+test('fixed fraction overflow retains the value for copying', () => {
+  const cell = formatCellNumber('4095.9375', 0, '?/8', false)
+  assert.equal(cell.text, '4095.9375')
+  assert.equal(numberSpacing.get(cell), 'overflow')
+  assert.equal(text(4095.875, '?/8'), '32767/8')
+  assert.equal(text(4095.9375, '# ?/8'), '4096    ')
+  assert.equal(text(32768, '?/?'), '32768/1')
+  assert.equal(numberSpacing.get(formatCellNumber('0.999999', 0, '# ?/32768', false)), 'overflow')
+})
+
+test('denominator slots wrap at the 16-bit format boundary', () => {
+  assert.equal(text(0.125, '# ?/012'), ' 2/01 ')
+  assert.equal(text(0.125, '# ?/65535'), ' 1/6    ')
+  assert.equal(text(0.125, '# ?/65537'), '0        ')
 })

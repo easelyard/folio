@@ -297,6 +297,12 @@ export type CellRun = {
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
 export const shrinkToFit = new WeakSet<Cell>()
 
+// A format overflow, like an invalid date, shows width-dependent markers
+// even when the original value itself would fit.
+export function invalidNumber(cell: Cell) {
+  return cell.numberKind === 'invalid-date' || numberSpacing.get(cell) === 'overflow'
+}
+
 // A suppressed zero still blocks overflow and keeps its formatted
 // text for selection, search and copy. Only its grid label is absent.
 export const hiddenZeros = new WeakSet<Cell>()
@@ -621,7 +627,7 @@ export function cellMetrics(cell: Cell) {
     return Math.max(result, advance)
   }
   const pad = cell.numberKind && numberSpacing.get(cell)
-  if (!pad) return { inset, width }
+  if (!pad || pad === 'overflow') return { inset, width }
   // An _x or an unoccupied ? already contributes one blank to the
   // cell text. Reserve the difference using the final styled face.
   const gap = (glyphs: string) =>

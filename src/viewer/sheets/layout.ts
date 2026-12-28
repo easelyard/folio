@@ -5,6 +5,7 @@ import {
   cellRotations,
   displayText,
   hiddenZeros,
+  invalidNumber,
   fitColumnText,
   measureBox,
   orientedSize,
@@ -177,8 +178,9 @@ function fillText(
 
 export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLElement) {
   if (!cell?.text || hiddenZeros.has(cell)) return ''
-  if (!cell.numberKind || (cellRotations.has(cell) && cell.numberKind !== 'invalid-date'))
-    return displayText(cell.text)
+  if (!cell.numberKind) return displayText(cell.text)
+  const invalid = invalidNumber(cell)
+  if (cellRotations.has(cell) && !invalid) return displayText(cell.text)
   const metrics = cellMetrics(cell)
   const available = width - metrics.inset
   const fits = (label: string) => metrics.width(label) <= available + 0.5
@@ -194,11 +196,11 @@ export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLEl
         ? fillText(cell.text, fill, at, available, metrics.width)
         : cell.text
     }
-  } else if (cell.general && cell.numberKind !== 'invalid-date') {
+  } else if (cell.general && !invalid) {
     const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
     const compact = fitGeneral(cell.text, positions, fits)
     if (compact) return compact
-  } else if (cell.numberKind !== 'invalid-date' && fits(cell.text)) return displayText(cell.text)
+  } else if (!invalid && fits(cell.text)) return displayText(cell.text)
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
   const hashWidth = metrics.width('#')
   const room = available + (spacing ? spacing.left + spacing.right : 0)
@@ -211,7 +213,7 @@ export function fittedLabel(cell: Cell | undefined, width: number) {
   if (
     !cell?.text ||
     !shrinkToFit.has(cell) ||
-    cell.numberKind === 'invalid-date' ||
+    invalidNumber(cell) ||
     cell.style?.color === 'transparent' ||
     cell.style?.whiteSpace === 'pre-wrap' ||
     /[\r\n]/.test(cell.text)
