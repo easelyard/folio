@@ -1,5 +1,6 @@
 import type { OfficeDocument, SlideFrame } from '../../api.js'
 import { minZoom, maxZoom } from '../protocol.js'
+import type { Preset } from './zoom.js'
 import { button, element, input } from './dom.js'
 import { t } from './labels.js'
 import { pageNumber, type Reader } from './reader.js'
@@ -9,6 +10,8 @@ export function bindControls(
   changeView: (compact: boolean) => void,
 ) {
   const page = input('page')
+  const fit = button('fit')
+  let nextZoom: Preset | undefined
   let index = 0,
     count = 0,
     scale = 1,
@@ -17,7 +20,9 @@ export function bindControls(
   button('paper').onclick = () => changeView(false)
   button('previous').onclick = () => getReader()?.go(index - 1)
   button('next').onclick = () => getReader()?.go(index + 1)
-  button('fit').onclick = () => getReader()?.zoom()
+  fit.onclick = () => {
+    if (nextZoom) getReader()?.zoom(nextZoom === 'actual' ? 1 : nextZoom)
+  }
   button('larger').onclick = () => getReader()?.zoom(Math.min(maxZoom, scale * 1.2))
   button('smaller').onclick = () => getReader()?.zoom(Math.max(minZoom, scale / 1.2))
   page.onfocus = () => page.select()
@@ -52,13 +57,21 @@ export function bindControls(
       page.setAttribute('aria-label', t(frames ? 'stepNumber' : 'page'))
       element('total').textContent = page.max = String(total)
     },
-    update(next: number, ratio: number) {
+    update(next: number, ratio: number, preset?: Preset) {
       index = next
       scale = ratio
       if (document.activeElement !== page) page.value = pageNumber(index, frames)
       button('previous').disabled = index === 0
       button('next').disabled = index + 1 >= count
-      button('fit').textContent = Math.round(scale * 100) + '%'
+      const percent = Math.round(scale * 100) + '%'
+      if (preset !== nextZoom || fit.textContent !== percent || fit.disabled !== !preset) {
+        nextZoom = preset
+        fit.textContent = percent
+        fit.disabled = !preset
+        const pageFit = element('tabs').hidden ? 'pageFit' : 'wholeSheet'
+        fit.title = preset ? t(preset === 'page' ? pageFit : preset) : ''
+        fit.setAttribute('aria-label', fit.title ? percent + ' · ' + fit.title : percent)
+      }
       button('smaller').disabled = scale <= minZoom
       button('larger').disabled = scale >= maxZoom
     },

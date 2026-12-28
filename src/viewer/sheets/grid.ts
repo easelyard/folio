@@ -3,6 +3,7 @@ import type { Sheet, SheetTarget } from '../../api.js'
 import type { Workbook, CellHit, Reader, Position } from '../app/reader.js'
 import { columnName, range, offsetFor } from './axis.js'
 import { findCells } from './search.js'
+import { fitScales, nextPreset, type Zoom } from '../app/zoom.js'
 import { t } from '../app/labels.js'
 import {
   autoFit,
@@ -93,6 +94,9 @@ export function sheetReader(
   grid.setAttribute('role', 'grid')
   stage.replaceChildren(grid)
   const { pane, commit } = sheetPanes(grid)
+  let zoom: Zoom = 1
+  let gridWidth = 0,
+    gridHeight = 0
   let sheet: Sheet,
     drawings: Sheet['pictures'],
     rows: Float64Array,
@@ -406,7 +410,20 @@ export function sheetReader(
     measure()
     stage.scrollTo(0, 0)
     draw(sameSheet ? 'update' : 'switch')
-    onZoom(active, scale)
+  }
+  function updateZoom() {
+    const fits = fitScales(stage.clientWidth / gridWidth, stage.clientHeight / gridHeight)
+    const next = typeof zoom === 'number' ? zoom : fits[zoom]
+    if (next === undefined) zoom = 1
+    if (next !== scale) {
+      // Capture signed offsets before a smaller grid clamps the scroll range.
+      const x = stage.scrollLeft / scale,
+        y = stage.scrollTop / scale
+      scale = next ?? 1
+      grid.style.zoom = String(scale)
+      stage.scrollTo(x * scale, y * scale)
+    }
+    onZoom(active, scale, nextPreset(scale, fits))
   }
   function measure() {
     const sizes = layout.sizes(sheet)
@@ -414,8 +431,11 @@ export function sheetReader(
     rows = sizes.rows
     cols = sizes.cols
     extend = overflowColumns(sheet, cols)
-    grid.style.width = sizes.width + gutter + 'px'
-    grid.style.height = sizes.height + top + 'px'
+    gridWidth = sizes.width + gutter
+    gridHeight = sizes.height + top
+    grid.style.width = gridWidth + 'px'
+    grid.style.height = gridHeight + 'px'
+    updateZoom()
     pictures.cache.clear()
     restore.disabled = !layout.changed
   }
@@ -512,7 +532,11 @@ export function sheetReader(
   function refresh(event?: Event) {
     const handle = grid.querySelector('.divider-handle.dragging')
     if (handle) handle.addEventListener('lostpointercapture', refresh, { once: true })
-    else draw(event?.type === 'scroll' ? 'scroll' : 'update')
+    else if (event?.type === 'scroll') draw('scroll')
+    else {
+      updateZoom()
+      draw()
+    }
   }
   const resize = new ResizeObserver(() => refresh())
   resize.observe(stage)
@@ -520,15 +544,9 @@ export function sheetReader(
   return {
     go: open,
     zoom(value) {
-      // A smaller grid can clamp scrollLeft/Top as soon as its zoom changes.
-      // Capture the signed offsets before that reflow.
-      const x = stage.scrollLeft / scale,
-        y = stage.scrollTop / scale
-      scale = value ?? 1
-      grid.style.zoom = String(scale)
-      stage.scrollTo(x * scale, y * scale)
+      zoom = value ?? 1
+      updateZoom()
       draw()
-      onZoom(active, scale)
     },
     search: (query, signal) => findCells(doc, pictures.cache, query, signal, layout.picture),
     focus(hit) {

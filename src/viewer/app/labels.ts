@@ -69,7 +69,10 @@ const messages = {
   zoom: ['缩放', 'Zoom', 'ズーム'],
   larger: ['放大', 'Zoom in', '拡大'],
   smaller: ['缩小', 'Zoom out', '縮小'],
-  fit: ['恢复自适应大小', 'Reset zoom', '表示倍率をリセット'],
+  actual: ['恢复到 100%', 'Actual size (100%)', '100% に戻す'],
+  width: ['适合宽度', 'Fit width', '幅に合わせる'],
+  pageFit: ['适合整页', 'Fit page', 'ページ全体を表示'],
+  wholeSheet: ['适合整张工作表', 'Fit sheet', 'シート全体を表示'],
   drop: ['松开以打开文件', 'Drop to open', 'ドロップして開く'],
   searching: ['查找中…', 'Searching…', '検索中…'],
   noMatch: ['未找到', 'No match', '一致なし'],
@@ -148,7 +151,7 @@ export function setLanguage(locale: string) {
     'paper',
   ] as const)
     element(id).textContent = t(id)
-  for (const el of document.querySelectorAll<HTMLElement>('[aria-label], #fit')) {
+  for (const el of document.querySelectorAll<HTMLElement>('[aria-label]')) {
     const key = el.id === 'sidebar' ? 'thumbnails' : el.id
     if (!Object.hasOwn(messages, key)) continue
     const label = t(key as Label)

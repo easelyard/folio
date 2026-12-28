@@ -1,4 +1,5 @@
 import type { PageSize } from '../../api.js'
+import { fitScales, nextPreset, type Zoom } from '../app/zoom.js'
 import { t } from '../app/labels.js'
 import {
   maxResults,
@@ -29,7 +30,7 @@ export function pageReader(
   stage: HTMLElement,
   onPage: Position,
   initial = 0,
-  manualZoom?: number,
+  zoom?: Zoom,
 ): Reader {
   let compact = doc.kind?.startsWith('doc') ?? false
   const slides = Boolean(doc.frames || doc.kind?.startsWith('ppt'))
@@ -54,8 +55,10 @@ export function pageReader(
     return { size, element, label, top: 0, height: 0, offset: 0, index }
   })
   stage.replaceChildren(list)
-  let zoom = manualZoom,
-    scale = 1,
+  const widest = pages.reduce((m, p) => Math.max(m, p.size.width), 1)
+  const tallest = pages.reduce((m, p) => Math.max(m, p.size.height), 1)
+  let fits = fitScales(0)
+  let scale = 1,
     active: TextHit | undefined,
     current = initial,
     version = 0
@@ -122,7 +125,7 @@ export function pageReader(
       else right = mid
     }
     current = left
-    onPage(current, scale)
+    onPage(current, scale, nextPreset(scale, fits))
   }
   function readingPoint(page: PageSlot, at: number, switching: boolean) {
     const position = (slot: PageSlot, point: number) => slot.offset + (point - slot.top) * scale
@@ -151,19 +154,19 @@ export function pageReader(
     const anchor = pages[current]
     const y = Math.min(height * 0.33, anchor.height * 0.5)
     const from = stage.scrollTop
+    const atPageStart =
+      !switching && anchor.offset >= from - 1 && anchor.offset <= from + padding + 1
     const locate = readingPoint(anchor, from + y, switching)
     const initial = anchor.height === 0
     padding = parseFloat(getComputedStyle(list).paddingLeft)
     const space = width - padding * 2
     // Slides have a common aspect ratio. Reserve space for the step label,
     // while keeping Word's reading width independent of the viewport height.
-    const fit = slides
-      ? Math.min(
-          space / anchor.size.width,
-          (height - padding * 2 - (anchor.label?.offsetHeight ?? 0)) / anchor.size.height,
-        )
-      : space / pages.reduce((m, p) => Math.max(m, p.size.width), 1)
-    scale = zoom ?? Math.min(1.2, Math.max(0.04, fit))
+    const across = space / widest
+    const down = (height - padding * 2 - (anchor.label?.offsetHeight ?? 0)) / tallest
+    fits = fitScales(across, compact ? undefined : down, 0.04)
+    const automatic = Math.min(1.2, Math.max(0.04, slides ? Math.min(across, down) : across))
+    scale = typeof zoom === 'number' ? zoom : ((zoom && fits[zoom]) ?? automatic)
     list.classList.toggle('folded', compact)
     for (const page of pages) {
       const { size, element } = page
@@ -173,16 +176,17 @@ export function pageReader(
       element.style.height = px(page.height)
     }
     for (const page of pages) page.offset = (page.label ?? page.element).offsetTop
-    if (slides) {
-      // Short slides should still be individually addressable on a tall, narrow screen.
+    if (slides || zoom === 'page') {
+      // Short pages should still be individually addressable on a tall, narrow screen.
       const last = pages[pages.length - 1]
       const remaining = height - padding - last.height - (last.label?.offsetHeight ?? 0)
       list.style.paddingBottom = px(Math.max(padding, remaining))
-    }
+    } else list.style.paddingBottom = ''
     // A short document can fit entirely after folding. A switch back
     // without scrolling must recover the position lost to scroll clamping.
     if (switching && lastSwitch?.to === from) stage.scrollTop = lastSwitch.from
-    else if (initial || (slides && zoom === undefined)) stage.scrollTop = anchor.offset - padding
+    else if (initial || atPageStart || zoom === 'page' || (slides && zoom === undefined))
+      stage.scrollTop = anchor.offset - padding
     else if (from > 0) stage.scrollTop = Math.max(0, locate() - y)
     lastSwitch = switching ? { from, to: stage.scrollTop } : undefined
     for (const page of visible) draw(page)
@@ -190,9 +194,9 @@ export function pageReader(
   }
   function go(index: number) {
     if (!Number.isInteger(index) || !pages[index]) return
-    stage.scrollTop = pages[index].offset - (slides ? padding : 6)
+    stage.scrollTop = pages[index].offset - (slides || zoom === 'page' ? padding : 6)
     current = index
-    onPage(index, scale)
+    onPage(index, scale, nextPreset(scale, fits))
   }
   // A taller viewport can clamp scrollTop before ResizeObserver runs.
   // Do not pick a new page using offsets from the previous layout.
@@ -207,13 +211,14 @@ export function pageReader(
   resize.observe(stage)
   return {
     ready: draw(pages[initial], true),
-    get manualZoom() {
+    get zoomSetting() {
       return zoom
     },
     go,
     mode(value) {
       if (value === compact) return
       compact = value
+      if (compact && zoom === 'page') zoom = 'width'
       cache.clear()
       active = undefined
       version++

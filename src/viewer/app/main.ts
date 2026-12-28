@@ -15,6 +15,7 @@ import { bindControls } from './controls.js'
 import { button, element } from './dom.js'
 import { setLanguage, t } from './labels.js'
 import type { PageDocument, Reader } from './reader.js'
+import type { Preset } from './zoom.js'
 import { bindSearch } from './search.js'
 import { bindFileDrop, bindFilePicker } from './files.js'
 
@@ -68,12 +69,12 @@ function notify() {
   const state = { kind: doc.kind, index: current, count, scale }
   post({ type: 'change', state: story ? { ...state, frame: story.frames[current] } : state })
 }
-function position(index: number, ratio: number) {
+function position(index: number, ratio: number, preset?: Preset) {
   const changed = index !== current || ratio !== scale
   current = index
   scale = ratio
   strip?.select(index)
-  controls.update(index, scale)
+  controls.update(index, scale, preset)
   if (changed && reader) notify()
 }
 // A legacy pattern can fail only when its pixels are first decoded.
@@ -137,7 +138,7 @@ function slideView(expand: boolean) {
     return
   }
   const start = next ? next.frames.findIndex((frame) => frame.slideIndex === slide) : slide
-  const zoom = reader.manualZoom
+  const zoom = reader.zoomSetting
   reader.destroy()
   reader = undefined
   story = next

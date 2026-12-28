@@ -1007,6 +1007,18 @@ test('worksheet direction keeps cell reading order and physical alignment indepe
   await page.waitForFunction(() => document.querySelector('.cell[data-col="1"]') === null)
   assert.equal((await box(0)).x, wider.x)
 
+  const fit = page.locator('#fit')
+  const overflow = () =>
+    stage.evaluate((s) => [s.scrollWidth - s.clientWidth, s.scrollHeight - s.clientHeight])
+  await fit.click()
+  const [across, below] = await overflow()
+  assert.equal(across, 0)
+  assert.ok(below > 0)
+  await fit.click()
+  assert.deepEqual(await overflow(), [0, 0])
+  await fit.click()
+  assert.equal(await fit.textContent(), '100%')
+
   // Insert an RTL XF before the global EOF, adjust BoundSheet8, then
   // append Window2 after the Number record of the BIFF8 workbook.
   const legacy = legacyWorkbook()
