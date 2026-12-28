@@ -122,6 +122,19 @@ for (const [symbols, advance] of [
   ['∧∨',590], ['∩∪',681], ['∖',554], ['⊓⊔',715],
 ] as const) for(const ch of symbols)displaySigns.set(ch,advance/1000)
 
+// Display ascents and descents from independent 256 px canvas measurements.
+// A taller substitute can increase the pitch on every row of an array.
+const operatorInk = new Map<string, [number, number]>()
+// prettier-ignore
+for (const [chars, top, bottom] of [
+ ['∋∧⊔',148,0],['∉∌',170,22],['→←↔↦',125,0],['⇒⇐⇔',139,0],['≡',134,0],
+ ['∼',95,0],['≃∗',121,0],['≅',142,0],['≉',140,0],['≢',160,12],['≔',123,0],
+ ['∝',136,0],['≪≫',154,7],['≲≳',168,8],['⊂⊃',133,0],['⊆⊇',155,0],['⊊⊋',155,29],
+ ['⊄⊅',161,14],['⊈⊉',182,22],['⊥',160,0],['∥∣∤',171,25],['⊢',147,0],['⊨',144,0],
+ ['≺≻',143,0],['≼≽',163,20],['∓',188,8],['⋅',89,0],['·',90,0],['⊞',175,29],
+ ['⊟⊠⊡',176,29],['∘',114,0],['∙',101,0],['∨⊓',148,1],['∩',150,0],['∪',148,2],['∖',179,54],
+] as const) for (const ch of chars) operatorInk.set(ch,[top,bottom])
+
 // Word ellipses measured on a 256px synthetic Cambria Math canvas.
 // Advance, ascent, descent and horizontal center of the ink.
 const ellipses = new Map<string, [number, number, number, number]>([
@@ -381,7 +394,11 @@ export function symbols(
     const bottom = inkDescent ?? n * 0.23
     let above = top,
       below = bottom
-    const nominal = dots || (officePreset && math && !math.bold && wordInk(display, n))
+    const sign = wordPreset && substitute && !math.bold && !math.optical && operatorInk.get(display)
+    const nominal =
+      dots ||
+      (sign && { above: (sign[0] * n) / 256, below: (sign[1] * n) / 256 }) ||
+      (officePreset && math && !math.bold && wordInk(display, n))
     if (comparison) {
       above = n * 0.56
       below = 0
