@@ -30,7 +30,7 @@ interface LineMetrics {
   westernLayout?: boolean
   legacy?: boolean
   balanceWidths?: boolean
-  joinWords?: boolean
+  wordSpacing?: 'classic' | 'modern'
   rule: string
   grid: number
   spacing: string | undefined
@@ -312,6 +312,15 @@ function blankPictureCell(items: Item[], mark?: Font) {
     else if (!trailing && part.text !== '\u200b') height = Math.max(height, cellHeight(part.font))
   }
   return height || (mark ? cellHeight(mark) : 0)
+}
+
+function distributable(item: Item): item is TextItem {
+  return (
+    plainText(item) &&
+    !item.field &&
+    !item.font.noteMark &&
+    (item.text === ' ' || westernWord.test(item.text))
+  )
 }
 
 export function finishLine(
@@ -693,7 +702,30 @@ export function finishLine(
         (item.font.japanese || item.font.chinese),
     )
   let extra = Math.max(0, end - used)
-  if (japanese && (used > end || (extra && justify))) {
+  // Balanced distribution expands spaces before letters. Allow this
+  // even on a Western line, after the breaker has chosen whole words.
+  const mode =
+    distribute &&
+    justify &&
+    metrics.compress &&
+    metrics.balanceWidths &&
+    !start &&
+    extra > 0.001 &&
+    metrics.wordSpacing
+  const western =
+    mode &&
+    !japanese &&
+    visible > 0 &&
+    items.every((item) => distributable(item) && !item.font.spacing)
+  if (mode && (western || japanese)) {
+    for (let i = 0; i < visible; i++) {
+      const item = items[i]
+      if (item.kind === 'text' && item.text === ' ' && distributable(item) && !item.font.spacing)
+        item.spaceStretch ??=
+          mode === 'modern' ? item.width / 2 : Math.max(0, item.font.size / 2 - item.width)
+    }
+  }
+  if ((japanese || western) && (used > end || (extra && justify))) {
     extra = adjustJapaneseLine(items, start, visible, used - end, hang, justify)
   } else if (
     used > end &&
@@ -739,7 +771,7 @@ export function finishLine(
       ? Math.max(0, item.width / 2 - item.font.size / 64)
       : 0
   let chineseSpaces = false
-  if (justify && !japanese) {
+  if (justify && !japanese && !western) {
     let asian = false,
       han = false,
       spaces = 0
@@ -775,8 +807,10 @@ export function finishLine(
     // keep their natural advances unless distribution was requested.
     if (asian && !gaps && align === 'both') extra = 0
   }
+  // With no interval to stretch, a single letter centers.
+  if (western && visible === 1 && items[0].kind === 'text' && items[0].text.length === 1)
+    offset = extra / 2
   // Only an authored distribute alignment shares space inside a word.
-  // Preserve the word-space adjustment on Western lines.
   if (justify && distribute && measurement && !gaps && extra > 0.001) {
     const expanded: Item[] = []
     for (let i = 0; i < items.length; i++) {
@@ -785,11 +819,8 @@ export function finishLine(
         i >= start &&
         i < visible &&
         (i || !marker) &&
-        plainText(item) &&
-        !item.field &&
-        !item.font.noteMark &&
-        item.text.length > 1 &&
-        westernWord.test(item.text)
+        distributable(item) &&
+        item.text.length > 1
       )
         measurement.splitWord(item, expanded)
       else expanded.push(item)
@@ -813,7 +844,7 @@ export function finishLine(
               word.font.chineseLanguage &&
               /^[“‘]$/u.test(prior.text) &&
               /^[a-z0-9]/i.test(word.text)) ||
-            (metrics.joinWords &&
+            (metrics.wordSpacing === 'modern' &&
               prior.font.japaneseLatin &&
               word.font.japaneseLatin &&
               joinedWestern(items, i, prior.text, word.text))

@@ -163,6 +163,7 @@ export function paragraphStyle(
     single?.childElementCount === 2 && get(single, 'drawing', 'inline')
       ? get(single, 'rPr')
       : undefined
+  const wordSpacing: 'classic' | 'modern' = classicJapanese ? 'classic' : 'modern'
   const metrics = {
     vertical: !!vertical,
     sideways: vertical === 'sideways' && !styles.legacy,
@@ -180,7 +181,7 @@ export function paragraphStyle(
     compress: adjustJapanese,
     // A table cell has its own wrapping rules, but a Western word
     // still occupies one interval on a modern Japanese line.
-    joinWords: wordParagraph && !vertical && !classicJapanese,
+    wordSpacing: wordParagraph && !vertical ? wordSpacing : undefined,
   }
   // List-level CHPX overrides the mark one property at a time
   // (MS-DOC §2.4.6.3). Keep the body run cascade separate.

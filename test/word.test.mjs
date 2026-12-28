@@ -2120,12 +2120,13 @@ test('Word distributes letters across run boundaries after automatic script spac
    ${paragraph([text])}${paragraph(['山川1', '2海34', '木56林'])}
    ${paragraph(['ABCD.'])}${paragraph(['ABCD.'], 'both')}
    ${paragraph(['A\u0301BC'])}
+   ${paragraph(['AB CD'])}${paragraph(['A'])}
    <w:sectPr><w:pgSz w:w="4700" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
   </w:body></w:document>`),
   })
   const [items] = await render(page, doc)
   const lines = textLines(items)
-  assert.deepEqual(lines.map(selected), [text, text, 'ABCD.', 'ABCD.', 'A\u0301BC'])
+  assert.deepEqual(lines.map(selected), [text, text, 'ABCD.', 'ABCD.', 'A\u0301BC', 'AB CD', 'A'])
   const origins = (line) => line.map(({ x }) => Math.round((x - line[0].x) * 75) / 100)
   // The six automatic spaces grow to 6 pt, leaving 31 pt for ten gaps.
   for (const line of lines.slice(0, 2))
@@ -2141,6 +2142,10 @@ test('Word distributes letters across run boundaries after automatic script spac
     lines[4].map((item) => item.text),
     ['A\u0301', 'B', 'C'],
   )
+  // A balanced half-cell space is already at its classic maximum.
+  // The remaining room is shared by all four intervals.
+  assert.deepEqual(origins(lines[5]), [0, 39.25, 78.5, 117.75, 157])
+  assert.ok(Math.abs((lines[6][0].x - lines[0][0].x) * 0.75 - 78.5) < 0.05)
 })
 
 test('Word balances Chinese closing marks against interior bearings', async (t) => {
