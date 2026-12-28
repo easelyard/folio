@@ -55,7 +55,7 @@ export function lineBuilder(
 ) {
   const { first, label, metrics, scriptBoundary } = style
   let left = style.left
-  const { align, hangClosing, compress: adjustJapanese } = metrics
+  const { align, hangClosing, compress: adjustJapanese, mixedWords } = metrics
   let end = metrics.end
   function push(line: Line) {
     lines.push(line)
@@ -71,14 +71,16 @@ export function lineBuilder(
   }
   const { compress, overflow, wrapWords, kinsoku, balanceWidths, legacy } = style.wrapping
   const { classicJapanese, punctuationSpacing, hangJapanese } = style.wrapping
-  // In uncompressed Chinese text automatic DE/DN spaces cannot
+  // In classic uncompressed Chinese text automatic DE/DN spaces cannot
   // shrink. A justified line can still double their width.
   const rules = lineBreakRules(style)
   const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
   const expandGaps = classicUncompressed && align === 'both'
   const adjustsGap = (font: Font) =>
     adjustJapanese
-      ? font.japanese || (classicJapanese && font.markScript) || (balanceWidths && font.chinese)
+      ? font.japanese ||
+        (classicJapanese && font.markScript) ||
+        ((balanceWidths || mixedWords) && font.chinese)
       : expandGaps && font.chinese && font.markScript
   // In a classic East Asian face, Western words still use the
   // half-cell space even before the first ideograph on the line.
@@ -136,7 +138,8 @@ export function lineBuilder(
   let savedAt = -1
   let numberStart = -1
   let breakHint = false
-  let capacity = 0,
+  let prefixShrink = 0,
+    capacity = 0,
     middleSpace = 0,
     scripts = 0,
     stretch = 0
@@ -155,7 +158,7 @@ export function lineBuilder(
     | undefined
 
   function resetSpacing() {
-    scripts = stretch = middleSpace = capacity = 0
+    scripts = stretch = middleSpace = capacity = prefixShrink = 0
     japanese = false
     trailing = undefined
     group = undefined
@@ -170,7 +173,9 @@ export function lineBuilder(
     // and stretch disappear from the measure of the shorter alternative.
     if (
       (item.text === ' ' || item.text === '\u3000') &&
-      ((compressJapanese && japanese) || cellWords(item.font)) &&
+      ((compressJapanese && japanese) ||
+        cellWords(item.font) ||
+        (mixedWords && item.spaceStretch !== undefined)) &&
       !item.fitted &&
       !item.field &&
       !item.font.vertical &&
@@ -198,6 +203,7 @@ export function lineBuilder(
       previous.text !== '\t' &&
       (item.font.japanese ||
         previous.font.japanese ||
+        (mixedWords && (item.font.chinese || previous.font.chinese)) ||
         item.font.markScript ||
         previous.font.markScript ||
         item.autoGap)
@@ -214,11 +220,12 @@ export function lineBuilder(
             ? Math.max(0, (item.font.size + item.font.spacing) * item.font.widthScale)
             : item.font.size) / 64
     }
-    // Spaces before the first Japanese cell are available for final
-    // justification only. Keep the Western break calculation intact.
-    if (japanese || cellWords(item.font)) stretch += item.spaceStretch ?? 0
+    // Account for a Western prefix only when testing an Asian cell.
+    // Pure Western lines use the ordinary interword fit calculation.
+    if (japanese || mixedWords || cellWords(item.font)) stretch += item.spaceStretch ?? 0
+    if (mixedWords && !japanese && item.spaceStretch) prefixShrink += item.spaceStretch / 2
     if (!item.shrink) return
-    if (!compressJapanese && (item.text !== ' ' || !cellWords(item.font))) return
+    if (!compressJapanese && (item.text !== ' ' || (!cellWords(item.font) && !mixedWords))) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
     else capacity += item.shrink
   }
@@ -774,7 +781,7 @@ export function lineBuilder(
       !japanese && japaneseRun && !classicJapanese && balanceWidths && align === 'both'
     if (
       text === ' ' &&
-      ((compressJapanese && (japanese || prefixSpace)) || cellWords(font)) &&
+      ((compressJapanese && (japanese || prefixSpace)) || cellWords(font) || mixedWords) &&
       unspaced &&
       !tabField &&
       savedAt < 0 &&
@@ -782,7 +789,7 @@ export function lineBuilder(
       prior !== '\t' &&
       next
     ) {
-      if (prefixSpace && !naturalSpace) spaceStretch = length / 2
+      if ((prefixSpace || (mixedWords && !japanese)) && !naturalSpace) spaceStretch = length / 2
       else if (!naturalSpace) {
         const classic = classicJapanese || style.wrapping.classicSpaces
         const average =
@@ -939,7 +946,9 @@ export function lineBuilder(
         const optional = edge.deferShrink ? 0 : shrink
         const allowance = compressJapanese
           ? capacity + middleSpace + optional + automatic / 2 + tracking
-          : mandatory + (adjustJapanese ? automatic / 2 : 0)
+          : mandatory +
+            (adjustJapanese ? automatic / 2 : 0) +
+            (mixedWords ? capacity + prefixShrink : 0)
         // Once the preceding character has won its place, Word fits
         // attached closing marks against the remaining space. Repeating
         // the midpoint test would move the whole group back one line.

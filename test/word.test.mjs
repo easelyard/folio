@@ -2102,6 +2102,59 @@ test('Word underlines automatic and distributed spacing within one run group', a
   )
 })
 
+test('Word fits Western spaces within modern justified Han lines without punctuation compression', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    lang,
+    face,
+    width,
+    text,
+  ) => `<w:p><w:pPr><w:jc w:val="both"/><w:ind w:right="${(180 - width) * 20}"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="eastAsia"/>
+    <w:sz w:val="24"/><w:lang w:eastAsia="${lang}"/>
+   </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="doNotCompress"/>
+   <w:compat><w:useFELayout/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('ja-JP', 'MS Gothic', 148.5, '山川田木林(AB CD)春夏秋冬天地')}
+    ${p('ja-JP', 'MS Gothic', 148.4, '山川田木林(AB CD)春夏秋冬天地')}
+    ${p('zh-CN', 'SimSun', 153, '山川田木林AB CD春夏秋冬天地')}
+    ${p('zh-CN', 'SimSun', 152, '山川田木林AB CD春夏秋冬天地')}
+    ${p('zh-CN', 'SimSun', 118, 'Volume 12 春夏秋冬山川田木春夏秋冬')}
+    ${p('ja-JP', 'MS Gothic', 145.25, '第8回ABC研究会 09:30 午前')}
+    <w:sectPr><w:pgSz w:w="5040" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const rows = textLines(items)
+  // A 6pt space yields 1.5pt. With automatic script spacing the
+  // two 3pt gaps can each yield another 1.5pt before wrapping.
+  assert.deepEqual(rows.map(selected), [
+    '山川田木林(AB CD)春夏秋冬',
+    '天地',
+    '山川田木林(AB CD)春夏秋',
+    '冬天地',
+    '山川田木林AB CD春夏秋冬天',
+    '地',
+    '山川田木林AB CD春夏秋冬',
+    '天地',
+    'Volume 12 春夏秋冬山',
+    '川田木春夏秋冬',
+    // The shorter alternative drops the trailing space after the time.
+    '第8回ABC研究会 09:30 午',
+    '前',
+  ])
+  // After the word space reaches 9pt, each adjacent Han pair
+  // receives 1/64em before the remaining surplus is shared.
+  const gap = (rows[2][1].x - rows[2][0].x) * 0.75
+  assert.ok(Math.abs(gap - 13.08) < 0.05)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

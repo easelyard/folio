@@ -30,6 +30,7 @@ interface LineMetrics {
   westernLayout?: boolean
   legacy?: boolean
   balanceWidths?: boolean
+  mixedWords?: boolean
   wordSpacing?: 'classic' | 'modern'
   rule: string
   grid: number
@@ -717,12 +718,21 @@ export function finishLine(
     !japanese &&
     visible > 0 &&
     items.every((item) => distributable(item) && !item.font.spacing)
+  const mixed = japanese && metrics.mixedWords
   if (mode && (western || japanese)) {
     for (let i = 0; i < visible; i++) {
       const item = items[i]
       if (item.kind === 'text' && item.text === ' ' && distributable(item) && !item.font.spacing)
         item.spaceStretch ??=
           mode === 'modern' ? item.width / 2 : Math.max(0, item.font.size / 2 - item.width)
+    }
+  }
+  // A Western prefix can tighten once the line includes Asian text.
+  if (mixed && used > end) {
+    for (let i = start; i < visible; i++) {
+      const item = items[i]
+      if (item.kind === 'text' && item.text === ' ' && item.spaceStretch)
+        item.shrink ??= item.spaceStretch / 2
     }
   }
   if ((japanese || western) && (used > end || (extra && justify))) {
@@ -766,10 +776,20 @@ export function finishLine(
     metrics.footnote && !start && align === 'both' && startsWithNote(items)
       ? afterSpaces(items, 1)
       : 0
-  const stretch = (i: number, item: TextItem) =>
-    noteStart > 1 && i > noteStart && item.text === ' ' && !item.font.spacing
+  const stretch = (i: number, item: TextItem) => {
+    if (mixed) {
+      const next = items[i + 1]
+      return (item.font.japanese || item.font.chinese) &&
+        plainText(next) &&
+        (next.font.japanese || next.font.chinese) &&
+        !next.autoGap
+        ? next.font.size / 64
+        : 0
+    }
+    return noteStart > 1 && i > noteStart && item.text === ' ' && !item.font.spacing
       ? Math.max(0, item.width / 2 - item.font.size / 64)
       : 0
+  }
   let hanSpaces = false
   if (justify && !japanese && !western) {
     let asian = false,
@@ -839,6 +859,19 @@ export function finishLine(
       const word = items[i + 1]
       const prior = items[i]
       if (!plainText(prior) || !plainText(word)) continue
+      if (mixed) {
+        // Automatic script gaps and spaces are already expanded.
+        // Give adjacent Asian cells their 1/64-em allowance before
+        // sharing any remaining surplus across all open intervals.
+        if (
+          !word.autoGap &&
+          prior.text !== ' ' &&
+          (word.text === ' ' || westernWord.test(prior.text) || westernWord.test(word.text))
+        )
+          (joined ??= new Set()).add(i)
+        else preferred += stretch(i, prior)
+        continue
+      }
       if (
         hanSpaces
           ? word.text === ' ' || joinedAscii(prior.text, word.text)
@@ -856,7 +889,7 @@ export function finishLine(
   }
   const intervals = visible - start - 1 - (joined?.size ?? 0)
   const fraction = preferred ? Math.min(1, extra / preferred) : 0
-  const share = gaps ? Math.max(0, extra - preferred) / gaps : 0
+  const share = Math.max(0, extra - preferred) / Math.max(1, gaps || intervals)
   for (let i = 0; i < items.length; i++) {
     const item = items[i]
     item.x += offset
@@ -907,7 +940,8 @@ export function finishLine(
         item.clipTop = item.height - baseline
     }
     if (justify && i >= start && ((!japanese && !distribute) || i + 1 < visible)) {
-      if (gaps === 0 && intervals > 0 && !joined?.has(i)) offset += extra / intervals
+      if (gaps === 0 && intervals > 0 && !joined?.has(i))
+        offset += share + (mixed && fraction && plainText(item) ? fraction * stretch(i, item) : 0)
       else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
         offset += share + fraction * stretch(i, item)
     }
