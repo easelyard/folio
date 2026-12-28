@@ -2463,6 +2463,55 @@ test('Word paints complete table rules at page breaks and below repeated headers
   }
 })
 
+test('Word rounds vertical distances before fitting paragraphs and table cells', async (t) => {
+  const page = await openPage(t)
+  const p = (text, height = 360, breaks = 0) => `<w:p><w:pPr><w:widowControl w:val="0"/>
+    <w:spacing w:line="${height}" w:lineRule="exact" w:before="0" w:after="0"/></w:pPr>
+    <w:r>${'<w:br/>'.repeat(breaks)}<w:t>${text}</w:t></w:r></w:p>`
+  const table = (body) => `<w:tbl><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+    <w:tr><w:tc>${body}</w:tc></w:tr></w:tbl>`
+  const run = async (body, bottom, height = 6078, top = 567) => {
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${p('Z')}${body}
+        <w:sectPr><w:pgSz w:w="7200" w:h="${height}"/><w:pgMar w:top="${top}"
+        w:bottom="${bottom}" w:left="720" w:right="720"/></w:sectPr></w:body></w:document>`),
+    })
+    return (await render(page, doc)).map(selected)
+  }
+  const tail = p('A') + p('B')
+  // Both sums fill the body exactly in twips. The first crosses the
+  // rounded bottom edge by one 1/4096 pt unit. The second just fits.
+  for (const wrap of [(body) => body, table]) {
+    assert.deepEqual(await run(wrap(p('P', 4091) + tail), 700), ['ZP', 'AB'])
+    assert.deepEqual(await run(wrap(p('P', 4090) + tail), 701), ['ZPA', 'B'])
+  }
+  // Eight 361-twip blocks each contribute a fraction of a unit.
+  // Row minima, paragraph gaps and padding round independently.
+  const rows = (height, inset) => `<w:tbl><w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+    ${`<w:tr><w:trPr><w:trHeight w:val="${height}"/></w:trPr>
+      <w:tc><w:tcPr><w:tcMar><w:top w:w="${inset}" w:type="dxa"/></w:tcMar></w:tcPr>
+      ${p('R', 340)}</w:tc></w:tr>`.repeat(8)}</w:tbl>`
+  for (const blocks of [
+    p('R', 361).replace('lineRule="exact"', 'lineRule="atLeast"').repeat(8),
+    p('R', 340).replace('before="0"', 'before="21"').repeat(8),
+    rows(361, 0),
+    rows(0, 21),
+  ]) {
+    const body = blocks + p('P', 5752) + tail
+    assert.deepEqual(await run(body, 720, 10800, 720), ['ZRRRRRRRRP', 'AB'])
+  }
+
+  // Each 23-twip line rounds down by 0.4 units. After 512 lines
+  // the accumulated difference makes room for one more twip.
+  for (const count of [508, 512]) {
+    const body = p('S', 23, count - 1) + table(p('P', 12241 - count * 23) + tail)
+    assert.deepEqual(
+      await run(body, 720, 14400, 720),
+      count === 512 ? ['ZSPA', 'B'] : ['ZSP', 'AB'],
+    )
+  }
+})
+
 test('Word reserves complete table rules at split row boundaries', async (t) => {
   const page = await openPage(t)
   const p = (text, height = 360) => `<w:p><w:pPr><w:spacing w:line="${height}" w:lineRule="exact"

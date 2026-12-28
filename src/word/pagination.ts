@@ -11,6 +11,7 @@ import { pageDecorations, storyLines, type Decoration } from './stories.js'
 import { readNotes, noteRule } from './notes.js'
 import { children, get, num, px, rel, yes, type NodeRef, type Parts } from '../container/package.js'
 import { WordStyles, enabled, number, twips, value } from './styles.js'
+import { halfWordUnit, snapWordLength } from './typography.js'
 import { Layout } from './paragraph.js'
 import { vmlFrame } from './vml.js'
 import { blocks } from './runs.js'
@@ -306,6 +307,12 @@ function paginateBody(
         else page.end = height - reserved
         placements.set(page[side], slot)
       }
+      // Word rounds the two body boundaries independently. Subtract
+      // the bottom margin or footer before rounding the lower edge.
+      if (!layout.styles.legacy && !vertical) {
+        page.start = snapWordLength(page.start)
+        page.end = snapWordLength(page.end)
+      }
       const borderProps = get(section.props, 'pgBorders')
       const border = pageBorder(layout.styles, borderProps, sheet, section.count === 1)
       if (border) {
@@ -431,6 +438,9 @@ function paginateBody(
       bottom = columnTop = page.start
     }
     const full = () => page.end - page.start
+    // Newspaper columns must use the same tolerance as the height
+    // search and variable-width reflow in columns.ts.
+    const tolerance = layout.styles.legacy || columns || vertical ? 0.01 : halfWordUnit
 
     const noteWidth = page.vertical?.width ?? content
     const defaultRule: Line = {
@@ -720,7 +730,7 @@ function paginateBody(
       let move =
         bottom && bottom > y ? { x: 0, y: bottom } : paragraph ? avoidTables(line) : undefined
       if (
-        need + (move ? move.y - y : 0) > available() + 0.01 &&
+        need + (move ? move.y - y : 0) > available() + tolerance &&
         (y > page.start || page.notes.length || page.floatBottom)
       ) {
         advance()
@@ -844,11 +854,11 @@ function paginateBody(
       if (
         !startsWithBreak &&
         (y > page.start || (p.breakBefore && (page.notes.length > 0 || column > 0))) &&
-        (p.breakBefore || (need <= full() && need + gap > available() + 0.01))
+        (p.breakBefore || (need <= full() && need + gap > available() + tolerance))
       ) {
         // All columns start at the same depth on a shared page.
         // A fresh column cannot rescue a line taller than its frame.
-        advance(p.breakBefore || (y === columnTop && need > available() + 0.01))
+        advance(p.breakBefore || (y === columnTop && need > available() + tolerance))
         if (p.breakBefore) explicitPage = page
       }
       // Paragraph anchors include the preceding space below but
@@ -1035,7 +1045,7 @@ function paginateBody(
           const height = (p.widow ? lines[i].height : 0) + last.height
           const pair = height - tailSpace(last)
           const need = keep && height + keep <= full() ? height + keep : pair
-          if (need > available() + 0.01 && need <= full()) advance()
+          if (need > available() + tolerance && need <= full()) advance()
         }
         print(lines[i], i ? 0 : (overflow ?? 0), true)
         if (overflow !== undefined && !i && page === firstPage) y = columnEnd()
@@ -1125,7 +1135,7 @@ function paginateBody(
       const frame = floatingFrame(props, rows, sheet)
       if (!frame) return false
       const height = rows.reduce((sum, row) => sum + row.height, 0)
-      if (height + Math.max(top, frame.top(top)) > columnEnd() + 0.01) {
+      if (height + Math.max(top, frame.top(top)) > columnEnd() + tolerance) {
         table(rows, frame)
         if (block === section.content.at(-1) && !next) {
           // A final floating table still needs an anchor paragraph.
@@ -1194,7 +1204,7 @@ function paginateBody(
       const repeatHeight = () => (headerHeight < full() * 0.5 ? headerHeight : 0)
       function next(need = 0) {
         advance()
-        if (repeatHeight() && (legacy || need + headerHeight <= full() + 0.01))
+        if (repeatHeight() && (legacy || need + headerHeight <= full() + tolerance))
           for (const header of headers) {
             remaining -= header.items.length
             if (remaining < 0) throw Error('Document layout too large')
@@ -1213,12 +1223,12 @@ function paginateBody(
           // Only the first fragment is displaced. If it cannot start at
           // its anchor, retry the offset from the new page's text area.
           let top = frame.top(y)
-          if (y > page.start && (top < y - 0.01 || top + need > columnEnd() + 0.01)) {
+          if (y > page.start && (top < y - 0.01 || top + need > columnEnd() + tolerance)) {
             advance()
             top = frame.top(y)
           }
-          if (top + need <= columnEnd() + 0.01) y = Math.max(0, top)
-        } else if (need > available() + 0.01) advance()
+          if (top + need <= columnEnd() + tolerance) y = Math.max(0, top)
+        } else if (need > available() + tolerance) advance()
       }
       const firstPage = page,
         firstTop = y
@@ -1231,8 +1241,8 @@ function paginateBody(
             row.height > room &&
             (row.together || row.height <= full() || room < 40)
           : y > page.start + repeatHeight() + 0.01 &&
-            row.height + (row.exposedBottom ?? 0) > room + 0.01 &&
-            (leading || rowStart(row) > room + 0.01)
+            row.height + (row.exposedBottom ?? 0) > room + tolerance &&
+            (leading || rowStart(row) > room + tolerance)
         if (pageBreak) next()
         // Without a repeated header the new page must carry
         // the entire top edge that used to straddle a row seam.

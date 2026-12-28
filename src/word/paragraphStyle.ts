@@ -1,6 +1,6 @@
 import { get, type NodeRef } from '../container/package.js'
 import { legacyWordLayout } from './legacy/breaks.js'
-import { east } from './typography.js'
+import { east, snapWordLength } from './typography.js'
 import { descendant, indentSize } from './runs.js'
 import {
   enabled,
@@ -251,9 +251,9 @@ export function paragraphStyle(
     const units = setting(props, 'spacing', key + 'Lines')
     if (units && styles.legacy) return number(units) * base.size * 0.012
     const count = number(units)
-    if (!count) return twips(setting(props, 'spacing', key))
+    if (!count) return snapWordLength(twips(setting(props, 'spacing', key)), styles.legacy)
     const pitch = sectionPitch > 0 ? Math.round(sectionPitch * 15) : 240
-    return Math.trunc((count * pitch) / 100) / 15
+    return snapWordLength(Math.trunc((count * pitch) / 100) / 15)
   }
   return {
     props,

@@ -7,6 +7,7 @@ import { children, get, type NodeRef } from '../container/package.js'
 import type { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
+import { halfWordUnit, snapWordLength } from './typography.js'
 
 interface CellLine extends FloatingLine {
   frameCount?: number
@@ -432,7 +433,9 @@ function layoutRows(
     const height = get(tr, 'trHeight')
     const rule = value(height, 'hRule') ?? 'atLeast'
     const specified = rule === 'auto' ? 0 : twips(value(height))
-    const minimum = layout.styles.legacy ? specified : Math.max(0, Math.min(31680 / 15, specified))
+    const minimum = layout.styles.legacy
+      ? specified
+      : snapWordLength(Math.max(0, Math.min(31680 / 15, specified)))
     const cantSplit = get(tr, 'cantSplit')
     let topPadding = 0,
       bottomPadding = 0
@@ -858,7 +861,7 @@ export function* splitRow(
   capacity: number,
   legacy = false,
 ): Generator<RowFragment, void, number | undefined> {
-  const tolerance = legacy ? 0 : 0.01
+  const tolerance = legacy ? 0 : halfWordUnit
   const edge = legacy ? 0 : (row.exposedBottom ?? 0)
   if (row.height + (row.lift ?? 0) + edge <= capacity + tolerance) {
     const piece = renderRow(row.cells, row.height)
@@ -899,7 +902,7 @@ function placeNested(piece: RowFragment, left: number, edge: number, more: boole
 // A nested row is normally a single measured line. At a page edge
 // resume its cells independently, just as for the containing row.
 function rowFlow(row: TableRow, legacy = false): RowFlow {
-  const tolerance = legacy ? 0 : 0.01
+  const tolerance = legacy ? 0 : halfWordUnit
   const flow = row.cells.map(cellFlow)
   // Reserve the unshared rule for the fit test. Only expand the
   // frame if this fragment actually ends the page.

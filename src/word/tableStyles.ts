@@ -2,6 +2,7 @@ import { children, get, type NodeRef } from '../container/package.js'
 import { edge, shading, sideProperty } from './borders.js'
 import { sides, type Borders, type Side } from './model.js'
 import { number, property, twips, value, type WordStyles } from './styles.js'
+import { snapWordLength } from './typography.js'
 
 function padding(layers: NodeRef[], key: Side, rtl: boolean, fallback: number) {
   for (const layer of layers) {
@@ -133,8 +134,10 @@ export function tableStyles(
     }
     const left = margin('left', horizontal)
     const right = margin('right', horizontal)
-    const top = word.legacy ? margin('top', 2) : padding(margins, 'top', rtl, 0),
-      bottom = word.legacy ? margin('bottom', 2) : padding(margins, 'bottom', rtl, 0)
+    const top = word.legacy ? margin('top', 2) : snapWordLength(padding(margins, 'top', rtl, 0)),
+      bottom = word.legacy
+        ? margin('bottom', 2)
+        : snapWordLength(padding(margins, 'bottom', rtl, 0))
 
     return {
       context,

@@ -42,9 +42,15 @@ const boldSamples = new Map([
   ['Calibri', [1098, 1856, 503, 1666, 1038]],
 ])
 
-// Word's Latin fit decisions use 4096 subdivisions of a point.
+// Word's line and page fit decisions use 4096 subdivisions of a point.
 const unitsPerPixel = (4096 * 3) / 4
 export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
+
+// Round each authored distance before accumulating layout advances.
+// A half unit distinguishes a one-unit overflow from arithmetic noise.
+export const halfWordUnit = 0.5 / unitsPerPixel
+export const snapWordLength = (px: number, legacy = false) =>
+  legacy ? px : wordUnits(px) / unitsPerPixel
 
 export const leaderUnitsPerPixel = dotsPerPixel
 

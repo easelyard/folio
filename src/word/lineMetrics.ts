@@ -3,6 +3,7 @@ import { sourceMetrics } from '../fonts/metrics.js'
 import { ascent as cellAscent, cellHeight, selectionBaseline, verticalInset } from './characters.js'
 import type { Item } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
+import { snapWordLength } from './typography.js'
 import { verticalPitch } from './vertical.js'
 import { plainText } from './wordBreaks.js'
 
@@ -291,9 +292,9 @@ export function measureLine(
   // grid pitch. Tall text still needs enough whole bands for its cell.
   const line =
     rule === 'exact'
-      ? twips(spacing, natural)
+      ? snapWordLength(twips(spacing, natural), metrics.legacy)
       : rule === 'atLeast'
-        ? Math.max(natural, twips(spacing))
+        ? Math.max(natural, snapWordLength(twips(spacing), metrics.legacy))
         : grid > 0 && textOnly && !metrics.legacy
           ? Math.max(natural, (grid * multiple) / 240)
           : measureCells && multiple > 240
@@ -336,7 +337,7 @@ export function measureLine(
       const snapped = grid
         ? Math.ceil(Math.round(cell * 15) / Math.max(1, Math.round(grid * 15))) * grid
         : cell
-      height = Math.max(1, snapped, grid ? line : twips(spacing))
+      height = Math.max(1, snapped, grid ? line : snapWordLength(twips(spacing), metrics.legacy))
       baseline = height - descent - ((rule === 'auto' ? height : snapped) - cell) / 2
     } else {
       if (!pictureCell && !dominant)
