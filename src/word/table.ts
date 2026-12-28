@@ -13,7 +13,8 @@ interface CellLine extends FloatingLine {
   frameCount?: number
   keep?: number
   opening?: number
-  nested?: { row: TableRow; first: number; left: number }
+  keepNext?: boolean
+  nested?: { row: TableRow; first: number; left: number; leading?: boolean }
 }
 interface CellLayout {
   x: number
@@ -23,6 +24,8 @@ interface CellLayout {
   borders: Borders
   align?: string
   seams?: { x: number; width: number; borders: Borders }[]
+  // A stack owns physical rows, with no surrounding cell of its own.
+  rowStack?: boolean
   omitTop?: boolean
   omitBottom?: boolean
 }
@@ -32,10 +35,13 @@ export interface TableRow {
   height: number
   header: boolean
   together: boolean
+  keepNext?: boolean
   exact?: boolean
   minimum?: number
   exposedTop?: number
   exposedBottom?: number
+  // Use physical rows for intact spans and independent columns at a page break.
+  span?: { rows: TableRow[]; columns: CellLayout[] }
   // A raised child must fit before applying its upward offset.
   lift?: number
   // Body placement uses the grid edges resolved before shared borders.
@@ -280,6 +286,7 @@ function layoutRows(
   grids: ReturnType<typeof tableGrids>,
   parentFixed = false,
   floating = false,
+  inFloat = floating,
 ): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
@@ -480,6 +487,7 @@ function layoutRows(
       let floats: ReturnType<typeof cellTables> | undefined
       let previousWasTable = false
       let priorAfter = 0
+      let links: { line: CellLine; next: number }[] | undefined
       while (!currentBlock.done) {
         const block = currentBlock.value
         currentBlock = cellBlocks.next()
@@ -524,13 +532,28 @@ function layoutRows(
             const text: CellLine[] = para.lines
             // A row must have room for the first line of each text cell.
             if (lines.length === 1 && text[0].items.length) text[0].keep = text[0].height
-            // Widow control protects the first and last pairs. With
-            // three lines they overlap, keeping the paragraph intact.
-            if (text.length > 1 && (para.widow || para.together)) {
-              if (para.together || text.length < 4) text[0].keep = lineHeight(text)
+            // Floating tables and their descendants ignore paragraph keeps.
+            const together = !inFloat && para.together
+            // Widow control still protects both pairs. With three
+            // lines they overlap, keeping the paragraph intact.
+            if (text.length > 1 && (para.widow || together)) {
+              if (together || text.length < 4) text[0].keep = lineHeight(text)
               else {
                 text[0].keep = text[0].height + text[1].height
                 text.at(-2)!.keep = text.at(-2)!.height + text.at(-1)!.height
+              }
+            }
+            if (!inFloat && para.keepNext) {
+              // The first paragraph of the first cell also links
+              // this row to the following row or body paragraph.
+              if (!cells.length && lines.length === 1) current.keepNext = true
+              if (currentBlock.value?.localName === 'p') {
+                const last =
+                  together || (para.widow && text.length < 4)
+                    ? text[0]
+                    : text.at(para.widow ? -2 : -1)!
+                if (!cells.length) last.keepNext = true
+                ;(links ??= []).push({ line: last, next: lines.length + text.length })
               }
             }
           }
@@ -548,6 +571,8 @@ function layoutRows(
             props ? innerWidth(w, style.borders) : content,
             grids,
             inheritedFixed,
+            false,
+            inFloat || !!props,
           )
           let target = lines
           // As in header and footer stories, bound the exclusion sweep per line.
@@ -558,13 +583,18 @@ function layoutRows(
           }
           const begin = target.length
           for (const row of rows) {
-            const line: CellLine = renderRow(row.cells, row.height)
+            const line: CellLine = wholeRow(row)
             // In an ordinary nested table the outer row owns page
             // boundaries. Inner cantSplit cannot prevent a fragment.
             if (docx && !props) {
               const first = rowStart({ ...row, together: false })
+              if (row.span && lines.length === 1) line.keep = first
               if (first < row.height - 0.01 || row.exposedTop || row.exposedBottom)
-                line.nested = { row, first, left }
+                line.nested = { row, first, left, leading: !cells.length }
+            }
+            if (row.keepNext && !props && !cells.length) {
+              line.keepNext = true
+              if (lines.length === 1) current.keepNext = true
             }
             target.push(line)
           }
@@ -579,6 +609,14 @@ function layoutRows(
             }
             target[begin].opening = opening
           }
+        }
+      }
+      if (links && !floats) {
+        // Resolve chains once, backwards from the last opening.
+        for (const { line, next } of links.reverse()) {
+          const following = lines[next]
+          if (following)
+            line.keep = (line.keep ?? line.height) + (following.keep ?? following.height)
         }
       }
       if (floats) {
@@ -683,16 +721,102 @@ function layoutRows(
   // A vertical merge grows the row in which it ends. Resolve shorter
   // spans first when a longer span includes their last row.
   if (docx) merges.sort((a, b) => a.at(-1)!.index - b.at(-1)!.index)
+  const heights =
+    docx && merges.some((parts) => parts.length > 1) ? result.map((row) => row.height) : undefined
   const measured = merges.map((parts) => measureMerge(parts, docx))
+  const rowsWithSpans = heights ? groupSpans(result, measured, heights) : result
   for (const group of measured) mergeColumn(group)
+  return rowsWithSpans
+}
+
+// A page can cut the neighboring rows and a merged column at different
+// lines. Keep their two streams independent, sharing the row flow already
+// used for nested cells. Leave staggered merges and constrained rows in
+// their physical grid. A span that fits never needs the alternate layout.
+function groupSpans(
+  rows: TableRow[],
+  merges: ReturnType<typeof measureMerge>[],
+  heights: number[],
+) {
+  const starts = new Map<number, typeof merges>()
+  const count = new Uint32Array(rows.length)
+  for (const merge of merges) {
+    const start = merge.parts[0].index
+    const list = starts.get(start)
+    if (list) list.push(merge)
+    else starts.set(start, [merge])
+    for (const { index } of merge.parts) count[index]++
+  }
+  const result: TableRow[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const head = rows[i],
+      group = starts.get(i)
+    if (!group) {
+      result.push(head)
+      continue
+    }
+    const parts = group[0].parts
+    if (
+      parts.length < 2 ||
+      group.some((merge) => merge.parts.length !== parts.length) ||
+      parts.some(
+        ({ row, index }) =>
+          count[index] !== group.length ||
+          row.cells.length === group.length ||
+          row.header ||
+          row.together ||
+          row.exact ||
+          row.keepNext ||
+          row.lift ||
+          row.minimum,
+      )
+    ) {
+      result.push(head)
+      continue
+    }
+    const tail = parts.at(-1)!.row
+    const columns = group.map(({ parts, lines }) => {
+      const first = parts[0].cell,
+        last = parts.at(-1)!.cell
+      return {
+        ...first,
+        lines,
+        omitBottom: false,
+        borders: { ...first.borders, bottom: last.borders.bottom },
+        seams: [...(first.seams ?? []), ...(last.seams ?? [])],
+      }
+    })
+    const band = parts.map(({ row, index }) => {
+      // Only reserve the portion outside the enclosing span.
+      const child = {
+        ...row,
+        height: heights[index],
+        cells: row.cells.filter((cell) => !cell.omitTop && !cell.omitBottom),
+        exposedTop: Math.max(0, (row.exposedTop ?? 0) - (head.exposedTop ?? 0)),
+        exposedBottom: Math.max(0, (row.exposedBottom ?? 0) - (tail.exposedBottom ?? 0)),
+      }
+      return {
+        items: [],
+        height: child.height,
+        nested: { row: child, first: rowStart(child), left: 0 },
+      }
+    })
+    const span = { rows: parts.map(({ row }) => row), columns: [rowStack(band), ...columns] }
+    result.push({ ...head, span, height: spanHeight(parts), exposedBottom: tail.exposedBottom })
+    i += parts.length - 1
+  }
   return result
 }
 
-// Margins and horizontal rules frame every fragment. Vertically merged
-// cells have already been distributed across physical rows by mergeColumn.
+function rowStack(lines: CellLine[]): CellLayout {
+  return { x: 0, width: 0, rowStack: true, lines, borders: {} }
+}
+
+// Margins and horizontal rules frame every fragment. A physical row
+// stack has already accounted for them in its own cells.
 function cellFlow(cell: CellLayout) {
   const { lines } = cell
-  const inset = !cell.omitTop && !cell.omitBottom && lines.length >= 2
+  const inset = !cell.rowStack && !cell.omitTop && !cell.omitBottom && lines.length >= 2
   return {
     cell,
     child: undefined as RowFlow | undefined,
@@ -721,7 +845,8 @@ function firstLine(
 // table can wait for a later fragment while a sibling starts on this page.
 export function rowStart(row: TableRow) {
   const edge = row.exposedBottom ?? 0
-  if (row.together || row.exact) return row.height + edge
+  if (row.together || row.keepNext || row.exact) return row.height + edge
+  if (row.span) return rowStart(row.span.rows[0])
   let first = row.height
   let minimum = row.minimum ?? 0
   for (const cell of row.cells) {
@@ -738,6 +863,7 @@ export function rowStart(row: TableRow) {
 // Paragraph and nested table borders can also occupy the full row height.
 export interface RowFragment extends Line {
   frameCount: number
+  startsKeep?: boolean
   exposedBottom?: number
 }
 
@@ -751,9 +877,14 @@ interface PlacedRow {
 // Each placed copy owns its boxes. Leave the measured borders and the
 // original header untouched for reuse on later pages.
 function expose(row: PlacedRow, side: 'top' | 'bottom') {
+  // A span owns several physical rows. Expose only its outside seam.
+  const edge = (item: Item) => (side === 'top' ? -item.y : item.y + item.height)
+  let outside = -Infinity
+  for (let i = row.start; i < row.start + row.count; i++)
+    outside = Math.max(outside, edge(row.items[i]))
   for (let i = row.start; i < row.start + row.count; i++) {
     const box = row.items[i]
-    if (box.kind !== 'rect') continue
+    if (box.kind !== 'rect' || edge(box) < outside - 0.001) continue
     const rule = box.borders?.[side]
     if (rule?.shared) box.borders = { ...box.borders, [side]: { ...rule, shared: undefined } }
     if (side === 'top') box.omitTop = false
@@ -772,6 +903,7 @@ function joinHeader(header: PlacedRow, body: PlacedRow) {
   for (let i = body.start; i < body.start + body.count; i++) {
     const cell = body.items[i]
     if (cell.kind !== 'rect' || !cell.omitTop || !cell.borders?.top?.width) continue
+    if (cell.y !== body.items[body.start].y) continue
     const end = cell.x + cell.width
     while (j < header.start + header.count) {
       const box = header.items[j]
@@ -823,6 +955,12 @@ export function rowBoundaries() {
   }
 }
 
+function wholeRow(row: TableRow): RowFragment {
+  if (!row.span) return renderRow(row.cells, row.height)
+  const lines = row.span.rows.map((part) => renderRow(part.cells, part.height))
+  return renderRow([rowStack(lines)], row.height)
+}
+
 function renderRow(cells: CellLayout[], height: number, bottom = 0): RowFragment {
   const items: Item[] = []
   const backgrounds: Item[] = []
@@ -831,10 +969,19 @@ function renderRow(cells: CellLayout[], height: number, bottom = 0): RowFragment
     const unused = height - bottom - lineHeight(cell.lines)
     let y = cell.align === 'center' ? unused / 2 : cell.align === 'bottom' ? unused : 0
     for (const line of cell.lines) {
-      for (const item of line.items) items.push({ ...item, x: cell.x + item.x, y: y + item.y })
+      const frame = cell.rowStack ? (line.frameCount ?? 0) : 0
+      for (let i = 0; i < line.items.length; i++) {
+        const item = line.items[i]
+        const copy = { ...item, x: cell.x + item.x, y: y + item.y }
+        if (i < frame) {
+          if (line === cell.lines.at(-1)) copy.height += unused + bottom
+          backgrounds.push(copy)
+        } else items.push(copy)
+      }
       y += line.height
     }
     for (const segment of cell.seams ?? []) seams.push({ kind: 'rect', ...segment, y: 0, height })
+    if (cell.rowStack) continue
     backgrounds.push({
       kind: 'rect',
       x: cell.x,
@@ -864,7 +1011,7 @@ export function* splitRow(
   const tolerance = legacy ? 0 : halfWordUnit
   const edge = legacy ? 0 : (row.exposedBottom ?? 0)
   if (row.height + (row.lift ?? 0) + edge <= capacity + tolerance) {
-    const piece = renderRow(row.cells, row.height)
+    const piece = wholeRow(row)
     piece.exposedBottom = edge
     yield piece
     return
@@ -873,11 +1020,13 @@ export function* splitRow(
   do {
     const piece = flow.take(capacity)
     if (!flow.more) piece.exposedBottom = edge
+    if (flow.startsKeep) piece.startsKeep = true
     capacity = (yield piece) ?? capacity
   } while (flow.more)
 }
 
 interface RowFlow {
+  readonly startsKeep: boolean
   first(): number
   take(capacity: number): RowFragment
   readonly more: boolean
@@ -893,7 +1042,7 @@ function placeNested(piece: RowFragment, left: number, edge: number, more: boole
   }
   for (const [i, item] of piece.items.entries()) {
     item.x += left
-    if (i < piece.frameCount) item.height += edge
+    if (i < piece.frameCount && item.y === 0) item.height += edge
     else item.y += edge
   }
   if (more) expose(frame, 'bottom')
@@ -903,7 +1052,7 @@ function placeNested(piece: RowFragment, left: number, edge: number, more: boole
 // resume its cells independently, just as for the containing row.
 function rowFlow(row: TableRow, legacy = false): RowFlow {
   const tolerance = legacy ? 0 : halfWordUnit
-  const flow = row.cells.map(cellFlow)
+  const flow = (row.span?.columns ?? row.cells).map(cellFlow)
   // Reserve the unshared rule for the fit test. Only expand the
   // frame if this fragment actually ends the page.
   const exposed = legacy ? 0 : (row.exposedBottom ?? 0)
@@ -925,7 +1074,7 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
   }
   function take(capacity: number) {
     // Even an oversized indivisible line must make progress.
-    const limit = Math.max(capacity, first()) - exposed + tolerance
+    let limit = Math.max(capacity, first()) - exposed + tolerance
     let height = 0
     const cells = flow.map((part) => {
       const { cell, next, top, bottom } = part
@@ -948,12 +1097,10 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
         const nested = line.nested
         const edge = part.next === next ? (nested?.row.exposedTop ?? 0) : 0
         const finish = used + edge + line.height + (nested?.row.exposedBottom ?? 0)
-        if (nested && (edge || part.child || finish > limit)) {
+        if (nested && (cell.rowStack || edge || part.child || finish > limit)) {
           if (used + edge + (part.child?.first() ?? nested.first) > limit) break
           if (!part.child && finish > limit) part.child = rowFlow(nested.row)
-          const piece =
-            part.child?.take(limit - used - edge - tolerance) ??
-            renderRow(nested.row.cells, nested.row.height)
+          const piece = part.child?.take(limit - used - edge - tolerance) ?? wholeRow(nested.row)
           placeNested(piece, nested.left, edge, !!part.child?.more)
           lines.push(piece)
           used += piece.height
@@ -986,6 +1133,20 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
         if (top) lines.unshift({ items: [], height: top })
         if (bottom) lines.push({ items: [], height: bottom })
       }
+      // The merged column may grow the last row only. Before
+      // that row starts, stop at the preceding physical break.
+      if (cell.rowStack && lines.length && part.next + (part.child ? 1 : 0) < part.end)
+        limit = Math.min(limit, used + tolerance)
+      if (cell.rowStack && !lines.length) {
+        // The last row continues as empty cells while a longer column flows.
+        const child = cell.lines[Math.min(part.next, part.end - 1)].nested!.row
+        lines.push(
+          renderRow(
+            child.cells.map((c) => ({ ...c, lines: [] })),
+            0,
+          ),
+        )
+      }
       return { ...cell, lines, align: !legacy && !continuing ? cell.align : 'top' }
     })
     const extra = exposed && more() ? exposed : 0
@@ -1002,6 +1163,13 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
   return {
     first,
     take,
+    get startsKeep() {
+      return flow.some(({ cell, next, end, child }) => {
+        if (next >= end) return false
+        const line = cell.lines[next]
+        return child ? line.nested?.leading !== false && child.startsKeep : line.keepNext
+      })
+    },
     get more() {
       return more()
     },

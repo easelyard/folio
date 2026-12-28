@@ -1193,7 +1193,7 @@ function paginateBody(
       return true
     }
 
-    function table(rows: TableRow[], frame?: ReturnType<typeof floatingFrame>) {
+    function table(rows: TableRow[], frame?: ReturnType<typeof floatingFrame>, following = 0) {
       if (y > page.start) y += after
       if (page.floatBottom) y = Math.max(y, page.floatBottom)
       after = 0
@@ -1212,11 +1212,21 @@ function paginateBody(
             boundary(items, start, header, true)
           }
       }
+      // Reserve the opening of the first row without a keep. A chain
+      // ending at the table edge keeps the next body opening.
+      const needs = new Map<TableRow, number>()
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const row = rows[i]
+        if (!row.keepNext) continue
+        const followingRow = rows[i + 1]
+        const tail = followingRow ? (needs.get(followingRow) ?? rowStart(followingRow)) : following
+        needs.set(row, row.height + tail)
+      }
       // Keep the leading header block with the first legal body fragment.
       if (!legacy && (frame || (rows[0]?.header && y > page.start))) {
         let need = 0
         for (const row of rows) {
-          need += row.header ? row.height : rowStart(row)
+          need += row.header ? row.height : (needs.get(row) ?? rowStart(row))
           if (!row.header) break
         }
         if (frame) {
@@ -1240,10 +1250,14 @@ function paginateBody(
           ? y > page.start &&
             row.height > room &&
             (row.together || row.height <= full() || room < 40)
-          : y > page.start + repeatHeight() + 0.01 &&
-            row.height + (row.exposedBottom ?? 0) > room + tolerance &&
-            (leading || rowStart(row) > room + tolerance)
-        if (pageBreak) next()
+          : (y > page.start + repeatHeight() + 0.01 &&
+              ((needs.get(row) ?? 0) > room + tolerance ||
+                (row.height + (row.exposedBottom ?? 0) > room + tolerance &&
+                  (leading || rowStart(row) > room + tolerance)))) ||
+            // A linked row too tall even under a fresh heading
+            // starts without it. A fitting row can drop its keep.
+            (row.keepNext && y > page.start && row.height > room + tolerance)
+        if (pageBreak) next(row.keepNext ? row.height : 0)
         // Without a repeated header the new page must carry
         // the entire top edge that used to straddle a row seam.
         const edge = legacy ? 0 : (row.exposedTop ?? 0)
@@ -1262,8 +1276,12 @@ function paginateBody(
               return Math.max(n, -item.y - Math.max(0, clip ?? 0))
             }, topEdge)
             if (overhang > 0) {
-              for (const item of line.items) {
-                if (item.kind === 'rect' && item.y === 0 && item.height === line.height)
+              for (const [index, item] of line.items.entries()) {
+                if (
+                  item.kind === 'rect' &&
+                  item.y === 0 &&
+                  (index < line.frameCount || item.height === line.height)
+                )
                   item.height += overhang
                 else item.y += overhang
               }
@@ -1276,7 +1294,9 @@ function paginateBody(
             headers.push(line)
             headerHeight += line.height
           }
-          fragment = fragments.next(full() - (repeatHeight() || edge))
+          // A continuation beginning with a first-cell keep gets
+          // the full page if the repeated header would displace it.
+          fragment = fragments.next(full() - (line.startsKeep ? edge : repeatHeight() || edge))
           if (!fragment.done) next(fragment.value.height)
         }
       }
@@ -1451,9 +1471,24 @@ function paginateBody(
           columns ? columnWidth() : centeredWidth,
         )
         const previous = pending
-        if (pending) flush(index - 1, vertical ? 0 : pending.after + (rows[0]?.height ?? 0))
+        if (pending) {
+          const first = rows[0]?.span?.rows[0] ?? rows[0]
+          flush(index - 1, vertical ? 0 : pending.after + (first?.height ?? 0))
+        }
         if (vertical) columnTable(block, rows)
-        else if (!floatTable(block, rows, previous)) table(rows)
+        else if (!floatTable(block, rows, previous)) {
+          let following = 0
+          if (
+            rows.at(-1)?.keepNext &&
+            section.content[index + 1]?.localName === 'p' &&
+            !textFrames?.has(index + 1)
+          ) {
+            const p = at(index + 1)
+            if (!p.breakBefore && !p.lines[0]?.pageBreak)
+              following = p.before + followingHeight(index + 1, p)
+          }
+          table(rows, undefined, following)
+        }
       }
     }
     // Defer only the terminal manual break so the next section owns

@@ -2609,6 +2609,139 @@ test('Word respects paragraph keeps and minimum height in split table rows', asy
   assert.ok(Math.abs(split[1][1].y - split[1][0].y - 32) < 0.01)
 })
 
+function cellParagraph(text, flags = '', line = 360, widow = false) {
+  return `<w:p><w:pPr><w:widowControl w:val="${+widow}"/>${flags}
+    <w:spacing w:before="0" w:after="0" w:line="${line}" w:lineRule="exact"/></w:pPr>
+    <w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
+}
+
+function cellRow(a, b, flags = '', merge = '', fill = '') {
+  return `<w:tr><w:trPr>${flags}</w:trPr><w:tc><w:tcPr>${fill}</w:tcPr>${a}</w:tc>
+    <w:tc><w:tcPr>${fill}${merge}</w:tcPr>${b}</w:tc></w:tr>`
+}
+
+function cellTable(rows, width = 4100, anchor = '') {
+  return `<w:tbl><w:tblPr>${anchor}<w:tblLayout w:type="fixed"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="${width}"/><w:gridCol w:w="${width}"/></w:tblGrid>
+    ${rows}</w:tbl>`
+}
+
+function cellDocument(lead, body, end = 120) {
+  return zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${cellParagraph('Z', '', lead * 360)}${body}${cellParagraph('X', '', end)}
+      <w:sectPr><w:pgSz w:w="12240" w:h="5760"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+}
+
+test('Word distinguishes paragraph keeps in floating and inline tables', async (t) => {
+  const page = await openPage(t)
+  const anchor = '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="0"/>'
+  const p = cellParagraph
+  const right = p('abcdefghijklmno')
+  const lead = p('P')
+  const heading = p('D', '<w:keepNext/>')
+  const tail = cellParagraph('UV', '', 360, true)
+  // Of twelve lines per page, only three remain for the table.
+  // A floating cell honors widow control even when it drops both keeps.
+  for (const [body, inline, floating] of [
+    [lead + p('1234', '<w:keepLines/>'), 'ZPabc', 'ZP12abc'],
+    [lead + heading + tail, 'ZPabc', 'ZPDabc'],
+    [lead + heading + p('F', '<w:keepNext/>') + tail, 'ZPabc', 'ZPDFabc'],
+  ]) {
+    for (const position of ['', anchor]) {
+      const rows = cellRow(body, right)
+      const pages = await render(page, cellDocument(9, cellTable(rows, 4100, position)))
+      assert.equal(selected(pages[0]), position ? floating : inline)
+    }
+  }
+})
+
+test('Word links a row from the first paragraph of its first cell', async (t) => {
+  const page = await openPage(t)
+  const p = cellParagraph
+  const left = p('D', '<w:keepNext/>') + p('UV'),
+    right = p('abcd')
+  const row = cellRow(left, right)
+  const following = cellRow(p('123'), p('Y'))
+  // Reserve the opening of the next row or of the paragraph after the table.
+  for (const [lead, rows, end, first] of [
+    [8, row, 120, 'Z'],
+    [8, cellRow(right, left), 120, 'ZabcdDUV'],
+    [7, row, 120, 'ZDUVabcdX'],
+    [7, row, 720, 'Z'],
+    [8, row + following, 120, 'Z'],
+    [7, row + following, 120, 'ZDUVabcd1Y'],
+  ])
+    assert.equal(selected((await render(page, cellDocument(lead, cellTable(rows), end)))[0]), first)
+  // The linked row is taller than a page. It displaces one repeated
+  // heading, then allows the heading above the last fragment.
+  const head = cellRow(p('H'), p('I'), '<w:tblHeader/>')
+  const body = cellRow(left, p('abcdefghijklmno'))
+  const pages = await render(page, cellDocument(10, cellTable(head + body)))
+  assert.deepEqual(pages.map(selected), ['Z', 'HI', 'DUVabcdefghijkl', 'HImnoX'])
+})
+
+function mergedRows(text, fill = '') {
+  const p = cellParagraph
+  return (
+    cellRow(p('ab'), p(text, '', 300), '', '<w:vMerge w:val="restart"/>', fill) +
+    ['cde', 'fg'].map((s) => cellRow(p(s), p(''), '', '<w:vMerge/>', fill)).join('')
+  )
+}
+
+test('Word paginates a merged column independently of neighboring rows', async (t) => {
+  const page = await openPage(t)
+  const p = cellParagraph
+  const head = cellRow(p('H'), p('I'), '<w:tblHeader/>')
+  const rows = mergedRows('12345678')
+  for (const nested of [false, true]) {
+    const body = nested
+      ? cellRow(cellTable(rows, 1800) + p('T'), p(''))
+      : rows + cellRow(p('T'), p(''))
+    const pages = await render(page, cellDocument(7, cellTable(head + body)))
+    assert.deepEqual(pages.map(selected), ['ZHIabcd1234', 'HIefg5678TX'])
+    const at = (text) => pages[1].find((item) => item.text === text).y
+    // The neighbors consume three 18 pt lines, the merge four 15 pt
+    // lines. The following text starts below the deeper column.
+    assert.ok(Math.abs(at('f') - at('e') - 24) < 0.01)
+    assert.ok(Math.abs(at('6') - at('5') - 20) < 0.01)
+    assert.ok(Math.abs(at('T') - at('e') - 80) < 0.01)
+  }
+})
+
+test('Word extends table shading through the last line of a vertical merge', async (t) => {
+  const page = await openPage(t)
+  const p = cellParagraph
+  const head = cellRow(p('H'), p('I'), '<w:tblHeader/>')
+  const shaded = mergedRows('123456789ABCDEF', '<w:shd w:fill="BFE0CD"/>')
+  const doc = cellDocument(10, cellTable(head + shaded))
+  const bands = await render(page, doc, async (file) => {
+    const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+    ctx.canvas.width = 2448
+    ctx.canvas.height = 1152
+    const result = []
+    for (let i = 0; i < file.pageCount; i++) {
+      await file.renderPage(i, ctx.canvas)
+      result.push(
+        [612, 1280].map((x) => {
+          const data = ctx.getImageData(x, 0, 1, ctx.canvas.height).data
+          return data.filter((v, k) => k % 4 === 0 && v === 191).length
+        }),
+      )
+    }
+    return result
+  })
+  // Both fills continue even when only a merged line remains.
+  assert.deepEqual(bands, [
+    [72, 72],
+    [780, 780],
+    [60, 60],
+  ])
+})
+
 test('Word wraps following text beside the last fragment of a nested floating table', async (t) => {
   const page = await openPage(t)
   const p = (text) => `<w:p><w:pPr>
