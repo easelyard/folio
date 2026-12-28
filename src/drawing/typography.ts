@@ -60,7 +60,7 @@ export type Run = {
   verticalOrigin?: { across: number; baseline: number }
   characterGaps?: boolean
   eastScript?: string
-  japaneseBreaks?: boolean
+  lineScript?: 'Jpan' | 'Hans' | 'Hant'
   kernFace?: string
   kanaLanguage?: string
   stopFace?: string

@@ -1279,6 +1279,34 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
     '（※9）',
   ])
 
+  for (const zh of ['zh-CN', 'zh-TW']) {
+    // Chinese text allows hanging closers. Small kana retain a
+    // legal boundary even when a Japanese face supplies their ink.
+    assert.deepEqual(lines({}, run(lead + '）秋', zh)), [lead + '）', '秋'])
+    assert.deepEqual(lines({ hangingPunct: '0' }, run(lead + '）秋', zh)), ['青山白雲春', '夏）秋'])
+    assert.deepEqual(lines({}, run(lead + 'ッ秋', zh)), [lead, 'ッ秋'])
+    assert.deepEqual(lines({}, run(lead + '!?秋', zh)), ['青山白雲春', '夏!?秋'])
+    assert.deepEqual(lines({}, run(lead + '%秋', zh)), [lead, '%秋'])
+  }
+  assert.deepEqual(lines({}, run(lead + '々秋', 'zh-CN')), ['青山白雲春', '夏々秋'])
+  assert.deepEqual(lines({}, run(lead + '々秋', 'zh-TW')), [lead, '々秋'])
+  assert.deepEqual(lines({}, run(lead + '．秋', 'zh-CN')), ['青山白雲春', '夏．秋'])
+  // Each mark follows its own run language.
+  assert.deepEqual(lines({}, run('青山白雲春（'), run('秋', ja)), ['青山白雲春（', '秋'])
+  assert.deepEqual(lines({}, run('青山白雲春（', ja), run('秋')), ['青山白雲春', '（秋'])
+  assert.deepEqual(lines({}, run(lead, ja), run('】秋')), [lead, '】秋'])
+  // A nonbreaking space binds both neighbors in any language.
+  assert.deepEqual(lines({}, run(lead + '\u00a0秋')), ['青山白雲春', '夏\u00a0秋'])
+  assert.deepEqual(lines({ eaLnBrk: '0' }, run(lead + '\u00a0秋', ja)), [
+    '青山白雲春',
+    '夏\u00a0秋',
+  ])
+  // The final letter travels with a following closer when Latin
+  // wrapping is explicitly enabled.
+  const mixed = () => run('青山白雲春AB）秋', ja)
+  assert.deepEqual(lines({}, mixed()), ['青山白雲春', 'AB）秋'])
+  assert.deepEqual(lines({ latinLnBrk: '1' }, mixed()), ['青山白雲春A', 'B）秋'])
+
   const head = () => run('春夏', ja)
   const url = 'https://x.invalid/'
   const expected = ['春夏', url.slice(0, 12), url.slice(12)]
