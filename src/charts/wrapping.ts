@@ -1,3 +1,4 @@
+import { east } from '../drawing/typography.js'
 import { attr, get, num, yes, type NodeRef } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import { pt, type Bounds, type ChartContext } from './tools.js'
@@ -103,6 +104,72 @@ export function wrapWords(
   return [...lines, line]
 }
 
+// Keep Latin words together but allow breaks between East Asian
+// graphemes. Opening and closing punctuation follows its base text.
+const opening = /^[「『【〔（〈《［｛]/u
+const closing = /^[、。，．！？：；）〕］｝〉》」』】々ーぁぃぅぇぉゃゅょっァィゥェォャュョッ・]/u
+export function wrapCaption(
+  text: string,
+  width: number,
+  maxLines: number,
+  measure: (s: string) => number,
+  breakWord = false,
+) {
+  const anywhere = breakWord && !/\s/u.test(text)
+  if (!anywhere && !east.test(text)) return wrapWords(text, width, maxLines, measure)
+  if (maxLines < 2 || text.length > 4096 || measure(text) <= width) return [text]
+  text = text.trim()
+  const ends: number[] = []
+  let previous = ''
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    if (
+      index &&
+      !/^\s/u.test(segment) &&
+      (anywhere || east.test(previous) || east.test(segment) || /\s/u.test(previous)) &&
+      !opening.test(previous) &&
+      !closing.test(segment)
+    )
+      ends.push(index)
+    previous = segment
+  }
+  ends.push(text.length)
+  const lines: string[] = []
+  // A few searches over legal boundaries avoid measuring every long prefix.
+  let start = 0,
+    lo = 0
+  while (lines.length < maxLines - 1 && lo < ends.length) {
+    let hi = ends.length
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (measure(text.slice(start, ends[mid]).trimEnd()) <= width) lo = mid
+      else hi = mid
+    }
+    const end = ends[lo++]
+    lines.push(text.slice(start, end).trim())
+    start = end
+  }
+  if (start < text.length) lines.push(text.slice(start).trim())
+  return lines
+}
+
+// Preserve explicit breaks. The tick interval limits extra wrapped
+// lines, so adjacent category labels do not overlap.
+export function sideLines(
+  text: string,
+  width: number,
+  height: number,
+  cell: number,
+  measure: (text: string) => number,
+) {
+  const authored = text.split(/\r\n?|\n/, 64)
+  let extra = Math.min(64, Math.floor(height / cell)) - authored.length
+  return authored.flatMap((line) => {
+    const rows = wrapCaption(line, width, extra + 1, measure, true)
+    extra -= rows.length - 1
+    return rows
+  })
+}
+
 // A projected 3-D plot reserves additional camera and depth-axis margins.
 export function flatCategoryPlot(ctx: ChartContext) {
   return ctx.categoryPlot && ctx.groups[0]?.node.localName !== 'bar3DChart'
@@ -125,7 +192,7 @@ export function categoryLayout(
   height: number,
   between: boolean,
   horizontal = false,
-  bounds?: Bounds,
+  bounds?: Bounds & { sideCaptions?: ReadonlyMap<number, string[]> },
   verticalDates = false,
 ) {
   const { count, category, c, label } = ctx
@@ -289,7 +356,23 @@ export function categoryLayout(
     if (hidden) return
     const text = category(i)
     if (horizontal && !angle) {
-      label(text, x, y, limit, sign === 1 ? 'right' : 'left', size, ink, bold, rp)
+      const lines =
+        bounds?.sideCaptions?.get(i) ??
+        (ctx.worksheet && classic && ctx.fixedCategory
+          ? sideLines(text, width, spacing * skip, cell, measure)
+          : [text])
+      for (const [j, line] of lines.entries())
+        label(
+          line,
+          x,
+          y + (j - (lines.length - 1) / 2) * cell,
+          limit,
+          sign === 1 ? 'right' : 'left',
+          size,
+          ink,
+          bold,
+          rp,
+        )
     } else if (angle) {
       const length = tilted ? lengthAt(i) : limit
       const dx = (length * cos + cell * sin) / 2

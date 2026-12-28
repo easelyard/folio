@@ -3,6 +3,7 @@ import {
   axisAngle,
   categoryInterval,
   categoryLayout,
+  sideLines,
   classicTicks,
   flatCategoryPlot,
   tickText,
@@ -68,6 +69,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     reversed && axis === first?.axis
       ? val(cat, 'crosses') !== 'max'
       : val(axis, 'axPos') === (horizontal ? 't' : 'r')
+  let sideCaptions: Map<number, string[]> | undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
     const reserveSide = () => {
@@ -85,12 +87,29 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
             )
           : categories.slice(0, 1000)
         const { measure } = catTicks ?? tickText(ctx, cat, catSize)
-        const widest = names.reduce((m, v) => Math.max(m, measure(v)), catTicks ? 0 : size * 2)
+        // A side caption can extend one text inset past the midpoint.
+        const wrap =
+          ctx.worksheet && flat && !angle && count && !ctx.fixedCategory ? catTicks : undefined
+        const available =
+          ctx.categoryPlot && catTicks ? (r - l) / 2 + (wrap ? 3 * pt : 0) : w * 0.33
+        let widest = catTicks ? 0 : size * 2
+        for (const [i, name] of names.entries()) {
+          const lines = wrap
+            ? sideLines(
+                name,
+                available - wrap.sideSpace,
+                ((b - t) * step) / count,
+                wrap.cell,
+                measure,
+              )
+            : [name]
+          if (lines.length > 1) (sideCaptions ??= new Map()).set(i * step, lines)
+          for (const line of lines) widest = Math.max(widest, measure(line))
+        }
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
         const projected =
           Math.abs(Math.cos(angle)) * widest + Math.abs(Math.sin(angle)) * (catTicks?.cell ?? 0)
-        const available = ctx.categoryPlot && catTicks ? (r - l) / 2 : w * 0.33
         const required = Math.max(
           0,
           Math.min(available, projected + (catTicks?.sideSpace ?? catSize * 0.7)),
@@ -412,6 +431,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     catSize,
     showCat,
     sideWidth,
+    sideCaptions,
     oppositeAxis,
     xDomain,
     categoryRatio,

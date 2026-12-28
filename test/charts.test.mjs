@@ -43,7 +43,7 @@ test('shared value axes respect all series, label space and explicit units', asy
   assert.deepEqual(result.fixed, [-5, 0, 5, 10])
 })
 
-test('3D columns and slide legends respect labels, order, spacing and fills', async (t) => {
+test('3D columns, chart labels and legends respect order, spacing and fills', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -198,6 +198,20 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     page.items = []
     await drawChart(page, {}, labels, {}, 600, 300, {}, undefined, 'presentation')
     const fields = page.items.map((i) => i.text)
+    const sheet = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart">
+      <chart><plotArea><barChart><barDir val="bar"/><ser>
+      <cat><strLit><pt idx="0"><v>East&#10;Bay</v></pt><pt idx="1"><v>日本海沿岸地区南部臨海工業地帯</v></pt></strLit></cat>
+      <val><numLit><pt idx="0"><v>4</v></pt><pt idx="1"><v>7</v></pt></numLit></val></ser>
+      <axId val="1"/><axId val="2"/></barChart>
+      <catAx><axId val="1"/><txPr><p><pPr><defRPr sz="1200"><latin typeface="Noto Sans JP"/></defRPr></pPr></p></txPr></catAx>
+      <valAx><axId val="2"/><delete val="1"/></valAx>
+      </plotArea></chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    page.items = []
+    await drawChart(page, {}, sheet, {}, 242, 300, {}, undefined, 'worksheet')
+    const side = page.items.map((i) => i.text)
     const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
@@ -210,6 +224,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
         themed,
         plotTop,
         fields,
+        side,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -218,6 +233,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
   assert.ok(legend.key > 9 && legend.key < 11)
   assert.ok(legend.themed)
   assert.deepEqual(legend.fields, ['35%,  7.00'])
+  assert.deepEqual(legend.side, ['East', 'Bay', '日本海沿岸地', '区南部臨海工', '業地帯'])
   assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)
