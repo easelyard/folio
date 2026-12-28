@@ -87,7 +87,13 @@ export async function table(
   while (cols.length < columns) cols.push(0)
   fillMissing(cols, w)
   fillMissing(heights, h, true)
-  const { at, lastTop, plain, stock } = resolveTableStyle(tbl, styles, rows.length, columns, theme)
+  const { at, lastTop, plain, stock, background } = resolveTableStyle(
+    tbl,
+    styles,
+    rows.length,
+    columns,
+    theme,
+  )
   const regions = grid.map((row, i) => row.map((_, j) => at(i, j)))
   // A merged cell that reaches the final row moves the top rule
   // up to its own top and around the exposed sides.
@@ -188,7 +194,7 @@ export async function table(
         let selected = border ?? opposite
         if (opposite?.localName === other && border?.localName !== side) selected = opposite
         if (lastTop && next && final(tc, i) !== final(next, horizontal ? i + 1 : i))
-          selected = lastTop
+          selected = stock && horizontal && opposite?.localName === 'top' ? opposite : lastTop
         const line = direct ?? get(selected, 'ln')
         const ref = direct ? undefined : get(selected, 'lnRef')
         if (!line && !ref) return
@@ -284,6 +290,25 @@ export async function table(
   }
   top.forEach(joinRules)
   function render(c: Context) {
+    // Themed styles have one table-wide brush below transparent cells.
+    if (background) {
+      const width = sum(cols),
+        height = sum(heights)
+      const brush = paint(
+        c,
+        theme,
+        matrix(theme, background),
+        width,
+        height,
+        color(background, theme),
+      )
+      if (brush) {
+        c.save()
+        c.fillStyle = brush
+        c.fillRect(0, 0, width, height)
+        c.restore()
+      }
+    }
     for (const layer of c === target ? [fills, lines, content] : [fills, lines]) {
       c.save()
       for (const [i, draw] of layer.entries()) {

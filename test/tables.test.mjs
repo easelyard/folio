@@ -32,6 +32,7 @@ function deck(id, stored, merge = false, pen = '') {
  <a:firstRow><a:tcTxStyle i="on"/><a:tcStyle><a:fillRef idx="1"><a:schemeClr val="accent2"/></a:fillRef></a:tcStyle></a:firstRow>
  </a:tblStyle>`
         : ''
+  const placeholder = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
   const line = `<a:lnB w="25400">${solid('D13366')}</a:lnB>`
   const side =
     merge === 'across' && id
@@ -63,7 +64,7 @@ function deck(id, stored, merge = false, pen = '') {
       'ppt/master.xml': strToU8('<master/>'),
       'ppt/theme.xml': strToU8(`<a:theme xmlns:a="${a}"><a:themeElements>
  <a:clrScheme><a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2></a:clrScheme>
- <a:fmtScheme><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+ <a:fmtScheme><a:fillStyleLst>${placeholder.repeat(3)}</a:fillStyleLst>
  ${pen ? `<a:lnStyleLst><a:ln w="25400">${pen}</a:ln></a:lnStyleLst>` : ''}
  </a:fmtScheme>
  </a:themeElements></a:theme>`),
@@ -208,6 +209,24 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
   // merged cell, and the bottom border reaches the outer corner.
   const joined = await render(deck(medium, false, 'across'))
   assert.deepEqual(joined.joins, [white, [209, 51, 102], [209, 51, 102]])
+  // Only a style ID is present. Preserve the direct header fill
+  // over each stock palette and the translucent table bands.
+  const amber = [243, 173, 38]
+  const gray = (n) => [n, n, n]
+  const accent = [79, 129, 189]
+  const palettes = [
+    ['{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}', [white, amber, gray(204), white]],
+    ['{72833802-FEF1-4C79-8D5D-14CF1EAF98D9}', [[192, 80, 77], amber, white, white]],
+    ['{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}', [black, amber, gray(203), gray(231)]],
+    ['{6E25E649-3F16-4E02-A733-19D2CDBF48F0}', [accent, amber, gray(231), white]],
+    ['{125E5076-3810-47DD-B79F-674D7AD40C01}', [black, amber, [61, 102, 150], accent]],
+    ['{D113A9D2-9D6B-4929-AA2D-F23B5EE8CBE7}', [accent, amber, [114, 154, 202], accent]],
+  ]
+  for (const [id, colors] of palettes) {
+    const result = await render(deck(id, false))
+    assert.deepEqual(result.colors, colors, id)
+    assert.equal(result.runs.A[1], true, id)
+  }
   const regional = await render(deck(custom, true))
   assert.deepEqual(regional.colors, [
     [192, 80, 77],
