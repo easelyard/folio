@@ -39,6 +39,7 @@ import {
   usesAscii,
   fontSelector,
   regionalFace,
+  markerFallback,
   pinyinVowels,
   defaultEastFace,
   japaneseSubstitute,
@@ -1102,10 +1103,20 @@ export class WordStyles {
     const east = !symbol && japaneseSlot(text, hint)
     const slot = east ? 'eastAsia' : symbol || usesAscii(text) ? 'ascii' : 'hAnsi'
     const name = this.fontName(props, slot, script)
-    return this.createFont(props, name, east, script, {
-      link: false,
-      label: format === 'bullet' ? 'bullet' : 'number',
-    })
+    const label = format === 'bullet' ? 'bullet' : 'number'
+    const marker = this.createFont(props, name, east, script, { link: false, label })
+    if (!this.fonts || symbol || marker.identity.name !== name.name) return marker
+    const fallback = markerFallback(marker, text, east, this.fonts)
+    if (!fallback) return marker
+    const face = this.createFont(
+      props,
+      { name: fallback, declared: false },
+      fallback === 'SimSun' || fallback === 'Microsoft YaHei',
+      script,
+      { link: false, label },
+    )
+    face.declaredPreset = marker.declaredPreset
+    return face
   }
 
   font(props: NodeRef[], east: boolean, link = false, reference = false): Font {

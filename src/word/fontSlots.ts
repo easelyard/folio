@@ -139,6 +139,55 @@ export function regionalFace(family: string, latinOnly = false) {
     return sans
 }
 
+// Numbering glyphs use the level's font slot. East Asian hints can
+// send even a Western symbol to a different run cell and paint face.
+function markerLink(family: string, text: string, asian: boolean) {
+  if (family === 'Yu Gothic Light') return text === '➢' ? 'Segoe UI Symbol' : undefined
+  if (!/^(?:Arial|Calibri|Times New Roman|Symbol)$/.test(family)) return
+  if (/^[➢✓]$/u.test(text)) return 'Segoe UI Symbol'
+  if (text === '◉') return 'Cambria Math'
+  if (asian) {
+    if (/^[・･㊀-㊉]$/u.test(text)) return 'Microsoft YaHei'
+    if (/^[◦▪]$/u.test(text)) return 'Times New Roman'
+    if (ideograph.test(text) || /^[·•●◎□○■◆◇☆★※–①-⑳]$/u.test(text)) return 'SimSun'
+  } else {
+    if (/^[☆★]$/u.test(text)) return 'Segoe UI Symbol'
+    if (/^[◎◆◇]$/u.test(text)) return 'Cambria Math'
+    if (family === 'Calibri' && text === '※') return 'Microsoft YaHei'
+    if (family === 'Calibri' && text === '■') return 'Arial'
+    if (family === 'Times New Roman' && /^[①-⑩]$/u.test(text)) return 'Cambria Math'
+  }
+}
+
+export function markerFallback(
+  font: Font,
+  text: string,
+  asian: boolean,
+  fonts: ReadonlyMap<string, string>,
+) {
+  const face = font.identity
+  if (
+    !directScriptFont(font) ||
+    !face.family ||
+    face.name.trim().toLowerCase() !== face.family.toLowerCase()
+  )
+    return
+  const target = markerLink(face.family, text, asian)
+  if (!target) return
+  const cells = documentCells(fonts)
+  // Check for a supplied face before any glyph measurement. A local
+  // Western family can also be registered with a separate CJK subset.
+  if (cells.declaredCss(face.name)) return
+  if (asian && !font.eastAsianCell) {
+    if (
+      !(cells.localFamily(face.name) || cells.missingLatin(face)) ||
+      cells.coversCjk(face) !== false
+    )
+      return
+  } else if (!cells.missingLatin(face) && !cells.missingSymbol(face, text, true)) return
+  return target
+}
+
 export const usesAscii = (s: string) => s.charCodeAt(0) < 128 || ascii.test(s[0])
 
 export function directScriptFont(font: Font) {

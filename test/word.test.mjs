@@ -766,6 +766,50 @@ test('Word resolves Japanese list fonts from the level, paragraph mark and style
   assert.deepEqual(widths, [36 * 256, 12 * (128 + 228 + 128), 36 * 256])
 })
 
+test('Word links list glyphs without replacing a caller-supplied font', async (t) => {
+  const page = await openPage(t)
+  const labels = ['・', '•', '◦', '◉']
+  const level = (glyph, i) => `<w:abstractNum w:abstractNumId="${i}"><w:lvl w:ilvl="0">
+    <w:numFmt w:val="bullet"/><w:lvlText w:val="${glyph}"/>
+    <w:rPr><w:rFonts w:eastAsia="Calibri" w:hint="eastAsia"/><w:sz w:val="24"/></w:rPr>
+    </w:lvl></w:abstractNum>`
+  const p = (_, i) => `<w:p><w:pPr><w:numPr><w:numId w:val="${i + 1}"/></w:numPr>
+    <w:spacing w:lineRule="atLeast" w:line="0" w:after="0"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS PMincho"/><w:sz w:val="24"/></w:rPr>
+    <w:t>東</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('numbering'),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">${labels.map(level).join('')}
+    ${labels.map((_, i) => `<w:num w:numId="${i + 1}"><w:abstractNumId w:val="${i}"/></w:num>`).join('')}
+    </w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${labels.map(p).join('')}</w:body></w:document>`),
+  })
+  const inspect = async (file) => {
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d'),
+      faces = []
+    const paint = c.fillText.bind(c)
+    c.fillText = (text, ...args) => {
+      if (text !== '東') faces.push(c.font)
+      paint(text, ...args)
+    }
+    const items = await file.renderPage(0, canvas)
+    return { faces, items }
+  }
+  const ordinary = await render(page, doc, inspect, { bundledFonts: false })
+  assert.equal(selected(ordinary.items), '・東•東◦東◉東')
+  const names = ['Microsoft YaHei', 'SimSun', 'Times New Roman', 'Cambria Math']
+  assert.equal(ordinary.faces.length, names.length)
+  for (const [i, name] of names.entries()) assert.match(ordinary.faces[i], new RegExp(name))
+  const alias = await render(page, doc, inspect, {
+    bundledFonts: false,
+    fontAliases: { Calibri: 'Arial' },
+  })
+  assert.equal(alias.faces.length, labels.length)
+  for (const face of alias.faces) assert.match(face, /Arial.*Calibri/)
+})
+
 test('Word keeps automatic numbers unkerned without changing the body', async (t) => {
   const page = await openPage(t)
   const font = '<w:rFonts w:ascii="Yu Gothic Light"/><w:sz w:val="20"/><w:kern w:val="2"/>'
