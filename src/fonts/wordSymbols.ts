@@ -3,6 +3,8 @@ import { calibriBases } from './latinWidthData.js'
 import {
   cambriaWidths,
   greekLetters,
+  greekWidths,
+  greekAccents,
   mathOperators,
   extendedLatin,
   latinWidths,
@@ -44,12 +46,15 @@ const wordMarks = new Map([
 
 const extendedRange = /[\u0100-\u024f\u1e00-\u1eff]/u
 const isExtended = (ch: string) => extendedRange.test(ch) && extendedLatin().includes(ch)
+const cyrillic = 'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя'
+const calibriLetters = greekLetters + greekAccents + cyrillic
+export const calibriLetter = (ch: string) => calibriLetters.includes(ch)
 // Test either a single character or a whole token before collecting its parts.
 const candidates = new RegExp(
   '[' +
     Array.from(wordMarks.values()).join('') +
     Object.keys(mathOperators).join('') +
-    greekLetters +
+    calibriLetters +
     ']',
   'u',
 )
@@ -71,10 +76,12 @@ export function wordSymbolFace(
     /^(?:freestyle script|juice itc|lucida sans typewriter|cascadia code|calibri)$/.test(source) &&
     isExtended(ch)
   const operator = mathFaces.has(source) && !!mathOperators[ch]
-  const greek =
-    greekLetters.includes(ch) &&
-    /^(?:freestyle script|juice itc|lucida sans typewriter|calibri)$/.test(source)
-  if (!operator && !greek && !wordMarks.get(source)?.includes(ch) && !letter) return
+  const alphabetic =
+    source === 'calibri'
+      ? calibriLetter(ch)
+      : greekLetters.includes(ch) &&
+        /^(?:freestyle script|juice itc|lucida sans typewriter)$/.test(source)
+  if (!operator && !alphabetic && !wordMarks.get(source)?.includes(ch) && !letter) return
   const writer = source === 'lucida sans typewriter'
   // Typewriter Italic alone covers both marks. Its other cuts use Calibri.
   const calibriMark = writer && '·¯'.includes(ch)
@@ -82,7 +89,7 @@ export function wordSymbolFace(
   const cells = documentCells(fonts)
   // A Latin subset of Carlito can send extended letters and
   // symbols to Arial. Preserve the caller's own face declarations.
-  if (source === 'calibri' && (letter || greek || '∆‐‒∙◦○→↑↓↔↕∞'.includes(ch)))
+  if (source === 'calibri' && (letter || alphabetic || '∆‐‒∙◦○→↑↓↔↕∞'.includes(ch)))
     return cells.missingLatin(identity) && !cells.declaredCss('Carlito') ? 'Calibri' : undefined
   const widths = latinWidths(identity, fonts, false)
   if (!registered && cells.missingLatin(identity)) {
@@ -106,7 +113,7 @@ export function wordSymbolFace(
   }
   if (operator || ch === '‐' || ch === '№') return 'Cambria Math'
   if (ch === '‒') return writer || source === 'cascadia code' ? 'Courier New' : 'Times New Roman'
-  if (greek) return writer ? 'Courier New' : 'Cambria'
+  if (alphabetic) return writer ? 'Courier New' : 'Cambria'
   if (letter) return writer || source === 'cascadia code' ? 'Calibri' : 'Cambria'
   if (calibriMark) return 'Calibri'
   if (ch === '·') return 'Cambria'
@@ -156,6 +163,95 @@ const calibriGreek = [
   ],
 ]
 
+// Cyrillic in the same four cuts as the Greek substitute, in cyrillic order.
+// prettier-ignore
+const calibriCyrillic = [
+  [
+    1185, 1101, 1114, 880, 1319, 1000, 1000, 1640, 970, 1314, 1314, 1112,
+    1251, 1751, 1276, 1356, 1273, 1058, 1092, 998, 1080, 1428, 1063, 1308,
+    1138, 1778, 1822, 1259, 1560, 1088, 1122, 1800, 1137, 981, 1091, 981,
+    708, 1143, 1019, 1019, 1411, 866, 1107, 1107, 950, 1045, 1385, 1095,
+    1080, 1066, 1076, 866, 793, 927, 1278, 887, 1109, 960, 1492, 1534,
+    1098, 1364, 962, 907, 1478, 971,
+  ],
+  [
+    1185, 1101, 1114, 880, 1319, 1000, 1000, 1640, 970, 1314, 1314, 1112,
+    1251, 1751, 1276, 1340, 1273, 1058, 1070, 998, 1080, 1428, 1063, 1308,
+    1138, 1778, 1822, 1259, 1560, 1088, 1122, 1801, 1137, 1053, 1091, 981,
+    841, 1077, 978, 978, 1610, 866, 1053, 1053, 950, 1045, 1385, 1079,
+    1051, 1066, 1053, 852, 1620, 916, 1443, 887, 1095, 960, 1590, 1633,
+    1098, 1364, 955, 907, 1476, 971,
+  ],
+  [
+    1241, 1138, 1148, 885, 1378, 999, 999, 1705, 987, 1335, 1335, 1153,
+    1288, 1790, 1292, 1385, 1290, 1090, 1084, 1014, 1121, 1482, 1128, 1347,
+    1166, 1837, 1898, 1309, 1635, 1133, 1103, 1871, 1176, 1011, 1090, 1013,
+    726, 1192, 1031, 1031, 1509, 874, 1140, 1140, 1013, 1077, 1461, 1117,
+    1101, 1094, 1099, 857, 798, 970, 1383, 941, 1151, 1000, 1563, 1616,
+    1143, 1458, 1013, 895, 1542, 1020,
+  ],
+  [
+    1241, 1138, 1148, 885, 1378, 999, 999, 1705, 987, 1335, 1335, 1153,
+    1288, 1790, 1292, 1369, 1290, 1090, 1062, 1014, 1121, 1482, 1128, 1347,
+    1166, 1837, 1898, 1309, 1635, 1133, 1103, 1872, 1176, 1081, 1090, 1013,
+    863, 1096, 1006, 1006, 1695, 874, 1080, 1080, 1013, 1077, 1461, 1107,
+    1080, 1094, 1081, 843, 1646, 963, 1503, 941, 1136, 1000, 1629, 1683,
+    1143, 1458, 1009, 895, 1540, 1020,
+  ],
+]
+
+// Kerning after Greek capitals in Calibri. Each row gives the
+// affected pairs followed by regular, italic, bold and bold italic adjustments.
+// prettier-ignore
+const capitalPairs: [string, number, number, number, number][] = [
+  ['ΑΘΑΟΑΌΔΘΔΟΔΌΛΘΛΟΛΌΆΘΆΟΆΌ', -29, -26, -46, -35],
+  ['ΑΤΔΤΛΤΆΤ', -164, -152, -170, -155],
+  ['ΑΥΑΎΑΫΔΥΔΎΔΫΛΥΛΎΛΫΆΥΆΎΆΫ', -144, -151, -154, -174],
+  ['ΒΑΒΔΒΛΒΆ', -22, -22, -26, -26],
+  ['ΒΖ', -22, -20, -25, -20],
+  ['ΒΤ', -47, -47, -44, -44],
+  ['ΒΥΒΎΒΫ', -53, -53, -59, -59],
+  ['ΒΧ', -44, -43, -48, -46],
+  ['ΕΑΕΔΕΛΕΆΈΑΈΔΈΛΈΆ', -20, -18, -20, -15],
+  ['ΕΖΈΖ', -10, 0, -10, 0],
+  ['ΕΘΕΟΕΌΈΘΈΟΈΌ', -33, -33, -35, -35],
+  ['ΕοΕόΈοΈό', -37, -37, -35, -35],
+  ['ΖΑΖΔΖΛΖΆ', -11, 0, -12, 0],
+  ['ΖΘΖΟΖΌ', -27, -24, -40, -30],
+  ['ΖοΖό', -31, -29, -31, -26],
+  ['ΘΑΘΔΘΛΘΆΟΑΟΔΟΛΟΆΌΑΌΔΌΛΌΆ', -26, -23, -38, -29],
+  ['ΘΖΟΖΌΖ', -41, -21, -41, -17],
+  ['ΘΤΟΤΌΤ', -52, -53, -40, -43],
+  ['ΘΥΘΎΘΫΟΥΟΎΟΫΌΥΌΎΌΫ', -51, -36, -56, -48],
+  ['ΘΧΟΧΌΧ', -61, -53, -64, -59],
+  ['ΚΘΚΟΚΌ', -88, -97, -85, -90],
+  ['ΚοΚό', -64, -40, -55, -41],
+  ['ΡΑΡΔΡΛΡΆ', -151, -126, -138, -122],
+  ['ΡΖ', -29, -37, -26, -31],
+  ['ΡΤ', -9, -11, -6, -7],
+  ['ΡΥΡΎΡΫ', -12, -12, -15, -15],
+  ['ΡΧ', -33, -50, -38, -48],
+  ['ΡοΡό', -40, -37, -30, -23],
+  ['ΤΑΤΔΤΛΤΆ', -160, -158, -160, -155],
+  ['ΤΘΤΟΤΌ', -55, -54, -49, -45],
+  ['ΤΤ', 29, 31, 26, 31],
+  ['ΤοΤό', -178, -176, -167, -162],
+  ['ΥΑΥΔΥΛΥΆΎΑΎΔΎΛΎΆΫΑΫΔΫΛΫΆ', -143, -118, -149, -134],
+  ['ΥΖΎΖΫΖ', -12, 0, -15, 0],
+  ['ΥΘΥΟΥΌΎΘΎΟΎΌΫΘΫΟΫΌ', -56, -37, -69, -49],
+  ['ΥοΥόΎοΎόΫοΫό', -154, -121, -171, -132],
+  ['ΧΘΧΟΧΌ', -60, -59, -79, -77],
+  ['ΧοΧό', -42, -42, -48, -48],
+]
+
+function calibriKerning(cut: number) {
+  const pairs = new Map<string, number>()
+  for (const [names, ...adjustments] of capitalPairs)
+    for (let i = 0; i < names.length; i += 2)
+      pairs.set(names.slice(i, i + 2), adjustments[cut] / 2048)
+  return (left: number, right: number) => pairs.get(String.fromCharCode(left, right)) ?? 0
+}
+
 function letters(cut: number, cambria = false) {
   const result: Record<string, number> = cambria
     ? { Ł: [1105, 1077, 1138, 1094][cut], ł: [632, 604, 701, 684][cut] }
@@ -195,15 +291,19 @@ function metrics({ name, bold, italic }: FontIdentity): LatinWidths | undefined 
         '−': [1155, 1382, 1167, 1241][cut],
       },
     }
-  if (name === 'Calibri')
+  if (name === 'Calibri') {
+    const pair = calibriKerning(cut)
     return {
+      classicPair: pair,
+      substitutePair: pair,
       ...base,
       ascii: [463],
       average: bold ? 1098 : 1067,
       symbols: {
         ...letters(cut),
         '¯': bold ? 799 : 807,
-        ...Object.fromEntries(Array.from(greekLetters, (ch, i) => [ch, calibriGreek[cut][i]])),
+        ...greekWidths(calibriGreek[cut]),
+        ...Object.fromEntries(Array.from(cyrillic, (ch, i) => [ch, calibriCyrillic[cut][i]])),
         '∆': bold ? 1183 : 1156,
         '‐': 627,
         '‒': 1038,
@@ -216,6 +316,7 @@ function metrics({ name, bold, italic }: FontIdentity): LatinWidths | undefined 
         '↕': bold ? 1574 : 1592,
       },
     }
+  }
   if (name === 'Microsoft YaHei')
     return {
       ...base,
@@ -345,6 +446,198 @@ const greekPairs: [number, string][] = [
   [53, 'ιλλλτγχχ'],
   [63, 'κλπγ'],
 ]
+// The regular Cambria text face shares the Greek pairs above.
+// Both italic cuts share one table. Include the pairs with quotes
+// when the entire word can be measured in this face.
+// prettier-ignore
+const greekQuotations: [number, string][] = [
+  [-272, '”Α”Δ”Λ’Α’Δ’Λ'],
+  [-250, '“Α“Δ“Λ‘Α‘Δ‘Λ'],
+  [-190, 'Α”Α’Δ”Δ’Λ”Λ’'],
+  [-180, 'Α“Α‘Δ“Δ‘Λ“Λ‘'],
+  [-100, 'ω“ω‘'],
+  [-59, 'ο“ο”ο‘ο’'],
+  [-39, 'ρ“ρ‘ω”ω’'],
+  [43, 'Τ”Τ’'],
+  [84, 'Γ”Γ’“Τ‘Τ'],
+]
+// prettier-ignore
+const greekItalic: [number, string][] = [
+  [-231, '”Α”Δ”Λ’Α’Δ’Λ'],
+  [-219, '“Α“Δ“Λ‘Α‘Δ‘Λ'],
+  [-215, 'Υα'],
+  [-195, 'ΓαΥρ'],
+  [-190, 'Α”Α’Δ”Δ’Λ”Λ’'],
+  [-184, 'ΑΥΓΑΓΔΓΛΔΥΛΥΥσΥφΥωλτ'],
+  [-180, 'Α“Α‘Δ“Δ‘Λ“Λ‘'],
+  [-174, 'ΓρΓωΚτ'],
+  [-172, 'ΑΤΔΤΛΤ'],
+  [-164, 'ΤαΥπΥτΥχΥςΧτ'],
+  [-163, 'ΑΨΔΨΛΨ'],
+  [-160, 'ΤΑΤΔΤΛλν'],
+  [-154, 'ΓσΤωΦΥζτ'],
+  [-153, 'ΤρΥΑΥΔΥΛ'],
+  [-143, 'ΓφΚΦΤσΥεΥο'],
+  [-139, 'Το'],
+  [-133, 'ΓτΥι'],
+  [-123, 'ΑτΓοΔτΛτΤμΥηΥψΦΤΨΑΨΔΨΛζωτδ'],
+  [-122, 'Τς'],
+  [-113, 'ΑγΓςΔγΚγΛγΡΑΡΔΡΛΤιΥδΥμΦΧζγζφτω'],
+  [-110, 'ΧΦ'],
+  [-102, 'Τφζο'],
+  [-100, 'λυλψ'],
+  [-93, 'τα'],
+  [-92, 'ΑΦΓδΓεΓιΓπΔΦΘΥΛΦΟΥΡρΣτΤπΥΦζαζσζψ'],
+  [-82, 'ΑχΓΩΓγΔχΚδΛχΡδΤγΤδΤεΤτΥυδτζνζςκδσττρυτχδωτω“ω”ω‘ω’'],
+  [-80, 'ΓμΚω'],
+  [-76, 'ΑΘΑΟΔΘΔΟΛΘΛΟΧΘΧΟ'],
+  [-74, 'ΚΘΚΟ'],
+  [-72, 'Ψστσφτ'],
+  [-71, 'ΒΥΣΦ'],
+  [-70, 'ΚφΦΣ'],
+  [-68, 'ΘΤΟΤ'],
+  [-62, 'Ψα'],
+  [-61, 'ΓΦΖΤΘΧΟΧΡαΡσΥΘΥΟΦΖΧψΨδΨωζδζυσπτφυγ'],
+  [-59, 'Χο'],
+  [-51, 'ΑνΑψΓΖΓΘΓΟΓχΔνΔψΚθΚοΚψΚςΛνΛψΡωΡςΤΦΤχΥκΦΑΦΔΦΛΨοΨφβτγρλχνρξαοτρττοττυχωγ'],
+  [-45, 'ΡΧ'],
+  [-42, 'Ρλχα'],
+  [-41, 'ΑΩΑθΑυΓΤΓκΓυΓψΔΩΔθΔυΚαΚιΚσΚυΛΩΛθΛυΡφΣΘΣΟΣχΤκΤυΤψΦλΧιΨςδγδχκακοκωξδξοξσξφξωπτργρχρ“ρ”ρ‘ρ’υπφγφχφ“φ”φ‘φ’χλχσχωψλωχ'],
+  [-40, 'ΘΣΚκΟΣΤζΥζΧυδπ'],
+  [-39, 'ΝΑΝΔΝΛ'],
+  [-31, 'ΒΤΕΤΕοΘΑΘΔΘΛΟΑΟΔΟΛΡοκσ'],
+  [-29, 'ΖΘΖΟΤΘΤΟ'],
+  [-25, 'ΑοΔοΘΖΛοΟΖχε'],
+  [-20, 'ΒΨΕΘΕΟαδκφνδνλνξογοχτγυλυ”υ’'],
+  [-12, 'ΒΧΝΧ'],
+  [-10, 'ΚΤΤΧΧΤ'],
+  [10, 'ΒΑΒΔΒΛ'],
+  [16, 'ΡΘΡΟ'],
+  [20, 'ΚΧΞλ'],
+  [40, 'ΚΣΧΣχυ'],
+  [41, 'Γ”Γ’ΓϊΕϊΖϊΞϊΤϊΥϊ'],
+  [51, 'ΚλΚϊΧϊ'],
+  [60, 'ιλχχϊλ'],
+  [61, 'ζϊ'],
+]
+// prettier-ignore
+const greekBold: [number, string][] = [
+  [-272, '”Α”Δ”Λ’Α’Δ’Λ'],
+  [-246, 'Υρ'],
+  [-240, '“Α“Δ“Λ‘Α‘Δ‘Λ'],
+  [-236, 'ΓΑΓΔΓΛΥφ'],
+  [-227, 'ΤΑΤΔΤΛ'],
+  [-215, 'ΓαΥσΥωΨΑΨΔΨΛ'],
+  [-205, 'ΓρΤρΥς'],
+  [-195, 'Υοζτ'],
+  [-188, 'ΡΑΡΔΡΛ'],
+  [-184, 'ΓφΓωΤαΤφΤωΥΑΥΔΥΛΥαΥμΥπΥτ'],
+  [-180, 'Α”Α’Δ”Δ’Λ”Λ’Το'],
+  [-166, 'ΑΤΔΤΛΤ'],
+  [-164, 'ΓοΓσΤσΤςΥεΥιΥυΥχ'],
+  [-160, 'Α“Α‘Δ“Δ‘Λ“Λ‘'],
+  [-154, 'ΥψΧτ'],
+  [-153, 'ζυ'],
+  [-143, 'ζν'],
+  [-133, 'ΑΨΓςΔΨΚτΛΨΤεΤτΥδΥκλτ'],
+  [-123, 'ΑΥΓδΓεΓτΔΥΛΥΡλΡρΤγΤιΤμΤυΨφζγ'],
+  [-120, 'ζψ'],
+  [-113, 'ΤΦΤδΤχΨαΨωζοζς'],
+  [-112, 'ΧΦ'],
+  [-103, 'τρ'],
+  [-102, 'ΑγΑτΓΦΔγΔτΚγΛγΛτΡφΤπΥΦΥηΦΥΦΧΨοΨσζωτδτστφχλ'],
+  [-92, 'ΑνΔνΘΥΛνΟΥΡδΡωΤηΥΘΥΟΦΑΦΔΦΛΨςζδ'],
+  [-82, 'ΓΘΓΟΓΩΓιΓμΓπΓυΘλΚΦΚυΟλΡαΡσΣτΤψΥζΦΤΨδζαζσζφλντατοψλ'],
+  [-76, 'ΘΑΘΔΘΛΟΑΟΔΟΛ'],
+  [-72, 'ΡςΤζΤκΦλΧΘΧΟξδξστωχαωτςω'],
+  [-71, 'ΑΦΔΦΛΦ'],
+  [-68, 'ΘΧΟΧ'],
+  [-62, 'γρνρχδ'],
+  [-61, 'Χυβτδτνλςδ'],
+  [-60, 'ΣΦ'],
+  [-59, 'ΚΘΚΟ'],
+  [-57, 'ΤΘΤΟ'],
+  [-52, 'χφ'],
+  [-51, 'ΑυΓΖΓκΔυΖΤΚδΚθΚςΛυΡοΧΤδγδχκςξαξφργρχυλυτωγςαςσςφ'],
+  [-47, 'ΘΤΟΤ'],
+  [-43, 'ΑΘΑΟΔΘΔΟΛΘΛΟ'],
+  [-42, 'χω'],
+  [-41, 'ΑχΑψΓΤΓγΓηΓχΔχΔψΕΤΘΣΚΨΚαΚιΚκΚσΚφΚψΚωΛχΛψΟΣΣχΤΧΤξΥΤΥξΦΖΦΣΧοΧψβχγδδπδ“δ‘κακδκοκσκφκωλυλχλψνσνφξοξωοτοχο“ο”ο‘ο’ρττνττυπυχφτωπωχω“ω”ω‘ω’ςο'],
+  [-39, 'ΝΑΝΔΝΛ'],
+  [-35, 'ΘΖΚοΟΖ'],
+  [-33, 'ΒΧ'],
+  [-31, 'ΒΥΖΘΖΟχο'],
+  [-27, 'ΑοΒΑΒΔΒΛΔοΛο'],
+  [-21, 'χεχσχς'],
+  [-20, 'ΑθΒχΔθΕΘΕΟΚμΛθΧιαφαςνςογυγφχ'],
+  [-18, 'ΤΖ'],
+  [-16, 'ΡΧ'],
+  [-14, 'ΒΖΒΤΕΑΕΔΕΛΡΘΡΟ'],
+  [-12, 'ΝΧ'],
+  [-10, 'ΕοΚΤαδ'],
+  [20, 'ΕϊΧΣΧϊζϊιλυ“υ‘'],
+  [41, 'ΖϊΚΣΚΧΚλπγ'],
+  [51, 'Κϊχχ'],
+  [61, 'ΓϊΤϊ'],
+  [82, 'Γ”Γ’Τ”Τ’Υϊ“Τ‘Τϊλ'],
+]
+
+function addGreek(target: Map<string, number>, rows: [number, string][]) {
+  for (const [amount, names] of rows)
+    for (let i = 0; i < names.length; i += 2) target.set(names.slice(i, i + 2), amount / 2048)
+}
+const cambriaProfiles: LatinWidths[] = []
+const unaccented = new Map(Array.from(greekAccents, (ch) => [ch, ch.normalize('NFD')[0]]))
+
+export function cambriaGreekWidths({ bold, italic }: FontIdentity, modern: boolean) {
+  const cut = Number(bold) * 2 + Number(italic)
+  const index = cut + (modern ? 4 : 0)
+  const cached = cambriaProfiles[index]
+  if (cached) return cached
+  const widths = cambriaWidths[cut]
+  let greek: Map<string, number> | undefined
+  // Accented letters generally use the same pairs as the base.
+  // Diaeresis above iota needs clearance in bold and italic.
+  const base = (ch: string) =>
+    cut && (ch === 'ΐ' || ch === 'ϊ') ? 'ϊ' : (unaccented.get(ch) ?? ch)
+  const pair = (left: number, right: number) => {
+    if (left < 128 || right < 128) return widths.classicPair!(left, right)
+    if (!greek) {
+      greek = new Map()
+      addGreek(greek, italic ? greekItalic : bold ? greekBold : greekPairs)
+      if (!cut) addGreek(greek, greekQuotations)
+      // Classic italic has lighter pair adjustments.
+      if (!modern && cut === 1) {
+        greek.set('Υα', -153 / 2048)
+        greek.set('ΑΤ', -162 / 2048)
+        greek.set('ΤΑ', -151 / 2048)
+      }
+    }
+    const first = String.fromCharCode(left)
+    const second = String.fromCharCode(right)
+    // A leading accent can block a pair with the preceding letter.
+    if (
+      'ΈΉΊΌΎ'.includes(second) ||
+      (second === 'Ώ' && (!modern || cut !== 0)) ||
+      (second === 'Ά' && (bold || (modern && italic)))
+    )
+      return 0
+    return greek.get(base(first) + base(second)) ?? 0
+  }
+  return (cambriaProfiles[index] = {
+    ...widths,
+    symbols: {
+      ...widths.symbols,
+      ...same('‘’', [453, 437, 481, 467][cut]),
+      ...same('“”', [769, 751, 815, 817][cut]),
+      // Classic Word uses a wider capital omega with tonos in regular.
+      ...(!modern && !cut ? { Ώ: 1549 } : {}),
+    },
+    classicPair: pair,
+    substitutePair: pair,
+  })
+}
+
 let authoredMath: LatinWidths | undefined
 
 // Use shared text advances for a missing or verified Cambria Math
@@ -390,8 +683,7 @@ function mathText(): LatinWidths {
   for (const ch of '<>') ascii[ch.charCodeAt(0) - 32] = 1534
   const math = mathSymbols()
   const pairs = new Map<string, number>()
-  for (const [amount, names] of greekPairs)
-    for (let i = 0; i < names.length; i += 2) pairs.set(names.slice(i, i + 2), amount / 2048)
+  addGreek(pairs, greekPairs)
   const pair = (left: number, right: number) =>
     pairs.get(String.fromCharCode(left, right)) ?? regular.substitutePair!(left, right)
   return {

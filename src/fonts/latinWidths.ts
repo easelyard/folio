@@ -353,9 +353,24 @@ const cambriaGreek = [
   ],
 ]
 
-function greek(cut: number) {
-  return Object.fromEntries(Array.from(greekLetters, (ch, i) => [ch, cambriaGreek[cut][i]]))
+// Precomposed Greek letters normally share the advance of their
+// unaccented forms. Cambria uses a separate width for initial tonos.
+export const greekAccents = 'ΆΈΉΊΌΎΏΐΪΫάέήίΰϊϋόύώ'
+export function greekWidths(widths: number[], capitals?: number[]) {
+  const result: Record<string, number> = Object.fromEntries(
+    Array.from(greekLetters, (ch, i) => [ch, widths[i]]),
+  )
+  for (const [i, ch] of Array.from(greekAccents).entries())
+    result[ch] = capitals?.[i] ?? result[ch.normalize('NFD')[0]]
+  return result
 }
+
+const cambriaTonos = [
+  [1267, 1446, 1664, 922, 1507, 1594, 1391],
+  [1205, 1416, 1614, 907, 1458, 1485, 1489],
+  [1335, 1465, 1762, 1003, 1586, 1721, 1651],
+  [1258, 1479, 1749, 1031, 1602, 1738, 1734],
+]
 // Regular Cambria and Cambria Math share these operator advances.
 export const mathOperators: Readonly<Record<string, number>> = {
   '⇐': 1773,
@@ -385,7 +400,7 @@ export const cambriaWidths: LatinWidths[] = cambria.map((ascii, cut) => ({
   substitutePair: adjustments[cut],
   classicPair: adjustments[cut],
   symbols: {
-    ...greek(cut),
+    ...greekWidths(cambriaGreek[cut], cambriaTonos[cut]),
     '→': 1716,
     '−': [1134, 1082, 1213, 1173][cut],
     '×': [1134, 1082, 1213, 1173][cut],

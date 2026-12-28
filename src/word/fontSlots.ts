@@ -1,3 +1,4 @@
+import { greekAccents } from '../fonts/latinWidths.js'
 import type { Font } from './styles.js'
 
 // MS-OI29500 §2.1.88 classifies the first UTF-16 unit, including
@@ -106,7 +107,10 @@ export function gbCell(text: string, font: Font) {
 }
 // A high ANSI run can coalesce with its half-width Latin neighbours.
 export const gbText = new RegExp('^[ -~“”‘’' + gbAlphabet + ']+$', 'u')
-const westernEast = (ch: string) => (gbSymbols.test(ch) ? 'SimSun' : western(ch))
+// GB 2312 has the ordinary Greek alphabet without final sigma or accents.
+export const greekFallback = (ch: string) => ch === 'ς' || greekAccents.includes(ch)
+const westernEast = (ch: string) =>
+  gbSymbols.test(ch) ? 'SimSun' : greekFallback(ch) ? 'Cambria' : western(ch)
 const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))
 
 export function regionalFace(family: string, latinOnly = false) {
@@ -120,7 +124,8 @@ export function regionalFace(family: string, latinOnly = false) {
   if (family === 'Batang') return serifKorean
   if (family === 'Century') return (ch: string) => ideographicSpace(ch) ?? serif(ch)
   if (family === 'Verdana') return ideographicSpace
-  if (/^(?:SimSun|DengXian(?: Light)?|PMingLiU|Yu Mincho)$/.test(family)) return serif
+  if (family === 'SimSun') return (ch: string) => (greekFallback(ch) ? 'Cambria' : serif(ch))
+  if (/^(?:DengXian(?: Light)?|PMingLiU|Yu Mincho)$/.test(family)) return serif
   if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return westernEast
   if (
     linkedToYaHei.test(family) ||

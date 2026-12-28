@@ -198,6 +198,7 @@ export class WordMeasure {
   private readonly pairFonts = new WeakMap<Font, Font>()
   private readonly classicScale = new WeakMap<Font, number>()
   private readonly latinFonts = new WeakMap<Font, Font>()
+  private readonly greekFonts = new WeakMap<Font, Font>()
   private readonly boldInk = new WeakMap<Font, { font: Font; advance: number }>()
   private readonly capitals = new WeakMap<Font, Font>()
   private readonly smallFonts = new WeakMap<Font, Font>()
@@ -286,6 +287,17 @@ export class WordMeasure {
   latinFont(text: string, font: Font): Font {
     const { family, name, bold, alias, embedded } = font.identity
     if ((alias && !embedded) || font.vertical || font.japanese) return font
+    // Contextual shaping can drop the initial tonos in a sequence of
+    // capitals. Keep verified Cambria advances on the affected words.
+    const greek = font.greekWidths
+    if (greek && !font.caps && !font.shift && /[Ά-ώ]/u.test(text) && supportedLatin(text, greek)) {
+      let selected = this.greekFonts.get(font)
+      if (!selected) {
+        selected = { ...font, greekWidths: undefined, latinWidths: greek }
+        this.greekFonts.set(font, selected)
+      }
+      font = selected
+    }
     if (!alias && !embedded && /^Arial Narrow$/i.test(name.trim())) {
       if (!/^[\x20-\x7e]+$/.test(text)) return font
       const prior = this.latinFonts.get(font)

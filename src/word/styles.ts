@@ -10,7 +10,6 @@ import {
 } from '../fonts/wordAsianWidths.js'
 import { wordMode } from '../fonts/registry.js'
 import {
-  greekLetters,
   latinWidths,
   wordKernedWidths,
   wordNotoWidths,
@@ -24,11 +23,14 @@ import {
 } from '../fonts/latinWidths.js'
 import {
   wordMathWidths,
+  cambriaGreekWidths,
+  calibriLetter,
   wordSymbolCandidate,
   wordSymbolFace,
   wordSymbolSlot,
 } from '../fonts/wordSymbols.js'
 import {
+  greekFallback,
   japaneseHan,
   fontSelector,
   regionalFace,
@@ -161,6 +163,7 @@ export interface Font extends MeasuredFont, LineFont {
   localLatin?: LatinWidths
   registeredLatin?: boolean
   measuredMarks?: LatinWidths
+  greekWidths?: LatinWidths
   wordSymbol?: LatinWidths['symbols']
   markSource?: Font
   measuredAsian?: MeasuredAsian
@@ -614,6 +617,7 @@ export class WordStyles {
       latinWidths: undefined,
       localLatin: undefined,
       partialLatin: undefined,
+      greekWidths: undefined,
       measuredAsian: undefined,
       fixedJapanese: false,
       pgothic: false,
@@ -776,24 +780,36 @@ export class WordStyles {
     }
     // A real fallback slot keeps ascent, advance and paint together.
     let symbols: Map<string, Font> | undefined
-    let calibriGreek: Font | undefined
+    let calibriAlphabet: Font | undefined
     const ansiGlyph = (ch: string) => {
       const font = highAnsi()
-      // Calibri's Greek substitute shares its nominal advances in
+      // Calibri's Greek and Cyrillic substitute shares its advances in
       // classic and modern documents. Keep each word in one shaped run.
       if (!this.fonts) return font
-      const greek =
+      const alphabetic =
         font.identity.family === 'Calibri' &&
-        greekLetters.includes(ch) &&
+        calibriLetter(ch) &&
         !font.identity.alias &&
         !font.identity.embedded
-      if (greek && calibriGreek) return calibriGreek
-      if ((!greek && this.compatibilityMode < 12) || !wordSymbolCandidate(ch)) return font
+      if (alphabetic && calibriAlphabet) return calibriAlphabet
+      // The high ANSI SimSun slot has the same gaps as its East Asian
+      // counterpart. Preserve embedded and caller-supplied glyphs.
+      const fallback =
+        font.identity.family === 'SimSun' &&
+        greekFallback(ch) &&
+        !font.identity.alias &&
+        !font.identity.embedded &&
+        !rotate &&
+        !documentCells(this.fonts).declaredCss(font.identity.name)
+      if (!fallback && ((!alphabetic && this.compatibilityMode < 12) || !wordSymbolCandidate(ch)))
+        return font
       const prior = symbols?.get(ch)
       if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
       if ((identity.missingName ?? identity.name) !== high.name) return font
-      const name = wordSymbolFace(identity, this.fonts, ch, font.registeredLatin)
+      const name = fallback
+        ? 'Cambria'
+        : wordSymbolFace(identity, this.fonts, ch, font.registeredLatin)
       const cache = (symbols ??= new Map())
       if (!name) {
         cache.set(ch, font)
@@ -814,7 +830,7 @@ export class WordStyles {
         }
         slot.wordSymbol = profile?.symbols
       }
-      if (greek && slot.markSource) calibriGreek = slot
+      if (alphabetic && slot.markSource) calibriAlphabet = slot
       cache.set(ch, slot)
       return slot
     }
@@ -909,7 +925,13 @@ export class WordStyles {
         if (keepAsian) return asian
       }
       const { ink, underline, underlineColor, border, declaredPreset } = asian
-      const face = Object.assign(make({ name, declared: false }, true), {
+      // The fallback for Greek is a proportional Western face.
+      const fallbackFace = make({ name, declared: false }, name !== 'Cambria')
+      const face = Object.assign(fallbackFace, {
+        // The classic East Asian slot drops the high ANSI pairs.
+        ...(fallbackFace.greekWidths && this.compatibilityMode < 15
+          ? { kerning: 'none' as const }
+          : {}),
         latinOnly,
         regional: westernSlot,
         chinese: asian.chinese,
@@ -1421,6 +1443,18 @@ export class WordStyles {
       )
         font.localLatin = widths
     }
+    if (
+      key === 'Cambria' &&
+      !rotate &&
+      !this.legacy &&
+      !registered &&
+      !alias &&
+      !identity.embedded &&
+      !resolved.stack &&
+      (font.measuredMarks || font.latinWidths) &&
+      !cells?.declaredCss(name)
+    )
+      font.greekWidths = cambriaGreekWidths(identity, modern)
     if (measure) return this.resolver.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.

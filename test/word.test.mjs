@@ -2674,6 +2674,87 @@ test('Word justifies full-width quoted letters and hangs a closing quote before 
   }
 })
 
+test('Word uses Cambria for precomposed Greek and final sigma outside the SimSun alphabet', async (t) => {
+  const page = await openPage(t)
+  const p = (text, hint, face = 'SimSun') => `<w:p>
+  <w:r><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="${hint}"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
+  <w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+ </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p('Άέ', 'default')}${p('Άέ', 'eastAsia')}${p('αβςω', 'eastAsia', 'Arial')}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), ['Άέ', 'Άέ', 'αβςω'])
+  const widths = lines.map((line) => (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75)
+  for (const [i, expected] of [12.72, 12.72, 41.16].entries())
+    assert.ok(Math.abs(widths[i] - expected) < 0.2)
+})
+
+test('Word retains Calibri capital pairs and accented Greek in each weight and slant', async (t) => {
+  const page = await openPage(t)
+  const letters = 'ΑΤΛΤΡΑΤΟΤΑΓΑ'
+  const p = (text, cut = '') => `<w:p><w:r><w:rPr>
+   <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:hint="default"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>${cut}</w:rPr>
+  <w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+ </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p(letters)}${p(letters, '<w:i/>')}${p(letters, '<w:b/>')}${p(letters, '<w:b/><w:i/>')}
+   ${p('ήίΰϊϋόύώς')}${p('ЖЯ')}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [letters, letters, letters, letters, 'ήίΰϊϋόύώς', 'ЖЯ'])
+  const widths = lines.map((line) => (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75)
+  for (const [i, expected] of [70.92, 71.16, 73.2, 73.56, 52.2, 16.2].entries())
+    assert.ok(Math.abs(widths[i] - expected) < 0.3)
+})
+
+test('Word retains initial tonos and kerns accented Cambria in both Greek slots', async (t) => {
+  const page = await openPage(t)
+  const text = 'ΆΈΉΊΌΎΏΐΪΫάέ'
+  const p = (face, hint, content = text) => `<w:p>
+  <w:r><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="${hint}"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
+  <w:t>${content}</w:t></w:r></w:p>`
+  for (const modern of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/>
+  ${modern ? '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' : ''}
+  </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p('SimSun', 'default')}${p('SimSun', 'eastAsia')}${p('Cambria', 'default')}${p('Cambria', 'default', 'ΑΤΛΤΡΑΤΟΤΑΓΑ')}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const lines = textLines(items)
+    assert.deepEqual(lines.map(selected), [text, text, text, 'ΑΤΛΤΡΑΤΟΤΑΓΑ'])
+    // The classic East Asian fallback skips the high ANSI pair in Ϋά.
+    const expected = modern ? [83.16, 83.16, 83.16, 80.52] : [84, 85.08, 84, 80.52]
+    for (const [i, line] of lines.entries()) {
+      const width = (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75
+      assert.ok(Math.abs(width - expected[i]) < 0.2, `Greek line ${i} measured ${width} pt`)
+    }
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'
