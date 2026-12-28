@@ -1,5 +1,5 @@
 import type { Cell } from '../../api.js'
-import { rotationAxes } from './layout.js'
+import { type diagonalLine, rotationAxes } from './layout.js'
 
 export type Diagonal = { label: HTMLElement; cos: number; sin: number }
 
@@ -56,6 +56,7 @@ export function orientLabel(
   height: number,
   cell: Cell,
   diagonals: Diagonal[],
+  line?: ReturnType<typeof diagonalLine>,
 ) {
   const label = document.createElement('span')
   const horizontal = box.style.textAlign
@@ -65,7 +66,8 @@ export function orientLabel(
   label.style.justifySelf = horizontal === 'center' || horizontal === 'right' ? horizontal : 'left'
   label.style.alignSelf = vertical === 'top' ? 'start' : vertical === 'middle' ? 'center' : 'end'
   label.style.width = 'max-content'
-  if (rotation === 255) {
+  if (line) line.paint(label)
+  else if (rotation === 255) {
     // Stack upright graphemes in a single selectable text flow. A fixed
     // height wraps into columns. Hard line breaks also start new columns.
     // Explicit lines of a wrapped stack read from left to right.

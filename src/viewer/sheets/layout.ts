@@ -16,6 +16,7 @@ import {
 import { offsets } from './axis.js'
 
 export { cellRotations, paintCellText, rotationAxes }
+export { diagonalLine } from '../../spreadsheet/typography.js'
 
 export type Axis = 'row' | 'column'
 // A missing entry uses the original picture. A collapsed one has no view.

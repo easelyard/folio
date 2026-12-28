@@ -7,6 +7,7 @@ import { t } from '../app/labels.js'
 import {
   autoFit,
   cellRotations,
+  diagonalLine,
   fitLeading,
   fittedLabel,
   paintCellText,
@@ -152,9 +153,10 @@ export function sheetReader(
           h = bottom - rows[row]
         const rotation = data && cellRotations.get(data)
         const fit = fittedLabel(data, w)
+        const line = rotation && data ? diagonalLine(data, rotation, h, w) : undefined
         const spill = fit
           ? undefined
-          : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation)
+          : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation, line?.width)
         if (spill) occupied = cols[col + 1] + spill.right
         if (
           col >= fx &&
@@ -178,7 +180,7 @@ export function sheetReader(
           el.style.alignContent =
             alignment === 'top' ? 'start' : alignment === 'bottom' ? 'end' : 'center'
         let label: HTMLElement = el
-        if (rotation && data) label = orientLabel(el, rotation, w, h, data, diagonals)
+        if (rotation && data) label = orientLabel(el, rotation, w, h, data, diagonals, line)
         else if (fit?.scale) label = scaledLabel(el, fit.scale)
         if (spill) {
           const clip = document.createElement('span')
@@ -196,7 +198,8 @@ export function sheetReader(
           el.classList.add('spill')
           el.replaceChildren(clip)
         }
-        paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
+        if (!line)
+          paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
         el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))

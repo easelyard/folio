@@ -763,6 +763,69 @@ export function rotationAxes(rotation: number) {
   return { angle, sin: Math.sin(theta), cos: Math.abs(angle) === 90 ? 0 : Math.cos(theta) }
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// With only one line of height, consecutive diagonal lines intersect
+// the row at pitch / sin(angle). Rotate each intact grapheme in place.
+export function diagonalLine(cell: Cell, rotation: number, height: number, column: number) {
+  if (
+    !cell.text ||
+    cell.style?.whiteSpace !== 'pre-wrap' ||
+    cell.numberKind ||
+    cell.rowSpan ||
+    cell.colSpan ||
+    rotation === 255 ||
+    rotation === 90 ||
+    rotation === 180 ||
+    cell.text.length > 512
+  )
+    return
+  const pitch = parseFloat(cell.style.lineHeight ?? '')
+  if (!pitch || height > pitch + 0.5) return
+  const { sin, angle } = rotationAxes(rotation)
+  const entries: { text: string; style?: Cell['style'] }[] = []
+  const runs = richCells.get(cell)
+  const text = displayText(cell.text)
+  const metrics = cellMetrics(cell)
+  let index = 0,
+    end = runs?.[0]?.text.length ?? 0
+  for (const item of graphemes.segment(text)) {
+    while (runs && index + 1 < runs.length && item.index >= end) end += runs[++index].text.length
+    const letter = item.segment
+    if (entries.length && /^\s+$/u.test(letter)) entries[entries.length - 1].text += letter
+    else entries.push({ text: letter, style: runs?.[index].style })
+  }
+  const step = pitch / sin
+  // Near horizontal, multiple letters still fit on a diagonal. Avoid
+  // one pitch per character when the gap exceeds the whole label.
+  if (entries.length > 1 && step > column && step > pitch * entries.length) return
+  const width = step * (entries.length - 1) + pitch
+  return {
+    width: width + metrics.inset,
+    paint(label: HTMLElement) {
+      label.style.display = 'flex'
+      label.style.alignSelf = 'center'
+      label.style.alignItems = 'center'
+      label.style.width = width + 'px'
+      label.style.gap = step - pitch + 'px'
+      label.style.whiteSpace = 'normal'
+      label.style.textAlign = 'center'
+      for (const { text, style } of entries) {
+        const span = document.createElement('span')
+        if (style) {
+          Object.assign(span.style, style)
+          if (style.fontFamily) span.style.fontFamily = readyFont(style.fontFamily)
+        }
+        span.style.flex = '0 0 ' + pitch + 'px'
+        span.style.minWidth = '0'
+        span.style.transform = 'rotate(' + angle + 'deg)'
+        span.textContent = text
+        label.append(span)
+      }
+    },
+  }
+}
+
 // A natural-height copy of the grid cell. Both the imported row model
 // and the live auto-fit use CSS for fallback glyphs and Unicode breaks.
 export function measureBox(

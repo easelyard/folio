@@ -56,6 +56,7 @@ export function textOverflow(
   occupied: number,
   cell?: Cell,
   rotation?: number,
+  projected?: number,
 ) {
   if (
     !cell?.text ||
@@ -63,13 +64,12 @@ export function textOverflow(
     cell.numberKind ||
     cell.colSpan ||
     cell.rowSpan ||
-    cell.style?.whiteSpace === 'pre-wrap' ||
-    /[\r\n]/.test(cell.text)
+    (!projected && (cell.style?.whiteSpace === 'pre-wrap' || /[\r\n]/.test(cell.text)))
   )
     return
   const align = cell.style?.textAlign || 'left'
   if (!['left', 'right', 'center'].includes(align)) return
-  const extra = contentWidth(cell, rotation) - (cols[col + 1] - cols[col])
+  const extra = (projected ?? contentWidth(cell, rotation)) - (cols[col + 1] - cols[col])
   if (extra <= 0.5) return
   const need = Math.ceil(align === 'center' ? extra / 2 : extra)
   const start = col < frozen ? 0 : frozen
