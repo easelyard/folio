@@ -174,9 +174,20 @@ function family(
   const language = ea ? eastLang : lang
   let script = scriptFor(language)
   const useMajor = !!face?.startsWith('+mj') || (!face && major)
-  const name = face?.startsWith('+')
+  let name = face?.startsWith('+')
     ? drawingFace(theme.root, face, ea, ea || eastLang ? scriptFor(eastLang) : 'Latn')
     : face || themeFace(theme.root, useMajor, ea, script)
+  // With no East Asian language or generic EA face, worksheets
+  // use the Latin theme slot before choosing the glyph fallback.
+  if (
+    worksheet &&
+    ea &&
+    lang &&
+    !eastLang &&
+    (!face || /^\+m[jn]-ea$/.test(face)) &&
+    !attr(get(theme.root, 'fontScheme', useMajor ? 'majorFont' : 'minorFont', 'ea'), 'typeface')
+  )
+    name = themeFace(theme.root, useMajor, false, 'Latn') || name
   // Inherited theme faces can be the only script hint on an untagged run.
   if (ea && name && !eastLang) {
     const group = get(theme.root, 'fontScheme', useMajor ? 'majorFont' : 'minorFont')

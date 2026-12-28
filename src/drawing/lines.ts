@@ -630,7 +630,7 @@ function fontLine(frame: TextFrame, line: Row, base: Run, worksheet: boolean) {
     const { identity, face } = run.font
     const size = line.runs.length ? run.size : line.height || run.size
     if (worksheet) {
-      const cell = worksheetCell(identity, size)
+      const cell = worksheetCell(run.cellFont?.identity ?? identity, size)
       if (!cell) return
       above = Math.max(above, cell.above)
       below = Math.max(below, cell.below)

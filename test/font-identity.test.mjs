@@ -772,6 +772,70 @@ test('worksheet labels use missing Latin advances and warn once per authored fac
   assert.deepEqual(layout('Arial', new Map([['arial', 'Private']])), ['Arial', 150, 12])
 })
 
+test('worksheet East Asian glyphs use their own line cells beside Western runs', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      const alternate = this.font.endsWith('monospace') || this.font.endsWith('JP", serif')
+      return { width: size * text.length * (alternate ? 0.75 : 1) }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const node = slideNode
+  const root = node(
+    'themeElements',
+    {},
+    node(
+      'fontScheme',
+      {},
+      node(
+        'minorFont',
+        {},
+        node('latin', { typeface: 'Calibri' }),
+        node('ea', { typeface: '' }),
+        node('font', { script: 'Hans', typeface: 'SimSun' }),
+        node('font', { script: 'Jpan', typeface: 'MS PGothic' }),
+      ),
+    ),
+  )
+  const pitch = (typeface, lang = 'ja-JP', fonts = new Map(), text = '春夏', options = {}) => {
+    const rp = node(
+      'rPr',
+      { sz: '1000', lang, ...options },
+      node('latin', { typeface: 'Calibri' }),
+      ...(typeface ? [node('ea', { typeface })] : []),
+    )
+    const p = node('p', {}, node('r', {}, rp, { ...node('t'), textContent: text }))
+    const body = node('txBody', {}, p)
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+    const { rows, y } = layoutText(
+      { c, theme: { fonts, root }, bodies: [body], styles: [], width: 200, wrap: true },
+      1,
+    )
+    if (options.b) assert.equal(Number((rows[0].width * 0.75).toFixed(3)), 22.09)
+    return Number((y * 0.75).toFixed(3))
+  }
+  assert.equal(pitch('Arial'), 17.155)
+  assert.equal(pitch('Calibri', 'en-US'), 17.155)
+  assert.equal(pitch('Aptos', 'zh-CN'), 17.155)
+  assert.equal(pitch('Panel Unknown Sans'), 17.155)
+  assert.equal(pitch('Times New Roman'), 13)
+  assert.equal(pitch('+mn-ea', 'en-US'), 17.155)
+  assert.equal(pitch('+mn-ea', 'zh-CN'), 13)
+  assert.equal(pitch('+mn-ea', 'ja-JP'), 13)
+  assert.equal(pitch(undefined, 'en-US'), 17.155)
+  assert.equal(pitch(undefined, 'en-US', new Map(), '春夏', { altLang: 'ja-JP' }), 13)
+  assert.equal(pitch('Times New Roman', 'en-US', new Map(), '、。', { sz: '1100', b: '1' }), 14.3)
+  assert.equal(pitch('Arial', 'ja-JP', new Map(), 'AB'), 12.205)
+  assert.equal(pitch('Arial', 'ja-JP', new Map([['arial', 'Private']])), 12)
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

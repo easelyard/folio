@@ -11,7 +11,13 @@ import { wordMathWidths } from '../fonts/wordSymbols.js'
 import { documentCells } from '../fonts/fallback.js'
 import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
 import { deviceJapaneseWidths, japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
-import { calibratedWidth, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
+import {
+  calibratedWidth,
+  fontIdentity,
+  sourceMetrics,
+  textCell,
+  type MeasuredFont,
+} from '../fonts/metrics.js'
 import {
   applyFont,
   bitmapFamily,
@@ -136,10 +142,41 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
     }
 }
 
+// Worksheet glyphs in an uncovered East Asian slot use a separate
+// line cell. The serif fallback adds one design unit for bold. Keep
+// the requested face and language for paint and diagnostics.
+const worksheetWide = /^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
+function worksheetCjk(run: Run, fonts: ReadonlyMap<string, string>) {
+  const { identity } = run.font
+  const { name, family, bold } = identity
+  if (run.eastScript === 'Hang' || run.eastScript === 'Hant') return
+  const western = /^(Arial|Calibri|Aptos|Times New Roman)$/i.test(name.trim())
+  if (!western && (family || textCell(identity))) return
+  const cells = documentCells(fonts)
+  const serif = family === 'Times New Roman'
+  const fallback = serif ? 'SimSun' : 'Microsoft YaHei'
+  const localized = serif ? '宋体' : '微软雅黑'
+  if (
+    fonts.has(fallback.toLowerCase()) ||
+    fonts.has(localized) ||
+    cells.declaredCss(fallback) ||
+    cells.declaredCss(localized) ||
+    cells.declaredCss(name) ||
+    cells.available(name) === undefined ||
+    cells.coversCjk(identity) !== false ||
+    (!western && !cells.missingLatin(identity))
+  )
+    return
+  run.cellFont = { ...run.font, identity: fontIdentity(fallback) }
+  run.worksheetWidths = true
+  const em = serif && bold ? 257 / 256 : 1
+  run.substituteWidths = { nominal: (ch) => (worksheetWide.test(ch) ? em : 0), steps: new Map() }
+}
+
 // Excel isolates unkerned Latin glyphs and Japanese glyphs. Measure
 // installed faces at design size. Missing UI families have distinct
 // bold cuts. The bitmap faces add one design unit for synthetic bold.
-export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
+export function prepareWorksheetWidths(frame: TextFrame, run: Run, asian = false) {
   const { identity } = run.font
   const { family, alias, embedded, bold, name } = identity
   const fonts = frame.theme.fonts
@@ -147,7 +184,10 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
   if (run.worksheetWidths && !japaneseFamily(name)) return worksheetLatin(run, fonts)
   const cells = documentCells(fonts)
   const ui = family === 'Yu Gothic UI' || family === 'Meiryo UI'
-  if (!ui && family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') return
+  if (!ui && family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') {
+    if (asian) worksheetCjk(run, fonts)
+    return
+  }
   if (cells.localFamily(name)) run.slideWidths = new Map()
   else {
     if (ui) {
@@ -162,8 +202,7 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
         let units = 0
         if (table) units = japaneseAdvance(ch, table)
         else if (/^[ -~]$/.test(ch)) units = 128
-        else if (/^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u.test(ch))
-          units = 256
+        else if (worksheetWide.test(ch)) units = 256
         return units && (units + extra) / 256
       },
       steps: new Map(),

@@ -363,7 +363,7 @@ export function lineBuilder(
       if (east.test(content)) prepareEastAsianWidths(frame, asian, false)
     } else if (worksheet) {
       if (/[ -~]/.test(content)) prepareWorksheetWidths(frame, latin)
-      if (east.test(content)) prepareWorksheetWidths(frame, asian)
+      if (east.test(content)) prepareWorksheetWidths(frame, asian, true)
     }
     if (latin.meiryoLatin) {
       if (horizontal) latin.meiryoWidths = meiryoWidths(frame, latin)
