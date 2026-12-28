@@ -624,8 +624,11 @@ export function lineBuilder(
     const previous =
       prev?.kind === 'text' && !prev.note && !prev.fitted ? (prev.text.at(-1) ?? '') : ''
     const prior = prev?.kind === 'text' && prev.font.shift ? '' : previous
+    // A fallback ideograph continues a Latin word across a run
+    // boundary. Its preceding Latin letters do not add a script gap.
+    const fallback = style.wrapping.latinWords && font.latinOnly && /^\p{Script=Han}/u.test(text)
     let gap =
-      previous && text && !note && prev?.kind === 'text' && prev.font !== label?.font
+      !fallback && previous && text && !note && prev?.kind === 'text' && prev.font !== label?.font
         ? measurement.automaticGap(style, previous, text[0], prev.font, font)
         : 0
     // Keep fields indivisible, but allow a page value to participate
@@ -1195,7 +1198,8 @@ export function lineBuilder(
       const fallbackWord = latinWords && font.latinOnly && (east.test(text) || east.test(prior))
       const start =
         plain &&
-        (!japanese ||
+        (fallbackWord ||
+          !japanese ||
           (!classicJapanese &&
             !punctuationSpacing &&
             font.chineseLanguage &&

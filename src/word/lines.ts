@@ -145,6 +145,29 @@ function startsWithNote(items: Item[]) {
 // slashes and formatting boundaries. Move it before splitting it.
 export const westernWord = /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—]+$/u
 const mixedWord = /^[\x21-\x7e\p{Script=Latin}\p{M}’”…‑‐–—\uac00-\ud7a3]+$/u
+
+// A fallback Han cell shares its Western word even on a line
+// with an explicit Asian face. The font slot determines the boundary.
+function wordFragment(item: TextItem, latinWords?: boolean) {
+  return (
+    westernWord.test(item.text) ||
+    (latinWords && item.font.latinOnly && /^\p{Script=Han}$/u.test(item.text))
+  )
+}
+
+// A Western prefix can continue into the Latin-only slot. A genuine
+// Asian cell instead switches the line to Asian justification.
+function fallbackField(items: Item[], first: number) {
+  let found = false
+  for (let i = first; i < items.length; i++) {
+    const item = items[i]
+    if (item.kind !== 'text') return false
+    if (item.font.latinOnly) found ||= east.test(item.text)
+    else if (!westernWord.test(item.text)) return false
+  }
+  return found
+}
+
 export function wholeWordStart(
   items: Item[],
   text: string,
@@ -171,7 +194,12 @@ export function wholeWordStart(
     if (latinOnly && fallback && /^[ \u2002\u2003\u200b\u3000]$/u.test(item.text)) return start
     if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
     // A Latin word can start directly after a Chinese character.
-    if (!latinOnly && !item.font.koreanLanguage && /^\p{Script=Han}$/u.test(item.text)) break
+    if (
+      (!latinOnly || !item.font.latinOnly) &&
+      !item.font.koreanLanguage &&
+      /^\p{Script=Han}$/u.test(item.text)
+    )
+      break
     if (
       !wordPart.test(item.text) ||
       (latinOnly && !item.font.latinOnly && !westernWord.test(item.text))
@@ -696,8 +724,7 @@ export function finishLine(
     align === 'both' &&
     !metrics.vertical &&
     metrics.latinWords !== undefined &&
-    items.every((item, i) => i < first || (item.kind === 'text' && item.font.latinOnly)) &&
-    items.some((item, i) => i >= first && item.kind === 'text' && east.test(item.text))
+    fallbackField(items, first)
   if (fallback) start = afterSpaces(items, first)
   const letters = fallback && !metrics.latinWords
   const gap = (text: string) => (fallback ? text === ' ' || text === '\u00a0' : /^\s+$/.test(text))
@@ -933,6 +960,7 @@ export function finishLine(
   }
   // Formatting does not add justification opportunities inside
   // Western words, or after a Chinese opening quote.
+  const latinWords = !distribute && metrics.latinWords
   let joined: Set<number> | undefined
   if (letters) {
     // A zero-width break creates no additional interval.
@@ -950,7 +978,10 @@ export function finishLine(
       if (classic) {
         // The first separator shares one interval with its Western
         // word. Subsequent spaces participate independently.
-        if (westernWord.test(prior.text) && (word.text === ' ' || westernWord.test(word.text)))
+        if (
+          wordFragment(prior, latinWords) &&
+          (word.text === ' ' || wordFragment(word, latinWords))
+        )
           (joined ??= new Set()).add(i)
         continue
       }
@@ -962,7 +993,7 @@ export function finishLine(
           !balanced &&
           !word.autoGap &&
           prior.text !== ' ' &&
-          (word.text === ' ' || westernWord.test(prior.text) || westernWord.test(word.text))
+          (word.text === ' ' || wordFragment(prior, latinWords) || wordFragment(word, latinWords))
         )
           (joined ??= new Set()).add(i)
         else preferred += stretch(i, prior)

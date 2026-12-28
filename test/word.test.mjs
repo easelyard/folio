@@ -1674,11 +1674,14 @@ test('Word keeps fallback ideographs together in a Latin-only run', async (t) =>
       return result
     }
   })
-  const paragraph = (space, wrap = 1, east = 'Times New Roman') =>
-    `<w:p><w:pPr><w:jc w:val="both"/><w:wordWrap w:val="${wrap}"/></w:pPr><w:r><w:rPr>
+  const run = (text, east = 'Times New Roman') =>
+    `<w:r><w:rPr>
       <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${east}"/>
       <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
-    </w:rPr><w:t>春夏${space}天空星辰大地日月</w:t></w:r></w:p>`
+    </w:rPr><w:t>${text}</w:t></w:r>`
+  const paragraph = (space, wrap = 1, east = 'Times New Roman', suffix = east) =>
+    `<w:p><w:pPr><w:jc w:val="both"/><w:wordWrap w:val="${wrap}"/></w:pPr>
+      ${run('春夏' + space, east)}${run('天空星辰大地日月', suffix)}</w:p>`
   const doc = zipSync({
     'word/_rels/document.xml.rels': relationships('settings'),
     'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
@@ -1687,6 +1690,8 @@ test('Word keeps fallback ideographs together in a Latin-only run', async (t) =>
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
       ${paragraph(' ')}${paragraph('\u3000')}${paragraph(' ', 0)}${paragraph(' ', 1, 'SimSun')}
       ${paragraph('\u00a0')}${paragraph(' 天空 ')}
+      ${paragraph('秋', 1, 'Times New Roman', 'SimSun')}
+      ${paragraph('秋', 1, 'SimSun', 'Times New Roman')}
       <w:sectPr><w:pgSz w:w="3500" w:h="14400"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
@@ -1707,8 +1712,16 @@ test('Word keeps fallback ideographs together in a Latin-only run', async (t) =>
       '日月',
       '春夏 天空',
       '天空星辰大地日月',
+      '春夏秋天空星辰大',
+      '地日月',
+      '春夏秋',
+      '天空星辰大地日月',
     ],
   )
+  // A change to an Asian face opens the first interval after
+  // the fallback word. The three initial cells stay together.
+  assert.equal(rows[12][0].text, '春夏秋')
+  assert.equal(rows[12][0].width, 48)
   // A single word retains its two 12pt cells and trailing separator.
   const width = (row) => (row.at(-1).x + row.at(-1).width - row[0].x) * 0.75
   assert.equal(width(rows[0]), 27)
