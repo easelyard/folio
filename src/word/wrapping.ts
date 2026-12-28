@@ -19,8 +19,8 @@ import {
   trimMark,
   balanceCenteredStop,
 } from './japanese.js'
+import { finishLine } from './lines.js'
 import {
-  finishLine,
   fitInterwordSpaces,
   latinToken,
   interwordToken,
@@ -28,7 +28,7 @@ import {
   westernWord,
   wholeWordStart,
   wordStart,
-} from './lines.js'
+} from './wordBreaks.js'
 import {
   westernClosing,
   quotedDash,

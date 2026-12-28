@@ -1,5 +1,5 @@
 import { bearingSide, dashRun, hangable, hangingMark, middleDot, trailingMark } from './japanese.js'
-import { latinToken, westernWord } from './lines.js'
+import { latinToken, westernWord } from './wordBreaks.js'
 import type { Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Font } from './styles.js'
