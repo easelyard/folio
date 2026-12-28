@@ -144,18 +144,24 @@ function balancedSpace(
 ) {
   const { latin, asian, latinOnly } = run
   if (latin.shift || latin.identity.alias) return
-  // A nonbreaking space participates in the sequence but keeps its
-  // full-size space glyph in small capitals.
-  if (
-    latin.spaceAverage &&
-    (text === ' ' || latin.caps !== 'small') &&
-    (space(next) || (previous?.kind === 'text' && space(previous.text)))
-  )
-    return measurement.repeatedSpace(
-      latin,
-      asian,
-      styles.spaceAverage(doc, asian, latin.spaceAverage),
-    )
+  // Nonbreaking spaces in small capitals keep their full-size glyph.
+  if (latin.spaceAverage && (text === ' ' || latin.caps !== 'small')) {
+    const prior = previous?.kind === 'text' ? previous : undefined
+    const repeated = space(next) || space(prior?.text)
+    // A terminal nonbreaking space or a pair containing one uses
+    // the Japanese half cell. A Latin-only slot keeps its average.
+    const nonbreaking =
+      text === '\u00a0' ? !next || repeated : next === '\u00a0' || prior?.text === '\u00a0'
+    const western = prior && !prior.fitted && !prior.note && /[\x20-\x7e\u00a0]$/.test(prior.text)
+    if (nonbreaking && latin.caps !== 'small' && (latinOnly || (asian.japanese && western)))
+      return measurement.repeatedSpace(latin, asian, latinOnly ? latin.spaceAverage : 0.5)
+    if (repeated)
+      return measurement.repeatedSpace(
+        latin,
+        asian,
+        styles.spaceAverage(doc, asian, latin.spaceAverage),
+      )
+  }
   if (text !== ' ' || latin.caps === 'small') return
   const custom = latin.spacing || latin.widthScale !== 1
   if (leading) {

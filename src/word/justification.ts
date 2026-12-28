@@ -75,8 +75,9 @@ function lineField(
     if (item.kind !== 'text' || item.fitted || !/^\s+$/.test(item.text)) break
     // A trailing tab still advances the paragraph's alignment point.
     if (!metrics.legacy && item.text === '\t') break
-    // Beside a picture, a nonbreaking space also counts toward alignment.
-    if (hasPicture && item.text === '\u00a0') break
+    // A balanced nonbreaking space, like one beside a picture,
+    // remains in the measure of the aligned line.
+    if ((hasPicture || (!metrics.legacy && metrics.balanceWidths)) && item.text === '\u00a0') break
     used -= item.width
     visible--
   }

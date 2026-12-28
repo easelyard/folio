@@ -3142,6 +3142,33 @@ test('Word balances repeated spaces using the current document and the small-cap
   }
 })
 
+test('Word keeps balanced nonbreaking spaces in right tab and paragraph widths', async (t) => {
+  const page = await openPage(t)
+  const p = (text, tab, asian = 'MS Mincho') => `<w:p><w:pPr>
+    ${tab ? '<w:tabs><w:tab w:val="right" w:pos="4800"/></w:tabs>' : '<w:jc w:val="right"/>'}
+    </w:pPr>${tab ? '<w:r><w:tab/></w:r>' : ''}
+    <w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${asian}"/>
+    <w:lang w:val="en-US" w:eastAsia="ja-JP"/><w:sz w:val="20"/></w:rPr>
+    <w:t xml:space="preserve">12${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${[true, false].map((tab) => p(' ', tab) + p('\u00a0', tab) + p(' \u00a0', tab) + p('\u00a0', tab, 'Times New Roman')).join('')}
+      <w:sectPr><w:pgSz w:w="6240" w:h="9600"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const fields = items.filter((item) => item.text.startsWith('12'))
+  assert.equal(fields.length, 8)
+  // A half cell measures 5 pt, the Latin-only average about 4 pt.
+  for (const [i, field] of fields.entries())
+    assert.ok(Math.abs(field.x * 0.75 - [266, 261, 256, 262][i % 4]) < 0.15)
+})
+
 test('Word keeps nonbreaking spaces at full size between small capitals', async (t) => {
   const page = await openPage(t)
   const text = 'AvA\u00a0A v. AvA'
