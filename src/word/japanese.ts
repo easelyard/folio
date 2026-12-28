@@ -67,6 +67,39 @@ export function trimMark(item: TextItem, amount: number, atStart = false) {
   else if (!atStart && side === 'center') item.inkOffset = -amount / 2
 }
 
+// A classic centered stop first gives up its right bearing. For a
+// deeper cut Word shares the excess across all marks. If this leaves
+// part of the right bearing unused it is spread in printer dots,
+// including one interval for the stop itself.
+export function balanceCenteredStop(items: Item[], tail: TextItem, excess: number, total: number) {
+  if (
+    !tail.shrink ||
+    total < tail.shrink ||
+    items.length < 2 ||
+    excess > total + 0.01 ||
+    items.some(
+      (item) =>
+        item.kind !== 'text' || item.fitted || item.field || item.note || /^\s+$/.test(item.text),
+    )
+  )
+    return 0
+  const right = tail.shrink / 2
+  if (excess <= right + 0.01) {
+    trimMark(tail, excess, true)
+    return excess
+  }
+  const share = Math.min(tail.shrink, (excess * tail.shrink) / total)
+  let cut = share
+  if (share < right) {
+    const spread = printerSpacing(right - share, items.length)
+    for (let i = 1; i < items.length; i++) items[i].x += spread(i)
+    cut += spread(items.length - 1)
+  }
+  trimMark(tail, cut, true)
+  if (!tail.font.keepMarkOrigin && share > right) tail.inkOffset = right - share
+  return share
+}
+
 // JLREQ §3.1. Remove just one half-em at an adjacent pair, even on
 // a ragged line. A positive value trims the left mark, a negative one
 // trims the right mark. A full cell can have zero optional compression.
@@ -243,13 +276,12 @@ export function adjustJapaneseLine(
           ? edge.trim + (terminal ? 0 : (item.shrink - edge.trim) * fraction)
           : item.shrink * fraction
       if (trim > 0) {
-        // Taking only the trailing bearing of a Japanese middle dot
-        // at a line edge leaves its ink at the original position.
-        const anchored =
-          (item === tail && !!edge.overhang) ||
-          (middleDot.test(item.text) &&
-            (i === start || (item === tail && item.font.japanese && trim === edge.trim)))
-        trimMark(item, trim, anchored)
+        // Only the portion taken from the left bearing moves the ink.
+        const dot = middleDot.test(item.text)
+        const endDot = item === tail && item.font.japanese && dot
+        trimMark(item, trim, (item === tail && !!edge.overhang) || (dot && i === start) || endDot)
+        if (endDot && trim > edge.trim && !item.font.keepMarkOrigin)
+          item.inkOffset = edge.trim - trim
       }
       shift += trim
     }

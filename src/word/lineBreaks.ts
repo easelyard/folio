@@ -55,6 +55,19 @@ export function lineBreakRules({ wrapping: rules, metrics }: ReturnType<typeof p
   const hangLatin = (font: Font) =>
     hangClosing || (hangJapanese && compressJapanese && font.chineseLanguage)
 
+  // With overflow disabled a centered stop can help fit the paragraph
+  // end. On a continuing line it has only the interior bearings to use.
+  const fixedStops =
+    classicXml &&
+    compressJapanese &&
+    rules.overflowOff &&
+    !metrics.vertical &&
+    (!metrics.align || metrics.align === 'left' || metrics.align === 'both')
+  const fixedStop = (text: string, font: Font) =>
+    fixedStops &&
+    ((font.japanese && middleDot.test(text)) ||
+      (font.chinese && hangable.test(text) && bearingSide(text, font) === 'center'))
+
   // Resolve the mark's contribution to a trial line. Its bearings
   // remain available for spacing after the break has been chosen.
   function lineEnd(text: string, font: Font, next: string, shrink: number) {
@@ -69,7 +82,7 @@ export function lineBreakRules({ wrapping: rules, metrics }: ReturnType<typeof p
     // can tighten only once another character follows it on the line.
     const finalChinese = classicXml && compressJapanese && font.chinese && !next
     const centered = finalChinese && allowHang && stop && bearingSide(text, font) === 'center'
-    const deferShrink = centered || dot
+    const deferShrink = fixedStop(text, font) ? !!next : centered || dot
     const keepInside = finalChinese && (!shrink || centered)
     // Binary Word only hangs commas and periods.
     const canHang = allowHang && closing && !keepInside && (!legacy || stop)
@@ -164,6 +177,7 @@ export function lineBreakRules({ wrapping: rules, metrics }: ReturnType<typeof p
     compressJapanese,
     hangLatin,
     lineEnd,
+    fixedStop,
     startsDashRun,
     classicUncompressed,
     noBreak,

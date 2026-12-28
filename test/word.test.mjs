@@ -2154,6 +2154,7 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
   const closing = '山《青山水、林田春夏秋》'
   const opening = '（山水田）'
   const plain = '春夏秋冬山水田花木林雨，'
+  const inside = '<w:overflowPunct w:val="0"/>'
   const p = (
     lang,
     right,
@@ -2172,6 +2173,7 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
       ${p('zh-TW', 55, '', plain + '木林山木')}
       ${p('zh-TW', 88, '<w:jc w:val="left"/>')}
       ${p('zh-TW', 88, '<w:jc w:val="both"/>', text + '花木林雨')}
+      ${p('zh-TW', 220, inside)}${p('zh-TW', 220, inside, text + '木林山木')}
       <w:sectPr><w:pgSz w:w="3840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
     </w:body></w:document>`),
   })
@@ -2191,6 +2193,9 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
     text,
     text,
     '花木林雨',
+    text,
+    text.slice(0, -2),
+    '木，木林山木',
   ])
   const point = (v) => v * 0.75
   const last = lines.map((l) => l.at(-1))
@@ -2218,6 +2223,13 @@ test('Word balances Chinese closing marks against interior bearings', async (t) 
       assert.ok(Math.abs(point(bracket.width) - 7.8) < 0.05)
     }
     assert.ok(Math.abs(point(last[i].x + last[i].width) - start - 115.6) < 0.05)
+  }
+  // With overflow disabled the paragraph end shares the 11 pt cut
+  // across all three marks. On a continuing line the brackets alone
+  // can absorb only 10 pt, so the comma wraps with the preceding letter.
+  for (const mark of ['（', '）', '，']) {
+    const cell = lines[13].find((item) => item.text === mark)
+    assert.ok(Math.abs(point(cell.width) - 19 / 3) < 0.05)
   }
 })
 

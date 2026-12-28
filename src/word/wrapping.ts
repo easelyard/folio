@@ -16,6 +16,7 @@ import {
   interwordSpace,
   trailingMark,
   trimMark,
+  balanceCenteredStop,
 } from './japanese.js'
 import {
   finishLine,
@@ -333,6 +334,18 @@ export function lineBuilder(
       layout = { ...metrics, hangClosing: true, align: 'distribute' }
     } else if (hangJapanese && !punctuationSpacing && japanese)
       layout = { ...metrics, hangClosing: true }
+    if (
+      classicJapanese &&
+      compressJapanese &&
+      !metrics.vertical &&
+      !scripts &&
+      cursor.x > end + 0.01 &&
+      tail?.kind === 'text' &&
+      tail.shrink &&
+      ((tail.font.japanese && middleDot.test(tail.text) && align === 'both') ||
+        rules.fixedStop(tail.text, tail.font))
+    )
+      cursor.x -= balanceCenteredStop(cursor.items, tail, cursor.x - end, capacity + middleSpace)
     // Classic Chinese text can fill even a ragged line by shortening a
     // closing mark. A centered stop has only a quarter em on the right.
     if (

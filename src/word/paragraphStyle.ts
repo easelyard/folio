@@ -145,7 +145,8 @@ export function paragraphStyle(
     styles.compatibilityMode < 15 &&
     compression &&
     (!align || align === 'left' || align === 'start' || align === 'both')
-  const canHang = allowHang && (!punct || enabled(punct))
+  const overflowOff = !!punct && !enabled(punct)
+  const canHang = allowHang && !overflowOff
   const hangClosing = compress && canHang
   // Before Word 2013 a Japanese mark can hang on a ragged line even
   // without compression. Newer Word requires justification.
@@ -243,6 +244,7 @@ export function paragraphStyle(
       legacy: styles.legacy,
       kinsoku,
       overflow,
+      overflowOff: allowHang && overflowOff,
       hangJapanese,
       hangWestern: bodyText && (wordWrap || classicJapanese) && canHang,
       wholeWords: wordParagraph && wordWrap && styles.compatibilityMode >= 12,
