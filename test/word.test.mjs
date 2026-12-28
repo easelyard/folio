@@ -4285,8 +4285,9 @@ test('Word distributes shaped Latin clusters without splitting ligatures or acce
     const measure = proto.measureText
     proto.measureText = function (text) {
       const result = measure.call(this, text)
+      // Give only the simulated face consistent widths for availability probes too.
+      if (!this.font.includes('Folio Test')) return result
       const letters = text.replaceAll('\u0301', '')
-      if (!/^[oficetl.A]+$/.test(letters)) return result
       const em = Number(/([\d.]+)px/.exec(this.font)[1])
       let units = letters.length / 2
       if (this.textRendering !== 'optimizeSpeed') {
