@@ -1024,6 +1024,69 @@ test('PowerPoint tables let Japanese stops hang when the preceding text fits', a
   assert.deepEqual(layout('東西南北春夏・秋冬季節行'), [['東西南北春', '夏・秋冬季節', '行'], 36])
 })
 
+test('PowerPoint tables distribute characters after wrapping and justify by run language', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const node = slideNode
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      let width = 0
+      for (const ch of text) width += ch === ' ' ? 0.25 : ch.charCodeAt(0) < 128 ? 0.504 : 1
+      return { width: size * width }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const face = { typeface: 'Example Sans' }
+  const run = (text, lang = 'en-US') =>
+    node('r', {}, node('rPr', { lang, sz: '1000' }, node('latin', face), node('ea', face)), {
+      ...node('t'),
+      textContent: text,
+    })
+  const positions = (algn, ...content) => {
+    const body = node('txBody', {}, node('p', {}, node('pPr', { algn }), ...content))
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+    const doc = {
+      documentElement: {
+        namespaceURI: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+      },
+    }
+    const cell = { ...node('tcPr'), ownerDocument: doc }
+    const { rows } = layoutText(
+      { c, theme: { fonts: new Map() }, bodies: [body], styles: [], cell, width: 80, wrap: true },
+      1,
+    )
+    return rows.map((row) => {
+      let x = row.left
+      return row.runs.map((r) => {
+        const start = Math.round(x * 75) / 100
+        x += r.width
+        return start
+      })
+    })
+  }
+  const ja = 'ja-JP'
+  // Twelve Latin advances round from 5.04 pt to 5 pt each. A Japanese
+  // run after a break must still leave them on one 60 pt line.
+  assert.deepEqual(positions('l', run('A'.repeat(12)), node('br'), run('春', ja)), [[0], [0]])
+  assert.deepEqual(positions('dist', run('春', ja), run('AB')), [[0, 30, 55]])
+  assert.deepEqual(positions('dist', run('A')), [[27.5]])
+  assert.deepEqual(positions('just', run('AB CD', ja), node('br'), run('EF', ja)), [
+    [0, 13.75, 27.5, 41.25, 55],
+    [0],
+  ])
+  assert.deepEqual(positions('just', run('AB'), run('秋冬', ja), node('br'), run('EF')), [
+    [0, 25, 50],
+    [0],
+  ])
+  assert.deepEqual(positions('just', run('AB'), node('br'), run('CD')), [[25], [0]])
+  assert.deepEqual(positions('just', run('AB CCCCCCCCCCC')), [[0], [0]])
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

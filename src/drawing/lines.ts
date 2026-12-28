@@ -2,7 +2,7 @@ import { bidiScript } from '../render/bidi.js'
 import { orderLine } from './bidi.js'
 import { readyFont } from '../fonts/ready.js'
 import { yaheiMarks } from '../fonts/romanAdvances.js'
-import { prepareRomanWidths, romanMark } from './tokenMetrics.js'
+import { measureToken, tokenKerning, prepareRomanWidths, romanMark } from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import {
@@ -245,7 +245,7 @@ function wrapParagraph(
       if (!row.runs.length) row.height = breakSize
       // The binary reader synthesizes a size-only break without mark formatting.
       if (r.namespaceURI) closeLine(row, mark)
-      if (list.reverse) row.manualBreak = true
+      if (list.reverse || frame.cell) row.manualBreak = true
       newline()
       continue
     }
@@ -277,7 +277,10 @@ function wrapParagraph(
     const { alias, embedded, family, name } = latin.font.identity
     const regular = !latin.shift && latin.caps !== 'small'
     const plainFace = regular && !alias && !embedded && !latin.font.spacing
-    const simple = plain && (!marks || plainFace)
+    // A Japanese glyph elsewhere in a table paragraph leaves its
+    // Latin advances on the same master-unit grid, even across breaks.
+    const mixedCell = !!frame.cell && simpleJapanese && /[ -~]/.test(content)
+    const simple = (plain || mixedCell) && (!marks || plainFace)
     const device =
       presentation ||
       (simple &&
@@ -525,12 +528,73 @@ function trimLine(line: Row, keepHighlight: boolean) {
   return trailing
 }
 
+// PowerPoint distributes every character. Justified lines also open
+// gaps on either side of East Asian language runs, even in Latin text.
+function justifyCell(
+  frame: TextFrame,
+  line: Row,
+  advances: Map<string, GlyphWidths>,
+  extra: number,
+  dist: boolean,
+) {
+  const spaceStretch = (r: Run) => (r.text === ' ' ? Math.max(0, r.font.size / 2 - r.width) : 0)
+  const runs: Run[] = []
+  const gaps: Run[] = []
+  let spaceAdjustment = 0
+  // Keep each word intact until after wrapping. Retain the advance of
+  // its last pair, including kerning across formatting boundaries.
+  for (const run of line.runs) {
+    // Nominal glyphs already combine ligatures and retain their
+    // expanded search text when measured one at a time.
+    const text = (run.nominal && run.displayText) ?? run.text
+    if ((!dist && !run.characterGaps) || text.length < 2 || !romanText.test(text)) {
+      runs.push(run)
+      continue
+    }
+    const widths = run.font.kerning ? advances.get(run.font.face) : undefined
+    let remaining = run.width
+    let previous: Run | undefined
+    let offset = 0
+    for (const ch of text) {
+      const style = run.nominal ? { ...run, nominal: run.nominal.subarray(offset++) } : run
+      const glyph = measureToken(frame.c, ch, style, false, false, widths)
+      if (previous) {
+        previous.width += tokenKerning(frame, previous, glyph, widths)
+        remaining -= previous.width
+      }
+      runs.push(glyph)
+      previous = glyph
+    }
+    previous!.width = remaining
+  }
+  if (line.highlightRuns)
+    line.highlightRuns = [...runs, ...line.highlightRuns.slice(line.runs.length)]
+  line.runs = runs
+  for (let i = 0; i < runs.length - 1; i++) {
+    const run = runs[i]
+    if (dist || run.characterGaps || runs[i + 1].characterGaps || /^\s+$/.test(run.text))
+      gaps.push(run)
+    spaceAdjustment += spaceStretch(run)
+  }
+  if (!gaps.length) {
+    if ((dist || line.manualBreak) && runs.length) line.left += extra / 2
+    return
+  }
+  // Internal spaces take half an em before distributing the surplus.
+  const fraction = spaceAdjustment > extra ? extra / spaceAdjustment : 1
+  const gap = Math.max(0, extra - spaceAdjustment) / gaps.length
+  for (const run of gaps) run.width += spaceStretch(run) * fraction + gap
+  line.width += extra
+}
+
 function alignLine(
+  frame: TextFrame,
   line: Row,
   align: string,
   width: number,
   last: boolean,
   trailing: number,
+  cellAdvances: Map<string, GlyphWidths> | undefined,
   rtlMargin?: number,
   keepBlanks = false,
   space?: { left: number; right: number },
@@ -547,6 +611,11 @@ function alignLine(
   const shift = align === 'ctr' ? extra / 2 : align === 'r' ? extra : 0
   line.left += shift
   if (extra > 0 && (align === 'dist' || (align === 'just' && !last))) {
+    if (
+      cellAdvances &&
+      !line.runs.some((r) => r.text === '\t' || r.rtlLanguage || bidiScript.test(r.text))
+    )
+      return justifyCell(frame, line, cellAdvances, extra, align === 'dist')
     const spaces = line.runs.filter((r) => /^\s+$/.test(r.text))
     const gaps = spaces.length && align !== 'dist' ? spaces : line.runs.slice(0, -1)
     for (const r of gaps) r.width += extra / gaps.length
@@ -812,11 +881,13 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       const trailing = trimLine(line, horizontal && !!frame.output)
       if (slideMetrics && horizontal && frame.output) orderLine(frame, line, list.rtl)
       alignLine(
+        frame,
         line,
         align,
         width - right - separator - (centeredEquation ? size * 0.224 : 0),
         line === lines.at(-1),
         trailing,
+        frame.cell && !list.rtl && !hasEquation ? advances : undefined,
         list.reverse ? right : undefined,
         presentation && !frame.wrap && align === 'ctr',
         space,

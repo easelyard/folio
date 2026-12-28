@@ -58,6 +58,7 @@ export type Run = {
   brush?: CanvasGradient | CanvasPattern | string
   upright?: boolean
   verticalOrigin?: { across: number; baseline: number }
+  characterGaps?: boolean
   eastScript?: string
   kernFace?: string
   stopFace?: string
@@ -578,6 +579,8 @@ export function runFormat(
         output && brush && !rowGradient
           ? paint(output, theme, brush, w, h, undefined, true)
           : undefined,
+      // The primary language controls spacing even when altLang selects another face.
+      characterGaps: cell && !!eastLanguage(prop(rs, 'lang')),
       eastScript: ea ? script : undefined,
       stopFace: keepStop ? kernFace : undefined,
       kernFace: kanaThreshold > 0 && scaled >= kanaThreshold ? kernFace : undefined,
