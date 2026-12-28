@@ -165,6 +165,7 @@ export function paragraphStyle(
       ? get(single, 'rPr')
       : undefined
   const wordSpacing: 'classic' | 'modern' = classicJapanese ? 'classic' : 'modern'
+  const classicSpaces = !styles.legacy && (classicJapanese || !styles.compatibilityMode)
   const metrics = {
     vertical: !!vertical,
     sideways: vertical === 'sideways' && !styles.legacy,
@@ -180,6 +181,15 @@ export function paragraphStyle(
     align,
     hangClosing,
     compress: adjustJapanese,
+    classicWords:
+      simple &&
+      body &&
+      !vertical &&
+      !styles.balanceWidths &&
+      !westernLayout &&
+      classicSpaces &&
+      !punctuationSpacing &&
+      justified,
     // In modern justified text, word spaces and automatic script gaps
     // can change independently of punctuation compression.
     mixedWords:
@@ -244,7 +254,7 @@ export function paragraphStyle(
       noPunctuationKerning: styles.noPunctuationKerning,
       compressKana: !styles.legacy && styles.compressKana,
       classicJapanese,
-      classicSpaces: !styles.legacy && (classicJapanese || !styles.compatibilityMode),
+      classicSpaces,
       legacy: styles.legacy,
       kinsoku,
       overflow,

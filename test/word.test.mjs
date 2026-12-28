@@ -2182,6 +2182,43 @@ test('Word fits Western spaces within modern justified Han lines without punctua
   assert.ok(Math.abs(gap - 13.08) < 0.05)
 })
 
+test('Word shares classic Han justification across cells and preserves initial spaces', async (t) => {
+  const page = await openPage(t)
+  const p = (
+    text,
+    width,
+    align = 'both',
+  ) => `<w:p><w:pPr><w:jc w:val="${align}"/><w:ind w:right="${(160 - width) * 20}"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic" w:hint="eastAsia"/>
+    <w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/>
+   </w:rPr><w:t xml:space="preserve">${text}天地</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="doNotCompress"/>
+   <w:compat><w:useFELayout/></w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('山川田木林\u3000春夏秋冬', 130)}
+    ${p('  山川田木林春夏秋冬', 130)}
+    ${p('山川田木林AB CD春夏秋冬', 147)}
+    ${p('山川田木林(AB CD)春夏秋冬', 160, 'distribute')}
+    <w:sectPr><w:pgSz w:w="4640" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const rows = textLines(items)
+  const x = (i, text) =>
+    (rows[i].find((item) => item.text.startsWith(text)).x - rows[i][0].x) * 0.75
+  // Ten points are shared over nine intervals including the full-width space.
+  assert.equal(selected(rows[0]), '山川田木林\u3000春夏秋冬')
+  assert.ok(Math.abs(x(0, '春') - 78.67) < 0.15)
+  assert.ok(Math.abs(x(2, '山') - 12) < 0.15)
+  // Three points go entirely to the two script gaps. Distribution
+  // instead shares ten points across all fifteen character intervals.
+  assert.ok(Math.abs(x(4, '春') - 99) < 0.15)
+  assert.ok(Math.abs(x(6, 'B') - 76.67) < 0.15)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

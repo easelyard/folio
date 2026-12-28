@@ -71,17 +71,19 @@ export function lineBuilder(
   }
   const { compress, overflow, wrapWords, kinsoku, balanceWidths, legacy } = style.wrapping
   const { classicJapanese, punctuationSpacing, hangJapanese } = style.wrapping
-  // In classic uncompressed Chinese text automatic DE/DN spaces cannot
+  // In classic uncompressed text automatic DE/DN spaces cannot
   // shrink. A justified line can still double their width.
   const rules = lineBreakRules(style)
   const { classicUncompressed, noBreak, classicXml, compressJapanese, hangLatin } = rules
   const expandGaps = classicUncompressed && align === 'both'
+  const classicGap = (font: Font) => !!(font.chinese && font.markScript)
   const adjustsGap = (font: Font) =>
     adjustJapanese
       ? font.japanese ||
         (classicJapanese && font.markScript) ||
         ((balanceWidths || mixedWords) && font.chinese)
-      : expandGaps && font.chinese && font.markScript
+      : (expandGaps && classicGap(font)) ||
+        (metrics.classicWords && (font.chinese || font.japanese))
   // In a classic East Asian face, Western words still use the
   // half-cell space even before the first ideograph on the line.
   const cellWords = (font: Font) =>
@@ -445,7 +447,16 @@ export function lineBuilder(
     if (cursor.provisional < 0 && cursor.x > end)
       cursor.x -= fitSubstitutes(cursor.items, cursor.x - end)
     cursor.provisional = 0
-    if (expandGaps && cursor.items.some((item) => item.kind === 'text' && item.autoGap))
+    // Preserve the separate Chinese punctuation rules. A script gap
+    // in a classic Han line alone does not enable compression.
+    if (
+      expandGaps &&
+      cursor.items.some((item, i) => {
+        if (item.kind !== 'text' || !item.autoGap) return false
+        const prior = cursor.items[i - 1]
+        return classicGap(item.font) || (prior?.kind === 'text' && classicGap(prior.font))
+      })
+    )
       layout = { ...layout, compress: true }
     const line = finishLine(
       cursor.items,

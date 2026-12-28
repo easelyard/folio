@@ -31,6 +31,7 @@ interface LineMetrics {
   legacy?: boolean
   balanceWidths?: boolean
   mixedWords?: boolean
+  classicWords?: boolean
   wordSpacing?: 'classic' | 'modern'
   rule: string
   grid: number
@@ -692,16 +693,32 @@ export function finishLine(
   // Leading balanced spaces are indentation. A space following a
   // reference, like an interword space, stays in the justified field.
   if (justify && metrics.balanceWidths && align === 'both' && !start) start = afterSpaces(items)
-  const japanese =
-    metrics.compress &&
-    visible > start &&
+  // Classic justification treats a full-width space as an ordinary
+  // ideographic cell. Initial Western spaces are indentation.
+  const classic =
+    metrics.classicWords &&
+    justify &&
+    used < end &&
+    !start &&
     items.some(
       (item, i) =>
-        i >= start &&
         i < visible &&
-        item.kind === 'text' &&
-        (item.font.japanese || item.font.chinese),
+        plainText(item) &&
+        (item.font.chinese || item.font.japanese) &&
+        /\p{Script=Han}/u.test(item.text),
     )
+  if (classic) start = afterSpaces(items)
+  const japanese =
+    classic ||
+    (metrics.compress &&
+      visible > start &&
+      items.some(
+        (item, i) =>
+          i >= start &&
+          i < visible &&
+          item.kind === 'text' &&
+          (item.font.japanese || item.font.chinese),
+      ))
   let extra = Math.max(0, end - used)
   // Balanced distribution expands spaces before letters. Allow this
   // even on a Western line, after the breaker has chosen whole words.
@@ -719,12 +736,19 @@ export function finishLine(
     visible > 0 &&
     items.every((item) => distributable(item) && !item.font.spacing)
   const mixed = japanese && metrics.mixedWords
-  if (mode && (western || japanese)) {
-    for (let i = 0; i < visible; i++) {
+  if (classic || (mode && (western || japanese))) {
+    for (let i = start; i < visible; i++) {
       const item = items[i]
-      if (item.kind === 'text' && item.text === ' ' && distributable(item) && !item.font.spacing)
+      if (item.kind === 'text' && item.text === ' ' && distributable(item) && !item.font.spacing) {
+        // Classic proportional spaces expand to the face's average
+        // advance. Fixed Asian and balanced spaces use half a cell.
+        const average =
+          classic && !item.font.eastAsianCell
+            ? (measurement?.scriptAverage(item.font, true) ?? 0)
+            : 0.5
         item.spaceStretch ??=
-          mode === 'modern' ? item.width / 2 : Math.max(0, item.font.size / 2 - item.width)
+          mode === 'modern' ? item.width / 2 : Math.max(0, item.font.size * average - item.width)
+      }
     }
   }
   // A Western prefix can tighten once the line includes Asian text.
@@ -859,6 +883,13 @@ export function finishLine(
       const word = items[i + 1]
       const prior = items[i]
       if (!plainText(prior) || !plainText(word)) continue
+      if (classic) {
+        // The first separator shares one interval with its Western
+        // word. Subsequent spaces participate independently.
+        if (westernWord.test(prior.text) && (word.text === ' ' || westernWord.test(word.text)))
+          (joined ??= new Set()).add(i)
+        continue
+      }
       if (mixed) {
         // Automatic script gaps and spaces are already expanded.
         // Give adjacent Asian cells their 1/64-em allowance before
