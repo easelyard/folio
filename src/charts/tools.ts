@@ -1,4 +1,6 @@
 import { layoutAdvance, measureAdvance, paintAdvance } from '../render/advances.js'
+import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
+import { missingAsian } from '../fonts/wordAsianWidths.js'
 import { missingLatinWidths } from '../fonts/latinWidths.js'
 import { browserTextCell, documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import {
@@ -17,6 +19,7 @@ import {
   drawingFace,
   eastLanguage,
   localCjkFallback,
+  japaneseFamily,
   scriptFor,
 } from '../fonts/family.js'
 import { attr, get, num, type NodeRef } from '../container/package.js'
@@ -251,13 +254,54 @@ export function chartContext(
     if (!theme.fonts || font.kerning === undefined) return
     const { name, bold, italic } = font.identity
     const key = font.kerning + (Number(bold) * 2 + Number(italic)) + ':' + name
-    if (!advances.has(key))
-      advances.set(key, missingLatinWidths(font.identity, theme.fonts, font.kerning !== 'none'))
+    if (!advances.has(key)) {
+      const latin = missingLatinWidths(font.identity, theme.fonts, font.kerning !== 'none')
+      // Unkerned ticks may use a Japanese face for their Latin letters.
+      const names =
+        worksheet &&
+        !latin &&
+        !font.identity.alias &&
+        !font.identity.embedded &&
+        font.kerning === 'none'
+          ? japaneseFamily(name)
+          : undefined
+      const regular = names && japaneseWidths.get(names[0])
+      const table = bold ? regular?.bold : regular
+      advances.set(
+        key,
+        names && table && missingAsian(font.identity, theme.fonts, names[0], names[1])
+          ? { em: 256, units: (ch: string) => japaneseAdvance(ch, table), pair: undefined }
+          : latin,
+      )
+    }
     return advances.get(key)
   }
-  function designWidth(text: string, selected: MeasuredFont) {
+  function designWidth(text: string, selected: MeasuredFont): number | undefined {
     const widths = nominal(selected)
-    if (!widths || /[^\x20-\x7e]/.test(text)) return
+    if (!widths) return
+    if (/[^ -~]/.test(text)) {
+      // Mixed worksheet labels retain the missing Latin cut's advances.
+      // The browser still shapes each CJK run. Keep combining sequences,
+      // selectors and other scripts intact on the ordinary shaping path.
+      if (
+        !worksheet ||
+        text.length > 4096 ||
+        !/[ -~]/.test(text) ||
+        !/^[ -~※\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff60]*$/u.test(text)
+      )
+        return
+      const runs = text.match(/[ -~]+|[^ -~]+/g)
+      if (!runs || runs.length > 64) return
+      let advance = 0
+      for (const run of runs) {
+        const width = /^[ -~]/.test(run)
+          ? designWidth(run, selected)
+          : measureAdvance(layout, run, selected).advance
+        if (width === undefined) return
+        advance += width
+      }
+      return advance
+    }
     let em = 0
     for (let i = 0; i < text.length; i++) {
       const units = widths.units(text[i])

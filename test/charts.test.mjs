@@ -361,7 +361,8 @@ test('Office hosts paint worksheet labels, live ChartEx plots and packaged previ
     </xdr:wsDr>`),
     'plot.xml':
       strToU8(`<chartSpace xmlns="${chart}" xmlns:x="http://schemas.microsoft.com/office/drawing/2012/chart">
-      <chart><plotArea><barChart><barDir val="bar"/><varyColors val="0"/><ser>
+      <chart><title><tx><rich><p><r><t>Harbor</t></r></p></rich></tx></title>
+      <plotArea><barChart><barDir val="bar"/><varyColors val="0"/><ser>
       <spPr><solidFill><srgbClr val="1B5490"/></solidFill></spPr>
       <dLbls><dLbl><idx val="1"/><dLblPos val="outEnd"/></dLbl><dLblPos val="inEnd"/>
       <showVal val="1"/><extLst><ext><x:showDataLabelsRange val="1"/></ext></extLst></dLbls>
@@ -424,10 +425,11 @@ test('Office hosts paint worksheet labels, live ChartEx plots and packaged previ
     },
     { module: outputFiles[0].text, cases },
   )
-  assert.deepEqual(sheet.text, ['8, 5', '4, 5'])
+  assert.deepEqual(sheet.text, ['Harbor', '8, 5', '4, 5'])
+  assert.equal(sheet.heading, 24)
   const [{ left, right }] = sheet.boxes
   assert.ok(Math.abs(left * 0.75 - 11) < 1)
-  assert.ok(sheet.labels[0][1] < right && sheet.labels[1][0] > right)
+  assert.ok(sheet.labels[1][1] < right && sheet.labels[2][0] > right)
   for (const { text, boxes } of [flow, funnel, tree]) {
     assert.ok(text.includes('Harbor'))
     assert.equal(boxes[3].area, 0)

@@ -146,7 +146,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const text = rich || pieces.join(stacked ? '\n' : (separator ?? ', '))
     const rp = settings.map((n) => get(n, 'txPr', 'p', 'pPr', 'defRPr')).find(Boolean)
     if (!text || (!slice && (x < l - size || x > r + size || y < t - size || y > b + size))) return
-    const n = num(rp, 'sz', (bar ? size : Math.min(12, size)) * 75) / 75
+    const n = num(rp, 'sz', (ctx.worksheet ? size : Math.min(12, size)) * 75) / 75
     const foreground = color(get(rp, 'solidFill'), theme, ink)
     let lines = text.split(/\r\n?|\n/, 64)
     const measured = !!bar || !!flat
@@ -198,7 +198,10 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
     }
     if (slice) {
-      const pos = g.type === 'doughnut' ? 'ctr' : (attr(pick('dLblPos'), 'val') ?? 'bestFit')
+      const pos =
+        g.type === 'doughnut'
+          ? 'ctr'
+          : (attr(pick('dLblPos'), 'val') ?? (ctx.worksheet ? 'outEnd' : 'bestFit'))
       const widths = lines.map((line) => Math.min(maxWidth, measure(line)))
       const span = Math.max(...widths)
       // The slide label frame adds three points on each horizontal
