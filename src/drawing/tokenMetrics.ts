@@ -144,15 +144,22 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
     }
 }
 
-// Worksheet glyphs in an uncovered East Asian slot use a separate
-// line cell. The serif fallback adds one design unit for bold. Keep
-// the requested face and language for paint and diagnostics.
-const worksheetWide = /^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
-function worksheetCjk(run: Run, fonts: ReadonlyMap<string, string>) {
+// Leave caller-supplied, covered and unconfirmed East Asian slots
+// alone. Keep the requested face for paint and diagnostics.
+const cjkWide = /^[\u3000-\u301fぁ-ゖゝゞァ-ヾ\u3400-\u9fff\uf900-\ufaff\uff01-\uff5e]$/u
+function fallbackCjk(run: Run, fonts: ReadonlyMap<string, string>, host: 'table' | 'worksheet') {
   const { identity } = run.font
-  const { name, family, bold } = identity
-  if (run.eastScript === 'Hang' || run.eastScript === 'Hant') return
-  const western = /^(Arial|Calibri|Aptos|Times New Roman)$/i.test(name.trim())
+  const { name, family } = identity
+  if (
+    identity.alias ||
+    identity.embedded ||
+    run.eastScript === 'Hant' ||
+    (host === 'worksheet' && run.eastScript === 'Hang')
+  )
+    return
+  const western =
+    /^(Arial|Calibri|Aptos|Times New Roman)$/i.test(name.trim()) ||
+    (host === 'table' && /^(Courier New|Segoe UI)$/i.test(name.trim()))
   if (!western && (family || textCell(identity))) return
   const cells = documentCells(fonts)
   const serif = family === 'Times New Roman'
@@ -169,10 +176,28 @@ function worksheetCjk(run: Run, fonts: ReadonlyMap<string, string>) {
     (!western && !cells.missingLatin(identity))
   )
     return
+  return fallback
+}
+
+// Tables align the ink of an uncovered slot inside the line established
+// by the authored font. Base alignment and the row pitch stay unchanged.
+export function tableCjkCell(run: Run, fonts?: ReadonlyMap<string, string>) {
+  if (!fonts || run.shift || run.cellFont || !cjkWide.test(run.text)) return
+  const family = fallbackCjk(run, fonts, 'table')
+  return family && sourceMetrics[family]
+}
+
+// Worksheet glyphs in an uncovered slot use a separate line cell.
+// The serif fallback adds one design unit for bold.
+function worksheetCjk(run: Run, fonts: ReadonlyMap<string, string>) {
+  const fallback = fallbackCjk(run, fonts, 'worksheet')
+  if (!fallback) return
+  const serif = fallback === 'SimSun'
+  const { bold } = run.font.identity
   run.cellFont = { ...run.font, identity: fontIdentity(fallback) }
   run.worksheetWidths = true
   const em = serif && bold ? 257 / 256 : 1
-  run.substituteWidths = { nominal: (ch) => (worksheetWide.test(ch) ? em : 0), steps: new Map() }
+  run.substituteWidths = { nominal: (ch) => (cjkWide.test(ch) ? em : 0), steps: new Map() }
 }
 
 // Excel isolates unkerned Latin glyphs and Japanese glyphs. Use
@@ -234,7 +259,7 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run, asian = false
         units(ch) {
           if (table) return japaneseAdvance(ch, table) * (em / 256)
           if (/^[ -~]$/.test(ch)) return 128
-          return worksheetWide.test(ch) ? 256 : 0
+          return cjkWide.test(ch) ? 256 : 0
         },
       },
       false,

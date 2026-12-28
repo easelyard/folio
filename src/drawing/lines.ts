@@ -2,7 +2,13 @@ import { bidiScript } from '../render/bidi.js'
 import { orderLine } from './bidi.js'
 import { readyFont } from '../fonts/ready.js'
 import { yaheiMarks } from '../fonts/romanAdvances.js'
-import { measureToken, tokenKerning, prepareRomanWidths, romanMark } from './tokenMetrics.js'
+import {
+  measureToken,
+  tokenKerning,
+  prepareRomanWidths,
+  romanMark,
+  tableCjkCell,
+} from './tokenMetrics.js'
 import { lineBuilder } from './wrapping.js'
 import { measureBounds } from '../render/advances.js'
 import {
@@ -644,7 +650,9 @@ function alignFonts(frame: TextFrame, line: Row, align: 't' | 'ctr' | 'b', pitch
   for (const run of line.runs) {
     const { identity, face, size } = run.cellFont ?? run.font
     const cell =
-      textCell(metricFace(identity)) ?? fallbackCell(frame.theme.fonts, identity, face, null)
+      (frame.cell ? tableCjkCell(run, frame.theme.fonts) : undefined) ??
+      textCell(metricFace(identity)) ??
+      fallbackCell(frame.theme.fonts, identity, face, null)
     if (!cell) continue
     const ascent = size * cell.ascent
     const descent = size * (cell.leading - cell.ascent)

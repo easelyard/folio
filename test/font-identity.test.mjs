@@ -1087,6 +1087,62 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
   assert.deepEqual(positions('just', run('AB CCCCCCCCCCC')), [[0], [0]])
 })
 
+test('PowerPoint tables align East Asian fallback ink inside the authored line', async (t) => {
+  const { host, layoutText } = await loadFonts()
+  const node = slideNode
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      const alternate = this.font.endsWith('monospace') || this.font.endsWith('JP", serif')
+      return { width: size * text.length * (alternate ? 0.75 : 1) }
+    },
+  }
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+  })
+  const cell = {
+    ...node('tcPr'),
+    ownerDocument: {
+      documentElement: {
+        namespaceURI: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+      },
+    },
+  }
+  const layout = (typeface, fontAlgn, text = '春夏', fonts = new Map()) => {
+    const rp = node(
+      'rPr',
+      { lang: 'ja-JP', sz: '1000' },
+      node('latin', { typeface }),
+      node('ea', { typeface }),
+    )
+    const run = node('r', {}, rp, { ...node('t'), textContent: text })
+    const body = node('txBody', {}, node('p', {}, node('pPr', { fontAlgn }), run))
+    const { rows, y } = layoutText(
+      { c, theme: { fonts }, bodies: [body], styles: [], cell, width: 200, wrap: true },
+      1,
+    )
+    assert.equal(rows.length, 1)
+    assert.equal(y, 16)
+    const row = rows[0]
+    assert.equal(row.runs[0].font.identity.name, typeface)
+    return Math.round((row.top - row.runs[0].shift) * 75)
+  }
+  // Hundredths of a point from the top of a 12 pt line. Base alignment
+  // still uses the requested face. A supported slot needs no fallback.
+  assert.equal(layout('Arial', 't'), 1058)
+  assert.equal(layout('Arial', 'ctr'), 998)
+  assert.equal(layout('Arial', 'b'), 955)
+  assert.equal(layout('Arial', 'base'), 972)
+  assert.equal(layout('Times New Roman', 't'), 859)
+  assert.equal(layout('Arial', 't', 'A'), 905)
+  assert.equal(layout('Yu Gothic', 't'), 985)
+  assert.equal(layout('Arial', 't', '春', new Map([['arial', 'Yu Gothic']])), 985)
+  assert.equal(layout('Arial', 't', '春', new Map([['microsoft yahei', 'Private']])), 905)
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }
