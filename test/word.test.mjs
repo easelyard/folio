@@ -2929,6 +2929,58 @@ test('Word shares a bearing between adjacent full-width curly quotes by language
     assert.ok(Math.abs(widths[i] - expected) < 0.3, `Quote line ${i} measured ${widths[i]} pt`)
 })
 
+test('Word lays out bidirectional runs across style changes in logical reading order', async (t) => {
+  const page = await openPage(t)
+  const r = (text, rtl = true) => `<w:r><w:rPr>
+ <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
+ <w:sz w:val="24"/><w:szCs w:val="24"/>${rtl ? '<w:rtl/>' : ''}
+ </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const p = (content, jc = '', bidi = true) => `<w:p><w:pPr>${bidi ? '<w:bidi/>' : ''}
+ <w:ind w:start="480" w:end="160" w:firstLine="220"/>
+ ${jc ? '<w:jc w:val="' + jc + '"/>' : ''}</w:pPr>${content}</w:p>`
+  const arabic = r('مرحبا بالعالم')
+  const mixed = r('שלום ') + r('Test ', false) + r('42', false) + r(' עולם')
+  const split = r('שלום') + r(' (') + r('ID') + r('-') + r('42') + r(') ') + r('עולם')
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ ${p(arabic)}${p(arabic, 'end')}${p(arabic, 'center')}
+ ${p(mixed)}${p(mixed, '', false)}${p(split)}${p(r('(לימוד) 7.25%'))}
+ <w:sectPr><w:pgSz w:w="5840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const { items, compact, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const c = canvas.getContext('2d')
+    const compact = await file.renderPage(0, canvas, { compact: true })
+    const ink = []
+    c.fillText = (s) => ink.push([s, c.direction, c.textAlign])
+    return { items: await file.renderPage(0, canvas), compact, ink }
+  })
+  assert.deepEqual(items, compact)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [
+    ...Array(3).fill('مرحبا بالعالم'),
+    'שלום Test 42 עולם',
+    'שלום Test 42 עולם',
+    'שלום (ID-42) עולם',
+    '(לימוד) 7.25%',
+  ])
+  const [[start], [end], [center], rtl, ltr, styled] = lines
+  // The 220 pt text area has a 35 pt start indent on the first line
+  // and an 8 pt end indent. The right edge is at 256 pt on the page.
+  assert.equal(Math.round((start.x + start.width) * 0.75), 221)
+  assert.equal(Math.round(end.x * 0.75), 44)
+  assert.equal(Math.round((2 * center.x + center.width) * 0.75), 265)
+  const visual = (line) => selected(line.toSorted((a, b) => a.x - b.x))
+  assert.equal(visual(rtl), ' עולםTest 42שלום ')
+  assert.equal(visual(ltr), 'שלום Test 42 עולם')
+  assert.equal(visual(styled), 'עולם) ID-42 (שלום')
+  assert.ok(
+    ink.some(([s, dir, align]) => s === '(לימוד) 7.25%' && dir === 'rtl' && align === 'left'),
+  )
+  assert.ok(ink.some(([s, dir]) => s.includes('Test') && dir === 'ltr'))
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

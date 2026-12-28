@@ -104,6 +104,7 @@ export function lineBuilder(
   const lines: Line[] = []
   const cursor = { items: [] as Item[], x: left + (label ? 0 : first), top: 0, provisional: 0 }
 
+  const rtl = style.bidi && !metrics.vertical
   const margin = end
   let band: ReturnType<DrawingBands>
   let span = 0
@@ -117,7 +118,24 @@ export function lineBuilder(
   }
   function startBand(minimum = 0) {
     const indent = lines.length || label ? 0 : first
-    band = bands?.(lines.length, cursor.top, style.left, margin, minimum ? minimum + indent : 0)
+    const width = margin + style.right
+    band = bands?.(
+      lines.length,
+      cursor.top,
+      rtl ? style.right : style.left,
+      rtl ? width - style.left : margin,
+      minimum ? minimum + indent : 0,
+    )
+    // Drawing exclusions are physical. Visit the rightmost span first
+    // and keep the line fitter in logical coordinates throughout.
+    if (rtl && band) {
+      band.spans.reverse()
+      for (const span of band.spans) {
+        const left = width - span.right
+        span.right = width - span.left
+        span.left = left
+      }
+    }
     span = 0
     // A full-width drawing can exhaust the remaining page before
     // the next text line. Keep the anchor on the current page.
@@ -504,6 +522,7 @@ export function lineBuilder(
       breakFont,
       measurement,
       align === 'distribute' && !style.bidi && !metrics.vertical,
+      rtl ? (band ? margin : end) + style.right : undefined,
     )
     markerFont = undefined
     // Finish alignment in each range separately, then merge their

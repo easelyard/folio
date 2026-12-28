@@ -115,9 +115,9 @@ export function paragraphBox(
     p.parentElement?.matches('body,hdr,ftr')
   const overhang = bordered || legacyRule ? paragraphOverhang : 0
   // A hanging first line can widen the area enclosed by the border.
-  const x =
-    bounds.left + (bordered ? Math.min(0, bounds.first) : 0) - padding(rules.left) - overhang
-  const span = Math.max(0, bounds.right + padding(rules.right) + overhang - x)
+  const hanging = bordered ? Math.max(0, -bounds.first) : 0
+  const x = bounds.left - (rtl ? 0 : hanging) - padding(rules.left) - overhang
+  const span = Math.max(0, bounds.right + (rtl ? hanging : 0) + padding(rules.right) + overhang - x)
   const first = lines.find((line) => !line.pageBreak)
   let last = lines.at(-1)
   for (let i = lines.length - 2; last?.pageBreak; i--) last = lines[i]

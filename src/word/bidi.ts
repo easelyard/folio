@@ -1,0 +1,165 @@
+import type { TextItem } from './characters.js'
+import type { Item } from './model.js'
+import type { Font } from './styles.js'
+import type { WordMeasure } from './typography.js'
+
+export const bidiScript =
+  /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
+
+// Reverse a range of advances about its own center. Only the physical
+// origins change. Painting and selection still visit the logical strings.
+function mirror(items: Item[], start: number, end: number) {
+  const last = items[end - 1]
+  const first = items[start]
+  const axis = first.x < last.x ? first.x + last.x + last.width : last.x + first.x + first.width
+  for (let i = start; i < end; i++) {
+    const item = items[i]
+    item.x = axis - item.x - item.width
+  }
+}
+
+// The browser can resolve mixed scripts, embedding controls and neutral
+// punctuation across style changes. Only relative order comes from the
+// isolated line. Advances and spacing still come from Word layout.
+function nativeOrder(words: TextItem[], rtl: boolean, measurement?: WordMeasure) {
+  if (!measurement || words.length > 256) return
+  const size = words.reduce((sum, item) => sum + item.text.length, 0)
+  if (size > 4096) return
+  const root = measurement.bidiRoot(128 + size + words.length * 8)
+  if (!root) return
+  const line = document.createElement('div')
+  try {
+    line.style.cssText =
+      'all:initial;display:block;width:max-content;white-space:pre;writing-mode:horizontal-tb;unicode-bidi:isolate;font:16px monospace'
+    line.style.direction = rtl ? 'rtl' : 'ltr'
+    const cells = words.map((item, i) => {
+      const span = document.createElement('span')
+      span.textContent = item.text
+      line.appendChild(span)
+      const gap = i ? item.x - words[i - 1].x - words[i - 1].width : 0
+      return { span, item, gap, x: 0 }
+    })
+    root.appendChild(line)
+    const edge = line.getBoundingClientRect()
+    if (!edge.width || !edge.height) return
+    for (const cell of cells) cell.x = cell.span.getBoundingClientRect().left
+    let x = words[0].x
+    cells.sort((a, b) => a.x - b.x)
+    for (const { item, gap } of cells) {
+      const ch = item.text.match(/[\p{L}\p{N}]/u)?.[0]
+      item.rtl = ch ? bidiScript.test(ch) && !/\p{N}/u.test(ch) : rtl
+      item.x = x + (rtl ? 0 : gap)
+      x += gap + item.width
+    }
+    return true
+  } catch {
+    return false
+  } finally {
+    line.remove()
+  }
+}
+
+// A style change interrupts Canvas shaping. Resolve the boundaries of
+// adjacent words using the implicit levels of UAX #9. The browser handles
+// the actual glyphs, joining, paired punctuation and controls inside a run.
+function words(items: Item[], start: number, end: number, rtl: boolean) {
+  const base = rtl ? 1 : 0
+  let strong = base,
+    previous = base,
+    pending = start
+  const levels = new Uint8Array(end - start)
+  for (let i = start; i <= end; i++) {
+    let level = base
+    if (i < end) {
+      const { text } = items[i] as TextItem
+      const letter = text.match(/[\p{L}\p{N}\u200e\u200f\u061c]/u)?.[0]
+      if (!letter) {
+        if (
+          i === start ||
+          levels[i - 1 - start] !== 2 ||
+          !/^[.,:/\u066b\u066c]$/u.test(text) ||
+          i + 1 === end ||
+          !/^\p{N}/u.test((items[i + 1] as TextItem).text)
+        )
+          continue
+        level = 2
+      } else if (/\p{N}/u.test(letter)) {
+        level = strong || base || bidiScript.test(letter) ? 2 : 0
+      } else {
+        strong = bidiScript.test(letter) && letter !== '\u200e' ? 1 : 0
+        level = strong || base * 2
+      }
+    }
+    // Numbers in a right-to-left context behave like R for adjacent
+    // neutral spaces. European digits after Latin letters behave like L.
+    const adjacent = strong && level === 2 ? 1 : level
+    if (pending < i)
+      levels.fill(previous === adjacent ? previous : base, pending - start, i - start)
+    if (i < end) levels[i - start] = level
+    previous = adjacent
+    pending = i + 1
+  }
+  // Each odd-level sequence changes direction, as do the left-to-right
+  // numbers and words nested inside it (L2).
+  for (let i = start; i < end; i++) {
+    const item = items[i] as TextItem
+    item.rtl = levels[i - start] === 1
+  }
+  for (let depth = 1; depth <= 2; depth++) {
+    for (let i = start; i < end; ) {
+      if (levels[i - start] < depth) {
+        i++
+        continue
+      }
+      const first = i++
+      while (i < end && levels[i - start] >= depth) i++
+      if (i > first + 1) mirror(items, first, i)
+    }
+  }
+}
+
+// w:bidi determines the paragraph origin. Within it each contiguous
+// group of matching w:rtl runs has its own base direction. A tab, list
+// label or drawing separates groups and follows the paragraph instead.
+export function positionBidi(
+  items: Item[],
+  width?: number,
+  marker?: Font,
+  measurement?: WordMeasure,
+) {
+  const text = (item: Item): item is TextItem =>
+    item.kind === 'text' && item.text !== '\t' && item.font !== marker
+  for (let i = 0; i < items.length; ) {
+    const start = i
+    const first = items[i++]
+    if (!text(first)) {
+      if (width !== undefined) first.x = width - first.x - first.width
+      continue
+    }
+    const { rtl } = first.font
+    let multiple = false
+    while (i < items.length) {
+      const next = items[i]
+      if (!text(next) || next.font.rtl !== rtl) break
+      multiple ||=
+        next.font !== first.font || Math.abs(items[i - 1].x + items[i - 1].width - next.x) > 0.001
+      i++
+    }
+    const last = items[i - 1]
+    const shift = width === undefined ? 0 : width - first.x - last.x - last.width
+    if (multiple) {
+      const group = items.slice(start, i) as TextItem[]
+      const right = group.some((item) => bidiScript.test(item.text))
+      const mixed =
+        right &&
+        group.some(
+          (item) =>
+            /[\p{N}\p{Bidi_Control}]/u.test(item.text) ||
+            (!bidiScript.test(item.text) && /\p{L}/u.test(item.text)),
+        )
+      if ((rtl || right) && !(mixed && nativeOrder(group, !!rtl, measurement)))
+        words(items, start, i, !!rtl)
+    }
+    if (shift) for (let j = start; j < i; j++) items[j].x += shift
+  }
+}

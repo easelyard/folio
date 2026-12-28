@@ -159,8 +159,11 @@ function drawRun(
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
     const inkX = x + (item.inkOffset ?? 0)
-    if (font.noLigatures) c.save()
+    const rtl = item.rtl ?? font.rtl
+    const scoped = font.noLigatures || rtl
+    if (scoped) c.save()
     try {
+      if (rtl) c.direction = 'rtl'
       if (font.noLigatures) c.textRendering = 'optimizeSpeed'
       if (text === '\t') {
         drawLeaders(paint, item, x, y + offset, w)
@@ -175,7 +178,7 @@ function drawRun(
         }
       } else host.paint(c, displayText(text, font), font, inkX, y + offset)
     } finally {
-      if (font.noLigatures) c.restore()
+      if (scoped) c.restore()
     }
     if (item.underlineSpans) {
       for (const [start, length] of item.underlineSpans)

@@ -190,6 +190,7 @@ function allowsScriptGap(font: Font) {
 // One font cache and work budget per document layout.
 export class WordMeasure {
   private budget = 1_000_000
+  private bidiBudget = 262144
   private activeFont?: Font
   private fontScale = 1
   private precise = false
@@ -216,6 +217,12 @@ export class WordMeasure {
     private readonly host?: FeatureHost,
   ) {
     this.c = standard
+  }
+
+  // Cap synchronous browser layout probes independently. Exhaustion
+  // leaves the same word-level ordering used in detached documents.
+  bidiRoot(cost: number) {
+    if ((this.bidiBudget -= cost) > 0) return this.host?.isolatedRoot()
   }
 
   private activate(font: Font, precise = false, simple = false) {

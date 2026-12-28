@@ -1,3 +1,4 @@
+import { bidiScript, positionBidi } from './bidi.js'
 import { characterBorders, runCell, type TextItem } from './characters.js'
 import { gbCell } from './fontSlots.js'
 import { punctuationMark } from './japanese.js'
@@ -13,13 +14,11 @@ import { plainText } from './wordBreaks.js'
 // spacing and justification advance the next cell without widening
 // the text or its selection. Paint one rule after its last run.
 function underlineRuns(items: Item[], end: number) {
-  const bidi =
-    /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
   const suppressed = [] as const
   const eligible = (item: Item): item is TextItem =>
     plainText(item) &&
     !!item.font.underlineScope &&
-    !bidi.test(item.text) &&
+    !bidiScript.test(item.text) &&
     item.text !== '\t' &&
     !item.field &&
     item.width > 0
@@ -100,6 +99,7 @@ export function finishLine(
   breakFont?: Font,
   measurement?: WordMeasure,
   distribute = false,
+  rtlWidth?: number,
 ): Line & { baseline: number } {
   const box = measureLine(input, metrics, last, marker, breakFont)
   const { height, baseline, underlined, decorated } = box
@@ -125,6 +125,11 @@ export function finishLine(
       underlineEnd = prior ? prior.x + prior.width : item.x
     }
   }
+  const bidi =
+    !metrics.vertical &&
+    (rtlWidth !== undefined ||
+      items.some((item) => item.kind === 'text' && (item.font.rtl || bidiScript.test(item.text))))
+  if (bidi) positionBidi(items, rtlWidth, marker, measurement)
   // Coalesce contiguous fragments with identical typography. Preserve real
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []
@@ -147,6 +152,7 @@ export function finishLine(
       item.kind === 'text' &&
       prev?.kind === 'text' &&
       item.font === prev.font &&
+      item.rtl === prev.rtl &&
       !(metrics.vertical && (columnCell.test(item.text) || columnCell.test(prev.text))) &&
       !item.font.vertical &&
       !adjusted &&
@@ -161,7 +167,8 @@ export function finishLine(
       !prev.field &&
       item.text !== '\t' &&
       prev.text !== '\t' &&
-      Math.abs(prev.x + prev.width - item.x) < 0.001
+      (Math.abs(prev.x + prev.width - item.x) < 0.001 ||
+        (bidi && Math.abs(item.x + item.width - prev.x) < 0.001))
     ) {
       // Fallback punctuation may be proportional or acquire contextual
       // half-width forms. Preserve measured origins inside the selection.
@@ -191,6 +198,7 @@ export function finishLine(
         spans.push({ start, end: start + text.length, x: prev.width, font })
         prev.caseSpans = spans
       } else if (spans) spans[spans.length - 1].end += text.length
+      if (bidi) prev.x = Math.min(prev.x, item.x)
       prev.text += item.text
       prev.width += item.width
     } else {

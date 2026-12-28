@@ -17,9 +17,8 @@ export class FeatureHost {
   private remaining = 4_194_304
   private readonly contexts = new Map<string, CanvasRenderingContext2D | undefined>()
 
-  context(settings: string) {
+  isolatedRoot() {
     if (this.blocked) return
-    if (this.contexts.has(settings)) return this.contexts.get(settings)
     try {
       if (!this.root) {
         if (
@@ -38,13 +37,26 @@ export class FeatureHost {
         this.root = host.attachShadow({ mode: 'closed' })
         document.body.appendChild(host)
       }
+
+      return this.root
+    } catch {
+      this.blocked = true
+    }
+  }
+
+  context(settings: string) {
+    if (this.blocked) return
+    if (this.contexts.has(settings)) return this.contexts.get(settings)
+    try {
+      const root = this.isolatedRoot()
+      if (!root) return
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
       // An inline canvas creates a line box that can load a pending default font.
       canvas.style.display = 'block'
       canvas.style.fontFeatureSettings = settings
       if (!canvas.style.fontFeatureSettings) return
-      this.root.appendChild(canvas)
+      root.appendChild(canvas)
       const c = canvas.getContext('2d') ?? undefined
       if (c) prepareText(c, 'alphabetic')
       this.contexts.set(settings, c)

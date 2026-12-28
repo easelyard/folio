@@ -608,8 +608,8 @@ export class Layout {
       }
     }
     paragraphBox(this.styles, p, props, lines, {
-      left,
-      right: width - right,
+      left: style.bidi ? right : left,
+      right: width - (style.bidi ? left : right),
       first: style.first,
       gridFit: !!style.gridFit,
       ...style.pagination,

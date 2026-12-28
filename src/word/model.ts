@@ -51,6 +51,8 @@ export type Item = Box &
         kind: 'text'
         text: string
         font: Font
+        /** Direction resolved across adjacent formatted runs. */
+        rtl?: boolean
         field?: PageField
         note?: Note
         leader?: string

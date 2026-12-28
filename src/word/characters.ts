@@ -45,7 +45,8 @@ export function characterBorders(items: Item[]) {
     if (start.kind !== 'text' || !start.font.border || start.text === '\t') continue
     const rule = start.font.border
     const first = runCell(start)
-    let right = first.x + first.width,
+    let left = first.x,
+      right = first.x + first.width,
       top = first.y,
       bottom = first.y + first.height
     let visible = !!start.text.trim()
@@ -55,6 +56,7 @@ export function characterBorders(items: Item[]) {
       const box = runCell(next)
       top = Math.min(top, box.y)
       bottom = Math.max(bottom, box.y + box.height)
+      left = Math.min(left, box.x)
       right = Math.max(right, box.x + box.width)
       visible ||= !!next.text.trim()
       i++
@@ -64,9 +66,9 @@ export function characterBorders(items: Item[]) {
       gap = verticalInset(rule)
     items.push({
       kind: 'rect',
-      x: first.x - pad,
+      x: left - pad,
       y: top - gap,
-      width: right - first.x + 2 * pad,
+      width: right - left + 2 * pad,
       height: bottom - top + 2 * gap,
       borders: { top: rule, bottom: rule, left: rule, right: rule },
     })

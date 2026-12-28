@@ -141,6 +141,7 @@ const highlights = new Map(
 
 export interface Font extends MeasuredFont, LineFont {
   border?: Edge
+  rtl?: boolean
   vertical?: boolean
   caps?: 'all' | 'small'
   capitalMetrics?: 'profile' | 'classic'
@@ -766,12 +767,13 @@ export class WordStyles {
     const script = scriptFor(language)
     const make = (name: FontRequest, east = false) => {
       const font = this.createFont(props, name, east, script, link, rotate)
+      if (rtl) font.rtl = true
       if (scope && font.underline && font.underline !== 'words' && !complex)
         font.underlineScope = scope
       return font
     }
-    const complex =
-      !this.legacy && (enabled(property(props, 'cs')) || enabled(property(props, 'rtl')))
+    const rtl = !this.legacy && enabled(property(props, 'rtl'))
+    const complex = rtl || (!this.legacy && enabled(property(props, 'cs')))
     if (complex) {
       const cs = this.fontName(props, 'cs', script)
       if (cs) {
