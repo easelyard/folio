@@ -296,10 +296,13 @@ export function formatCellNumber(
     if (text === undefined) return { text: raw, numberKind: 'invalid-date' }
     return { text: sign + text, numberKind: 'date' }
   }
-  const spacing = pads && !unsafePad.test(format) ? { left: '', right: '', fill: '' } : undefined
+  const spacing =
+    (pads || mask.includes('?')) && !unsafePad.test(format)
+      ? { left: '', right: '', fill: '' }
+      : undefined
   const text = numericMask(raw, value, pattern, mask, sign, spacing)
   const cell: Cell = { text, numberKind: 'number' }
-  if (spacing && pads && text && alignment(spacing, part, pads, index, sign, text))
+  if (spacing && text && (pads ? alignment(spacing, part, pads, index, sign, text) : spacing.right))
     numberSpacing.set(cell, spacing)
   return cell
 }
@@ -366,6 +369,11 @@ function fractionText(n: number, top: number, bottom: number, whole?: string) {
   return prefix + digits + '/' + String(denominator).padEnd(bottom, ' ')
 }
 
+// Unoccupied slots retain a required zero, disappear (#), or reserve a digit (?).
+function unusedDigits(slots: string) {
+  return slots.replaceAll('#', '').replaceAll('?', ' ')
+}
+
 function numericMask(
   raw: string,
   value: number,
@@ -386,13 +394,6 @@ function numericMask(
   if (ratio) {
     const after = literal(pattern.slice(match.index + ratio[0].length))
     return sign + prefix + fractionText(n, ratio[2].length, ratio[3].length, ratio[1]) + after
-  }
-  // An all-optional integer field is empty at zero. A ? still
-  // occupies a digit position, including before a closing _x.
-  if (!n && /^[#?,]+$/.test(code)) {
-    const count = code.replace(/[^?]/g, '').length
-    if (spacing && (!suffix || suffix === ' ')) spacing.right = '0'.repeat(count)
-    return prefix + ' '.repeat(count) + suffix
   }
   const [whole, fraction = ''] = code.split(/[Ee]/)[0].split('.')
   const precision = Math.min(20, fraction.length)
@@ -416,11 +417,20 @@ function numericMask(
       decimalFormats.set(precision, formatter)
     }
     let [a, b = ''] = formatter.format(Number(n.toPrecision(15))).split('.')
-    a = a.padStart(whole.replace(/[^0]/g, '').length, '0')
+    // Fit rounded digits against the decimal point, including when
+    // rounding left the entire field empty.
+    if (a === '0') a = ''
+    const slots = whole.replaceAll(',', '')
+    if (a.length < slots.length) a = unusedDigits(slots.slice(0, slots.length - a.length)) + a
     if (whole.replace(/,+$/, '').includes(',')) a = a.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
-    const min = fraction.lastIndexOf('0') + 1
-    while (b.length > min && b.endsWith('0')) b = b.slice(0, -1)
-    body = a + (b ? '.' + b : '')
+    if (b.endsWith('0')) {
+      b = b.replace(/0+$/, '')
+      b += unusedDigits(fraction.slice(b.length, precision))
+    }
+    body = a + (fraction ? '.' + b : '')
+    if (spacing && body.endsWith(' ') && (!suffix || suffix === ' ')) {
+      spacing.right = '0'.repeat(body.length - body.trimEnd().length)
+    }
     // Suppress an automatic minus only when the scaled decimal
     // rounds to zero. An authored prefix or suffix still applies.
     if (sign && !/[1-9]/.test(body)) sign = ''

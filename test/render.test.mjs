@@ -82,14 +82,17 @@ test('offline reader preserves document order, page breaks and stored cell value
       <numFmt numFmtId="176" formatCode="_($* #,##0.00_);_($* (#,##0.00);_($* &quot;-&quot;??_);_(@_)"/>
       <numFmt numFmtId="177" formatCode="0*‐"/><numFmt numFmtId="178" formatCode="*-0"/>
       <numFmt numFmtId="179" formatCode="0&quot;*-&quot;"/>
-      <numFmt numFmtId="180" formatCode="&quot;nil&quot;???"/><numFmt numFmtId="181" formatCode="0*💎"/></numFmts>
+      <numFmt numFmtId="180" formatCode="&quot;nil&quot;???"/><numFmt numFmtId="181" formatCode="0*💎"/>
+      <numFmt numFmtId="182" formatCode="??0.0?"/><numFmt numFmtId="183" formatCode="#.??"/>
+      <numFmt numFmtId="184" formatCode="0.##"/></numFmts>
       <cellXfs><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"><alignment shrinkToFit="1"/></xf>
       <xf numFmtId="171"/><xf numFmtId="46"/><xf numFmtId="47"/><xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="174"/>
       <xf numFmtId="12"/><xf numFmtId="175"/><xf numFmtId="176"/>
       <xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/><xf numFmtId="44"/><xf numFmtId="180"/><xf numFmtId="181"/>
       <xf><alignment horizontal="center" vertical="center" textRotation="255" wrapText="1"/></xf>
       <xf><alignment textRotation="90"/></xf><xf><alignment textRotation="180"/></xf>
-      <xf><alignment horizontal="center" vertical="center" textRotation="30" wrapText="1"/></xf></cellXfs>
+      <xf><alignment horizontal="center" vertical="center" textRotation="30" wrapText="1"/></xf>
+      <xf numFmtId="182"/><xf numFmtId="183"/><xf numFmtId="184"/></cellXfs>
       <dxfs><dxf><numFmt numFmtId="178"/></dxf><dxf><numFmt numFmtId="1"/></dxf></dxfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
@@ -113,7 +116,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       <c r="C6" s="11"><v>0</v></c><c r="D6" s="11"><v>123456</v></c>
       <c r="E6" s="12"><v>12</v></c><c r="F6" s="13"><v>12</v></c><c r="G6" s="14"><v>12</v></c></row>
       <row r="7"><c r="A7" s="15"><v>12.3</v></c><c r="B7" s="16"><v>0</v></c><c r="C7" s="17"><v>12</v></c><c r="E7" s="12"><v>12</v></c>
-      <c r="F7" s="13"><v>12</v></c></row>
+      <c r="F7" s="13"><v>12</v></c><c r="G7" s="16"><v>1.2</v></c>
+      <c r="H7" s="22"><v>1.2</v></c><c r="I7" s="23"><v>-0.004</v></c><c r="J7" s="24"><v>0</v></c></row>
       <row r="8" ht="75" customHeight="1"><c r="A8" s="18" t="str"><v>春夏秋冬</v></c>
       <c r="C8" s="19" t="str"><v>ABC</v></c><c r="D8" s="20" t="str"><v>ABC</v></c>
       <c r="E8" s="21" t="str"><v>Test Case Up</v></c></row>
@@ -197,6 +201,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         cell: [cell.text, cell.colSpan, sheet.cell(0, 2).text],
         heights: [8, 9, 10, 11].map((row) => sheet.rowHeight(row)),
         dates: [dates(sheet), dates(other)],
+        optional: [1, 6, 7, 8, 9].map((i) => sheet.cell(6, i).text),
         signs: Array.from({ length: 6 }, (_, i) => sheet.cell(4, i).text),
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
         legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
@@ -226,6 +231,7 @@ test('offline reader preserves document order, page breaks and stored cell value
   // two-column stack, and keep the wrapped diagonal at the row floor.
   assert.deepEqual(result.heights, [77, 70, 58, 19])
   assert.deepEqual(result.formatted, ['12.5k', '42', 'invalid-date'])
+  assert.deepEqual(result.optional, ['nil   ', 'nil  1', '  1.2 ', '.  ', '0.'])
   assert.deepEqual(result.signs, ['-1.5', '-2', '0', '-0.0', '-0    ', '-1 1/2'])
   assert.deepEqual(result.dates, [
     ['Sun 1900-01-01', 'Wed 1900-02-29', 'invalid-date', '48:00:00', '06:41.8', '-1620', '1620'],
