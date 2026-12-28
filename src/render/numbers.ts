@@ -342,7 +342,7 @@ function alignment(
       if (pos === part.length) continue
       const before = untag(part.slice(0, pos))
       if (/[0?#]/.test(before.replace(/"[^"]*"/g, ''))) return
-      const prefix = (text.startsWith(sign) ? sign : '') + before.trim().replaceAll('"', '')
+      const prefix = (text.startsWith(sign) ? sign : '') + before.replaceAll('"', '')
       if (!text.startsWith(prefix)) return
       spacing.at = prefix.length
     }
@@ -391,9 +391,15 @@ function numericMask(
   sign: string,
   spacing?: Spacing,
 ) {
-  const literal = (v: string) => v.trim().replace(/"/g, '')
+  // Spaces outside quotes are also literals, including those between
+  // a numeric field and its unit. Alignment tokens are handled separately.
+  const literal = (v: string) => v.replaceAll('"', '')
   const match = /[0#?][0#?,]*(?:\.[0#?]+)?(?:E[+-]0+)?,*/i.exec(mask)
-  if (!match) return mask.includes('@') ? raw : literal(pattern)
+  if (!match) {
+    if (mask.includes('@')) return raw
+    const text = literal(pattern)
+    return text ? sign + text : ''
+  }
   const code = match[0].replace(/,+$/, '')
   const prefix = literal(pattern.slice(0, match.index))
   const suffix = literal(pattern.slice(match.index + match[0].length))

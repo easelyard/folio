@@ -394,16 +394,19 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
       <Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/>
       <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`),
     'xl/styles.xml': strToU8(`<styleSheet><numFmts>
-      <numFmt numFmtId="164" formatCode="0;0;&quot;none&quot;"/>
-      </numFmts><cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/></cellXfs>
-      <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;&quot;none&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
+      <numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/>
+      <numFmt numFmtId="165" formatCode="&quot;USD&quot; 0.00"/>
+      <numFmt numFmtId="166" formatCode=" &quot;flat&quot; "/></numFmts>
+      <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs>
+      <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
     'xl/worksheets/a.xml':
       strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
       <cols><col min="1" max="1" width="1" style="1"/></cols><sheetData><row r="1">
       <c r="A1"><f>3-3</f><v>0</v></c><c r="B1" t="b"><v>0</v></c>
       <c r="C1" t="str"><v>0</v></c><c r="D1" s="1"><v>0.001</v></c>
       <c r="E1" s="2"><v>0</v></c><c r="F1"><v>-0</v></c></row>
-      <row r="2"><c r="A2"><v>0</v></c><c r="C2" s="2"><v>0</v></c></row></sheetData>
+      <row r="2"><c r="A2"><v>0</v></c><c r="C2" s="2"><v>0</v></c>
+      <c r="D2" s="3"><v>3.5</v></c><c r="E2" s="4"><v>-2</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
       <conditionalFormatting sqref="C2"><cfRule type="cellIs" operator="equal" priority="2" dxfId="1"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F1"><cfRule type="cellIs" operator="equal" priority="1" dxfId="0"><formula>0</formula></cfRule></conditionalFormatting></worksheet>`),
@@ -424,11 +427,13 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
     'FALSE',
     '0',
     '0.00',
-    'none',
-    'none',
+    '0  kg',
+    '0  kg',
   ])
   assert.equal(await at(1, 0).textContent(), '')
   assert.equal(await at(1, 2).textContent(), '')
+  assert.equal(await at(1, 3).textContent(), 'USD 3.50')
+  assert.equal(await at(1, 4).textContent(), '- flat ')
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)
