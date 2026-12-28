@@ -16,7 +16,7 @@ export function pictureCamera(
   pad: number,
 ) {
   if (!(w > 0 && h > 0)) return
-  const view = cameraView(camera, w, h)
+  const view = cameraView(camera)
   if (!view?.factor) return
   // The supplied plane already includes the picture flips. Apply
   // the camera between the parent transform and these local flips.
@@ -30,7 +30,7 @@ export function pictureCamera(
   const { a, b, c, d, e: x, f: y, m13, m23 } = axes
   const p = m13 * view.factor,
     q = m23 * view.factor
-  if (!p && !q) return
+  if (!p && !q && view.zoom === 1) return
   // A point (i,j) relative to the picture center projects to
   // (a i + c j, b i + d j) / (1 - p i - q j) relative to (x,y).
   const u = w / 2 + pad,

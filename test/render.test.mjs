@@ -436,31 +436,33 @@ test('a slide camera projects the cropped picture and frame as one plane', async
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
   const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
-  const bytes = zipSync({
-    'ppt/presentation.xml':
-      strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">
+  const picture = (camera) => [
+    ...zipSync({
+      'ppt/presentation.xml':
+        strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">
     <p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst>
     <p:sldSz cx="2476500" cy="2095500"/></p:presentation>`),
-    'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
+      'ppt/_rels/presentation.xml.rels': strToU8(`<Relationships>
     <Relationship Id="a" Type="${rel}/slide" Target="s.xml"/></Relationships>`),
-    'ppt/_rels/s.xml.rels': strToU8(`<Relationships>
+      'ppt/_rels/s.xml.rels': strToU8(`<Relationships>
     <Relationship Id="photo" Type="${rel}/image" Target="ink.svg"/></Relationships>`),
-    'ppt/ink.svg': strToU8(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120">
+      'ppt/ink.svg': strToU8(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120">
     <rect width="40" height="120" fill="red"/>
     <path d="M40 0H200V120H40Z M108 48V72H132V48Z" fill="blue" fill-rule="evenodd"/></svg>`),
-    'ppt/s.xml':
-      strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+      'ppt/s.xml':
+        strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${rel}">
     <p:cSld><p:spTree><p:pic>
     <p:blipFill><a:blip r:embed="photo"><a:alphaModFix amt="50000"/></a:blip>
     <a:srcRect l="20000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>
     <p:spPr><a:xfrm><a:off x="381000" y="476250"/><a:ext cx="1524000" cy="1143000"/></a:xfrm>
     <a:prstGeom prst="rect"/><a:ln w="57150"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln>
-    <a:scene3d><a:camera prst="perspectiveLeft" fov="3600000"><a:rot lat="0" lon="1800000" rev="0"/></a:camera>
+    <a:scene3d>${camera}
     <a:lightRig rig="threePt" dir="t"/></a:scene3d></p:spPr></p:pic></p:spTree></p:cSld></p:sld>`),
-  })
-  const samples = await page.evaluate(
-    async ({ module, bytes }) => {
+    }),
+  ]
+  const { samples, views } = await page.evaluate(
+    async ({ module, bytes, presets }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openPresentation } = await import(url)
       URL.revokeObjectURL(url)
@@ -470,18 +472,44 @@ test('a slide camera projects the cropped picture and frame as one plane', async
       c.canvas.height = 220
       await deck.renderSlide(0, c.canvas)
       const rgb = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
-      // At 30° yaw the far and near edges are x=63.7 and x=210.1.
-      // The near top rises to y=32 and the far top falls to y=61.
-      return [
-        rgb(70, 51),
+      // At 30° yaw the far and near edges are x=53.3 and x=192.1.
+      // Their top edges lie at y=52.2 and y=47.6, before the 6 px frame.
+      const samples = [
+        rgb(65, 42),
         rgb(120, 110),
-        rgb(214, 110),
-        ...Array.from({ length: 135 }, (_, i) => rgb(70 + i, 75)),
-        rgb(199, 42),
+        rgb(195, 110),
+        ...Array.from({ length: 125 }, (_, i) => rgb(59 + i, 75)),
+        rgb(178, 54),
       ]
+      const views = []
+      for (const data of presets) {
+        const slide = await openPresentation(new Uint8Array(data))
+        await slide.renderSlide(0, c.canvas)
+        views.push([rgb(70, 166), rgb(170, 173), rgb(30, 110)].map(([r]) => r < 200))
+      }
+      return { samples, views }
     },
-    { module, bytes: [...bytes] },
+    {
+      module,
+      bytes: picture(
+        '<a:camera prst="perspectiveLeft" fov="3600000"><a:rot lat="0" lon="1800000" rev="0"/></a:camera>',
+      ),
+      presets: [
+        picture('<a:camera prst="perspectiveHeroicExtremeLeftFacing"/>'),
+        picture('<a:camera prst="perspectiveHeroicExtremeRightFacing"/>'),
+        picture(
+          '<a:camera prst="perspectiveLeft" zoom="125000"><a:rot lat="0" lon="0" rev="0"/></a:camera>',
+        ),
+      ],
+    },
   )
+  // The lower corners lean in opposite directions. A zero rotation
+  // overrides the preset, leaving only the zoom about the picture center.
+  assert.deepEqual(views, [
+    [false, true, false],
+    [true, false, false],
+    [true, true, true],
+  ])
   assert.deepEqual(samples.slice(0, 3), [
     [255, 255, 255],
     [255, 255, 255],
