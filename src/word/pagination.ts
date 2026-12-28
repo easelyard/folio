@@ -1239,7 +1239,12 @@ function paginateBody(
           if (pageBreak || y === page.start) {
             // A merged line can start in the previous physical row. After a
             // page break, reserve its overhang below any repeated headers.
-            const overhang = line.items.reduce((n, item) => Math.max(n, -item.y), 0)
+            const overhang = line.items.reduce((n, item) => {
+              // Exact lines clip tall inline pictures. Only the visible
+              // portion above this row can belong to a preceding row.
+              const clip = !legacy && item.kind === 'image' ? item.picture?.clip?.y : undefined
+              return Math.max(n, -item.y - Math.max(0, clip ?? 0))
+            }, 0)
             if (overhang > 0) {
               for (const item of line.items) {
                 if (item.kind === 'rect' && item.y === 0 && item.height === line.height)

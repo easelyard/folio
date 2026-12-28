@@ -635,10 +635,12 @@ export class Layout {
             cursor.items.push(image)
             finish()
           } else {
-            // In Word 2013 and later the drawing run supplies a text cell.
-            if (image.picture && this.styles.compatibilityMode >= 15 && metrics.rule === 'auto') {
+            if (image.picture && !metrics.legacy) {
               const font = run.latin
-              if (!metrics.grid) image.picture.cell = cellHeight(font)
+              // Modern automatic spacing also uses the drawing run's text cell.
+              if (this.styles.compatibilityMode >= 15 && metrics.rule === 'auto' && !metrics.grid)
+                image.picture.cell = cellHeight(font)
+              // Underlining belongs to the drawing run in every spacing mode.
               if (!metrics.vertical && font.underline)
                 image.picture.underline = { font, descent: cellHeight(font) - ascent(font) }
             }

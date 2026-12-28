@@ -987,13 +987,8 @@ function bluePhoto(page) {
   })
 }
 
-test('Word reserves a descender for underlined pictures on and off the line grid', async (t) => {
-  const page = await openPage(t)
-  const png = await bluePhoto(page)
-  const image = (
-    kind,
-    grid = true,
-  ) => `<w:p><w:pPr>${grid ? '' : '<w:snapToGrid w:val="0"/>'}<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+function inlinePhoto(kind, grid = true, rule = 'auto', line = 240) {
+  return `<w:p><w:pPr>${grid ? '' : '<w:snapToGrid w:val="0"/>'}<w:spacing w:before="0" w:after="0" w:line="${line}" w:lineRule="${rule}"/></w:pPr>
     <w:r><w:rPr>
     <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
     <w:sz w:val="24"/><w:u w:val="${kind}" w:color="FF0000"/><w:lang w:eastAsia="ja-JP"/>
@@ -1004,12 +999,15 @@ test('Word reserves a descender for underlined pictures on and off the line grid
         <pic:spPr><a:prstGeom prst="rect"/></pic:spPr>
       </pic:pic></a:graphicData></a:graphic>
     </wp:inline></w:drawing></w:r></w:p>`
-  const doc = zipSync({
+}
+
+function photoDoc(png, body, mode = 15) {
+  return zipSync({
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}" xmlns:r="${rel}"
     xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-    <w:body>${image('none')}${image('single')}${image('double')}${image('words', false)}${image('none', false)}
+    <w:body>${body}
     <w:sectPr><w:pgSz w:w="8640" w:h="12240"/>
       <w:pgMar w:top="720" w:left="720" w:right="720" w:bottom="720"/>
       <w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
@@ -1019,10 +1017,19 @@ test('Word reserves a descender for underlined pictures on and off the line grid
       <Relationship Id="photo" Type="${rel}/image" Target="media/photo.png"/>
       <Relationship Id="settings" Type="${rel}/settings" Target="settings.xml"/></Relationships>`),
     'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat><w:useFELayout/>
-      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
     </w:compat></w:settings>`),
     'word/media/photo.png': Buffer.from(png, 'base64'),
   })
+}
+
+test('Word reserves a descender for underlined pictures on and off the line grid', async (t) => {
+  const page = await openPage(t)
+  const png = await bluePhoto(page)
+  const doc = photoDoc(
+    png,
+    `${inlinePhoto('none')}${inlinePhoto('single')}${inlinePhoto('double')}${inlinePhoto('words', false)}${inlinePhoto('none', false)}`,
+  )
   const pixels = await render(page, doc, async (file) => {
     const canvas = document.createElement('canvas')
     const { width, height } = file.pageSize(0)
@@ -1056,6 +1063,46 @@ test('Word reserves a descender for underlined pictures on and off the line grid
     red = [255, 0, 0]
   assert.deepEqual(pixels.slice(0, 7), [white, blue, white, blue, red, red, white])
   assert.deepEqual(pixels.slice(7), [red, white, red, red, white, blue])
+})
+
+test('Word keeps clipped picture ink out of table flow and reserves underline descent in minimum lines', async (t) => {
+  const page = await openPage(t)
+  const png = await bluePhoto(page)
+  const label = (
+    text,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:lineRule="exact" w:line="360"/></w:pPr>
+ <w:r><w:t>${text}</w:t></w:r></w:p>`
+  const body = `<w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>
+ <w:tr><w:tc>${inlinePhoto('single', true, 'exact', 400)}${label('A')}</w:tc></w:tr></w:tbl>
+ ${inlinePhoto('single', true, 'atLeast', 0)}${label('B')}
+ ${inlinePhoto('none', true, 'atLeast', 0)}${label('C')}`
+  for (const mode of [12, 15]) {
+    const { items, rules } = await render(page, photoDoc(png, body, mode), async (file) => {
+      const canvas = document.createElement('canvas')
+      const { width, height } = file.pageSize(0)
+      canvas.width = width
+      canvas.height = height
+      const c = canvas.getContext('2d')
+      const move = c.moveTo.bind(c)
+      const rules = []
+      c.moveTo = (x, y) => {
+        if (c.strokeStyle === '#ff0000') rules.push(y * 0.75)
+        move(x, y)
+      }
+      const items = await file.renderPage(0, canvas)
+      return { items, rules }
+    })
+    assert.equal(selected(items), 'ABC')
+    const [a, b, c] = items.map((item) => (item.y + 0.86 * item.height) * 0.75)
+    // The 43.5pt picture is clipped to a 20pt line at the top of the
+    // first cell. Its ink above that line cannot push the row down.
+    assert.ok(Math.abs(a - 70.4) < 0.15)
+    assert.ok(Math.abs(b - a - 65) < 0.15)
+    assert.ok(Math.abs(c - b - 61.5) < 0.15)
+    assert.equal(rules.length, 2)
+    assert.ok(Math.abs(rules[0] - 54) < 0.15)
+    assert.ok(Math.abs(rules[1] - 119.5) < 0.15)
+  }
 })
 
 test('Word fits the picture inside its wrapping extent before rotation', async (t) => {
