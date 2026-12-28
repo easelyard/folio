@@ -168,6 +168,17 @@ export function japaneseSlot(text: string, hint: boolean) {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
+// Look ahead only through the first grapheme. A lone high surrogate
+// would select the East Asian slot for every supplementary emoji.
+export function spaceFollower(text: string, index = 0) {
+  if (
+    text.charCodeAt(index) < 128 ||
+    !/^\p{Extended_Pictographic}/u.test(text.slice(index, index + 2))
+  )
+    return text[index]
+  return graphemes.segment(text.slice(index, index + 48)).containing(0)?.segment
+}
+
 // Distinct ASCII and high ANSI requests can share a single shaped run.
 export function reportSlots(font: Font, text: string, report: (face: Font['identity']) => void) {
   if (!font.declaredPreset && !font.highPreset) return
@@ -193,11 +204,14 @@ export function reportSlots(font: Font, text: string, report: (face: Font['ident
 // Split after tokenization so a change of face does not create a
 // word boundary. Shape consecutive graphemes using the same face together.
 export function* fontParts(text: string, slot: (segment: string) => Font) {
-  let font = slot(text)
+  let font: Font | undefined
   let start = 0
   for (const { segment, index } of graphemes.segment(text)) {
-    if (!index) continue
     const next = slot(segment)
+    if (!font) {
+      font = next
+      continue
+    }
     if (next === font) continue
     // Word keeps the same substitute until it runs out of glyphs
     // or the requested face can resume. Real spaces end the token.
@@ -206,5 +220,5 @@ export function* fontParts(text: string, slot: (segment: string) => Font) {
     font = next
     start = index
   }
-  yield { text: text.slice(start), font }
+  if (font) yield { text: text.slice(start), font }
 }

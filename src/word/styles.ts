@@ -25,6 +25,7 @@ import {
   wordMathWidths,
   cambriaGreekWidths,
   calibriLetter,
+  wordPictograph,
   wordSymbolCandidate,
   wordSymbolFace,
   wordSymbolSlot,
@@ -65,6 +66,7 @@ import {
   fontIdentity,
   metricFace,
   sourceCell,
+  textCell,
   sourceMetrics,
   type DesignCell,
   type FontIdentity,
@@ -143,6 +145,8 @@ export interface Font extends MeasuredFont, LineFont {
   caps?: 'all' | 'small'
   capitalMetrics?: 'profile' | 'classic'
   spaceAverage?: number
+  pictographEm?: number
+  pictographSlot?: Font
   symbolGlyph?: string
   ink: string
   underline?: string
@@ -267,6 +271,8 @@ function family(
   office?: LatinWidths['office'],
 ) {
   const name = paintFamily(face)
+  if (face === 'Segoe UI Emoji' && !substitute(fonts, face))
+    return name + '"Segoe UI Symbol", "Segoe UI", sans-serif'
   if (east && face === 'Batang' && !substitute(fonts, face))
     return name + '"바탕", "Noto Serif CJK KR", serif'
   if (east && face === 'Malgun Gothic' && !substitute(fonts, face))
@@ -915,7 +921,7 @@ export class WordStyles {
         symbolFont.fullWidthSymbols = missingAsian(id, this.fonts, 'SimSun', '宋体')
     }
     // A Latin-only run can still need an individual symbol fallback.
-    const slot = latinOnly
+    const ordinarySlot = latinOnly
       ? (text: string) => (text.charCodeAt(0) >= 128 ? ansiGlyph(text[0]) : latin)
       : fontSelector(
           latin,
@@ -925,6 +931,50 @@ export class WordStyles {
           chinese,
           charset === 'Microsoft YaHei' || charset === 'Microsoft JhengHei',
         )
+    // Resolve the whole grapheme before selecting its paint face and pitch.
+    let pictographs: Map<string | number, Font> | undefined
+    const slot = (segment: string) => {
+      const source = ordinarySlot(segment)
+      if (!this.fonts || rotate || complex || source.identity.missingName) return source
+      // East Asian hints can split a keycap or BMP modifier sequence
+      // across slots. Preserve the original face for those combinations.
+      if (
+        hint &&
+        !latinOnly &&
+        /^(?:[0-9#*]\ufe0f\u20e3|[\u2000-\u27bf]\p{Emoji_Modifier})$/u.test(segment)
+      )
+        return source
+      const glyph = wordPictograph(segment, source.identity)
+      if (!glyph || documentCells(this.fonts).declaredCss(source.identity.name)) return source
+      const cache = (pictographs ??= new Map())
+      // A plain BMP symbol keeps its hinted slot for adjacent spaces,
+      // even when a different face paints it. VS16 selects emoji instead.
+      const hinted = hint && !latinOnly && segment.length === 1 && source === asian
+      const key = hinted ? segment : glyph.em
+      const prior = cache.get(key)
+      if (prior) return prior
+      const { ink, underline, underlineColor, border } = source
+      let face = Object.assign(make({ name: glyph.name, declared: true }), {
+        ink,
+        underline,
+        underlineColor,
+        border,
+      })
+      if (
+        !face.identity.embedded &&
+        !face.identity.alias &&
+        face.identity.name === glyph.name &&
+        !documentCells(this.fonts).declaredCss(glyph.name)
+      ) {
+        // Superscripts and subscripts share the surrounding baseline.
+        if (latin.referenceSize) face = { ...face, shift: latin.shift }
+        face.pictographEm = glyph.em
+        if (hinted) face.pictographSlot = source
+        face.caps = undefined
+      }
+      cache.set(key, face)
+      return face
+    }
     const { alias, embedded, name } = asian.identity
     // Preserve a Ming theme slot's regional fallback even when the
     // missing face uses SimSun for its ink.
@@ -1073,13 +1123,27 @@ export class WordStyles {
         ? measuredAsianWidths(requested, this.fonts, widthScale !== 1)
         : undefined
     const missingCell = measuredAsian?.cell && eastAsianCell(measuredAsian.cell)
+    // The Word pitch of Segoe UI Emoji matches Segoe UI Symbol, even
+    // where a browser reports a different line box for the color font.
+    const emojiCell =
+      !this.legacy &&
+      !east &&
+      !resolved.stack &&
+      name === authored &&
+      name === 'Segoe UI Emoji' &&
+      !requested.alias &&
+      !requested.embedded &&
+      this.fonts &&
+      !documentCells(this.fonts).declaredCss(name)
+        ? textCell(fontIdentity('Segoe UI Symbol'))
+        : undefined
     const inferred =
-      name === authored && (missingCell ?? this.resolver.missingFace(requested, east))
+      !emojiCell && name === authored && (missingCell ?? this.resolver.missingFace(requested, east))
     let identity = requested
     const bare = this.noLeading || (!this.legacy && widthScale !== 1)
     let fixedWidths: LatinWidths | undefined
     let retained: LatinWidths | undefined
-    let missingPitch: LineMetrics | undefined
+    let missingPitch: LineMetrics | undefined = emojiCell
     // Retain verified Latin measurements only for inferred substitutes.
     // Leave explicit aliases, alternates and CSS subsets authoritative.
     if (

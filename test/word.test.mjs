@@ -1942,6 +1942,75 @@ test('Word keeps kerning across an East Asian hint inside a Latin word', async (
   assert.ok(Math.abs(leftOff - rightOff) < 0.01)
 })
 
+test('Word keeps emoji sequences selectable and positions adjacent glyphs independently', async (t) => {
+  const page = await openPage(t)
+  const cells = ['🎨', '👩‍🔬', '☀', '☀️', '👍🏽', '1️⃣', '👨‍👩‍👦']
+  const text = cells.join('')
+  const hinted = ['☝🏾', '1️⃣']
+  const controls = ['🇯🇵', '©️', '™️', '🦊‍🚀', '1\u20e3', '🎨\ufe0e']
+  const run = (
+    s,
+    hint = false,
+  ) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="${hint ? 'MS PGothic' : 'Arial'}" ${hint ? 'w:hint="eastAsia"' : ''}/><w:sz w:val="24"/></w:rPr>
+      <w:t>${s}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${run(text)}${run('🎨')}${controls.map((s) => run(s)).join('')}${hinted.map((s) => run(s, true)).join('')}
+    </w:body></w:document>`),
+  })
+  const inspect = async (file) => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    const size = file.pageSize(0)
+    canvas.width = size.width
+    canvas.height = size.height
+    const ink = []
+    ctx.fillText = (s, x, y) => {
+      const at = ctx.getTransform().transformPoint({ x, y })
+      ink.push({ s, x: at.x, y: at.y, face: ctx.font })
+    }
+    return { items: await file.renderPage(0, canvas), ink }
+  }
+  const { items, ink } = await render(page, doc, inspect)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, '🎨', ...controls, ...hinted])
+  assert.deepEqual(
+    ink.slice(0, cells.length).map(({ s }) => s),
+    cells,
+  )
+  assert.match(ink[2].face, /Segoe UI Symbol/)
+  assert.match(ink[3].face, /Segoe UI Emoji/)
+  for (const { face } of ink.slice(cells.length + 1)) assert.doesNotMatch(face, /Segoe UI Emoji/)
+  assert.ok(Math.abs((ink[1].x - ink[0].x) * 0.75 - 16.44) < 0.15)
+  assert.ok(Math.abs((ink[3].x - ink[2].x) * 0.75 - 10.08) < 0.15)
+  assert.ok(Math.abs((ink[cells.length].y - ink[0].y) * 0.75 - 15.96) < 0.15)
+  const alias = await render(page, doc, inspect, { fontAliases: { Arial: 'Times New Roman' } })
+  assert.doesNotMatch(alias.ink[0].face, /Segoe UI Emoji/)
+  const override = await render(page, doc, inspect, {
+    fontAliases: { 'Segoe UI Emoji': 'Times New Roman' },
+  })
+  assert.match(override.ink[0].face, /Times New Roman.*Segoe UI Emoji/)
+})
+
+test('Word fits a chart emoji as one cell when wrapping Western words', async (t) => {
+  const page = await openPage(t)
+  const line = (width) => `<w:p><w:pPr><w:ind w:right="${(220 - width) * 20}"/></w:pPr>
+      <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial"/><w:sz w:val="24"/></w:rPr>
+      <w:t>quick 📊 red fox day</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${line(86)}${line(90)}
+      <w:sectPr><w:pgSz w:w="5840" w:h="14400"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(
+    textLines(items).map((row) => selected(row).trim()),
+    ['quick 📊 red', 'fox day', 'quick 📊 red fox', 'day'],
+  )
+})
+
 test('Word kerns small capitals across size changes in classic layout', async (t) => {
   const page = await openPage(t)
   const text = 'Av aV AV av Va vA VA va'
@@ -3142,6 +3211,31 @@ test('Word applies Western line breaks in classic and modern documents', async (
     const han = items.find((item) => item.text.startsWith('漢'))
     assert.ok(Math.abs(han.x - items[0].x - (2.5 * 40) / 3) < 0.1)
   }
+})
+
+test('Word balances spaces beside hinted symbols and complete emoji', async (t) => {
+  const page = await openPage(t)
+  const row = (symbol, hint, chinese = false) => {
+    const run = (text, active = false) => `<w:r><w:rPr>
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${chinese ? 'SimSun' : 'MS PGothic'}" ${active ? 'w:hint="eastAsia"' : ''}/>
+    <w:sz w:val="21"/><w:lang w:eastAsia="${chinese ? 'zh-CN' : 'ja-JP'}"/></w:rPr>
+    <w:t xml:space="preserve">${text}</w:t></w:r>`
+    return `<w:p>${run('green')}${run(' ')}${run(symbol, hint)}${run(' ')}${run('leaf')}</w:p>`
+  }
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${row('🙂', false)}${row('👩‍🔬', true)}${row('☀️', true)}${row('✅', false)}
+    ${row('✅', true)}${row('𠮷', false)}${row('✅', true, true)}${row('🚀', true, true)}
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(
+    textLines(items).map((line) =>
+      line.filter((item) => item.text === ' ').map((item) => item.width),
+    ),
+    [3.5, 3.5, 3.5, 3.5, 7, 7, 7, 3.5].map((w) => [w, w]),
+  )
 })
 
 test('Word balances a classic Chinese space using the next run’s font slot', async (t) => {

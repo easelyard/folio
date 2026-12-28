@@ -861,7 +861,26 @@ export class WordMeasure {
     return x
   }
 
+  // Keep each grapheme shaped as a unit even when a substitute paints
+  // more than one glyph. Neighbouring sequences may need different fits.
+  private pictographs(text: string, font: Font, em: number, spans?: CaseSpan[]) {
+    const advance = Math.max(0, (em * font.size + font.spacing) * font.widthScale)
+    let x = 0
+    for (const { segment, index } of graphemes.segment(text)) {
+      if (--this.budget < 0) throw Error('Document layout too large')
+      spans?.push({
+        start: index,
+        end: index + segment.length,
+        x,
+        font: this.fittedInk(segment, font, advance),
+      })
+      x += advance
+    }
+    return x
+  }
+
   advance(text: string, font: Font, normalize = false) {
+    if (font.pictographEm) return this.pictographs(text, font, font.pictographEm)
     font = this.latinFont(text, font)
     if (font.caps === 'small' && (font.capitalMetrics || reduced.test(text)))
       return this.smallCaps(text, font)
@@ -1174,6 +1193,12 @@ export class WordMeasure {
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
+    if (font.pictographEm) {
+      const spans: CaseSpan[] = []
+      this.pictographs(text, font, font.pictographEm, spans)
+      item.caseSpans = spans
+      return
+    }
     // Classic SimSun text can assign a half-cell bullet or full-cell
     // dashes even without a profile for those substitute glyphs.
     const symbols = font.identity.family === 'SimSun' && (font.chinese || font.fullWidthSymbols)

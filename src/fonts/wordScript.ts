@@ -26,6 +26,8 @@ const local = new Map<string, ScriptMetrics>([
   ['century', century],
   ['century schoolbook', century],
   ['arial', arial],
+  ['segoe ui emoji', arial],
+  ['segoe ui symbol', arial],
   ['nirmala text', arial],
   ['cambria', design(503, 156)],
   ['arial narrow', design(523, 147)],

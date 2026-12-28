@@ -15,6 +15,68 @@ import { missingAsian } from './wordAsianWidths.js'
 
 type Fonts = ReadonlyMap<string, string>
 
+// Word assigns one cell per emoji presentation. Regional indicators
+// and tag flags are variable. Older engines may not support Unicode sets.
+const emojiSequence = (() => {
+  try {
+    return new RegExp('^\\p{RGI_Emoji}$', 'v')
+  } catch {
+    return undefined
+  }
+})()
+// Design widths per 2048 units in Segoe UI Symbol without VS16.
+const textPictographs: Readonly<Record<string, number>> = {
+  '☀': 1726,
+  '❤': 1990,
+  '⚙': 1726,
+  '☝': 1024,
+  '⏱': 1852,
+  '♻': 1806,
+}
+export function wordPictograph(segment: string, { alias, embedded, name, family }: FontIdentity) {
+  if (
+    alias ||
+    embedded ||
+    segment.length > 48 ||
+    !/^(?:\p{Extended_Pictographic}|[0-9#*]\ufe0f\u20e3)/u.test(segment)
+  )
+    return
+  const face = family ?? name.trim()
+  if (
+    !/^(?:Arial|Aptos|Cambria|Calibri|Consolas|Courier New|Times New Roman|Microsoft YaHei|SimSun|Yu (?:Gothic(?: Bold)?|Mincho(?: Demibold)?)|MS P?Gothic|Segoe UI(?: Symbol| Emoji)?)$/.test(
+      face,
+    )
+  )
+    return
+  // Some Japanese faces already carry these glyphs.
+  if (
+    (face.startsWith('MS ') && /^(?:[☀❤☝]\ufe0e?|✔\ufe0f)$/u.test(segment)) ||
+    (face.startsWith('Yu ') && /^[☀☝⚽♻]\ufe0e?$/u.test(segment))
+  )
+    return
+  const text = textPictographs[segment.replace(/\ufe0e$/u, '')]
+  if (text && face !== 'Segoe UI Emoji') return { name: 'Segoe UI Symbol', em: text / 2048 }
+  if (face === 'Segoe UI Symbol' && !segment.includes('\ufe0f')) return
+  if (/^[©®™]|[\ufe0e\u{e0020}-\u{e007f}]/u.test(segment)) return
+  // Unicode sets also exclude invalid joiners and partial keycaps.
+  if (
+    !text &&
+    !/^\p{Emoji_Presentation}\ufe0f?$/u.test(segment) &&
+    !(
+      emojiSequence?.test(segment) ??
+      /^(?:\p{Emoji}\ufe0f|\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|[0-9#*]\ufe0f\u20e3)$/u.test(
+        segment,
+      )
+    )
+  )
+    return
+  // A supported family ligature has a narrower cell. The number of
+  // adults and children determines the design width.
+  const familyGroup = /^[👩👨🧑]\u200d([👩👨🧑]\u200d)?[👧👦🧒](\u200d[👧👦🧒])?$/u.exec(segment)
+  const units = familyGroup ? (familyGroup[1] ? 2566 : familyGroup[2] ? 2594 : 2090) : 2812
+  return { name: 'Segoe UI Emoji', em: units / 2048 }
+}
+
 // High ANSI marks that can use a different face and line cell.
 // Only consider families and marks with known Word fallback choices.
 const shapes = '▪○◦■●▶‣'

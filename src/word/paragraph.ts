@@ -11,7 +11,7 @@ import type { FieldValues, Item, Line, Paragraph, Note } from './model.js'
 import { gridTail } from './lines.js'
 import { latinToken } from './wordBreaks.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
-import { fontParts } from './fontSlots.js'
+import { fontParts, spaceFollower } from './fontSlots.js'
 import { ascent, cellHeight } from './characters.js'
 import { projectSymbols } from './slotProjection.js'
 import { paragraphBox } from './borders.js'
@@ -81,6 +81,8 @@ function space(text?: string) {
   return text === ' ' || text === '\u00a0'
 }
 
+const spaceSlot = (font?: Font) => font?.pictographSlot ?? font
+
 // balanceSingleByteDoubleByteWidth uses a half cell between ideographs.
 // Japanese also balances a space beside any East Asian cell or another
 // space. A single space between Western words keeps its shaped width.
@@ -128,14 +130,15 @@ function balancedSpace(
     return em && latin.size * em
   }
   if (latinOnly || previous?.kind !== 'text' || previous.fitted || !next) return
+  const before = previous.font.pictographSlot ?? previous.font
   if (
     asian.japanese &&
-    (previous.font.japanese ||
+    (before.japanese ||
       east.test(next) ||
       previous.text === ' ' ||
       next === ' ' ||
       // A hint on the following run can select the Japanese slot (MS-OI29500 §2.1.88).
-      nextRun?.slot?.(next).japanese)
+      spaceSlot(nextRun?.slot?.(next))?.japanese)
   )
     return measurement.balancedSpace(asian)
   if (custom) return
@@ -151,12 +154,20 @@ function balancedSpace(
   // half em. In Chinese, the symbol's own hint selects its slot
   // even when the space belongs to the preceding run.
   const owner = asian.chinese && nextRun?.asian.chinese ? nextRun : run
+  // A hinted pictograph keeps the half-cell space in modern Word too.
+  if (
+    !classic &&
+    asian.chinese &&
+    (previous.font.pictographSlot?.chinese ||
+      (/^\p{Extended_Pictographic}$/u.test(next) && owner.slot?.(next).pictographSlot?.chinese))
+  )
+    return latin.size / 2
   if (
     classic &&
     asian.eastAsianCell &&
-    (previous.font.chinese ||
+    (before.chinese ||
       east.test(previous.text) ||
-      (owner.slot ? owner.slot(next) === owner.asian : east.test(next)))
+      (owner.slot ? spaceSlot(owner.slot(next)) === owner.asian : east.test(next)))
   )
     return latin.size / 2
 }
@@ -390,7 +401,9 @@ export class Layout {
                 leading,
                 metrics.vertical || style.wrapping.classicSpaces,
                 cursor.items.at(-1),
-                after,
+                within
+                  ? spaceFollower(run.text, token.index + text.length)
+                  : following && spaceFollower(following.text),
                 within ? run : following,
               )
               const natural = width ? measure(text, run.latin) : 0
