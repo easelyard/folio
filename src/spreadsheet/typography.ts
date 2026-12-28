@@ -1,3 +1,4 @@
+import type { rotationGrid } from './gridMetrics.js'
 import type { AnchorMap } from './anchors.js'
 import { readyFont } from '../fonts/ready.js'
 import type { Cell, FontMetricWarning, Sheet } from '../api.js'
@@ -8,7 +9,7 @@ import { japaneseFamily, substitute, uiSemilight } from '../fonts/family.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { missingLatinWidths } from '../fonts/latinWidths.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
-import { missingAsian } from '../fonts/wordAsianWidths.js'
+import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
 import {
   fontIdentity,
   metricFace,
@@ -754,7 +755,7 @@ export function cellMetrics(cell: Cell) {
   }
 }
 
-type RotationGrid = { mdw: number; aliases?: ReadonlyMap<string, string> }
+type RotationGrid = ReturnType<typeof rotationGrid>
 
 // Each upright letter advances by one worksheet pitch. Wrapping
 // treats a hard break as a new column and uses the longest column.
@@ -913,37 +914,43 @@ export function markerGrid(cell: Cell, sheet?: Sheet) {
   return { step: Math.max(1, advance('#') / 2), pad, spacing, advance }
 }
 
-// Measure on the half-pixel grid. Use a missing face's profile only
-// when neither an alias nor a local or CSS face supplies the glyphs.
-function rotationFont(
-  c: CanvasRenderingContext2D,
-  style?: Style,
-  aliases?: ReadonlyMap<string, string>,
-) {
-  const { face, size, identity } = cellFont(style)
+// Prefer verified worksheet widths. Missing-face profiles only apply
+// when no alias, local or CSS face supplies the glyphs.
+function rotationFont(c: CanvasRenderingContext2D, style?: Style, grid?: RotationGrid) {
+  const aliases = grid?.aliases
+  const font = cellFont(style)
+  const { face, size, identity } = font
   const em = Math.round(2 * size)
   c.font = face.replace(/[\d.]+px/, em + 'px')
   const names = japaneseFamily(identity.name)
   const fonts = sourceFonts(identity, aliases)
-  const latin = fonts && !names && missingLatinWidths(identity, fonts, false)
-  const table =
+  const device = fonts && grid?.device(c, font, em)
+  const latin = fonts && !device && !names && missingLatinWidths(identity, fonts, false)
+  const asian =
+    fonts && names?.[0] === 'Yu Gothic UI' && !identity.italic && deviceAsianWidths(identity, fonts)
+  const jp =
     fonts &&
-    names?.[0] === 'MS PGothic' &&
-    !identity.bold &&
+    !asian &&
+    (names?.[0] === 'MS PGothic' || names?.[0] === 'Yu Gothic') &&
     !identity.italic &&
-    missingAsian(identity, fonts, ...names)
+    missingAsian(identity, fonts, names[0], names[1])
       ? japaneseWidths.get(names[0])
       : undefined
+  const table = identity.bold ? jp?.bold : jp
   const widths = new Map<string, number>()
   return (ch: string) => {
     const known = widths.get(ch)
     if (known !== undefined) return known
-    const ratio = table
-      ? japaneseAdvance(ch, table) / 256
-      : latin && ch >= ' ' && ch <= '~'
-        ? latin.units(ch) / latin.em
-        : 0
-    const value = Math.round(ch === '\n' ? em / 2 : ratio ? ratio * em : c.measureText(ch).width)
+    const ratio = asian
+      ? asian.units(ch) / asian.em
+      : table
+        ? japaneseAdvance(ch, table) / 256
+        : latin && ch >= ' ' && ch <= '~'
+          ? latin.units(ch) / latin.em
+          : 0
+    const measured = device && ch.length === 1 && ch >= ' ' && ch <= '~' ? device(ch) : undefined
+    const value =
+      measured ?? Math.round(ch === '\n' ? em / 2 : ratio ? ratio * em : c.measureText(ch).width)
     if (widths.size < 128) widths.set(ch, value)
     return value
   }
@@ -951,8 +958,9 @@ function rotationFont(
 
 // Round each unkerned advance before projecting the line. Keep complex
 // shaping on the browser path, including when canvas is unavailable.
-function projectedHeight(cell: Cell, cos: number, sin: number, { mdw, aliases }: RotationGrid) {
-  if (!/^[ -~\n\r\u3400-\u9fff]+$/.test(cell.text)) return
+function projectedHeight(cell: Cell, cos: number, sin: number, grid: RotationGrid) {
+  const { mdw } = grid
+  if (!/^[ -~\n\rぁ-ゖゝゞァ-ヾ\u3400-\u9fff]+$/.test(cell.text)) return
   const c = (context ??= document.createElement('canvas').getContext('2d'))
   if (!c) return
   const wrap = cell.style?.whiteSpace === 'pre-wrap'
@@ -964,13 +972,13 @@ function projectedHeight(cell: Cell, cos: number, sin: number, { mdw, aliases }:
   try {
     c.fontKerning = 'none'
     c.letterSpacing = '0px'
-    const base = rotationFont(c, cell.style, aliases)
+    const base = rotationFont(c, cell.style, grid)
     const margin = Math.ceil(base('0') / 4)
     spans: for (const run of runs ?? [cell]) {
       const style = runs ? { ...cell.style, ...run.style } : cell.style
       if (!style?.lineHeight?.endsWith('px')) return
       pitch = Math.max(pitch, parseFloat(style.lineHeight))
-      const measure = runs ? rotationFont(c, style, aliases) : base
+      const measure = runs ? rotationFont(c, style, grid) : base
       for (const ch of displayText(run.text)) {
         if (ch === '\n' && wrap) {
           width = Math.max(width, advance)
@@ -980,9 +988,13 @@ function projectedHeight(cell: Cell, cos: number, sin: number, { mdw, aliases }:
       }
     }
     width = Math.max(width, advance)
-    // A quarter turn uses the horizontal track's grid allowance.
-    const gap = cos ? 0.5 : Math.max(1.5, Math.ceil(width / (8 * mdw)) / 2)
-    return (width / 2 + margin) * sin + pitch * cos + gap
+    // At a quarter turn each complete group of four Normal digits
+    // adds one grid unit, even at an exact multiple.
+    if (!cos) return width / 2 + margin + Math.max(1.5, (Math.floor(width / (8 * mdw)) + 1) / 2)
+    // Snap the projected text and each side margin separately. The sine
+    // of 30 degrees falls just below one half in binary arithmetic.
+    const side = Math.round(margin * (sin + Number.EPSILON))
+    return Math.round(width * sin + 2 * pitch * cos) / 2 + side + 0.5
   } finally {
     c.restore()
   }
@@ -1032,7 +1044,7 @@ function wrapDiagonal(cell: Cell, sheet: Sheet, room: number) {
   try {
     c.fontKerning = 'none'
     c.letterSpacing = '0px'
-    const advance = rotationFont(c, cell.style, sheetMetrics.get(sheet)?.grid?.aliases)
+    const advance = rotationFont(c, cell.style, sheetMetrics.get(sheet)?.grid)
     const limit = room * 2 - 2 * Math.ceil(advance('0') / 4)
     const lines: string[] = []
     const chars = [...graphemes.segment(cell.text)].map((g) => g.segment)

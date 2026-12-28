@@ -125,6 +125,33 @@ function gridAdvances(
     widths[data.index.charCodeAt(ch === '\u00a0' ? 0 : ch.charCodeAt(0) - 32) - 42]
 }
 
+// Rotated Latin text uses the same hinted advances as wrapped text.
+// Probe the selected local face before falling back to design widths.
+export function rotationGrid(mdw: number, aliases?: ReadonlyMap<string, string>) {
+  const cache = new Map<string, ReturnType<typeof gridAdvances>>()
+  function device(c: CanvasRenderingContext2D, font: MeasuredFont, em: number) {
+    const { name, italic } = font.identity
+    if (!aliases || italic || em < 18 || em > 60 || !gridWidths.has(name.toLowerCase())) return
+    if (cache.has(font.face)) return cache.get(font.face)
+    let read: ReturnType<typeof gridAdvances>
+    const cells = documentCells(aliases)
+    if (cells.missingLatin(font.identity)) read = gridAdvances(undefined, font, em, aliases)
+    else if (cells.localFamily(name)) {
+      c.save()
+      try {
+        c.font = font.face.split(',', 1)[0].replace(/[\d.]+px/, '2048px')
+        read = gridAdvances(c, font, em, aliases)
+      } finally {
+        c.restore()
+      }
+    }
+    if (cache.size === 128) cache.clear()
+    cache.set(font.face, read)
+    return read
+  }
+  return { mdw, aliases, device }
+}
+
 // Cell styles already contain the resolved CSS family. A document face
 // takes precedence even if it lacks advances for the selected weight.
 function deviceGrid(

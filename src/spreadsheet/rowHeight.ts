@@ -12,6 +12,7 @@ import {
   substituteLabels,
 } from './typography.js'
 import { textFormats } from './textFormat.js'
+import { rotationGrid } from './gridMetrics.js'
 import { wrapSpacing } from './wrapSpacing.js'
 
 // Blank columns participate in the automatic row height, including
@@ -74,7 +75,7 @@ export class WrappedRows {
     mdw: number,
     aliases?: ReadonlyMap<string, string>,
   ) {
-    this.grid = { mdw, aliases }
+    this.grid = rotationGrid(mdw, aliases)
     // Give generated spacing runs their own budget, independent of authored runs.
     this.spacing = wrapSpacing(mdw, aliases, limits.runs)
   }

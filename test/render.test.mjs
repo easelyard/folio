@@ -710,6 +710,40 @@ test('worksheet zero suppression and text formats preserve stored values', async
   for (const [i, height] of [19, 20.5, 57, 58.5].entries())
     assert.equal(await at(i + 9, 0).evaluate((el) => parseFloat(el.style.height)), height)
 
+  // Project the unkerned label and the two margins separately.
+  // A quarter turn uses the horizontal grid allowance.
+  await open(
+    'diagonal.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet>
+      <fonts><font><name val="Arial"/><sz val="10"/></font>
+        <font><name val="Yu Gothic UI"/><sz val="12"/></font>
+        <font><name val="游ゴシック"/><sz val="12"/></font>
+        <font><name val="Times New Roman"/><sz val="14"/></font></fonts>
+      <cellXfs><xf/><xf fontId="1"><alignment textRotation="45"/></xf>
+        <xf fontId="1"><alignment textRotation="30"/></xf>
+        <xf fontId="1"><alignment textRotation="60"/></xf>
+        <xf fontId="1"><alignment textRotation="90"/></xf>
+        <xf fontId="2"><alignment textRotation="135"/></xf>
+        <xf><alignment textRotation="90"/></xf>
+        <xf fontId="3"><alignment textRotation="45"/></xf></cellXfs>
+    </styleSheet>`),
+      'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>
+      <row r="1"><c r="A1" s="1" t="str"><v>a</v></c></row>
+      <row r="2"><c r="A2" s="2" t="str"><v>0</v></c></row>
+      <row r="3"><c r="A3" s="3" t="str"><v>aaaa</v></c></row>
+      <row r="4"><c r="A4" s="4" t="str"><v>夏の山</v></c></row>
+      <row r="5"><c r="A5" s="5" t="str"><v>ABCDEF</v></c></row>
+      <row r="6"><c r="A6" s="6" t="str"><v>000000000000</v></c></row>
+      <row r="7"><c r="A7" s="6" t="str"><v>TestABC</v></c></row>
+      <row r="8"><c r="A8" s="7" t="str"><v>TestABC</v></c></row>
+    </sheetData></worksheet>`),
+    }),
+  )
+  for (const [row, height] of [28, 29.5, 44.5, 51.5, 68.5, 96, 60, 70].entries())
+    assert.equal(await at(row, 0).evaluate((el) => parseFloat(el.style.height)), height)
+
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)
