@@ -2,6 +2,7 @@ import { layoutAdvance, measureAdvance, paintAdvance } from '../render/advances.
 import { missingLatinWidths } from '../fonts/latinWidths.js'
 import { browserTextCell, documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
 import {
+  asianMetrics,
   digitEm,
   fontIdentity,
   metricFace,
@@ -48,6 +49,8 @@ export function explosion(series: Element, point?: Element) {
     Math.max(0, num(get(point, 'explosion') ?? get(series, 'explosion'), 'val') / 100),
   )
 }
+
+type TitleFont = { family?: string; italic?: boolean; lang?: string; altLang?: string }
 
 export type Bounds = { l: number; r: number; t: number; b: number; classic?: boolean }
 export type ChartContext = ReturnType<typeof chartContext>
@@ -137,7 +140,7 @@ export function chartContext(
     n: number,
     bold = false,
     style?: NodeRef,
-    title?: { family?: string },
+    title?: TitleFont,
   ): MeasuredFont & { requested?: string } => {
     const requested =
       attr(get(style, 'latin'), 'typeface') ??
@@ -146,12 +149,12 @@ export function chartContext(
     let resolved = requested
     if (requested?.startsWith('+')) {
       const lang = eastLanguage(
-        attr(style, 'lang') ?? attr(defaults, 'lang'),
-        attr(style, 'altLang') ?? attr(defaults, 'altLang'),
+        title?.lang ?? attr(style, 'lang') ?? attr(defaults, 'lang'),
+        title?.altLang ?? attr(style, 'altLang') ?? attr(defaults, 'altLang'),
       )
       resolved = drawingFace(theme.root, requested, false, lang ? scriptFor(lang) : 'Latn')
     }
-    const italic = attr(style, 'i') === '1'
+    const italic = title?.italic ?? attr(style, 'i') === '1'
     const identity = fontIdentity(resolved ?? 'Calibri', theme.fonts, bold, italic)
     const face = identity.alias ?? resolved
     const family = face && /^[\p{L}\p{N} ._-]+$/u.test(face) ? '"' + face + '", ' : ''
@@ -173,9 +176,16 @@ export function chartContext(
   }
   // Share the requested face's measured cell with label(), which reports
   // only painted labels. Missing faces use the chart's Calibri default.
-  function lineCell(n: number, bold: boolean, style?: NodeRef): DesignCell {
-    const { identity, face } = font(n, bold, style)
-    const known = textCell(metricFace(identity))
+  function lineCell(n: number, bold: boolean, style?: NodeRef, title?: TitleFont): DesignCell {
+    const { identity, face } = font(n, bold, style, title)
+    const source = metricFace(identity)
+    const known = textCell(source)
+    // Titles add East Asian top and bottom margins. Axis and legend
+    // labels use the original cell of that same face.
+    if (title && known && (known.eastAsianUnits || asianMetrics(source))) {
+      const pad = known.leading * 0.15
+      return { ascent: known.ascent + pad, leading: known.leading + 2 * pad }
+    }
     if (known) return known
     const cell = fallbackCell(theme.fonts, identity, undefined, null)
     if (!cell) {
@@ -207,13 +217,7 @@ export function chartContext(
     }
     return em * selected.size
   }
-  function measure(
-    text: string,
-    n: number,
-    bold = false,
-    style?: NodeRef,
-    title?: { family?: string },
-  ) {
+  function measure(text: string, n: number, bold = false, style?: NodeRef, title?: TitleFont) {
     const selected = font(n, bold, style, title)
     return designWidth(text, selected) ?? measureAdvance(layout, text, selected).advance
   }
@@ -238,7 +242,7 @@ export function chartContext(
     fill = ink,
     bold = false,
     style?: NodeRef,
-    title?: { family?: string },
+    title?: TitleFont,
     baseline?: number,
   ) {
     if (!text || limit <= 0 || --textBudget < 0 || !Number.isFinite(x + y)) return

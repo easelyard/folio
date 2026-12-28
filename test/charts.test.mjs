@@ -154,6 +154,30 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     page.items = []
     await drawChart(page, {}, area, { root }, 600, 300, {}, undefined, 'presentation')
     const last = page.items.find((i) => i.text === 'Southeast')
+
+    // Turning off italic on the run still inherits the paragraph's theme
+    // face and both East Asian margins above the automatic plot.
+    const titled = new DOMParser().parseFromString(
+      `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart"><chart>
+      <title><tx><rich><p><pPr><defRPr b="1" i="1"><latin typeface="+mn-lt"/></defRPr></pPr>
+      <r><rPr sz="1400" i="0" b="0" lang="ja-JP"/>
+      <t>春の調査</t></r></p></rich></tx></title>
+      <plotArea><barChart><barDir val="bar"/>${series('Meadow', 'ff0000', 3)}
+      <axId val="1"/><axId val="2"/></barChart>
+      <catAx><axId val="1"/><delete val="1"/></catAx>
+      <valAx><axId val="2"/><delete val="1"/></valAx>
+      <spPr><solidFill><srgbClr val="114488"/></solidFill></spPr></plotArea>
+      </chart></chartSpace>`,
+      'application/xml',
+    ).documentElement
+    const theme = new DOMParser().parseFromString(
+      '<themeElements><fontScheme><minorFont><latin typeface="Noto Sans JP"/></minorFont></fontScheme></themeElements>',
+      'application/xml',
+    ).documentElement
+    canvas.clearRect(0, 0, 600, 300)
+    await drawChart(page, {}, titled, { root: theme }, 600, 300, {}, undefined, 'presentation')
+    const edge = canvas.getImageData(20, 0, 1, 300).data
+    const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
       await render(25),
@@ -163,6 +187,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
       {
         key: name.x - (green[0] + green.at(-1) + 1) / 2,
         themed,
+        plotTop,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -170,6 +195,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
   assert.ok(gaps[0] > 0 && Math.abs(gaps[1] - gaps[0]) < 0.5)
   assert.ok(legend.key > 9 && legend.key < 11)
   assert.ok(legend.themed)
+  assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)
   assert.ok(rotated.x > 20)

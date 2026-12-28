@@ -49,18 +49,18 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
   if (caption) {
     const rich = get(heading, 'tx', 'rich', 'p')
     const props = get(heading, 'txPr', 'p')
-    // A title run can set just the font face while inheriting its size
-    // and weight from the paragraph or chart title text properties.
+    // Inherit each property separately. A run may override italic or
+    // weight while retaining the paragraph's theme face and language.
     const styles = [
       get(rich, 'r', 'rPr'),
       get(rich, 'pPr', 'defRPr'),
       get(props, 'pPr', 'defRPr'),
       get(props, 'endParaRPr'),
     ]
-    const rp =
-      styles.find((n) => get(n, 'latin') || attr(n, 'i') !== undefined) ?? styles.find(Boolean)
+    const rp = styles.find((n) => attr(get(n, 'latin'), 'typeface')) ?? styles.find(Boolean)
     const fallback = ctx.autoPlot ? size * 1.2 : Math.max(size, Math.min(20, size * 1.4))
     const source = (key: string) => styles.find((p) => attr(p, key) !== undefined)
+    const property = (key: string) => attr(source(key), key)
     // An unstyled rich title has its own default run size, independent
     // of the chart's tick and legend size.
     const plain = classic && !ctx.classic && !!rich
@@ -69,7 +69,7 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       h / 4,
       Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
     )
-    const bold = yes(attr(source('b'), 'b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
+    const bold = yes(property('b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
     const body = get(heading, 'tx', 'rich', 'bodyPr')
     const wrap = (attr(body, 'wrap') ?? attr(get(heading, 'txPr', 'bodyPr'), 'wrap')) !== 'none'
     const automatic = ctx.autoPlot && !source('sz') && !get(heading, 'layout', 'manualLayout')
@@ -84,7 +84,12 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
         : automatic
           ? Math.min(width, w * 0.85)
           : width
-    const titleFont = { family }
+    const titleFont = {
+      family,
+      italic: yes(property('i')),
+      lang: property('lang'),
+      altLang: property('altLang'),
+    }
     const lines = wrapWords(
       caption,
       fitted,
@@ -94,18 +99,35 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     const foreground = color(styles.map((p) => get(p, 'solidFill')).find(Boolean), theme, ink)
     // The classic title has one padded block, irrespective of line count.
     let pitch = n * (classic && !family ? classicLine : 1.15)
+    let baseline: number | undefined
     if (classic && ctx.measuredLayout && !family) {
-      const { leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp)
+      const { ascent, leading, externalLeading = 0 } = ctx.lineCell(n, bold, rp, titleFont)
       pitch = n * (leading + externalLeading)
+      baseline = n * (ascent + externalLeading) - pitch / 2
     }
     const block = pitch * lines.length + (classic ? padding : 0)
-    if (classic && !ctx.xy && edge + block + inset > h / 3) return arrange(ctx, false)
+    // A measured title can use more than a third of a short frame
+    // without forcing its legend and axes onto compact spacing.
+    if (classic && !ctx.xy && edge + block + inset > (ctx.measuredLayout ? h / 2 : h / 3))
+      return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
     const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
     const center = top + (classic ? (pitch + padding) / 2 : n / 2)
     drawTitle = () => {
       for (const [i, text] of lines.entries())
-        label(text, w / 2, center + i * pitch, width, 'center', n, foreground, bold, rp, titleFont)
+        label(
+          text,
+          w / 2,
+          center + i * pitch,
+          width,
+          'center',
+          n,
+          foreground,
+          bold,
+          rp,
+          titleFont,
+          baseline,
+        )
     }
     if (!flag(heading, 'overlay'))
       t = ctx.autoPlot
