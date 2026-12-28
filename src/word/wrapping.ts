@@ -1185,7 +1185,8 @@ export function lineBuilder(
       }
       // w:wordWrap off splits Hangul cells. Korean runs still keep
       // a Latin word intact unless it exceeds a full line.
-      const { wholeWords, betweenLetters, wordEnd } = style.wrapping
+      const { wholeWords, betweenLetters, wordEnd, latinWords } = style.wrapping
+      const fallbackWord = latinWords && font.latinOnly && (east.test(text) || east.test(prior))
       const start =
         plain &&
         (!japanese ||
@@ -1193,7 +1194,7 @@ export function lineBuilder(
             !punctuationSpacing &&
             font.chineseLanguage &&
             /^\p{Script=Latin}/u.test(text))) &&
-        (wholeWords || (font.koreanLanguage && betweenLetters))
+        (wholeWords || fallbackWord || (font.koreanLanguage && betweenLetters))
           ? wholeWordStart(cursor.items, text, end - left, wordEnd, wholeWords, font.latinOnly)
           : -1
       if (start > 0) {

@@ -135,7 +135,11 @@ export function paragraphStyle(
   const wordWrap = defaultOn('wordWrap')
   const automatic = simple && wordWrap
   const bodyText = simple && body && styles.compatibilityMode >= 12
-  const wordParagraph = simple && (body || p.parentElement?.localName === 'tc')
+  const wordContainer = body || p.parentElement?.localName === 'tc'
+  // Fallback ideographs in a Latin-only font slot follow the Western
+  // wrapping setting even in classic or numbered paragraphs.
+  const latinWords = !styles.legacy && !bidi && wordContainer ? wordWrap : undefined
+  const wordParagraph = simple && wordContainer
   const wrapWords =
     automatic && styles.compatibilityMode >= 15 && (body || (footnote && align === 'both'))
   const compressSpaces =
@@ -172,6 +176,7 @@ export function paragraphStyle(
     base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,
     westernLayout,
+    latinWords,
     legacy: styles.legacy,
     balanceWidths: styles.balanceWidths && !bidi,
     rule,
@@ -267,6 +272,7 @@ export function paragraphStyle(
       overflowOff: allowHang && overflowOff,
       hangJapanese,
       hangWestern: bodyText && (wordWrap || classicJapanese) && canHang,
+      latinWords,
       wholeWords: wordParagraph && wordWrap && styles.compatibilityMode >= 12,
       // A slash stays inside the word. Only Word 2013 and later
       // also break after the Unicode hyphen (U+2010).

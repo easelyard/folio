@@ -1624,6 +1624,71 @@ test('Word AutoFit reserves nested table margins and omits the closing paragraph
   assert.equal(Math.round((items.at(-1).y - items[0].y) * 0.75), 90)
 })
 
+test('Word keeps fallback ideographs together in a Latin-only run', async (t) => {
+  const page = await openPage(t)
+  // Use full cells even when the system lacks a Chinese fallback face.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const measure = proto.measureText
+    proto.measureText = function (text) {
+      const result = measure.call(this, text)
+      const space = text === ' ' || text === '\u00a0'
+      if (space || /^[\u3000\p{Script=Han}]+$/u.test(text)) {
+        const em = parseFloat(this.font.match(/[\d.]+px/)[0])
+        Object.defineProperty(result, 'width', {
+          value: em * (space ? 0.25 : text.length),
+        })
+      }
+      return result
+    }
+  })
+  const paragraph = (space, wrap = 1, east = 'Times New Roman') =>
+    `<w:p><w:pPr><w:jc w:val="both"/><w:wordWrap w:val="${wrap}"/></w:pPr><w:r><w:rPr>
+      <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${east}"/>
+      <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/>
+    </w:rPr><w:t>春夏${space}天空星辰大地日月</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+    </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${paragraph(' ')}${paragraph('\u3000')}${paragraph(' ', 0)}${paragraph(' ', 1, 'SimSun')}
+      ${paragraph('\u00a0')}${paragraph(' 天空 ')}
+      <w:sectPr><w:pgSz w:w="3500" w:h="14400"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc, renderPages, { bundledFonts: false })
+  const rows = textLines(items)
+  assert.deepEqual(
+    rows.map((line) => selected(line).trim()),
+    [
+      '春夏',
+      '天空星辰大地日月',
+      '春夏',
+      '天空星辰大地日月',
+      '春夏 天空星辰大地',
+      '日月',
+      '春夏 天空星辰大地',
+      '日月',
+      '春夏\u00a0天空星辰大地',
+      '日月',
+      '春夏 天空',
+      '天空星辰大地日月',
+    ],
+  )
+  // A single word retains its two 12pt cells and trailing separator.
+  const width = (row) => (row.at(-1).x + row.at(-1).width - row[0].x) * 0.75
+  assert.equal(width(rows[0]), 27)
+  assert.equal(width(rows[2]), 36)
+  // With wordWrap off even the first two cells share the surplus.
+  assert.ok(rows[4][1].x - rows[4][0].x > 16)
+  // Interior nonbreaking and ordinary spaces push the next word
+  // to the 103pt margin. Only the latter line has a trailing space.
+  assert.ok(Math.abs(width(rows[8]) - 103) < 0.1)
+  assert.ok(Math.abs(width(rows[10]) - 106) < 0.1)
+})
+
 test('Word wraps hyphens across formatted runs in paragraphs and table cells', async (t) => {
   const page = await openPage(t)
   const paragraph = (parts, right = 0, letters = false) =>

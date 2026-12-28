@@ -20,7 +20,7 @@ import {
 } from './japanese.js'
 import type { CaseSpan, Item, Line } from './model.js'
 import { markerAscent, twips, number, type Font } from './styles.js'
-import { wordUnits, type WordMeasure } from './typography.js'
+import { east, wordUnits, type WordMeasure } from './typography.js'
 
 interface LineMetrics {
   vertical?: boolean
@@ -28,6 +28,7 @@ interface LineMetrics {
   base: Font
   footnote?: boolean
   westernLayout?: boolean
+  latinWords?: boolean
   legacy?: boolean
   balanceWidths?: boolean
   mixedWords?: boolean
@@ -160,10 +161,14 @@ export function wholeWordStart(
       ? mixedWord
       : westernWord
   if (!wordPart.test(text)) return -1
+  let fallback = latinOnly && east.test(text)
   let start = items.length
   while (start) {
     const item = items[start - 1]
     if (!plainText(item)) return -1
+    // A fallback word can leave even its leading spaces on the
+    // previous line. Narrow and nonbreaking spaces stay attached.
+    if (latinOnly && fallback && /^[ \u2002\u2003\u200b\u3000]$/u.test(item.text)) return start
     if (item.text === ' ') return start === afterSpaces(items) ? 0 : start
     // A Latin word can start directly after a Chinese character.
     if (!latinOnly && !item.font.koreanLanguage && /^\p{Script=Han}$/u.test(item.text)) break
@@ -173,6 +178,7 @@ export function wholeWordStart(
     )
       return -1
     if (wordEnd.test(item.text)) break
+    if (latinOnly && !fallback && east.test(item.text)) fallback = true
     // A hanging indent can make the following line narrower.
     room -= item.width
     if (room < -0.01) return -1
@@ -680,15 +686,31 @@ export function finishLine(
   // Distribute that room as on a wrapped line.
   const compressedEnd =
     hang && used > end + 0.01 && !!mark?.shrink && hangingMark(mark.text, mark.font)
+  // Ignore the list label and indentation in a Latin-only field.
+  // Wrapped fallback ideographs justify at interior word spaces.
+  // With wordWrap off, letters also share the extra room.
+  const first = marker ? 1 : 0
+  const fallback =
+    !start &&
+    !last &&
+    align === 'both' &&
+    !metrics.vertical &&
+    metrics.latinWords !== undefined &&
+    items.every((item, i) => i < first || (item.kind === 'text' && item.font.latinOnly)) &&
+    items.some((item, i) => i >= first && item.kind === 'text' && east.test(item.text))
+  if (fallback) start = afterSpaces(items, first)
+  const letters = fallback && !metrics.latinWords
+  const gap = (text: string) => (fallback ? text === ' ' || text === '\u00a0' : /^\s+$/.test(text))
   // Stretching a field after it was aligned would move its tab anchor.
   const justify =
     !alignedTab &&
     (align === 'distribute' ||
       ((!last || compressedEnd) &&
         align === 'both' &&
-        !items.every(
-          (item) => item.kind === 'text' && item.font.latinOnly && item.text !== ' ',
-        ))) &&
+        (fallback ||
+          !items.every(
+            (item) => item.kind === 'text' && item.font.latinOnly && item.text !== ' ',
+          )))) &&
     !items.some((item) => item.kind === 'text' && item.fitted)
   // Leading balanced spaces are indentation. A space following a
   // reference, like an interword space, stays in the justified field.
@@ -819,6 +841,13 @@ export function finishLine(
       ? afterSpaces(items, 1)
       : 0
   const stretch = (i: number, item: TextItem) => {
+    // With wordWrap off, expand the word spaces to the face's
+    // average advance before sharing the rest between letters.
+    if (letters && gap(item.text))
+      return Math.max(
+        0,
+        item.font.size * (measurement?.scriptAverage(item.font, true) ?? 0) - item.width,
+      )
     if (balanced || mixed) {
       const next = items[i + 1]
       // A balanced letter boundary has the same initial allowance
@@ -844,8 +873,8 @@ export function finishLine(
     for (let i = start; i < visible; i++) {
       const item = items[i]
       if (item.kind !== 'text') continue
-      if (/^\s+$/.test(item.text)) {
-        gaps++
+      if (gap(item.text)) {
+        if (!letters) gaps++
         if (i && item.text === ' ' && plainText(item) && plainText(items[i - 1])) spaces++
         preferred += stretch(i, item)
       } else if (metrics.westernLayout && (item.font.chinese || item.font.japanese)) asian = true
@@ -872,10 +901,10 @@ export function finishLine(
       visible === items.length
     // Western justification stretches spaces. Unspaced ideographs
     // keep their natural advances unless distribution was requested.
-    if (asian && !gaps && align === 'both') extra = 0
+    if ((asian || (fallback && !letters)) && !gaps && align === 'both') extra = 0
   }
-  // Only an authored distribute alignment shares space inside a word.
-  if (justify && distribute && !words && measurement && !gaps && extra > 0.001) {
+  // Split Latin fragments into clusters only for interletter spacing.
+  if (justify && (distribute || letters) && !words && measurement && !gaps && extra > 0.001) {
     let single = (western || spaced) && visible - start === 1
     const expanded: Item[] = []
     for (let i = 0; i < items.length; i++) {
@@ -903,6 +932,13 @@ export function finishLine(
   // Formatting does not add justification opportunities inside
   // Western words, or after a Chinese opening quote.
   let joined: Set<number> | undefined
+  if (letters) {
+    // A zero-width break creates no additional interval.
+    for (let i = start; i + 1 < visible; i++) {
+      const item = items[i]
+      if (item.kind === 'text' && item.text === '\u200b') (joined ??= new Set()).add(i)
+    }
+  }
   if (justify && extra && (spaced || ((japanese || hanSpaces) && align === 'both'))) {
     if (hanSpaces) gaps = 0
     for (let i = start; i + 1 < visible; i++) {
@@ -1003,8 +1039,10 @@ export function finishLine(
       if (gaps === 0 && intervals > 0 && !joined?.has(i))
         offset +=
           share +
-          ((mixed || balanced) && fraction && plainText(item) ? fraction * stretch(i, item) : 0)
-      else if (gaps && item.kind === 'text' && /^\s+$/.test(item.text))
+          ((mixed || balanced || letters) && fraction && plainText(item)
+            ? fraction * stretch(i, item)
+            : 0)
+      else if (gaps && item.kind === 'text' && gap(item.text))
         offset += share + fraction * stretch(i, item)
     }
   }
