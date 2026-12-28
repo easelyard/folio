@@ -111,7 +111,8 @@ export function readExtended(space: NodeRef, lookup?: RangeLookup) {
   const points = []
   const groups = new Map<string, number>()
   let budget = 1_000_000
-  let complete = !attr(space, 'featureList')?.trim() && num(space, 'version', 0) <= 1
+  const features = attr(space, 'featureList')?.trim()
+  let complete = (!features || features === 'mp') && num(space, 'version', 0) <= 1
   if (!heading && get(space, 'chart', 'title', 'tx', 'txData', 'f')) complete = false
   if (layout !== 'treemap' && keys.length > 1) complete = false
   if (['l', 'r'].includes(attr(get(space, 'chart', 'title'), 'pos') ?? '')) complete = false
@@ -127,13 +128,12 @@ export function readExtended(space: NodeRef, lookup?: RangeLookup) {
     const category = categoryName || (dimensionNode ? '' : String(i + 1))
     const item = controls.get(i)
     const individual = get(item, 'visibility')
-    const enabled = (key: string) => {
-      const flag = attr(individual, key) ?? attr(defaults, key)
-      // A treemap identifies each leaf even without a dataLabels block.
-      return flag === undefined
-        ? !labels && layout === 'treemap' && key === 'categoryName'
-        : yes(flag)
-    }
+    // A missing or empty labels block leaves automatic tile names on.
+    // A visibility element selects just the explicitly enabled fields.
+    const enabled = (key: string) =>
+      !individual && !defaults
+        ? layout === 'treemap' && key === 'categoryName'
+        : yes(attr(individual, key) ?? attr(defaults, key))
     const format = attr(get(item, 'numFmt'), 'formatCode') ?? labelFormat
     const separator = get(item, 'separator')?.textContent ?? delimiter
     if (

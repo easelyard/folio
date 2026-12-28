@@ -256,28 +256,41 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     const tree = kind === 'treemap'
     const labels =
       '<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels>'
+    const tag = flow ? 'fmtOvr' : 'dataPt'
     const fills = ['1B5490', 'D43808', '72B52B']
       .map(
         (val, i) =>
-          `<plot:dataPt idx="${i}"><plot:spPr><a:solidFill><a:srgbClr val="${val}"/></a:solidFill></plot:spPr></plot:dataPt>`,
+          `<plot:${tag} idx="${i}"><plot:spPr><a:solidFill><a:srgbClr val="${val}"/></a:solidFill></plot:spPr></plot:${tag}>`,
       )
       .join('')
     return [
       ...zipSync({
         ...files,
         'plot.xml':
-          strToU8(`<plot:chartSpace ${ns} fallbackImg="backup"><plot:chartData><plot:data id="4">
+          strToU8(`<plot:chartSpace ${ns} fallbackImg="backup" featureList="mp"><plot:chartData><plot:data id="4">
     <plot:strDim type="cat">${level(flow ? ['Start', 'Cost', 'Total'] : ['East', 'West'])}</plot:strDim>
     <plot:numDim type="${tree ? 'size' : 'val'}">${data}</plot:numDim></plot:data></plot:chartData>
-    <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx></plot:title>
+    <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx>${flow ? '<plot:txPr><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr sz="1350"/></a:r></a:p></plot:txPr>' : ''}<plot:offset left="0.125" top="0"/></plot:title>
      <plot:plotArea><plot:plotAreaRegion><plot:series layoutId="sunburst" hidden="1"/>
-     <plot:series layoutId="${kind}">${fills}${tree ? '' : labels}<plot:dataId val="4"/>
+     <plot:series layoutId="${kind}">${flow ? '' : fills}${tree ? '<plot:dataLabels/>' : labels}<plot:dataId val="4"/>
        ${flow ? '<plot:layoutPr><plot:subtotals><plot:idx val="2"/></plot:subtotals></plot:layoutPr>' : ''}
-     </plot:series></plot:plotAreaRegion></plot:plotArea></plot:chart></plot:chartSpace>`),
+     </plot:series></plot:plotAreaRegion>
+     ${flow ? '<plot:axis id="1"><plot:valScaling min="0" max="8" majorUnit="2"/><plot:units unit="hundreds"/><plot:tickLabels/></plot:axis>' : ''}
+    </plot:plotArea></plot:chart>
+    ${flow ? '<plot:fmtOvrs>' + fills + '</plot:fmtOvrs>' : ''}</plot:chartSpace>`),
         'green.png': preview,
         ...(files === word
           ? {}
-          : { '_rels/plot.xml.rels': links('backup', 'image', 'saved.png'), 'saved.png': image }),
+          : {
+              '_rels/plot.xml.rels': strToU8(`<Relationships>
+ <Relationship Id="backup" Type="${rel}/image" Target="saved.png"/>
+ <Relationship Id="style" Type="http://schemas.microsoft.com/office/2011/relationships/chartStyle" Target="style.xml"/>
+ </Relationships>`),
+              'style.xml': strToU8(
+                '<cs:chartStyle xmlns:cs="http://schemas.microsoft.com/office/drawing/2012/chartStyle"><cs:title><cs:defRPr sz="1800"/></cs:title></cs:chartStyle>',
+              ),
+              'saved.png': image,
+            }),
       }),
     ]
   }
@@ -319,7 +332,11 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
           box.bottom = Math.max(box.bottom, y)
           box.area++
         }
-        result.push({ boxes, text: items.map((i) => i.text) })
+        result.push({
+          boxes,
+          text: items.map((i) => i.text),
+          heading: items.find((i) => i.text === 'Harbor')?.height,
+        })
         doc.dispose?.()
       }
       return result
@@ -332,6 +349,9 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     assert.ok(boxes[0].area > 500 && boxes[1].area > 500)
   }
   assert.ok(flow.text.includes('6') && !flow.text.includes('-2'))
+  assert.ok(flow.text.includes('0.08'))
+  assert.equal(flow.heading, 18)
+  assert.equal(funnel.heading, 24)
   const [start, cost, total] = flow.boxes
   assert.ok(Math.abs(start.top - cost.top) <= 1 && Math.abs(start.bottom - total.bottom) <= 1)
   assert.ok(Math.abs(total.top - cost.bottom) <= 2)

@@ -191,10 +191,16 @@ function resolve(
   return transform(n, [channel(0), channel(2), channel(4)], hex.length === 8 ? channel(6) : 1)
 }
 
-export function colorValue(n: NodeRef, theme: Theme, fallback = '#000000'): string {
+export function colorValue(
+  n: NodeRef,
+  theme: Theme,
+  fallback = '#000000',
+  variation?: NodeRef,
+): string {
   const tone = n && resolve(n, theme, fallback, true)
   if (!tone) return fallback
-  return rgbaHex(tone.rgb, tone.alpha)
+  const adjusted = variation ? transform(variation, tone.rgb, tone.alpha) : tone
+  return rgbaHex(adjusted.rgb, adjusted.alpha)
 }
 
 function rgbaHex(rgb: number[], alpha: number) {

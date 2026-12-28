@@ -2,7 +2,7 @@ import { attr, children, get, num, yes, type NodeRef, type Parts } from '../cont
 import { accent, color, colorValue, fillNode, paint, tint } from '../drawing/style.js'
 import { chartColor, formatted, scale } from './model.js'
 import type { Extended } from './extended.js'
-import type { ChartContext } from './tools.js'
+import type { Bounds, ChartContext } from './tools.js'
 import { treeMap } from './treemap.js'
 
 type Point = Extended['points'][number]
@@ -14,42 +14,84 @@ function visible(axis: NodeRef) {
   return !yes(attr(axis, 'hidden')) && get(axis, 'tickLabels')
 }
 
+// Manual title and legend offsets are in inches from the automatic
+// position, even when carried by an mp extension (§2.24.3.71).
+function shift(node: Element) {
+  const offset = node.getElementsByTagNameNS(node.namespaceURI, 'offset')[0]
+  return { x: num(offset, 'left') * 96, y: num(offset, 'top') * 96 }
+}
+
+// MS-ODRAWXML §2.8.3.7. Each chart element can inherit text size
+// and ink independently from its style entry and its own text body.
+function elementText(
+  ctx: ChartContext,
+  style: NodeRef,
+  key: string,
+  node: NodeRef,
+  fallback: number,
+) {
+  const entry = get(style, key)
+  const rich = get(node, 'tx', 'rich', 'p')
+  const defaults = get(entry, 'defRPr')
+  const para = get(node, 'txPr', 'p')
+  const fonts = [
+    get(rich, 'r', 'rPr'),
+    get(rich, 'pPr', 'defRPr'),
+    get(para, 'r', 'rPr'),
+    get(para, 'pPr', 'defRPr'),
+    get(para, 'endParaRPr'),
+    defaults,
+  ]
+  const rp = fonts.find((f) => get(f, 'latin') || attr(f, 'i') !== undefined) ?? fonts.find(Boolean)
+  const source = (key: string) => fonts.find((f) => attr(f, key) !== undefined)
+  const sz = source('sz')
+  const n = Math.max(5, Math.min(120, num(sz, 'sz', fallback * 75) / 75))
+  const bold = yes(attr(source('b'), 'b'))
+  const fill = fonts.map((f) => get(f, 'solidFill')).find(Boolean)
+  const text = color(fill, ctx.theme, color(get(entry, 'fontRef'), ctx.theme, ctx.ink))
+  return { rp, n, bold, text }
+}
+
 function aligned(n: Element, room: number) {
   const mode = attr(n, 'align')
   return mode === 'min' ? 0 : mode === 'max' ? room : room / 2
 }
 
 // A legend consumes space along the selected side unless it overlays the plot.
-function bounds(ctx: ChartContext, plot: Extended, colors: string[]) {
-  const { w, h, size, chart, label, c, theme, ink, measure } = ctx
-  const margin = Math.min(12, w / 12, h / 12)
+function bounds(
+  ctx: ChartContext,
+  plot: Extended,
+  colors: string[],
+  style: NodeRef,
+  front: (() => void)[],
+) {
+  const { w, h, size, chart, label, c, measure } = ctx
+  const margin = Math.min(size * 0.6, w / 12, h / 12)
   let l = margin,
     r = w - margin,
     t = margin,
     b = h - margin
   const title = get(chart, 'title')
   if (title && plot.heading) {
-    const p = get(title, 'tx', 'rich', 'p')
-    const rp = get(p, 'r', 'rPr') ?? get(p, 'pPr', 'defRPr') ?? textStyle(title)
-    const n = Math.min(h / 4, Math.max(5, num(rp, 'sz', size * 90) / 75))
-    const bottom = attr(title, 'pos') === 'b'
-    const bold = yes(attr(rp, 'b'))
-    const width = Math.min(r - l, measure(plot.heading, n, bold, rp))
-    const x = l + aligned(title, r - l - width)
-    label(
-      plot.heading,
-      x,
-      bottom ? b - n / 2 : t + n / 2,
-      width,
-      'left',
-      n,
-      color(get(rp, 'solidFill'), theme, ink),
-      bold,
+    const {
       rp,
-    )
-    if (!yes(attr(title, 'overlay'))) {
-      if (bottom) b -= n * 1.4
-      else t += n * 1.4
+      n: point,
+      bold,
+      text,
+    } = elementText(ctx, style, 'title', title, Math.min((14 * 4) / 3, size * 1.4))
+    const n = Math.min(h / 4, point)
+    const bottom = attr(title, 'pos') === 'b'
+    const width = Math.min(r - l, measure(plot.heading, n, bold, rp))
+    const move = shift(title)
+    const x = l + aligned(title, r - l - width) + move.x
+    const y = (bottom ? b - n * 0.6 : t + n * 0.6) + move.y
+    const draw = () => label(plot.heading, x, y, width, 'left', n, text, bold, rp)
+    const overlay = yes(attr(title, 'overlay'))
+    if (overlay || move.x || move.y) front.push(draw)
+    else draw()
+    if (!overlay) {
+      if (bottom) b -= n * 1.5
+      else t += n * 1.5
     }
   }
   const legend = get(chart, 'legend')
@@ -62,33 +104,41 @@ function bounds(ctx: ChartContext, plot: Extended, colors: string[]) {
         : plot.groups
   const side = attr(legend, 'pos') ?? 'r'
   const vertical = side === 'r' || side === 'l'
-  const rp = textStyle(legend)
-  const n = ctx.textSize(legend, Math.min(size, 13))
-  const bold = yes(attr(rp, 'b'))
-  const text = color(get(rp, 'solidFill'), theme, ink)
+  const { rp, n, bold, text } = elementText(ctx, style, 'legend', legend, Math.min(size, 16))
   const available = vertical ? b - t : r - l
   const pitch = available / entries.length
   if (pitch < n) return { l, r, t, b }
-  const widths = entries.map((s) => measure(s, n, bold, rp) + 1.5 * n)
+  const widths = entries.map((s) => measure(s, n, bold, rp) + 2 * n)
   const span = vertical ? Math.min(n * 1.4, pitch) : 0
-  const width = vertical
-    ? Math.min(Math.max(...widths), 0.4 * (r - l))
-    : Math.min(pitch, Math.max(...widths))
-  const gap = vertical ? span : width
-  const start = aligned(legend, available - gap * entries.length)
-  const top = side === 't' ? t : b - n
+  const width = Math.min(Math.max(...widths), 0.4 * (r - l))
+  const totalWidth = widths.reduce((sum, entry) => sum + entry, 0)
+  const factor = Math.min(1, available / totalWidth)
+  const start = aligned(
+    legend,
+    available - (vertical ? span * entries.length : totalWidth * factor),
+  )
+  const move = shift(legend)
+  const top = side === 't' ? t + n * 0.8 : b - n * 1.8
   const left = side === 'l' ? l : r - width
-  for (const [i, name] of entries.entries()) {
-    const pos = start + gap * i
-    const x = vertical ? left : l + pos
-    const y = vertical ? t + pos + span / 2 : top + n / 2
-    c.fillStyle = colors[i % colors.length]
-    c.fillRect(x, y - n * 0.3, n * 0.6, n * 0.6)
-    label(name, x + n, y, width - n - 1, 'left', n, text, bold, rp)
+  const origin = l
+  const draw = () => {
+    let pos = start
+    for (const [i, name] of entries.entries()) {
+      const length = vertical ? width : widths[i] * factor
+      const x = (vertical ? left : origin + pos) + move.x
+      const y = (vertical ? t + pos + span / 2 : top + n / 2) + move.y
+      c.fillStyle = colors[i % colors.length]
+      c.fillRect(x, y - n * 0.4, n * 0.8, n * 0.8)
+      label(name, x + n * 1.2, y, length - n * 1.3, 'left', n, text, bold, rp)
+      pos += vertical ? span : length
+    }
   }
-  if (!yes(attr(legend, 'overlay'))) {
-    if (side === 't') t += n * 1.5
-    else if (side === 'b') b -= n * 1.5
+  const overlay = yes(attr(legend, 'overlay'))
+  if (overlay || move.x || move.y) front.push(draw)
+  else draw()
+  if (!overlay) {
+    if (side === 't') t += n * 3.2
+    else if (side === 'b') b -= n * 3.2
     else if (side === 'l') l += width + 4
     else r -= width + 4
   }
@@ -97,43 +147,85 @@ function bounds(ctx: ChartContext, plot: Extended, colors: string[]) {
 
 // Chart color styles supply a sequence of theme or literal colors.
 // Resolve that sequence once before applying series and point overrides.
+function stylePart(ctx: ChartContext, pkg: Parts, type: 'chartStyle' | 'chartColorStyle') {
+  const path = pkg.paths?.get(ctx.space.ownerDocument)
+  if (!path) return
+  try {
+    const style = pkg.link(path, type)
+    if (style) return pkg.xml(style)
+  } catch {
+    // A malformed optional style leaves theme defaults in effect.
+  }
+}
 function palette(ctx: ChartContext, plot: Extended, pkg: Parts) {
   const { theme, space } = ctx
-  let colors: NodeRef
-  const path = pkg.paths?.get(space.ownerDocument)
-  if (path) {
-    try {
-      const style = pkg.link(path, 'chartColorStyle')
-      if (style) colors = pkg.xml(style)
-    } catch {
-      // A malformed optional palette leaves theme colors in effect.
-    }
-  }
+  const colors = stylePart(ctx, pkg, 'chartColorStyle')
   const entries = children(colors)
     .filter((n) => n.localName.endsWith('Clr'))
     .slice(0, 64)
   const method = attr(colors, 'meth') ?? 'cycle'
   const roles = plot.layout === 'treemap' ? plot.groups.length : plot.layout === 'waterfall' ? 3 : 1
   const count = Math.min(64, Math.max(1, roles))
-  const sources = entries.map((e, i) => colorValue(e, theme, accent(theme, i)))
+  // Each variation contributes one full pass through the base colors.
+  // The chart can then override a color slot for all points sharing it.
+  const variations = children(colors, 'variation')
+  const overrides = new Map(
+    children(get(space, 'fmtOvrs'), 'fmtOvr').map((node) => [num(node, 'idx', -1), node]),
+  )
+  const start =
+    plot.layout === 'funnel' ? Math.max(0, Math.trunc(num(plot.series, 'formatIdx'))) : 0
   return Array.from({ length: count }, (_, i) => {
-    const index = method.startsWith('within') ? 0 : i
-    let base = sources.length ? sources[index % sources.length] : accent(theme, index)
+    const slot = start + i
+    const index = method.startsWith('within') ? 0 : slot
+    let base = accent(theme, index)
+    if (entries.length) {
+      const turn = Math.floor(index / entries.length)
+      const variation = variations.length ? variations[turn % variations.length] : undefined
+      base = colorValue(entries[index % entries.length], theme, base, variation)
+    }
     if (count > 1 && method.includes('Linear')) {
       const tone = ((i + 0.5) / count - 0.5) * (method.endsWith('Reversed') ? -1 : 1)
       base = tint(base, 1 - Math.abs(tone), tone < 0 ? 0 : 1) + base.slice(7)
     }
-    return chartColor(plot.series, theme, base)
+    return chartColor(plot.series, theme, chartColor(overrides.get(slot), theme, base))
   })
 }
 
+// Display units affect tick text, never the values or their geometry.
+const divisors = new Map([
+  ['hundreds', 1e2],
+  ['thousands', 1e3],
+  ['tenThousands', 1e4],
+  ['hundredThousands', 1e5],
+  ['millions', 1e6],
+  ['tenMillions', 1e7],
+  ['hundredMillions', 1e8],
+  ['billions', 1e9],
+  ['trillions', 1e12],
+  ['percentage', 0.01],
+])
+
 export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
-  const { theme, c, ink, size, measure } = ctx
-  const { points, count, cat, value, props } = plot
   const colors = palette(ctx, plot, pkg)
-  const box = bounds(ctx, plot, colors)
-  const { r, t } = box
-  let { l, b } = box
+  const style = stylePart(ctx, pkg, 'chartStyle')
+  // Shifted or overlapping decorations may cross the plot surface.
+  const front: (() => void)[] = []
+  const box = bounds(ctx, plot, colors, style, front)
+  drawPlot(ctx, plot, colors, style, box)
+  for (const draw of front) draw()
+}
+
+function drawPlot(
+  ctx: ChartContext,
+  plot: Extended,
+  colors: string[],
+  styles: NodeRef,
+  box: Bounds,
+) {
+  const { theme, c, size, measure } = ctx
+  const { points, count, cat, value, props } = plot
+  const { r } = box
+  let { l, t, b } = box
   if (!(l < r && t < b)) return
   const area = get(ctx.chart, 'plotArea')
   const bg = paint(
@@ -151,16 +243,20 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
     c.fillStyle = chartColor(point.node, theme, colors[ordinal % colors.length])
     if (w > 0 && h > 0) c.fillRect(x, y, w, h)
   }
-  const base = textStyle(plot.labels)
+  const base = elementText(ctx, styles, 'dataLabel', plot.labels, Math.min(size, (14 * 4) / 3))
   const label = (p: Point, x: number, y: number, width: number, height: number, inner: boolean) => {
     if (!p.label) return
-    const style = textStyle(p.item) ?? base
-    const n = Math.min(120, Math.max(5, num(style, 'sz', size * 75) / 75))
+    const style = textStyle(p.item)
+    const n = Math.min(120, Math.max(5, num(style, 'sz', base.n * 75) / 75))
     if (height < n || width < n / 2) return
-    const fill = color(get(style, 'solidFill'), theme, inner ? '#fff' : ink)
+    const fill = color(
+      get(style, 'solidFill') ?? get(textStyle(plot.labels), 'solidFill'),
+      theme,
+      inner ? '#fff' : base.text,
+    )
     const corner =
       plot.layout === 'treemap' &&
-      (!plot.labels || (attr(p.item, 'pos') ?? attr(plot.labels, 'pos')) === 'inEnd')
+      (attr(p.item, 'pos') ?? attr(plot.labels, 'pos') ?? 'inEnd') === 'inEnd'
     if (corner) {
       const inset = Math.min(n * 0.4, width / 6, (height - n) / 2)
       x += inset - width / 2
@@ -175,24 +271,27 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
       corner ? 'left' : 'center',
       n,
       fill,
-      yes(attr(style, 'b')),
-      style,
+      attr(style, 'b') === undefined ? base.bold : yes(attr(style, 'b')),
+      style ?? base.rp,
     )
   }
   if (plot.layout === 'treemap') return treeMap(ctx, plot, box, bar, label)
   const gap = Math.min(5, Math.max(0, num(get(cat, 'catScaling'), 'gapWidth', 0.25)))
   const category = visible(cat)
-  const n = ctx.textSize(cat, size)
-  const catStyle = textStyle(cat)
-  const catInk = color(get(catStyle, 'solidFill'), theme, ink)
-  const bold = yes(attr(catStyle, 'b'))
+  const {
+    rp: catStyle,
+    n,
+    bold,
+    text: catInk,
+  } = elementText(ctx, styles, 'categoryAxis', cat, Math.min(size, 16))
   if (plot.layout === 'funnel') {
     if (category) {
       const widest = points
         .slice(0, 512)
         .reduce((max, p) => Math.max(max, measure(p.category, n, bold, catStyle)), 0)
-      l += Math.min((r - l) * 0.35, widest + 6)
+      l += Math.min((r - l) * 0.35, widest + n * 0.7)
     }
+    if (category) ctx.line(l, t, l, b, chartColor(cat, theme, '#d9d9d9', true))
     const stride = (b - t) / count
     const max = points.reduce((v, p) => Math.max(v, Math.abs(p.raw)), 0) || 1
     const h = stride / (1 + gap)
@@ -213,21 +312,35 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
     return { p, start, end: sum }
   })
   const limits = steps.flatMap((step) => [step.start, step.end])
+  if (category) b -= n * 1.9
+  const {
+    rp: valueStyle,
+    n: tickSize,
+    bold: tickBold,
+    text: valueInk,
+  } = elementText(ctx, styles, 'valueAxis', value, Math.min(size, 16))
+  const showValues = visible(value)
+  if (showValues) t += tickSize * 0.5
+  if (!(l < r && t < b)) return
+  const intervals = Math.min(8, (b - t) / (tickSize * 2))
+  // Leave room at automatic extrema for one outside label. An explicit
+  // minimum or maximum still wins through the common scale function.
+  const needed = points.some((p) => p.label) ? base.n * 1.2 : 0
+  const padding = Math.max(0.05, Math.min(0.2, needed / Math.max(1, b - t - needed)))
   const domain = scale(value, limits, {
     zero: true,
-    intervals: Math.min(8, (b - t) / (size * 2)),
+    nearest: true,
+    padding,
+    intervals,
     format: attr(get(value, 'numFmt'), 'formatCode') ?? plot.format,
   })
-  const tick = (x: number) => formatted(x, domain.format)
-  if (category) b -= n * 1.6
-  const tickSize = ctx.textSize(value, size)
-  const valueStyle = textStyle(value)
-  const valueInk = color(get(valueStyle, 'solidFill'), theme, ink)
-  const showValues = visible(value)
+  const divisor = divisors.get(attr(get(value, 'units'), 'unit') ?? '') ?? 1
+  const tick = (x: number) => formatted(x / divisor, domain.format)
   if (showValues)
     l += Math.min(
       (r - l) / 3,
-      Math.max(0, ...domain.ticks.map((v) => measure(tick(v), tickSize))) + 6,
+      Math.max(0, ...domain.ticks.map((v) => measure(tick(v), tickSize, tickBold, valueStyle))) +
+        tickSize * 0.7,
     )
   if (!(l < r && t < b)) return
   const y = (v: number) => b - (b - t) * Math.max(0, Math.min(1, domain.ratio(v)))
@@ -236,17 +349,7 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
     if (grid && !yes(attr(value, 'hidden')))
       ctx.line(l, y(v), r, y(v), chartColor(grid, theme, '#ddd', true))
     if (showValues)
-      ctx.label(
-        tick(v),
-        l - 5,
-        y(v),
-        l - 6,
-        'right',
-        tickSize,
-        valueInk,
-        yes(attr(valueStyle, 'b')),
-        valueStyle,
-      )
+      ctx.label(tick(v), l - 5, y(v), l - 6, 'right', tickSize, valueInk, tickBold, valueStyle)
   }
   const stride = (r - l) / count
   const width = stride / (1 + gap)
@@ -261,10 +364,10 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
     if (connector && p.i + 1 < count)
       ctx.line(x + width / 2, high, x + stride - width / 2, high, '#999')
     if (category && stride >= n)
-      ctx.label(p.category, x, b + n, stride - 2, 'center', n, catInk, bold, catStyle)
+      ctx.label(p.category, x, b + n * 1.3, stride - 2, 'center', n, catInk, bold, catStyle)
     const pos = attr(p.item, 'pos') ?? attr(plot.labels, 'pos')
     const inside = pos === 'ctr' || pos === 'inBase' || pos === 'inEnd'
-    const offset = (p.raw < 0 ? -1 : 1) * size * 0.65
+    const offset = (p.raw < 0 ? -1 : 1) * base.n * 0.65
     const center =
       pos === 'inBase'
         ? low - offset
