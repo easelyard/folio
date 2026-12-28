@@ -1,6 +1,7 @@
 import type { Cell } from '../api.js'
 import {
   cellRotations,
+  hiddenZeros,
   measureBox,
   orientedSize,
   richCells,
@@ -138,7 +139,13 @@ export class WrappedRows {
       for (const index of rotations) wraps.add(index)
       for (const [index, cell] of cells) {
         const row = Math.floor(index / this.stride)
-        if (!reflow.has(row) || !cell.text || wraps.has(index) || !columnWidth(index % this.stride))
+        if (
+          !reflow.has(row) ||
+          !cell.text ||
+          hiddenZeros.has(cell) ||
+          wraps.has(index) ||
+          !columnWidth(index % this.stride)
+        )
           continue
         if (!this.siblings.cells) reflow.delete(row)
         else {

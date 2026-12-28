@@ -5,6 +5,7 @@ import {
   richCells,
   setCellRotation,
   shrinkToFit,
+  hideZeros,
   type CellRun,
   sheetMetrics,
   rowPixels,
@@ -454,6 +455,9 @@ export function binaryWorkbook(
       defaultWidth = basePixels(8, mdw)
     const automaticHeight = () =>
       normal?.estimated ? Math.max(storedHeight, automatic ?? 0) : (automatic ?? storedHeight)
+    // Window2 follows the cell table in a BIFF8 worksheet.
+    const zeros = new Set<Cell>()
+    let showZeros = true
     let showGridLines = true
     let frozen = false,
       splitX = 0,
@@ -480,7 +484,7 @@ export function binaryWorkbook(
       const fmt = xf?.format ?? 0
       const cell: Cell =
         typeof value === 'number'
-          ? formatCellNumber(String(value), fmt, formats.get(fmt), date1904)
+          ? formatCellNumber(String(value), fmt, formats.get(fmt), date1904, zeros)
           : value === null
             ? { text: '', blank: true }
             : { text: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : value }
@@ -615,6 +619,7 @@ export function binaryWorkbook(
         case 0x23e:
           frozen = !!(p.u16(0) & 8)
           showGridLines = !!(p.u16(0) & 2)
+          showZeros = !!(p.u16(0) & 0x10)
           break
         case 0x41:
           splitX = p.u16(0)
@@ -625,6 +630,7 @@ export function binaryWorkbook(
           break
       }
     }
+    if (!showZeros) hideZeros(zeros)
     fillBudget = conditional.apply(cells, fillBudget)
     for (const part of merges) {
       for (let i = 0; i < part.u16(0); i++) {

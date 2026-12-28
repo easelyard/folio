@@ -297,6 +297,17 @@ export type CellRun = {
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
 export const shrinkToFit = new WeakSet<Cell>()
 
+// A suppressed zero still blocks overflow and keeps its formatted
+// text for selection, search and copy. Only its grid label is absent.
+export const hiddenZeros = new WeakSet<Cell>()
+export function hideZeros(zeros: Set<Cell>) {
+  for (const cell of zeros) {
+    hiddenZeros.add(cell)
+    cellRotations.delete(cell)
+    shrinkToFit.delete(cell)
+  }
+}
+
 // Keep only explicit font declarations on styles. A format can supply
 // grid dimensions without ever supplying a glyph to a populated cell.
 export function sheetWarnings(aliases?: ReadonlyMap<string, string>) {

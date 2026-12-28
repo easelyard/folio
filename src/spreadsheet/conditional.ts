@@ -152,6 +152,7 @@ export function conditional(
   rtl: boolean,
   date1904: boolean,
   rawNumbers: WeakMap<Cell, number>,
+  zeros?: Set<Cell>,
 ) {
   const patches = new Map<Value, Patch>()
   const stopped = new Set<Value>()
@@ -289,7 +290,11 @@ export function conditional(
     if (format && typeof raw === 'number') {
       rawNumbers.set(cell, raw)
       delete cell.general
-      const result = formatCellNumber(String(raw), format.id, format.code, date1904)
+      const result = formatCellNumber(String(raw), format.id, format.code, date1904, zeros)
+      if (zeros && raw === 0) {
+        if (zeros.delete(result)) zeros.add(cell)
+        else zeros.delete(cell)
+      }
       Object.assign(cell, result)
       const spacing = numberSpacing.get(result)
       if (spacing) numberSpacing.set(cell, spacing)

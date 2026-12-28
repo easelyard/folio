@@ -5,6 +5,7 @@ import {
   richCells,
   setCellRotation,
   shrinkToFit,
+  hideZeros,
   sheetMetrics,
   rowPixels,
   type CellRun,
@@ -129,6 +130,11 @@ export function workbook(pkg: Package, path: string) {
     const root = pkg.sheetPart(sheetPath, 'worksheet')
     if (!root) continue
     if (index === activeTab) activeSheet = sheets.length
+    const views = children(get(root, 'sheetViews'), 'sheetView')
+    const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
+    const zeros = ['0', 'false', 'off'].includes(attr(view, 'showZeros') ?? '')
+      ? new Set<Cell>()
+      : undefined
     const rules = sheetRules(root)
     const defaults = get(root, 'sheetFormatPr')
     const stored = num(defaults, 'defaultColWidth', NaN)
@@ -260,7 +266,7 @@ export function workbook(pkg: Package, path: string) {
         const uncached = formula && (!cached || (!value && type !== 'str'))
         const cell: Cell =
           type === 'n' && value
-            ? formatCellNumber(value, xf?.id ?? 0, xf?.format, date1904)
+            ? formatCellNumber(value, xf?.id ?? 0, xf?.format, date1904, zeros)
             : { text: value }
         // Empty shared formulas and cached empty strings still carry content.
         if (type === 'n' && !expression && !cached && !get(node, 'is')) cell.blank = true
@@ -371,9 +377,16 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
-    const views = children(get(root, 'sheetViews'), 'sheetView')
-    const view = views.find((n) => num(n, 'workbookViewId') === 0) ?? views[0]
-    conditional(rules, values, bookStyles, yes(attr(view, 'rightToLeft')), date1904, rawNumbers)
+    conditional(
+      rules,
+      values,
+      bookStyles,
+      yes(attr(view, 'rightToLeft')),
+      date1904,
+      rawNumbers,
+      zeros,
+    )
+    if (zeros) hideZeros(zeros)
     for (const [a, b] of merges) {
       if (!a || !b || a.row > b.row || a.col > b.col) continue
       rows = Math.max(rows, b.row + 1)

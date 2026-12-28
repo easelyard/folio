@@ -227,17 +227,25 @@ export function formatCellNumber(
   id: number,
   custom: string | undefined,
   date1904: boolean,
+  zeros?: Set<Cell>,
 ): Cell {
   if (!raw.trim()) return { text: '' }
   const value = Number(raw)
   if (!Number.isFinite(value)) return { text: raw }
   const fallback = (id >= 27 && id <= 36) || (id >= 50 && id <= 58) ? 'yyyy-mm-dd' : ''
   const format = custom ?? builtins[id] ?? fallback
-  const general = (shorten = false): Cell => ({
-    text: Number(value.toPrecision(15)).toString(),
-    numberKind: 'number',
-    ...(shorten ? { general: true as const } : {}),
-  })
+  // Only stored zeros without a dedicated format section can be hidden.
+  let explicitZero = false
+  const formatted = (cell: Cell) => {
+    if (zeros && value === 0 && !explicitZero) zeros.add(cell)
+    return cell
+  }
+  const general = (shorten = false): Cell =>
+    formatted({
+      text: Number(value.toPrecision(15)).toString(),
+      numberKind: 'number',
+      ...(shorten ? { general: true as const } : {}),
+    })
   if (!format || /^general$/i.test(format)) return general(true)
   if (format.length > 512 || format === '@') return general()
   // Keep the positions of alignment tokens in the unexpanded section.
@@ -254,6 +262,7 @@ export function formatCellNumber(
       sections[sections.length - 1] +=
         token[0] === '_' ? '" "' : token[0] === '\\' ? '"' + token.slice(1) + '"' : token
   }
+  explicitZero = sections.length >= 3
   const a = condition(sections[0]),
     b = condition(sections[1])
   const first = matches(a, value),
@@ -286,15 +295,15 @@ export function formatCellNumber(
     const prefix = pattern.slice(0, placeholder.index).replaceAll('"', '')
     const suffix = pattern.slice(placeholder.index + placeholder[0].length).replaceAll('"', '')
     if (!prefix && !suffix) return general(true)
-    return {
+    return formatted({
       text: sign + prefix + Math.abs(Number(value.toPrecision(15))) + suffix,
       numberKind: 'number',
-    }
+    })
   }
   if (dateField.test(mask)) {
     const text = calendar(value, pattern, mask, date1904, japanese)
-    if (text === undefined) return { text: raw, numberKind: 'invalid-date' }
-    return { text: sign + text, numberKind: 'date' }
+    if (text === undefined) return formatted({ text: raw, numberKind: 'invalid-date' })
+    return formatted({ text: sign + text, numberKind: 'date' })
   }
   const spacing =
     (pads || mask.includes('?')) && !unsafePad.test(format)
@@ -304,7 +313,7 @@ export function formatCellNumber(
   const cell: Cell = { text, numberKind: 'number' }
   if (spacing && text && (pads ? alignment(spacing, part, pads, index, sign, text) : spacing.right))
     numberSpacing.set(cell, spacing)
-  return cell
+  return formatted(cell)
 }
 
 // The numeric field can change length through grouping, scale and rounding.

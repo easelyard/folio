@@ -4,6 +4,7 @@ import {
   cellPadding,
   cellRotations,
   displayText,
+  hiddenZeros,
   fitColumnText,
   measureBox,
   orientedSize,
@@ -175,7 +176,7 @@ function fillText(
 }
 
 export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLElement) {
-  if (!cell?.text) return ''
+  if (!cell?.text || hiddenZeros.has(cell)) return ''
   if (!cell.numberKind || (cellRotations.has(cell) && cell.numberKind !== 'invalid-date'))
     return displayText(cell.text)
   const metrics = cellMetrics(cell)
@@ -281,7 +282,7 @@ export function autoFit(
     for (const { row, col, cell } of sheet.entries()) {
       const first = axis === 'row' ? row : col
       const end = first + (axis === 'row' ? (cell.rowSpan ?? 1) : (cell.colSpan ?? 1))
-      if (index < first || index >= end || !cell.text) continue
+      if (index < first || index >= end || !cell.text || hiddenZeros.has(cell)) continue
       const width = cols[col + (cell.colSpan ?? 1)] - cols[col]
       const height = rows[row + (cell.rowSpan ?? 1)] - rows[row]
       if (!width || !height) continue

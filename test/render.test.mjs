@@ -370,6 +370,78 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.deepEqual(requests, [])
 })
 
+test('worksheet zero suppression preserves stored values and explicit zero sections', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const html = await readFile(new URL('../dist/folio.html', import.meta.url), 'utf8')
+  const at = (row, col) => page.locator('.cell[data-row="' + row + '"][data-col="' + col + '"]')
+  const open = async (name, buffer) => {
+    await page.setContent(html)
+    await page.setInputFiles('#picker', {
+      name,
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(buffer),
+    })
+  }
+  const book = zipSync({
+    'xl/workbook.xml': strToU8(
+      `<workbook xmlns:r="${rel}"><sheets><sheet name="Zeros" r:id="s"/></sheets></workbook>`,
+    ),
+    'xl/_rels/workbook.xml.rels': strToU8(`<Relationships>
+      <Relationship Id="s" Type="${rel}/worksheet" Target="worksheets/a.xml"/>
+      <Relationship Id="styles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`),
+    'xl/styles.xml': strToU8(`<styleSheet><numFmts>
+      <numFmt numFmtId="164" formatCode="0;0;&quot;none&quot;"/>
+      </numFmts><cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/></cellXfs>
+      <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;&quot;none&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
+    'xl/worksheets/a.xml':
+      strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
+      <cols><col min="1" max="1" width="1" style="1"/></cols><sheetData><row r="1">
+      <c r="A1"><f>3-3</f><v>0</v></c><c r="B1" t="b"><v>0</v></c>
+      <c r="C1" t="str"><v>0</v></c><c r="D1" s="1"><v>0.001</v></c>
+      <c r="E1" s="2"><v>0</v></c><c r="F1"><v>-0</v></c></row>
+      <row r="2"><c r="A2"><v>0</v></c><c r="C2" s="2"><v>0</v></c></row></sheetData>
+      <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
+      <conditionalFormatting sqref="C2"><cfRule type="cellIs" operator="equal" priority="2" dxfId="1"><formula>0</formula></cfRule></conditionalFormatting>
+      <conditionalFormatting sqref="F1"><cfRule type="cellIs" operator="equal" priority="1" dxfId="0"><formula>0</formula></cfRule></conditionalFormatting></worksheet>`),
+  })
+  await open('zero.xlsx', book)
+  await at(0, 0).click()
+  assert.equal(await page.locator('#cell-value').textContent(), '0.00')
+  const copy = await page.evaluate(() => {
+    const clipboardData = new DataTransfer()
+    document.activeElement.dispatchEvent(
+      new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }),
+    )
+    return clipboardData.getData('text/plain')
+  })
+  assert.equal(copy, '0.00')
+  assert.deepEqual(await Promise.all([0, 1, 2, 3, 4, 5].map((i) => at(0, i).textContent())), [
+    '',
+    'FALSE',
+    '0',
+    '0.00',
+    'none',
+    'none',
+  ])
+  assert.equal(await at(1, 0).textContent(), '')
+  assert.equal(await at(1, 2).textContent(), '')
+  // Window2 follows the Number record in the BIFF8 stream.
+  const legacy = legacyWorkbook()
+  legacy.writeDoubleLE(0, 1536 + 69)
+  await open('default.xls', legacy)
+  assert.equal(await at(1, 2).textContent(), '0')
+  legacy.write('3e0212000600', 1536 + 77, 'hex')
+  legacy.write('0a000000', 1536 + 99, 'hex')
+  await open('zero.xls', legacy)
+  await at(1, 2).click()
+  assert.equal(await at(1, 2).textContent(), '')
+  assert.equal(await page.locator('#cell-value').textContent(), '0')
+})
+
 test('isometric solids light the fill and pen without covering the background', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
