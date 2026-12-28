@@ -1,5 +1,5 @@
 import { layoutAdvance, measureAdvance, paintAdvance } from '../render/advances.js'
-import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
+import { japaneseAdvance, japaneseBrackets, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { missingAsian } from '../fonts/wordAsianWidths.js'
 import { missingLatinWidths } from '../fonts/latinWidths.js'
 import { browserTextCell, documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
@@ -280,7 +280,7 @@ export function chartContext(
     return advances.get(key)
   }
   // Missing East Asian cuts can fall back to proportional brackets.
-  // Recognized Japanese UI faces may have narrow marks of their own.
+  // Faces with proportional kana also have their own bracket widths.
   function fullBrackets(selected: MeasuredFont) {
     const id = selected.identity
     if (!theme.fonts || id.alias || id.embedded) return false
@@ -288,23 +288,18 @@ export function chartContext(
     const names = japaneseFamily(id.name)
     if (!names) return !!nominal(selected)
     const table = japaneseWidths.get(names[0])
-    return (
-      table &&
-      japaneseAdvance('【', table) === 256 &&
-      missingAsian(id, theme.fonts, names[0], names[1])
-    )
+    return table && !table.kana && missingAsian(id, theme.fonts, names[0], names[1])
   }
-  const brackets = /[〈〉《》「」『』【】]/u
   function designWidth(text: string, selected: MeasuredFont): number | undefined {
     if (
       worksheet &&
       selected.kerning === 'auto' &&
       text.length <= 4096 &&
-      brackets.test(text) &&
+      japaneseBrackets.test(text) &&
       !/[\p{Mark}\u200d]/u.test(text) &&
       fullBrackets(selected)
     ) {
-      const parts = text.split(brackets)
+      const parts = text.split(japaneseBrackets)
       let width = (parts.length - 1) * selected.size
       for (const part of parts)
         if (part)

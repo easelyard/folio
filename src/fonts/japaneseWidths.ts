@@ -764,6 +764,8 @@ export const deviceJapaneseWidths: ReadonlyMap<string, DeviceCut> = new Map<stri
   ['MS UI Gothic', ['MS UI Gothic', japaneseWidths.get('MS UI Gothic')!]],
 ])
 
+export const japaneseBrackets = /[〈〉《》「」『』【】]/u
+
 // Return 1/256 em steps, including fractional steps for profiles with
 // native 2048-unit measurements. Zero leaves the run to normal shaping.
 export function japaneseAdvance(ch: string, widths: JapaneseWidths) {
@@ -779,7 +781,7 @@ export function japaneseAdvance(ch: string, widths: JapaneseWidths) {
   }
   if (code >= 0xff01 && code <= 0xff5e) return widths.wide?.[code - 0xff00] ?? 256
   if (/[\u3000、。]/u.test(ch)) return widths.kana ? 170 : 256
-  if (/[〈〉《》「」『』【】]/u.test(ch)) {
+  if (japaneseBrackets.test(ch)) {
     if (!widths.kana) return 256
     return /[《》]/u.test(ch) ? (widths.doubleAngle ?? 128) : 128
   }
