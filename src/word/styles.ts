@@ -1407,7 +1407,9 @@ export class WordStyles {
         : ''
     let widths: LatinWidths | undefined = noto
     if (!widths && wordFonts && !resolved.stack && name === request.name)
-      widths = missingOfficeWidths(identity, wordFonts, modern)
+      widths =
+        missingOfficeWidths(identity, wordFonts, modern) ??
+        (this.legacy ? missingCalibri(identity, wordFonts) : undefined)
     if (!widths && shapeLatin && this.fonts) {
       if (this.legacy) {
         // A missing Roman FFN can infer Cambria. Use its classic advances

@@ -332,6 +332,11 @@ test('Word keeps missing single-weight advances and a Roman FFN substitute', asy
   const aliases = (name) => new Map([[name.toLowerCase(), 'Private']])
   // Compare the rendered advance in points at 11 pt with Word.
   const advance = (text, font) => (11 * measure.advance(text, font)) / font.size
+  const calibri = run('Calibri')
+  assert.equal(calibri.noLigatures, true)
+  assert.ok(Math.abs(advance('Blue sky', calibri) - 36.48) < 0.1)
+  assert.equal(run('Calibri', aliases('Calibri')).latinWidths, undefined)
+  assert.equal(run('Calibri', aliases('Carlito')).latinWidths, undefined)
   for (const [name, points] of [
     ['Candara Light', 37.08],
     ['Corbel Light', 35.52],
