@@ -1942,6 +1942,67 @@ test('Word keeps kerning across an East Asian hint inside a Latin word', async (
   assert.ok(Math.abs(leftOff - rightOff) < 0.01)
 })
 
+test('Word kerns small capitals across size changes in classic layout', async (t) => {
+  const page = await openPage(t)
+  const text = 'Av aV AV av Va vA VA va'
+  const tracked = 'To Av aV Va Yo ac AV AV'
+  for (const [mode, family, expected] of [
+    [12, 'Times New Roman', 247.2],
+    [15, 'Times New Roman', 263.4],
+    [12, 'Cambria', 225.72],
+    [15, 'Cambria', 231.72],
+  ]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+      </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:p><w:r><w:rPr><w:rFonts w:ascii="${family}"/><w:sz w:val="47"/>
+        <w:smallCaps/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:sz w:val="31"/>
+        <w:smallCaps/><w:kern w:val="2"/><w:spacing w:val="4"/></w:rPr><w:t>${tracked}</w:t></w:r></w:p>
+      </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const [plain, spaced] = textLines(items)
+    const width = (line) => (line.at(-1).x + line.at(-1).width - line[0].x) * 0.75
+    assert.equal(selected(plain), text)
+    assert.equal(selected(spaced), tracked)
+    assert.ok(Math.abs(width(plain) - expected) < 0.2)
+    assert.ok(Math.abs(width(spaced) - (mode === 12 ? 172.44 : 181.68)) < 0.2)
+  }
+})
+
+test('Word keeps accents attached when painting classic small capitals', async (t) => {
+  const page = await openPage(t)
+  const text = 'aVVaVa VaVaV a\u0301'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="12"/>
+      </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+        <w:p><w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/><w:sz w:val="23"/>
+        <w:smallCaps/><w:kern w:val="2"/></w:rPr><w:t>${text}</w:t></w:r></w:p>
+      </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const size = file.pageSize(0)
+    canvas.width = size.width
+    canvas.height = size.height
+    const ctx = canvas.getContext('2d')
+    const ink = []
+    ctx.fillText = (s, x, y) => ink.push({ s, x: ctx.getTransform().transformPoint({ x, y }).x })
+    return { items: await file.renderPage(0, canvas), ink }
+  })
+  assert.equal(selected(items), text)
+  assert.equal(ink.at(-1).s, 'A\u0301')
+  assert.ok(Math.abs((ink.at(-1).x - ink[0].x) * 0.75 - 75.36) < 0.2)
+  assert.ok(Math.abs((items.at(-1).x + items.at(-1).width - items[0].x) * 0.75 - 81.84) < 0.2)
+})
+
 test('Word uses the original Yu Mincho face for simulated bold small caps', async (t) => {
   const page = await openPage(t)
   const text = 'Town WAVE yacht. May Revoke Yo AV'

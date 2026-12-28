@@ -137,7 +137,7 @@ export interface Font extends MeasuredFont, LineFont {
   border?: Edge
   vertical?: boolean
   caps?: 'all' | 'small'
-  yuSmallCaps?: boolean
+  capitalMetrics?: 'profile' | 'classic'
   symbolGlyph?: string
   ink: string
   underline?: string
@@ -1445,10 +1445,18 @@ export class WordStyles {
       !alias &&
       !identity.embedded &&
       !resolved.stack &&
-      key?.startsWith('Yu ') &&
       !documentCells(direct).declaredCss(name)
-    )
-      font.yuSmallCaps = true
+    ) {
+      if (key?.startsWith('Yu ')) font.capitalMetrics = 'profile'
+      else if (
+        classic &&
+        !registered &&
+        kerning === 'normal' &&
+        /^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(key ?? '')
+      )
+        font.capitalMetrics = 'classic'
+      else if (key === 'Cambria' && font.latinWidths) font.capitalMetrics = 'profile'
+    }
     return font
   }
 }

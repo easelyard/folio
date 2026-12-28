@@ -52,6 +52,7 @@ export function displayText(text: string, font: Font) {
   })
 }
 
+const caseRuns = /[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} ]+/gu
 const reduced = /[\p{Ll} ]/u
 const cellText = /^[\x20-\x7e\u00b7\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
 type CellProfile = {
@@ -90,6 +91,19 @@ function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
 
 export function* fixedClusters(text: string) {
   for (const { segment } of graphemes.segment(text)) yield segment
+}
+
+// The line can merge words after wrapping. Preserve combining marks
+// with their base and leave complex scripts in their original spans.
+function* capitalPieces(text: string) {
+  if (supportedLatin(text)) {
+    yield* text
+    return
+  }
+  for (const [span] of text.matchAll(caseRuns)) {
+    if (/^[\x20-\x7e\u00a0\p{Script=Latin}\p{M}]+$/u.test(span)) yield* fixedClusters(span)
+    else yield span
+  }
 }
 
 const singleWeight = /^(?:N?SimSun|SimHei|FangSong|KaiTi|MS UI Gothic|MS P?(?:Gothic|Mincho))$/
@@ -723,20 +737,68 @@ export class WordMeasure {
     return small
   }
 
+  private capitalFont(face: Font) {
+    let plain = this.capitals.get(face)
+    if (!plain) {
+      plain = {
+        ...face,
+        caps: undefined,
+        capitalMetrics: undefined,
+        pairSize: face.pairSize !== undefined ? face.size * face.widthScale : undefined,
+      }
+      this.capitals.set(face, plain)
+    }
+    return plain
+  }
+
+  // Classic Word kerns the displayed capitals across size changes and
+  // spaces. The adjustment uses the left em, after horizontal scaling.
+  private capitalPair(left: string, right: string, font: Font) {
+    const face = reduced.test(left) ? this.smallFont(font) : font
+    const pair = (left + right).toUpperCase()
+    const lookup = face.latinWidths?.classicPair
+    if (lookup) return lookup(pair.charCodeAt(0), pair.charCodeAt(1)) * face.size
+    const key = 'caps' + pair + face.face
+    const prior = this.kernPairs.get(key)
+    if (prior !== undefined) return prior
+    if ((this.budget -= 3) < 0) throw Error('Document layout too large')
+    this.activate(face, true, true)
+    const delta =
+      (this.c.measureText(pair).width -
+        this.c.measureText(pair[0]).width -
+        this.c.measureText(pair[1]).width) /
+      this.fontScale
+    if (this.kernPairs.size < 1024) this.kernPairs.set(key, delta)
+    return delta
+  }
+
   // Keep each word intact for the line breaker. Only its ink changes
   // size. Combining marks follow their base and spaces use the reduced em.
   private smallCaps(text: string, font: Font, spans?: CaseSpan[]) {
     let x = 0
-    for (const part of text.matchAll(/[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} ]+/gu)) {
+    if (font.capitalMetrics === 'classic') {
+      let start = 0,
+        prior = ''
+      for (const part of capitalPieces(text)) {
+        if (prior && supportedLatin(prior + part)) x += this.capitalPair(prior, part, font)
+        const face = reduced.test(part) ? this.smallFont(font) : font
+        const width = supportedLatin(part)
+          ? this.advance(part.toUpperCase(), this.capitalFont(face))
+          : this.glyphWidth(part, face, east.test(part))
+        const end = start + part.length
+        spans?.push({ start, end, x, font: this.fittedInk(part, face, width) })
+        start = end
+        x += width
+        prior = part
+      }
+      return x
+    }
+    for (const part of text.matchAll(caseRuns)) {
       const face = reduced.test(part[0]) ? this.smallFont(font) : font
       // Use the same substitute metrics and synthetic weight as full
       // capitals, but measure each span at its own rounded half-point size.
-      if (face.yuSmallCaps && !face.vertical && supportedLatin(part[0])) {
-        let plain = this.capitals.get(face)
-        if (!plain) {
-          plain = { ...face, caps: undefined, yuSmallCaps: undefined }
-          this.capitals.set(face, plain)
-        }
+      if (face.capitalMetrics === 'profile' && !face.vertical && supportedLatin(part[0])) {
+        const plain = this.capitalFont(face)
         const letters = displayText(part[0], face)
         const selected = this.latinFont(letters, plain)
         // Fitting the entire span obscures differences between the
@@ -778,7 +840,7 @@ export class WordMeasure {
 
   advance(text: string, font: Font, normalize = false) {
     font = this.latinFont(text, font)
-    if (font.caps === 'small' && (font.yuSmallCaps || reduced.test(text)))
+    if (font.caps === 'small' && (font.capitalMetrics || reduced.test(text)))
       return this.smallCaps(text, font)
     return this.glyphWidth(text, font, normalize)
   }
@@ -987,7 +1049,7 @@ export class WordMeasure {
 
   // Spaces and punctuation may be measured separately for wrapping.
   // Preserve the pair advance across a boundary between shaped pieces.
-  pairKerning(left: string, right: string, font: Font) {
+  pairKerning(left: string, right: string, font: Font): number {
     if (font.classicPair)
       return (
         font.classicPair(left.charCodeAt(left.length - 1), right.charCodeAt(0)) *
@@ -995,6 +1057,21 @@ export class WordMeasure {
       )
     if (font.kerning !== 'normal') return 0
     const source = (left.at(-1) ?? '') + (right[0] ?? '')
+    if (font.capitalMetrics === 'classic' && source.length === 2 && supportedLatin(source))
+      return /^.\p{M}/u.test(right) ? 0 : this.capitalPair(source[0], source[1], font)
+    // At word boundaries keep the substitute's ink face out of
+    // the pair adjustment. Modern small caps kern within one size.
+    if (
+      font.capitalMetrics === 'profile' &&
+      font.latinWidths &&
+      source.length === 2 &&
+      supportedLatin(source)
+    ) {
+      if (reduced.test(source[0]) !== reduced.test(source[1])) return 0
+      const face = reduced.test(source[0]) ? this.smallFont(font) : font
+      const pair = source.toUpperCase()
+      return this.pairKerning(pair[0], pair[1], this.latinFont(pair, this.capitalFont(face)))
+    }
     if (this.cellProfile(font, source)?.substitute) return 0
     const spaces = font.identity.embedded?.spacePairs
     if (spaces && source.includes(' ') && font.caps !== 'small') {
@@ -1017,7 +1094,7 @@ export class WordMeasure {
     } else {
       // Word 2013+ retains space kerning with tracking and horizontal scaling.
       const space =
-        (classic !== undefined || font.modernKerning) && !font.caps && source.includes(' ')
+        (classic !== undefined || font.modernKerning) && font.caps !== 'all' && source.includes(' ')
       if (!plainLatin(font, space) || font.fixedJapanese || font.eastAsianCell) return 0
     }
     if (font.caps === 'small') {
@@ -1308,7 +1385,11 @@ export class WordMeasure {
     if (field) return
     if (item.leader && item.leaderAdvance === undefined)
       item.leaderAdvance = this.leaderAdvance(item.leader, font)
-    if (font.caps === 'small' && !item.caseSpans && (font.yuSmallCaps || reduced.test(item.text))) {
+    if (
+      font.caps === 'small' &&
+      !item.caseSpans &&
+      (font.capitalMetrics || reduced.test(item.text))
+    ) {
       const spans: CaseSpan[] = []
       this.smallCaps(item.text, font, spans)
       item.caseSpans = spans
