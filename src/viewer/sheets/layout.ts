@@ -7,6 +7,7 @@ import {
   hiddenZeros,
   invalidNumber,
   fitColumnText,
+  markerGrid,
   measureBox,
   orientedSize,
   richCells,
@@ -176,7 +177,12 @@ function fillText(
   return label(low)
 }
 
-export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLElement) {
+export function visibleValue(
+  cell: Cell | undefined,
+  width: number,
+  box?: HTMLElement,
+  sheet?: Sheet,
+) {
   if (!cell?.text || hiddenZeros.has(cell)) return ''
   if (!cell.numberKind) return displayText(cell.text)
   const invalid = invalidNumber(cell)
@@ -202,9 +208,18 @@ export function visibleValue(cell: Cell | undefined, width: number, box?: HTMLEl
     if (compact) return compact
   } else if (!invalid && fits(cell.text)) return displayText(cell.text)
   // Fit markers are only a visual cue. Copy, search and the value bar use cell.text.
-  const hashWidth = metrics.width('#')
-  const room = available + (spacing ? spacing.left + spacing.right : 0)
-  return '#'.repeat(Math.min(256, Math.max(1, Math.floor(room / Math.max(1, hashWidth)))))
+  const { step, margin, spacing: tracking } = markerGrid(cell.style, sheet)
+  // Undo number-format spacers and replace the two default 2px insets.
+  const pad = margin - 2
+  const room = available + (spacing ? spacing.left + spacing.right : 0) - 2 * pad - 0.5
+  const count = Math.min(256, Math.max(0, Math.floor(room / step)))
+  if (box && count) {
+    // The substitute's natural advance can clip the first or last marker.
+    box.style.letterSpacing = tracking + step - metrics.width('#') + 'px'
+    box.style.paddingLeft = Math.max(0, cellPadding(cell.style, 'paddingLeft') + pad) + 'px'
+    box.style.paddingRight = Math.max(0, cellPadding(cell.style, 'paddingRight') + pad + 0.5) + 'px'
+  }
+  return '#'.repeat(count)
 }
 
 // Use the same final face, run widths and insets as column AutoFit. Keep
@@ -306,7 +321,7 @@ export function autoFit(
           probe,
           cell,
           width,
-          visibleValue(cell, width),
+          visibleValue(cell, width, undefined, sheet),
           axis === 'column' ? height : undefined,
         )
         const style = getComputedStyle(probe)

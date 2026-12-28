@@ -199,7 +199,11 @@ export function sheetReader(
           el.replaceChildren(clip)
         }
         if (!line)
-          paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
+          paintCellText(
+            label,
+            data,
+            fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el, sheet),
+          )
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
         if (!spill && !fit && data?.text && occupied > cols[col] && col >= fx && row >= fy) {

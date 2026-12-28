@@ -396,8 +396,9 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
     'xl/styles.xml': strToU8(`<styleSheet><numFmts>
       <numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/>
       <numFmt numFmtId="165" formatCode="&quot;USD&quot; 0.00"/>
-      <numFmt numFmtId="166" formatCode=" &quot;flat&quot; "/></numFmts>
-      <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs>
+      <numFmt numFmtId="166" formatCode=" &quot;flat&quot; "/>
+      <numFmt numFmtId="167" formatCode="?/8"/></numFmts>
+      <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs>
       <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
     'xl/worksheets/a.xml':
       strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
@@ -406,7 +407,8 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
       <c r="C1" t="str"><v>0</v></c><c r="D1" s="1"><v>0.001</v></c>
       <c r="E1" s="2"><v>0</v></c><c r="F1"><v>-0</v></c></row>
       <row r="2"><c r="A2"><v>0</v></c><c r="C2" s="2"><v>0</v></c>
-      <c r="D2" s="3"><v>3.5</v></c><c r="E2" s="4"><v>-2</v></c></row></sheetData>
+      <c r="D2" s="3"><v>3.5</v></c><c r="E2" s="4"><v>-2</v></c></row>
+      <row r="3"><c r="A3" s="5"><v>4096</v></c><c r="B3" s="5"><v>4096</v></c></row></sheetData>
       <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
       <conditionalFormatting sqref="C2"><cfRule type="cellIs" operator="equal" priority="2" dxfId="1"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F1"><cfRule type="cellIs" operator="equal" priority="1" dxfId="0"><formula>0</formula></cfRule></conditionalFormatting></worksheet>`),
@@ -434,6 +436,11 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
   assert.equal(await at(1, 2).textContent(), '')
   assert.equal(await at(1, 3).textContent(), 'USD 3.50')
   assert.equal(await at(1, 4).textContent(), '- flat ')
+  // The first column cannot hold even one overflow marker.
+  await at(2, 0).click()
+  assert.equal(await at(2, 0).textContent(), '')
+  assert.equal(await page.locator('#cell-value').textContent(), '4096')
+  assert.match(await at(2, 1).textContent(), /^#+$/)
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)

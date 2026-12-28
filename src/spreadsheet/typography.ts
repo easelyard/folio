@@ -7,6 +7,7 @@ import { documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
 import { japaneseFamily, substitute, uiSemilight } from '../fonts/family.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import { missingLatinWidths } from '../fonts/latinWidths.js'
+import { romanMetrics } from '../fonts/romanAdvances.js'
 import { missingAsian } from '../fonts/wordAsianWidths.js'
 import {
   fontIdentity,
@@ -667,6 +668,48 @@ function stackedHeight(cell: Cell) {
   return Math.max(height, column) + 1
 }
 
+function sourceFonts(identity: FontIdentity, aliases?: ReadonlyMap<string, string>) {
+  if (
+    aliases &&
+    !substitute(aliases, identity.name) &&
+    !sheetAliasTarget(identity.name.toLowerCase(), aliases)
+  )
+    return aliases
+}
+
+// Overflow uses the cell's digit margins and a half-pixel gridline.
+// Measure the selected face at design size to avoid small bitmap strikes.
+export function markerGrid(style?: Style, sheet?: Sheet) {
+  const { identity, face, size, spacing } = cellFont(style)
+  const { family } = identity
+  const em = Math.round(2 * size)
+  const fonts = sourceFonts(identity, sheet && sheetMetrics.get(sheet)?.grid?.aliases)
+  const fixed =
+    fonts &&
+    (family === 'MS Gothic' || family === 'SimSun') &&
+    missingAsian(identity, fonts, family, family === 'SimSun' ? '宋体' : 'ＭＳ ゴシック')
+  const profile =
+    fonts &&
+    !fixed &&
+    (family === 'Microsoft YaHei'
+      ? romanMetrics(fonts, identity, false)
+      : missingLatinWidths(identity, fonts, false))
+  const c = (context ??= document.createElement('canvas').getContext('2d'))
+  if (!c) throw Error('Canvas unavailable')
+  c.font = face.replace(/[\d.]+px/, '2048px')
+  c.letterSpacing = '0px'
+  const advance = (ch: string) => {
+    const ratio = fixed
+      ? 0.5
+      : profile
+        ? profile.units(ch) / profile.em
+        : c.measureText(ch).width / 2048
+    return Math.round(ratio * em)
+  }
+  const digit = Math.max(...Array.from('0123456789', advance))
+  return { step: Math.max(1, advance('#') / 2), margin: Math.ceil(digit / 4) / 2, spacing }
+}
+
 // Measure on the half-pixel grid. Use a missing face's profile only
 // when neither an alias nor a local or CSS face supplies the glyphs.
 function rotationFont(
@@ -678,12 +721,7 @@ function rotationFont(
   const em = Math.round(2 * size)
   c.font = face.replace(/[\d.]+px/, em + 'px')
   const names = japaneseFamily(identity.name)
-  const fonts =
-    aliases &&
-    !substitute(aliases, identity.name) &&
-    !sheetAliasTarget(identity.name.toLowerCase(), aliases)
-      ? aliases
-      : undefined
+  const fonts = sourceFonts(identity, aliases)
   const latin = fonts && !names && missingLatinWidths(identity, fonts, false)
   const table =
     fonts &&
