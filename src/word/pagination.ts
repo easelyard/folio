@@ -1096,7 +1096,7 @@ function paginateBody(
           const items = page.vertical!.physical
           const start = items.length
           place(page, line.items, right - max, top + depth, true)
-          boundary(items, start, line.frameCount)
+          boundary(items, start, line)
           depth += line.height
           if (notes.lines.length) {
             excludeTable()
@@ -1199,7 +1199,7 @@ function paginateBody(
             remaining -= header.items.length
             if (remaining < 0) throw Error('Document layout too large')
             const { items, start } = print(header, 0, false, frame?.x)!
-            boundary(items, start, header.frameCount, true)
+            boundary(items, start, header, true)
           }
       }
       // Keep the leading header block with the first legal body fragment.
@@ -1231,22 +1231,26 @@ function paginateBody(
             row.height > room &&
             (row.together || row.height <= full() || room < 40)
           : y > page.start + repeatHeight() + 0.01 &&
-            row.height > room + 0.01 &&
+            row.height + (row.exposedBottom ?? 0) > room + 0.01 &&
             (leading || rowStart(row) > room + 0.01)
         if (pageBreak) next()
-        const fragments = splitRow(row, available(), legacy)
+        // Without a repeated header the new page must carry
+        // the entire top edge that used to straddle a row seam.
+        const edge = legacy ? 0 : (row.exposedTop ?? 0)
+        const fragments = splitRow(row, available() - (y === page.start ? edge : 0), legacy)
         let fragment = fragments.next()
         while (!fragment.done) {
           const line = fragment.value
           if (pageBreak || y === page.start) {
             // A merged line can start in the previous physical row. After a
             // page break, reserve its overhang below any repeated headers.
+            const topEdge = y === page.start ? edge : 0
             const overhang = line.items.reduce((n, item) => {
               // Exact lines clip tall inline pictures. Only the visible
               // portion above this row can belong to a preceding row.
               const clip = !legacy && item.kind === 'image' ? item.picture?.clip?.y : undefined
               return Math.max(n, -item.y - Math.max(0, clip ?? 0))
-            }, 0)
+            }, topEdge)
             if (overhang > 0) {
               for (const item of line.items) {
                 if (item.kind === 'rect' && item.y === 0 && item.height === line.height)
@@ -1257,12 +1261,12 @@ function paginateBody(
             }
           }
           const { items, start } = print(line, 0, false, frame?.x)!
-          boundary(items, start, line.frameCount)
+          boundary(items, start, line)
           if (leading) {
             headers.push(line)
             headerHeight += line.height
           }
-          fragment = fragments.next(full() - repeatHeight())
+          fragment = fragments.next(full() - (repeatHeight() || edge))
           if (!fragment.done) next(fragment.value.height)
         }
       }

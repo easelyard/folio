@@ -9,6 +9,7 @@ import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
 
 interface CellLine extends FloatingLine {
+  frameCount?: number
   keep?: number
   opening?: number
   nested?: { row: TableRow; first: number; left: number }
@@ -33,6 +34,7 @@ export interface TableRow {
   exact?: boolean
   minimum?: number
   exposedTop?: number
+  exposedBottom?: number
   // A raised child must fit before applying its upward offset.
   lift?: number
   // Body placement uses the grid edges resolved before shared borders.
@@ -104,7 +106,8 @@ function mergePerimeter(parts: MergePart[]) {
 function reserveBorders(row: TableRow) {
   let top = 0,
     bottom = 0,
-    sharedTop = 0
+    sharedTop = 0,
+    sharedBottom = 0
   const depth = (rule: Edge) => extent(rule) / (rule.shared ? 2 : 1)
   function consider(borders: Borders, omitTop = false, omitBottom = false) {
     if (!omitTop && borders.top?.width) {
@@ -112,7 +115,11 @@ function reserveBorders(row: TableRow) {
       top = Math.max(top, inset)
       if (borders.top.shared) sharedTop = Math.max(sharedTop, inset)
     }
-    if (!omitBottom && borders.bottom?.width) bottom = Math.max(bottom, depth(borders.bottom))
+    if (!omitBottom && borders.bottom?.width) {
+      const inset = depth(borders.bottom)
+      bottom = Math.max(bottom, inset)
+      if (borders.bottom.shared) sharedBottom = Math.max(sharedBottom, inset)
+    }
   }
   for (const cell of row.cells) {
     consider(cell.borders, cell.omitTop, cell.omitBottom)
@@ -123,6 +130,7 @@ function reserveBorders(row: TableRow) {
   const included = row.exact ? Math.min(row.height, top + sharedTop) : 0
   const extra = top + bottom - included
   if (2 * sharedTop > top) row.exposedTop = 2 * sharedTop - top
+  if (2 * sharedBottom > bottom) row.exposedBottom = 2 * sharedBottom - bottom
   row.height += extra
   if (row.minimum) row.minimum += extra
   for (const cell of row.cells) {
@@ -552,7 +560,8 @@ function layoutRows(
             // boundaries. Inner cantSplit cannot prevent a fragment.
             if (docx && !props) {
               const first = rowStart({ ...row, together: false })
-              if (first < row.height - 0.01 || row.exposedTop) line.nested = { row, first, left }
+              if (first < row.height - 0.01 || row.exposedTop || row.exposedBottom)
+                line.nested = { row, first, left }
             }
             target.push(line)
           }
@@ -708,7 +717,8 @@ function firstLine(
 // A splittable row starts with the opening text of each cell. An inner
 // table can wait for a later fragment while a sibling starts on this page.
 export function rowStart(row: TableRow) {
-  if (row.together || row.exact) return row.height
+  const edge = row.exposedBottom ?? 0
+  if (row.together || row.exact) return row.height + edge
   let first = row.height
   let minimum = row.minimum ?? 0
   for (const cell of row.cells) {
@@ -718,19 +728,21 @@ export function rowStart(row: TableRow) {
     const keep = cell.lines[part.next]?.keep
     if (keep) minimum = Math.max(minimum, part.top + part.bottom + keep)
   }
-  return Math.max(minimum, first)
+  return Math.max(minimum, first) + edge
 }
 
 // Only the first frameCount items belong to this row's perimeter.
 // Paragraph and nested table borders can also occupy the full row height.
 export interface RowFragment extends Line {
   frameCount: number
+  exposedBottom?: number
 }
 
 interface PlacedRow {
   items: Item[]
   start: number
   count: number
+  exposedBottom?: number
 }
 
 // Each placed copy owns its boxes. Leave the measured borders and the
@@ -742,7 +754,10 @@ function expose(row: PlacedRow, side: 'top' | 'bottom') {
     const rule = box.borders?.[side]
     if (rule?.shared) box.borders = { ...box.borders, [side]: { ...rule, shared: undefined } }
     if (side === 'top') box.omitTop = false
-    else box.omitBottom = false
+    else {
+      box.omitBottom = false
+      if (row.exposedBottom) box.height += row.exposedBottom
+    }
   }
 }
 
@@ -790,8 +805,8 @@ function joinHeader(header: PlacedRow, body: PlacedRow) {
 export function rowBoundaries() {
   let last: PlacedRow | undefined
   let header: PlacedRow | undefined
-  return (items: Item[], start: number, count: number, repeated = false) => {
-    const row = { items, start, count }
+  return (items: Item[], start: number, line: RowFragment, repeated = false) => {
+    const row = { items, start, count: line.frameCount, exposedBottom: line.exposedBottom }
     if (repeated) {
       header = row
       return
@@ -805,12 +820,12 @@ export function rowBoundaries() {
   }
 }
 
-function renderRow(cells: CellLayout[], height: number): RowFragment {
+function renderRow(cells: CellLayout[], height: number, bottom = 0): RowFragment {
   const items: Item[] = []
   const backgrounds: Item[] = []
   const seams: Item[] = []
   for (const cell of cells) {
-    const unused = height - lineHeight(cell.lines)
+    const unused = height - bottom - lineHeight(cell.lines)
     let y = cell.align === 'center' ? unused / 2 : cell.align === 'bottom' ? unused : 0
     for (const line of cell.lines) {
       for (const item of line.items) items.push({ ...item, x: cell.x + item.x, y: y + item.y })
@@ -844,13 +859,18 @@ export function* splitRow(
   legacy = false,
 ): Generator<RowFragment, void, number | undefined> {
   const tolerance = legacy ? 0 : 0.01
-  if (row.height + (row.lift ?? 0) <= capacity + tolerance) {
-    yield renderRow(row.cells, row.height)
+  const edge = legacy ? 0 : (row.exposedBottom ?? 0)
+  if (row.height + (row.lift ?? 0) + edge <= capacity + tolerance) {
+    const piece = renderRow(row.cells, row.height)
+    piece.exposedBottom = edge
+    yield piece
     return
   }
   const flow = rowFlow(row, legacy)
   do {
-    capacity = (yield flow.take(capacity)) ?? capacity
+    const piece = flow.take(capacity)
+    if (!flow.more) piece.exposedBottom = edge
+    capacity = (yield piece) ?? capacity
   } while (flow.more)
 }
 
@@ -881,6 +901,9 @@ function placeNested(piece: RowFragment, left: number, edge: number, more: boole
 function rowFlow(row: TableRow, legacy = false): RowFlow {
   const tolerance = legacy ? 0 : 0.01
   const flow = row.cells.map(cellFlow)
+  // Reserve the unshared rule for the fit test. Only expand the
+  // frame if this fragment actually ends the page.
+  const exposed = legacy ? 0 : (row.exposedBottom ?? 0)
   let minimum = row.minimum ?? 0
   let continuing = false
   function first() {
@@ -895,16 +918,15 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
       if (continuing && part.next < part.end && part.cell.lines[part.next].opening)
         opening = Math.max(opening, height)
     }
-    return Math.max(shortest, opening)
+    return Math.max(shortest, opening) + exposed
   }
   function take(capacity: number) {
-    // If even a fresh page cannot take one line, advance by the shortest
-    // indivisible line. Never consume an inset on its own.
-    const limit = Math.max(capacity, first()) + tolerance
-    let height = Math.min(capacity, minimum)
+    // Even an oversized indivisible line must make progress.
+    const limit = Math.max(capacity, first()) - exposed + tolerance
+    let height = 0
     const cells = flow.map((part) => {
       const { cell, next, top, bottom } = part
-      const lines: Line[] = []
+      const lines: CellLine[] = []
       let used = top + bottom
       while (part.next < part.end) {
         const line = part.cell.lines[part.next]
@@ -922,9 +944,10 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
         if (part.next > next && line.keep && used + line.keep > limit) break
         const nested = line.nested
         const edge = part.next === next ? (nested?.row.exposedTop ?? 0) : 0
-        if (nested && (edge || part.child || used + line.height > limit)) {
+        const finish = used + edge + line.height + (nested?.row.exposedBottom ?? 0)
+        if (nested && (edge || part.child || finish > limit)) {
           if (used + edge + (part.child?.first() ?? nested.first) > limit) break
-          if (!part.child && used + edge + line.height > limit) part.child = rowFlow(nested.row)
+          if (!part.child && finish > limit) part.child = rowFlow(nested.row)
           const piece =
             part.child?.take(limit - used - edge - tolerance) ??
             renderRow(nested.row.cells, nested.row.height)
@@ -942,23 +965,42 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
         part.next++
       }
       if (lines.length) {
+        // If the page cuts between two nested rows the measured lower
+        // seam belongs to the preceding row alone on this page.
+        const last = lines.at(-1)!
+        const exposedBottom =
+          !part.child && part.next < part.end
+            ? part.cell.lines[part.next - 1]?.nested?.row.exposedBottom
+            : undefined
+        if (exposedBottom && last.frameCount) {
+          const count = last.frameCount
+          const items = last.items.map((item, i) => (i < count ? { ...item } : item))
+          expose({ items, start: 0, count, exposedBottom }, 'bottom')
+          lines[lines.length - 1] = { ...last, items, height: last.height + exposedBottom }
+          used += exposedBottom
+        }
         height = Math.max(height, used)
         if (top) lines.unshift({ items: [], height: top })
         if (bottom) lines.push({ items: [], height: bottom })
       }
       return { ...cell, lines, align: !legacy && !continuing ? cell.align : 'top' }
     })
+    const extra = exposed && more() ? exposed : 0
+    height = Math.max(height + extra, Math.min(capacity, minimum + extra))
     // Each fragment retains an atLeast minimum. Continuations start
     // at the top even if the first fragment was centered or bottom aligned.
     if (legacy || row.exact) minimum = 0
     continuing = true
-    return renderRow(cells, height)
+    return renderRow(cells, height, extra)
+  }
+  function more() {
+    return flow.some((part) => part.next < part.end)
   }
   return {
     first,
     take,
     get more() {
-      return flow.some((part) => part.next < part.end)
+      return more()
     },
   }
 }

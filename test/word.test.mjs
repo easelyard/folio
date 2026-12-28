@@ -2463,6 +2463,65 @@ test('Word paints complete table rules at page breaks and below repeated headers
   }
 })
 
+test('Word reserves complete table rules at split row boundaries', async (t) => {
+  const page = await openPage(t)
+  const p = (text, height = 360) => `<w:p><w:pPr><w:spacing w:line="${height}" w:lineRule="exact"
+    w:before="0" w:after="0"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`
+  const row = (body, header = '') => `<w:tr><w:trPr>${header}</w:trPr><w:tc>${body}</w:tc></w:tr>`
+  const rules = ['top', 'insideH', 'bottom']
+    .map((edge) => `<w:${edge} w:val="single" w:sz="8"/>`)
+    .join('')
+  const table = (
+    rows,
+  ) => `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/><w:tblBorders>${rules}</w:tblBorders></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>${rows}</w:tbl>`
+  const run = (body, repeat = true) =>
+    render(
+      page,
+      zipSync({
+        'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${p('Z')}
+      ${table(row(p('H'), repeat ? '<w:tblHeader/>' : '') + row(body) + row(p('T')))}
+      <w:sectPr><w:pgSz w:w="7200" w:h="5040"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+      }),
+    )
+  // The page has 3600 twips of text space. The three horizontal
+  // rules take 60 twips even with another row waiting below.
+  for (const [body, expected] of [
+    [p('P', 2460) + p('A') + p('B'), ['ZHPA', 'HBT']],
+    [p('P', 2461) + p('A') + p('B'), ['ZHP', 'HABT']],
+    [p('P', 2461) + p('A'), ['ZHP', 'HAT']],
+    [p('P', 2460) + p('A', 2160) + p('B', 1021), ['ZHP', 'HA', 'HBT']],
+  ])
+    assert.deepEqual((await run(body)).map(selected), expected)
+  // Without the repeated header the top edge is a whole point.
+  const pages = await run(p('P', 2461) + p('A') + p('B'), false)
+  assert.deepEqual(pages.map(selected), ['ZHP', 'ABT'])
+  assert.ok(Math.abs(pages[1][0].y - pages[0][0].y - 4 / 3) < 0.01)
+  // An entire nested row ends at the break. Its bottom rule spans
+  // the final point of the text area, from 215 to 216 pt.
+  const nested = table(row(p('P', 2460)) + row(p('A')) + row(p('B')))
+  const frame = (
+    body,
+  ) => `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>
+    ${row(p('H'))}${row(body + '<w:p/>')}</w:tbl>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${p('Z')}
+      ${frame(nested)}<w:sectPr><w:pgSz w:w="7200" w:h="5040"/>
+      <w:pgMar w:top="720" w:bottom="720" w:left="720" w:right="720"/></w:sectPr>
+      </w:body></w:document>`),
+  })
+  const ink = await render(page, doc, async (file) => {
+    const c = document.createElement('canvas').getContext('2d')
+    c.canvas.width = 1440
+    c.canvas.height = 1008
+    await file.renderPage(0, c.canvas)
+    return Array.from(c.getImageData(600, 860, 1, 4).data).filter((_, i) => i % 4 === 0)
+  })
+  assert.deepEqual(ink, [0, 0, 0, 0])
+})
+
 test('Word respects paragraph keeps and minimum height in split table rows', async (t) => {
   const page = await openPage(t)
   const p = (s, flags = '', height = 360) => `<w:p><w:pPr>${flags}
