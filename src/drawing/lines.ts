@@ -12,6 +12,7 @@ import {
   metricFace,
   sourceCell,
   textCell,
+  windowsCell,
   type DesignCell,
   type FontIdentity,
 } from '../fonts/metrics.js'
@@ -603,7 +604,8 @@ export function isSlideShape(frame: TextFrame) {
 // margin separately to 1/200 pt after scaling.
 function worksheetCell(identity: FontIdentity, size: number) {
   if (identity.alias || identity.embedded) return
-  const cell = textCell(identity)
+  // Bold on the base Mincho family retains its regular cell.
+  const cell = identity.family === 'Yu Mincho Demibold' ? windowsCell(identity) : textCell(identity)
   if (!cell) return
   const unit = (n: number) => Math.round(n * size * 150 + 1e-9) / 150
   const asian = asianMetrics(identity)

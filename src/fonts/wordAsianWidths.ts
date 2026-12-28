@@ -183,7 +183,7 @@ const ming: MeasuredAsian = {
 
 // Yu Gothic Medium has its own Latin advances. Synthetic bold in
 // Word uses the same widths plus one design unit per glyph.
-const yuMedium: MeasuredAsian = {
+export const yuMedium: MeasuredAsian = {
   em: 2048,
   fractional: true,
   simulatedBold: true,

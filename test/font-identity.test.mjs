@@ -685,6 +685,35 @@ test('worksheet Japanese advances survive substitution and hanging respects line
   assert.deepEqual(widths('游ゴシック UI', true), [40.8, 50.565])
   assert.deepEqual(widths('Meiryo UI', false), [40.045, 57.37])
   assert.deepEqual(widths('メイリオ UI', true), [43.07, 62.045])
+  // Bold on a light cut or the base Mincho preserves that design,
+  // with compressed glyphs. Named heavier cuts have their own widths.
+  assert.deepEqual(widths('メイリオ', true), [50, 62.045])
+  assert.deepEqual(widths('游ゴシック', true), [50, 55.27])
+  assert.deepEqual(widths('Yu Gothic Medium', true), [49.05, 51.94])
+  assert.deepEqual(widths('Yu Gothic UI Semilight', true), [39.065, 47.325])
+  assert.deepEqual(widths('Yu Gothic UI Semibold', false), [40.8, 50.565])
+  assert.deepEqual(widths('Yu Mincho', false), [50, 51.84])
+  assert.deepEqual(widths('游明朝', true), [49.05, 50.87])
+  assert.deepEqual(widths('Yu Mincho Demibold', false), [50, 52.01])
+  assert.deepEqual(widths('ＭＳ 明朝', true), [50.2, 50.4])
+  assert.deepEqual(widths('MS UI Gothic', true), [40.24, 48.715])
+  const mixed = (typeface) => {
+    const run = (name, b) =>
+      node('r', {}, node('rPr', { sz: '1000', lang: 'ja-JP', b }, node('ea', { typeface: name })), {
+        ...node('t'),
+        textContent: '春',
+      })
+    const body = node('txBody', {}, node('p', {}, run('Yu Mincho', '0'), run(typeface, '1')))
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+    return pt(
+      layoutText(
+        { c, theme: { fonts: new Map() }, bodies: [body], styles: [], width: 100, wrap: true },
+        1,
+      ).y,
+    )
+  }
+  assert.equal(mixed('Yu Mincho'), 16.73)
+  assert.equal(mixed('Yu Mincho Demibold'), 16.89)
 })
 
 test('worksheet labels use missing Latin advances and warn once per authored face', async (t) => {

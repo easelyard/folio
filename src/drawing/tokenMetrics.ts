@@ -9,7 +9,7 @@ import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { wordMathWidths } from '../fonts/wordSymbols.js'
 import { documentCells } from '../fonts/fallback.js'
-import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
+import { deviceAsianWidths, missingAsian, yuMedium } from '../fonts/wordAsianWidths.js'
 import { deviceJapaneseWidths, japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
 import {
   calibratedWidth,
@@ -173,42 +173,66 @@ function worksheetCjk(run: Run, fonts: ReadonlyMap<string, string>) {
   run.substituteWidths = { nominal: (ch) => (worksheetWide.test(ch) ? em : 0), steps: new Map() }
 }
 
-// Excel isolates unkerned Latin glyphs and Japanese glyphs. Measure
-// installed faces at design size. Missing UI families have distinct
-// bold cuts. The bitmap faces add one design unit for synthetic bold.
+// Excel isolates unkerned Latin glyphs and Japanese glyphs. Use
+// the authored base family to distinguish a simulated weight from
+// a separately named heavier face.
 export function prepareWorksheetWidths(frame: TextFrame, run: Run, asian = false) {
   const { identity } = run.font
-  const { family, alias, embedded, bold, name } = identity
+  const { alias, embedded, bold, name } = identity
   const fonts = frame.theme.fonts
   if (!fonts || alias || embedded || run.upright || run.caps === 'small') return
-  if (run.worksheetWidths && !japaneseFamily(name)) return worksheetLatin(run, fonts)
-  const cells = documentCells(fonts)
-  const ui = family === 'Yu Gothic UI' || family === 'Meiryo UI'
-  if (!ui && family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') {
+  const names = japaneseFamily(name)
+  const family = names?.[0] ?? identity.family
+  const bitmap = !!family && family.startsWith('MS ') && bitmapFamily.test(family)
+  if (!family || (!bitmap && !/^(?:Yu (?:Gothic|Mincho)|Meiryo)(?: |$)/.test(family))) {
+    if (run.worksheetWidths) return worksheetLatin(run, fonts)
     if (asian) worksheetCjk(run, fonts)
     return
   }
-  if (cells.localFamily(name)) run.slideWidths = new Map()
+  const cells = documentCells(fonts)
+  const local = cells.localFamily(name)
+  const device = deviceJapaneseWidths.get(family)
+  const localized = names?.[1] ?? device?.[0] ?? family
+  if (!local && !missingAsian(identity, fonts, family, localized)) return
+  const regular =
+    family === 'Yu Gothic Medium'
+      ? yuMedium
+      : family === 'Yu Gothic Bold'
+        ? japaneseWidths.get('Yu Gothic')?.bold
+        : (device?.[1] ?? japaneseWidths.get(family))
+  const table = (bold && regular?.bold) || regular
+  if (!table && !bitmap) return
+  // These cuts use a compressed synthetic bold. Check local
+  // advances and coverage before changing the spacing of an
+  // installed face. Keep the requested face for painting.
+  const compressed =
+    bold &&
+    /^(?:Yu Mincho(?: Light)?|Yu Gothic (?:Medium|Light|UI (?:Light|Semilight)))$/.test(family)
+  const verified =
+    local &&
+    compressed &&
+    table &&
+    cells.matchesAscii(name, 2 + Number(identity.italic), table, true) &&
+    cells.coversCjk(identity)
+  if (local && !verified) run.slideWidths = new Map()
   else {
-    if (ui) {
-      if (!missingAsian(identity, fonts, family, japaneseFamily(family)![1])) return
-    } else if (!cells.missingCjk(identity)) return
-    const regular =
-      family === 'Yu Gothic UI' ? deviceJapaneseWidths.get(family)![1] : japaneseWidths.get(family)
-    const table = (bold && regular?.bold) || regular
-    const extra = Number(bold && !regular?.bold)
-    run.substituteWidths = {
-      nominal(ch) {
-        let units = 0
-        if (table) units = japaneseAdvance(ch, table)
-        else if (/^[ -~]$/.test(ch)) units = 128
-        else if (worksheetWide.test(ch)) units = 256
-        return units && (units + extra) / 256
+    const em = table?.em ?? 256
+    prepareDeviceWidths(
+      run,
+      {
+        em,
+        compressed,
+        simulatedBold: compressed || (bold && bitmap),
+        units(ch) {
+          if (table) return japaneseAdvance(ch, table) * (em / 256)
+          if (/^[ -~]$/.test(ch)) return 128
+          return worksheetWide.test(ch) ? 256 : 0
+        },
       },
-      steps: new Map(),
-    }
+      false,
+    )
   }
-  if (ui) run.meiryoUI = run.meiryoDigits = run.meiryoLatin = false
+  run.meiryoUI = run.meiryoDigits = run.meiryoLatin = false
   run.worksheetWidths = true
 }
 
