@@ -1649,8 +1649,8 @@ export function* fitRuns(
   if (fitted.length) yield { kind: 'fit', fitted, target }
 }
 
-// A single-width Japanese table entry uses a whole width percentage
-// before its cells are rounded in the face's design units.
+// Balanced Japanese table entries fit uniform ideographs by adjusting
+// the tracking or rounding a whole width percentage in design units.
 function fittedCell({ fitted, target }: FittedRun, measurement: WordMeasure) {
   const n = fitted.length
   const { font, width } = fitted[0]
@@ -1674,18 +1674,35 @@ function fittedCell({ fitted, target }: FittedRun, measurement: WordMeasure) {
     )
   )
     return
-  const tail = fitted.at(-1)!.font.spacing
+  const tail = fitted.at(-1)!.font.spacing * font.widthScale
   const original = measurement.fixedAdvance(font)
-  // Half a point of error on the whole group preserves an untracked run.
-  if (!tail && Math.abs(original * n - target) <= 2 / 3) return original
-  if (target > original * n + tail * font.widthScale) return
+  const spare = target - original * n
+  // Half a point of error preserves the authored scale and tracking.
+  if (Math.abs(spare - tail) <= 2 / 3) return { width: original, gap: 0 }
+  if (spare > tail) {
+    // Divide in layout units, truncate to twips, then double the
+    // tracking for balanced text. The last glyph absorbs the residual.
+    const count = n - 1
+    const room = wordUnits(spare)
+    const units = Math.floor(room / count)
+    const tracking = Math.floor((units * 15) / unitsPerPixel)
+    const advance = 2 * wordUnits(tracking / 15)
+    // Word redistributes once the final correction exceeds 4.1pt.
+    // Approximate that pass with even gaps, keeping the last cell positive.
+    const residual = advance * count - room
+    const gap =
+      residual > wordUnits(82 / 15) || residual >= wordUnits(original)
+        ? spare / count
+        : advance / unitsPerPixel
+    return { width: original, gap }
+  }
   // The final glyph may carry the residual tracking from a previous fit.
   // Recompute the percentage from full cells at the unscaled size.
   const natural = measurement.fixedAdvance({ ...font, widthScale: 1 })
   const units = Math.floor(wordUnits(target) / n)
   const percent = Math.floor((100 * units) / wordUnits(natural))
   if (percent > 0 && percent <= 100)
-    return measurement.fixedAdvance({ ...font, widthScale: percent / 100 })
+    return { width: measurement.fixedAdvance({ ...font, widthScale: percent / 100 }), gap: 0 }
 }
 
 // Expand inter-grapheme spacing or compress the run horizontally.
@@ -1694,16 +1711,17 @@ export function placeFit(items: Item[], x: number, run: FittedRun, cellMeasure?:
   const natural = fitted.reduce((sum, g) => sum + g.before + g.width, 0)
   const cell = cellMeasure && fittedCell(run, cellMeasure)
   const scale = cell
-    ? cell / fitted[0].width
+    ? cell.width / fitted[0].width
     : natural > 0 && (natural > target || fitted.length === 1)
       ? target / natural
       : 1
-  const gap = !cell && fitted.length > 1 ? Math.max(0, target - natural) / (fitted.length - 1) : 0
+  const gap =
+    cell?.gap ?? (fitted.length > 1 ? Math.max(0, target - natural) / (fitted.length - 1) : 0)
   const start = x
   for (const g of fitted) {
     x += g.before * scale
     const font = scale === 1 ? g.ink : { ...g.ink, widthScale: g.ink.widthScale * scale }
-    const width = cell ?? g.width * scale
+    const width = cell?.width ?? g.width * scale
     items.push({
       kind: 'text',
       text: g.text,
