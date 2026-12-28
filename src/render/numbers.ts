@@ -239,9 +239,9 @@ export function formatCellNumber(
     if (zeros && value === 0 && !explicitZero) zeros.add(cell)
     return cell
   }
-  const general = (shorten = false): Cell =>
+  const general = (shorten = false, display = value): Cell =>
     formatted({
-      text: Number(value.toPrecision(15)).toString(),
+      text: Number(display.toPrecision(15)).toString(),
       numberKind: 'number',
       ...(shorten ? { general: true as const } : {}),
     })
@@ -249,18 +249,22 @@ export function formatCellNumber(
   if (format.length > 512 || format === '@') return general()
   // Keep the positions of alignment tokens in the unexpanded section.
   let pads: Pad[] | undefined
+  let textSection = 0
   const sections = ['']
-  for (const token of format.match(/"[^"]*"|[\\_*].|./gu) ?? []) {
+  for (const token of format.match(/"[^"]*"|[\\_*].|\[[^\]]*\]|./gu) ?? []) {
     if (token.length > 1 && (token[0] === '*' || token[0] === '_')) {
       const section = sections.length - 1
       pads ??= []
       pads.push({ section, pos: sections[section].length, token })
     }
+    if (token === '@') textSection = sections.length
     if (token === ';') sections.push('')
     else if (token[0] !== '*')
       sections[sections.length - 1] +=
         token[0] === '_' ? '" "' : token[0] === '\\' ? '"' + token.slice(1) + '"' : token
   }
+  // A trailing text section can follow fewer than three numeric sections.
+  if (sections.length > 1 && textSection === sections.length) sections.pop()
   explicitZero = sections.length >= 3
   const a = condition(sections[0]),
     b = condition(sections[1])
@@ -268,13 +272,22 @@ export function formatCellNumber(
     second = matches(b, value)
   let index = 0
   if (first !== undefined || second !== undefined) {
-    if (!(first ?? value >= 0)) index = second === false ? 2 : 1
+    // The default tests are positive and negative. A two-section
+    // format with just the first test uses its complement instead.
+    const useSecond = second ?? (!explicitZero || value < 0)
+    if (!(first ?? value > 0)) index = useSecond ? 1 : 2
   } else if (value < 0 && sections.length > 1) index = 1
   else if (value === 0 && sections.length > 2) index = 2
   const part = sections[index]
-  if (part === undefined) return general()
+  if (part === undefined) {
+    // A lone condition falls back to General. Two failed tests with no
+    // third section show overflow even when the sheet suppresses zeros.
+    if (index === 1) return general()
+    const cell: Cell = { text: raw, numberKind: 'number' }
+    numberSpacing.set(cell, 'overflow')
+    return cell
+  }
   // A section that matches only negatives supplies its own sign.
-  // With one condition the second section acts as its complement.
   let sign = ''
   if (value < 0) {
     const test = index === 0 ? a : index === 1 ? b : undefined
@@ -282,9 +295,11 @@ export function formatCellNumber(
       const { op, bound } = test
       const negativeOnly = op === '<' ? bound <= 0 : (op === '<=' || op === '=') && bound < 0
       if (!negativeOnly) sign = '-'
-    } else if (index !== 1 || a?.op === '=' || (a && a.bound > 0)) sign = '-'
+    } else if (index !== 1 || (!explicitZero && (a?.op === '=' || (a && a.bound > 0)))) sign = '-'
   }
-  const pattern = untag(part)
+  // A section with only formatting tags implies General. A bare empty
+  // section retains its own sign and contains no numeric field.
+  const pattern = untag(part) || (part ? 'General' : '')
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
   const placeholder = /general/i.exec(mask)
   if (placeholder) {
@@ -292,7 +307,7 @@ export function formatCellNumber(
     // outside its placeholder, including spaces inside quotes.
     const prefix = pattern.slice(0, placeholder.index).replaceAll('"', '')
     const suffix = pattern.slice(placeholder.index + placeholder[0].length).replaceAll('"', '')
-    if (!prefix && !suffix) return general(true)
+    if (!prefix && !suffix) return general(true, sign ? value : Math.abs(value))
     return formatted({
       text: sign + prefix + Math.abs(Number(value.toPrecision(15))) + suffix,
       numberKind: 'number',
@@ -308,6 +323,14 @@ export function formatCellNumber(
       ? { left: '', right: '', fill: '' }
       : undefined
   const text = numericMask(raw, value, pattern, mask, sign, spacing)
+  if (text === roundedZero) {
+    // Losing an automatic minus can select a different condition. Try
+    // the original magnitude once. A positive input never adds a sign.
+    const retry = formatCellNumber(String(-value), id, custom, date1904)
+    if (numberSpacing.get(retry) === 'overflow' || retry.numberKind === 'invalid-date')
+      retry.text = raw
+    return retry
+  }
   const cell: Cell = { text: text ?? raw, numberKind: 'number' }
   if (text === undefined) numberSpacing.set(cell, 'overflow')
   else if (
@@ -459,6 +482,8 @@ function decimalDigits(n: number, precision: number) {
   return formatter.format(Number(n.toPrecision(15))).split('.')
 }
 
+const roundedZero = Symbol('rounded negative zero')
+
 function numericMask(
   raw: string,
   value: number,
@@ -476,8 +501,7 @@ function numericMask(
     )
   if (!match) {
     if (mask.includes('@')) return raw
-    const text = literal(pattern)
-    return text ? sign + text : ''
+    return sign + literal(pattern)
   }
   const code = match[0].replace(/,+$/, '')
   const prefix = literal(pattern.slice(0, match.index))
@@ -525,7 +549,7 @@ function numericMask(
   // rounding left the entire field empty.
   if (a === '0') a = exponent ? '0'.repeat(slots) : ''
   // Ignore digits in literals when suppressing a rounded negative zero.
-  if (!exponent && sign && !a && !/[1-9]/.test(b)) sign = ''
+  if (!exponent && sign && !a && !/[1-9]/.test(b)) return roundedZero
   a = integerField(a, whole, pattern, match.index)
   if (b.endsWith('0')) {
     b = b.replace(/0+$/, '')

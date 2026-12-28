@@ -407,11 +407,13 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <numFmt numFmtId="174" formatCode="0\\;0;(0);0\\;0"/>
       <numFmt numFmtId="175" formatCode="0\\;0;(0)"/>
       <numFmt numFmtId="176" formatCode="0&quot; t;s&quot;;(0);0&quot; t;s&quot;;@"/>
-      <numFmt numFmtId="177" formatCode="0&quot; t;s&quot;;(0);&quot;zero&quot;"/></numFmts>
+      <numFmt numFmtId="177" formatCode="0&quot; t;s&quot;;(0);&quot;zero&quot;"/>
+      <numFmt numFmtId="178" formatCode="[&gt;5]0;[&lt;0]0"/>
+      <numFmt numFmtId="179" formatCode="[&gt;5]0;[&lt;0]0;"/></numFmts>
       <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/>
         <xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="171"/>
         <xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="175"/><xf numFmtId="174"/>
-        <xf numFmtId="176"/><xf numFmtId="177"/></cellXfs>
+        <xf numFmtId="176"/><xf numFmtId="177"/><xf numFmtId="178"/><xf numFmtId="179"/></cellXfs>
       <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
     'xl/worksheets/a.xml':
       strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
@@ -433,6 +435,9 @@ test('worksheet zero suppression and text formats preserve stored values', async
         <c r="D5" s="14"><v>0</v></c><c r="E5" s="15"><v>0</v></c>
       </row><row r="6">
         <c r="B6" s="11"><v>0</v></c><c r="C6" s="13"><v>0</v></c>
+      </row><row r="7">
+        <c r="B7" s="16"><v>0</v></c><c r="C7" s="16"><v>1.25</v></c>
+        <c r="D7" s="17"><v>0</v></c><c r="E7" s="16"><v>-1</v></c>
       </row></sheetData>
       <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
       <conditionalFormatting sqref="F4"><cfRule type="cellIs" operator="equal" priority="3" dxfId="1"><formula>"restored"</formula></cfRule></conditionalFormatting>
@@ -494,6 +499,16 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(4, 4).textContent(), 'zero')
   await at(4, 1).click()
   assert.equal(await copy(), '0 t;s')
+  // Missing and explicitly empty fallback sections have distinct labels.
+  for (const [i, raw] of ['0', '1.25'].entries()) {
+    const cell = at(6, i + 1)
+    assert.match(await cell.textContent(), /^#+$/)
+    await cell.click()
+    assert.equal(await page.locator('#cell-value').textContent(), raw)
+    assert.equal(await copy(), raw)
+  }
+  assert.equal(await at(6, 3).textContent(), '')
+  assert.equal(await at(6, 4).textContent(), '1')
 
   // The text section controls the label. AutoFit still wraps the unfilled text.
   await open(

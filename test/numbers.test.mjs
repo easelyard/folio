@@ -52,6 +52,27 @@ test('quoted and unquoted separators share a rounded integer field', () => {
   assert.equal(text(-0.001, '0"1"0'), '010')
 })
 
+test('conditional number sections distinguish the default tests from a complement', () => {
+  assert.equal(text(0, '0.00;[<0]0.0;"other"'), 'other')
+  assert.equal(text(1, '[>1]0;0.0;"other"'), 'other')
+  assert.equal(text(-1, '[>1]0;0.0;"other"'), '1.0')
+  assert.equal(text(-1, '[>1]0;0.0'), '-1.0')
+  assert.equal(text(-1, '[>1]0;'), '-')
+  assert.equal(text(-1, '[>1]0'), '-1')
+  assert.equal(text(-1, '[>1]0;;@'), '-')
+  assert.equal(text(-1, '[>=0]0;[Red]'), '1')
+})
+
+test('a rounded automatic minus can select a different numeric section', () => {
+  assert.equal(text(-0.02, '0.00;[<=0]0.0'), '0.02')
+  assert.equal(text(-0.05, '0.00;[<=0]0.0'), '-0.1')
+  assert.equal(text(-0.02, '0.00;[<0]0.0'), '0.0')
+  assert.equal(text(-0.02, '[>1]0.00;[<=0]0.0;"Z"'), 'Z')
+  const cell = formatCellNumber('-0.02', 0, '[>1]0.00;[<=0]0.0', false)
+  assert.equal(cell.text, '-0.02')
+  assert.equal(numberSpacing.get(cell), 'overflow')
+})
+
 test('fixed fraction overflow retains the value for copying', () => {
   const cell = formatCellNumber('4095.9375', 0, '?/8', false)
   assert.equal(cell.text, '4095.9375')
