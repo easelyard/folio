@@ -69,7 +69,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     reversed && axis === first?.axis
       ? val(cat, 'crosses') !== 'max'
       : val(axis, 'axPos') === (horizontal ? 't' : 'r')
-  let sideCaptions: Map<number, string[]> | undefined
+  let sideCaptions: Map<number, ReturnType<typeof sideLines>> | undefined
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
     const reserveSide = () => {
@@ -94,17 +94,12 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
           ctx.categoryPlot && catTicks ? (r - l) / 2 + (wrap ? 3 * pt : 0) : w * 0.33
         let widest = catTicks ? 0 : size * 2
         for (const [i, name] of names.entries()) {
-          const lines = wrap
-            ? sideLines(
-                name,
-                available - wrap.sideSpace,
-                ((b - t) * step) / count,
-                wrap.cell,
-                measure,
-              )
-            : [name]
-          if (lines.length > 1) (sideCaptions ??= new Map()).set(i * step, lines)
-          for (const line of lines) widest = Math.max(widest, measure(line))
+          const caption = wrap
+            ? sideLines(name, available - wrap.sideSpace, ((b - t) * step) / count, wrap)
+            : undefined
+          if (caption && (caption.lines.length > 1 || caption.lines[0] !== name))
+            (sideCaptions ??= new Map()).set(i * step, caption)
+          widest = Math.max(widest, caption?.width ?? measure(name))
         }
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.

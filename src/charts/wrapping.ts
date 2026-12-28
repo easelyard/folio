@@ -65,6 +65,8 @@ export function classicTicks(ctx: ChartContext, axis: NodeRef, size: number) {
   return {
     ...text,
     cell,
+    pitch:
+      ctx.worksheet && category ? size * ctx.lineCell(size, text.bold, text.rp, {}).leading : cell,
     baseline: size * ascent - cell / 2,
     gap,
     side,
@@ -152,22 +154,34 @@ export function wrapCaption(
   return lines
 }
 
-// Preserve explicit breaks. The tick interval limits extra wrapped
-// lines, so adjacent category labels do not overlap.
+// Leave room for authored breaks. If automatic wrapping exhausts
+// the available rows, end the last one at a legal grapheme break.
 export function sideLines(
   text: string,
   width: number,
   height: number,
-  cell: number,
-  measure: (text: string) => number,
+  ticks: ReturnType<typeof classicTicks>,
 ) {
-  const authored = text.split(/\r\n?|\n/, 64)
-  let extra = Math.min(64, Math.floor(height / cell)) - authored.length
-  return authored.flatMap((line) => {
+  const { measure, pitch } = ticks
+  const max = Math.max(1, Math.min(64, Math.floor(height / pitch)))
+  const authored = text.split(/\r\n?|\n/, max + 1)
+  let extra = max - authored.length
+  const lines = authored.flatMap((line) => {
     const rows = wrapCaption(line, width, extra + 1, measure, true)
     extra -= rows.length - 1
     return rows
   })
+  const last = Math.min(max, lines.length) - 1
+  const trim = lines.length > max || measure(lines[last]) > width
+  if (trim) {
+    const tail = lines[last]
+    lines.length = last + 1
+    const span = width - measure('…')
+    lines[last] = wrapCaption(tail, span, 2, measure, true)[0] + '…'
+  }
+  const widest = Math.max(...lines.map(measure))
+  const anchor = trim ? measure(lines[0]) : widest
+  return { lines, pitch, anchor, width: (widest + anchor) / 2 }
 }
 
 // A projected 3-D plot reserves additional camera and depth-axis margins.
@@ -192,7 +206,7 @@ export function categoryLayout(
   height: number,
   between: boolean,
   horizontal = false,
-  bounds?: Bounds & { sideCaptions?: ReadonlyMap<number, string[]> },
+  bounds?: Bounds & { sideCaptions?: ReadonlyMap<number, ReturnType<typeof sideLines>> },
   verticalDates = false,
 ) {
   const { count, category, c, label } = ctx
@@ -356,18 +370,21 @@ export function categoryLayout(
     if (hidden) return
     const text = category(i)
     if (horizontal && !angle) {
-      const lines =
+      const caption =
         bounds?.sideCaptions?.get(i) ??
         (ctx.worksheet && classic && ctx.fixedCategory
-          ? sideLines(text, width, spacing * skip, cell, measure)
-          : [text])
+          ? sideLines(text, width, spacing * skip, classic)
+          : undefined)
+      if (!caption)
+        return label(text, x, y, limit, sign === 1 ? 'right' : 'left', size, ink, bold, rp)
+      const { lines, pitch, anchor } = caption
       for (const [j, line] of lines.entries())
         label(
           line,
-          x,
-          y + (j - (lines.length - 1) / 2) * cell,
+          x - (sign * anchor) / 2,
+          y + (j - (lines.length - 1) / 2) * pitch,
           limit,
-          sign === 1 ? 'right' : 'left',
+          'center',
           size,
           ink,
           bold,

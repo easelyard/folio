@@ -212,6 +212,9 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
     page.items = []
     await drawChart(page, {}, sheet, {}, 242, 300, {}, undefined, 'worksheet')
     const side = page.items.map((i) => i.text)
+    page.items = []
+    await drawChart(page, {}, sheet, {}, 242, 190, {}, undefined, 'worksheet')
+    const clipped = page.items.map((i) => i.text)
     const plotTop = edge.findIndex((value, i) => i % 4 === 2 && value === 136)
     return [
       await render(0),
@@ -225,6 +228,7 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
         plotTop,
         fields,
         side,
+        clipped,
         inset: (600 - last.x - last.width) * 0.75,
       },
     ]
@@ -234,6 +238,7 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
   assert.ok(legend.themed)
   assert.deepEqual(legend.fields, ['35%,  7.00'])
   assert.deepEqual(legend.side, ['East', 'Bay', '日本海沿岸地', '区南部臨海工', '業地帯'])
+  assert.deepEqual(legend.clipped, ['East', 'Bay', '日本海沿岸地', '区南部臨海…'])
   assert.ok(Math.abs(Math.floor(legend.plotTop / 4) * 0.75 - 46.35) < 0.75)
   assert.ok(Math.abs(legend.inset - 10) < 0.1)
   assert.ok(Math.abs(flat.x) < 1)
