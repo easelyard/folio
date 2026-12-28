@@ -293,6 +293,60 @@ test('Word kerns right tab text across runs and page fields', async (t) => {
   assert.ok(Math.abs(starts[3] - starts[4]) < 0.05)
 })
 
+test('Word aligns trailing tabs and carries a wrapped page reference with its leader', async (t) => {
+  const page = await openPage(t)
+  const title = (align, tail) => `<w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="1200"/>
+    <w:tab w:val="right" w:pos="2400"/></w:tabs><w:jc w:val="${align}"/></w:pPr>
+    <w:r><w:t>Title</w:t>${tail}<w:t xml:space="preserve">  </w:t></w:r></w:p>`
+  const row = (stop, contents) => `<w:p><w:pPr><w:tabs>
+    <w:tab w:val="right" w:pos="${stop}" w:leader="dot"/></w:tabs></w:pPr>${contents}</w:p>`
+  // Leave four points before the margin, less than the width of the page number.
+  const heading = `<w:r><w:rPr><w:fitText w:id="1" w:val="3670"/></w:rPr>
+    <w:t>Chapter</w:t></w:r><w:r><w:tab/></w:r>`
+  const number = '<w:r><w:t>23</w:t></w:r>'
+  const toc = `<w:fldSimple w:instr="TOC">${heading}<w:fldSimple w:instr="PAGEREF Ref">
+    ${number}</w:fldSimple></w:fldSimple>`
+  const file = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${title('center', '<w:tab/><w:tab/>') + title('right', '<w:tab/>')}
+      ${row(3750, toc) + row(3240, heading + number)}
+      <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="3000"/><w:tab w:val="right" w:pos="3750"/>
+        </w:tabs><w:ind w:right="870"/></w:pPr><w:fldSimple w:instr="TOC" w:fldLock="true">
+        <w:r><w:t>Entry</w:t><w:tab/></w:r><w:fldSimple w:instr="PAGEREF Ref">${number}</w:fldSimple></w:fldSimple></w:p>
+      <w:sectPr><w:pgSz w:w="5190" w:h="14400"/>
+        <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+      </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, file, async (doc) => {
+    const canvas = document.createElement('canvas')
+    const ink = []
+    canvas.getContext('2d').fillText = (s) => ink.push(s)
+    const items = await doc.renderPage(0, canvas)
+    return { items, ink: ink.join('') }
+  })
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected).slice(2), [
+    'Chapter',
+    '\t23',
+    'Chapter',
+    '\t23',
+    'Entry\t23',
+  ])
+  assert.match(ink, /Chapter\.{10,}23Chapter\.{10,}23/)
+  // The text area runs from 48 to 298 CSS pixels.
+  assert.equal(Math.round(lines[0][0].x), 93)
+  assert.equal(Math.round(lines[1][0].x), 218)
+  // The locked entry uses the earlier left stop inside the right indent.
+  assert.equal(Math.round(lines[6].at(-1).x), 248)
+  for (const [index, target] of [
+    [3, 298],
+    [5, 264],
+  ]) {
+    const last = lines[index].at(-1)
+    assert.equal(Math.round(last.x + last.width), target)
+  }
+})
+
 test('Word resolves shared header and footer fields at each section margin', async (t) => {
   const page = await openPage(t)
   const paragraph = (items, section = '') => `<w:p><w:pPr>

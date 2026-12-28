@@ -270,6 +270,9 @@ export function lineBuilder(
     if (middleDot.test(item.text)) middleSpace += item.shrink
     else capacity += item.shrink
   }
+  // A typed tab travels with its first word. Positional tabs and
+  // generated list suffixes have their own placement rules.
+  let typedTab: { item: Item; pageRef: boolean } | undefined
   // Right and centre tab stops align the following field, not the cursor.
   // Delay the move until the whole field has been measured.
   let tabField:
@@ -281,7 +284,15 @@ export function lineBuilder(
     const tab = cursor.items[index]
     const anchor =
       tabField.decimal ?? (align === 'center' ? start + (cursor.x - start) / 2 : cursor.x)
-    const offset = Math.max(0, Math.min(target - anchor, end - cursor.x))
+    // Spaces after a trailing tab begin at the stop itself.
+    let empty = typedTab?.item === tab
+    for (let i = index + 1; empty && i < cursor.items.length; i++) {
+      const item = cursor.items[i]
+      empty = item.kind === 'text' && item.text === ' '
+    }
+    const offset = empty
+      ? Math.max(0, target - start)
+      : Math.max(0, Math.min(target - anchor, end - cursor.x))
     if (tab.kind === 'text' && tab.text === '\t') tab.width = offset
     for (let i = index + 1; i < cursor.items.length; i++) cursor.items[i].x += offset
     cursor.x += offset
@@ -297,6 +308,8 @@ export function lineBuilder(
   ) => {
     const anchored = !!tabField
     alignTab()
+    typedTab = undefined
+    end = metrics.end
 
     const tail = cursor.items.at(-1)
     // A carried group may separate a previously measured pair.
@@ -567,21 +580,31 @@ export function lineBuilder(
     carryFrom(boundary)
   }
 
-  function tab(font: Font, numbering = false, pageRef = false, position?: Element) {
+  function tab(font: Font, numbering = false, pageRef = false, position?: Element): void {
     if (position && tabField?.align === 'right' && tabField.target > end)
       wrapRight(tabField.index, cursor.x - tabField.start - (tabField.target - end))
     else alignTab()
-    const { next, alignment, leader } = position
-      ? positionTab(position, left, end + style.right)
+    const { next, alignment, leader, explicit } = position
+      ? positionTab(position, left, metrics.end + style.right)
       : nextTab(cursor.x, left, numbering, pageRef)
     // Resolve the target against the original margin before starting a new line.
     if (position && cursor.items.length && cursor.x > Math.max(left, next) + 0.01) finish()
     const target = position ? Math.max(cursor.x, next) : next
     if (!numbering) {
-      if (target > end + 0.5 && cursor.items.length && !alignment) return finish()
+      const typed = !legacy && !position
+      // An explicit stop in the right indent opens the rest of the text
+      // area to this field. Keep the paragraph edge for final alignment.
+      const margin = metrics.end + style.right
+      if (typed && !band && explicit && target >= metrics.end - 0.01 && target <= margin + 0.01)
+        end = margin
+      if (target > end + 0.5 && cursor.items.length && !alignment && (!typed || !explicit)) {
+        finish()
+        if (typed) return tab(font, false, pageRef)
+        return
+      }
       // Shrinking punctuation before a tab cannot free space after it.
       resetSpacing()
-      cursor.items.push({
+      const item: Item = {
         kind: 'text',
         text: '\t',
         leader,
@@ -590,7 +613,9 @@ export function lineBuilder(
         y: 0,
         width: target - cursor.x,
         height: font.size,
-      })
+      }
+      cursor.items.push(item)
+      if (typed) typedTab = { item, pageRef }
     }
     if (alignment)
       tabField = {
@@ -1282,6 +1307,17 @@ export function lineBuilder(
       return add(text.at(-1)!, original, { next, japaneseRun })
     }
     if (exceeds && overhang === undefined) {
+      const afterTab = typedTab?.item === prev ? typedTab : undefined
+      if (afterTab && cursor.items.length > 1 && prev?.kind === 'text') {
+        // Retry the whole tab and word at the new indent. If the tab
+        // already starts a line, split the word in the remaining space.
+        tabField = undefined
+        cursor.items.pop()
+        cursor.x = prev.x
+        finish()
+        tab(prev.font, false, afterTab.pageRef)
+        return add(text, original, options)
+      }
       // Classic Word keeps a negative pair adjustment on a trailing
       // word space. Commit only at the actual break, after any retry
       // splitting an oversized token into individual letters.
@@ -1334,7 +1370,7 @@ export function lineBuilder(
         !vertical &&
         // A token at an AutoFit minimum can differ from its available
         // width by a floating-point subtraction of the cell margins.
-        (start >= 0 || byLetter
+        (start >= 0 || byLetter || afterTab
           ? exceedsWidth()
           : wordUnits(length + 2 * pad) > wordUnits(end - left)) &&
         text.length > 1 &&
@@ -1350,6 +1386,7 @@ export function lineBuilder(
         // Explicit letter wrapping still respects Japanese kinsoku.
         const breakAnywhere =
           start >= 0 ||
+          !!afterTab ||
           (byLetter && !font.japaneseLanguage) ||
           (classicXml && font.eastAsianCell && westernWord.test(text)) ||
           // Shape each prefix of an oversized Greek word together.

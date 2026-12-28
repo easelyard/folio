@@ -117,7 +117,7 @@ function tocTargets(p: Element) {
   tocCache.set(story, targets)
   if (!descendant(story, 'instrText') && !descendant(story, 'fldSimple')) return targets
 
-  const fields: string[] = []
+  const fields: { code: string; locked: boolean }[] = []
   const pending: Element[] = []
   let depth = 0
   function mark(n: Element) {
@@ -136,11 +136,11 @@ function tocTargets(p: Element) {
       if (simple && !simple.contains(n)) simple = undefined
       const tag = n.localName
       if (tag === 'instrText') {
-        const i = fields.length - 1
-        if (i >= 0 && fields[i].length < 64) fields[i] += (n.textContent ?? '').slice(0, 64)
+        const field = fields.at(-1)
+        if (field && field.code.length < 64) field.code += (n.textContent ?? '').slice(0, 64)
       } else if (tag === 'fldChar' || tag === 'fldSimple') {
         const kind = value(n, 'fldCharType')
-        if (kind === 'begin') fields.push('')
+        if (kind === 'begin') fields.push({ code: '', locked: yes(value(n, 'fldLock')) })
         else if (kind === 'end') {
           if (depth && fields.length === depth) {
             for (const target of pending) targets.add(target)
@@ -149,12 +149,15 @@ function tocTargets(p: Element) {
           fields.pop()
           tab = pageRef = undefined
         } else if (kind === 'separate' || tag === 'fldSimple') {
-          const code = (tag === 'fldSimple' ? value(n, 'instr') : fields.at(-1)) ?? ''
+          const code = (tag === 'fldSimple' ? value(n, 'instr') : fields.at(-1)?.code) ?? ''
           if (!depth && /^\s*TOC\b/i.test(code)) {
             if (tag === 'fldSimple') simple = n
             else depth = fields.length
           }
-          if (tab && /^\s*PAGEREF\b/i.test(code)) pageRef = tag === 'fldSimple' ? n : block
+          // A locked TOC retains the paragraph's ordinary tab stops.
+          const locked = simple ? yes(value(simple, 'fldLock')) : fields[depth - 1]?.locked
+          if (tab && !locked && /^\s*PAGEREF\b/i.test(code))
+            pageRef = tag === 'fldSimple' ? n : block
           else tab = pageRef = undefined
         }
       } else if (depth || simple) {

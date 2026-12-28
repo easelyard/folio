@@ -15,6 +15,7 @@ const leaders = new Map([
 function tabTarget(next: number, stop?: Element, alignment?: string) {
   return {
     next,
+    explicit: !!stop,
     alignment: ['center', 'end', 'right', 'decimal'].includes(alignment ?? '')
       ? alignment
       : undefined,
@@ -52,13 +53,15 @@ export function tabStops(style: ReturnType<typeof paragraphStyle>) {
     // A numbering suffix or cached TOC reference can start exactly on
     // a stop. Compare in twips. A typed tab must still advance past it.
     const at = Math.round(x * 15)
+    const typed = !numbering && !pageRef
     const ahead = (pos: number) =>
-      numbering || pageRef ? Math.round(pos * 15) >= at : pos > x + 0.1
+      typed && style.metrics.legacy ? pos > x + 0.1 : Math.round(pos * 15) >= at + Number(typed)
     // Cached TOC references skip heading tabs and hanging indents.
     const stop = tabs.find(
       ({ pos, kind }) => ahead(pos / 15) && (!pageRef || kind === 'right' || kind === 'end'),
     )
-    if (pageRef && !stop) return { next: style.metrics.end, alignment: 'right', leader: '.' }
+    if (pageRef && !stop)
+      return { explicit: true, next: style.metrics.end, alignment: 'right', leader: '.' }
     // A label ending in the margin can advance to the content origin.
     const multiple = numbering
       ? at < 0
