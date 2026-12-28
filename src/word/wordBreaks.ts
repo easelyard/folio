@@ -91,12 +91,13 @@ export const greekWord = /^\p{Script=Greek}+$/u
 export const interwordToken = (text: string) => latinToken.test(text) || greekWord.test(text)
 export function wordStart(items: Item[], room: number, next: string, ordinary: boolean) {
   let start = items.length
+  const word = bidiWord.test(next) ? bidiWord : latinToken
   let joined = next.includes('‑')
   while (start) {
     const part = items[start - 1]
     if (!plainText(part)) break
     if (/[ /-]$/.test(part.text)) return (ordinary || joined) && start < items.length ? start : -1
-    if (!latinToken.test(part.text)) {
+    if (!word.test(part.text)) {
       // East Asian letters are individual tokens. Keep the letter
       // immediately before a nonbreaking hyphen in the same group.
       if (next.startsWith('‑') && /^\p{L}$/u.test(part.text) && part.width <= room) start--

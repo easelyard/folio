@@ -219,6 +219,18 @@ export class WordMeasure {
     this.c = standard
   }
 
+  // A terminal joining control can leave the Arabic shaping run
+  // under an LTR base direction. Match the direction used for ink.
+  joinedAdvance(text: string, font: Font) {
+    const previous = this.standard.direction
+    this.standard.direction = 'rtl'
+    try {
+      return this.measure(text, font)
+    } finally {
+      this.standard.direction = previous
+    }
+  }
+
   // Cap synchronous browser layout probes independently. Exhaustion
   // leaves the same word-level ordering used in detached documents.
   bidiRoot(cost: number) {

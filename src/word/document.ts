@@ -177,7 +177,7 @@ function drawRun(
           const glyphs = displayText(text.slice(span.start, span.end), span.font)
           host.paint(c, glyphs, span.font, inkX + span.x, y + offset)
         }
-      } else host.paint(c, displayText(text, font), font, inkX, y + offset)
+      } else host.paint(c, displayText(item.joinedText ?? text, font), font, inkX, y + offset)
     } finally {
       if (scoped) c.restore()
     }

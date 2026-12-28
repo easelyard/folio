@@ -1,3 +1,4 @@
+import { joinRuns } from './bidi.js'
 import { gbCell } from './fontSlots.js'
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
@@ -838,11 +839,27 @@ export function lineBuilder(
       if (field) field.paired = true
       if (prev.field) prev.field.paired = true
     }
-    const kern = canKern
-      ? kana
-        ? kanaKerning(prior, text, font.identity) * font.widthScale * font.size
-        : measurement.pairKerning(prior, text, font)
-      : 0
+    const joining =
+      horizontal &&
+      !legacy &&
+      !metrics.vertical &&
+      !gap &&
+      !font.spacing &&
+      !field &&
+      !tabField &&
+      text[0] >= '\u0622' &&
+      text[0] <= '\u064a' &&
+      prev?.kind === 'text' &&
+      prev.font !== markerFont
+        ? joinRuns(prev, text, font, length, measurement)
+        : undefined
+    const kern =
+      joining?.adjustment ??
+      (canKern
+        ? kana
+          ? kanaKerning(prior, text, font.identity) * font.widthScale * font.size
+          : measurement.pairKerning(prior, text, font)
+        : 0)
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
     const afterPrefix = compressJapanese && balancedPrefix && western && prefixShrink > 0
     // Classic Word fits unbalanced spaces between half and all of
@@ -1370,14 +1387,23 @@ export function lineBuilder(
         return
       }
       let boundary = savedAt
+      const rtlWord = style.wrapping.bidiWords && bidiWord.test(text)
       if (
         start < 0 &&
         plain &&
         !byLetter &&
         !group &&
-        (linked || latinToken.test(text) || (ordinary && /^\p{Script=Latin}/u.test(text)))
+        (linked ||
+          rtlWord ||
+          latinToken.test(text) ||
+          (ordinary && /^\p{Script=Latin}/u.test(text)))
       )
-        boundary = wordStart(cursor.items, end - left - length, text, ordinary)
+        boundary = wordStart(
+          cursor.items,
+          end - left - length - (joining?.adjustment ?? 0),
+          text,
+          ordinary || rtlWord,
+        )
       // If the whole number needs a fresh line, move its earlier runs too.
       if (
         numberStart > 0 &&
@@ -1436,9 +1462,19 @@ export function lineBuilder(
     // The second fit test still needs the script gap when both
     // neighbours remain together. Only a break separates them.
     if (!retained) gap = 0
-    // The adjustment belongs to the first glyph's advance. Commit it
-    // only if the two neighbours stayed on this line.
-    if (retained && kern && prev?.kind === 'text') {
+    // Commit contextual advances only if the two neighbours stayed
+    // on this line. A break leaves each fragment shaped on its own.
+    if (retained && joining && prev?.kind === 'text') {
+      prev.joinedText = joining.left
+      prev.width += joining.before
+      cursor.x += joining.before
+      if (joining.ligature) {
+        prev.text += text[0]
+        text = joining.right
+        if (!text) return
+      }
+      length = joining.after
+    } else if (retained && kern && prev?.kind === 'text') {
       // Keep each adjusted pair separate so painting a whole run
       // cannot kern its outlines a second time.
       if (kana) prev.naturalWidth = prev.width
@@ -1493,6 +1529,7 @@ export function lineBuilder(
       width: length,
       height: itemHeight,
     }
+    if (retained && joining && !joining.ligature) item.joinedText = joining.right
     if (retained && pair < 0) trimMark(item, -pair)
     if (overhang) item.overhang = overhang
     // Keep a hanging full cell out of the justification width

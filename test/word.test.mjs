@@ -3186,6 +3186,35 @@ test('Word tightens interword spaces on a justified right-to-left line', async (
   assert.ok(Math.abs(first[0].x + first[0].width - 48 - width / 15) < 0.05)
 })
 
+test('Word keeps contextual Arabic forms across color changes', async (t) => {
+  const page = await openPage(t)
+  const p = (...parts) =>
+    `<w:p><w:pPr><w:bidi/></w:pPr>${parts
+      .map(
+        (text, index) => `<w:r><w:rPr>
+ <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:szCs w:val="24"/>
+ <w:color w:val="${index ? '325A13' : '421045'}"/></w:rPr><w:t>${text}</w:t></w:r>`,
+      )
+      .join('')}</w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ ${p('مرحبا')}${p('م', 'رحبا')}${p('مر', 'حبا')}${p('ل', 'ا')}${p('م\u200c', 'رحبا')}
+ </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    const ink = []
+    canvas.getContext('2d').fillText = (s) => ink.push(s)
+    return { items: await file.renderPage(0, canvas), ink }
+  })
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), ['مرحبا', 'مرحبا', 'مرحبا', 'لا', 'م\u200cرحبا'])
+  const [[whole], joined] = lines
+  assert.ok(joined[0].x > joined[1].x)
+  assert.ok(Math.abs(joined[1].x - whole.x) < 0.1)
+  assert.deepEqual(ink, ['مرحبا', 'م\u200d', '\u200dرحبا', 'مر', 'حبا', 'لا', 'م\u200c', 'رحبا'])
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

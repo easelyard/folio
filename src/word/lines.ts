@@ -153,6 +153,8 @@ export function finishLine(
       prev?.kind === 'text' &&
       item.font === prev.font &&
       item.rtl === prev.rtl &&
+      !item.joinedText &&
+      !prev.joinedText &&
       !(metrics.vertical && (columnCell.test(item.text) || columnCell.test(prev.text))) &&
       !item.font.vertical &&
       !adjusted &&

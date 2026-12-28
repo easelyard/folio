@@ -53,6 +53,8 @@ export type Item = Box &
         font: Font
         /** Direction resolved across adjacent formatted runs. */
         rtl?: boolean
+        /** Contextual joining controls for shaping, excluded from selection. */
+        joinedText?: string
         field?: PageField
         note?: Note
         leader?: string
