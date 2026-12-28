@@ -77,10 +77,12 @@ export function readExtended(space: NodeRef, lookup?: RangeLookup) {
   const id = val(series, 'dataId')
   if (!id) return
   const data = children(get(space, 'chartData'), 'data').find((d) => attr(d, 'id') === id)
-  const values = dimension(
-    children(data, 'numDim').find((d) => attr(d, 'type') === 'val'),
-    lookup,
-  )
+  // Treemap area is a size dimension. A single value dimension also
+  // supplies weights when the producer omits a dedicated size.
+  const numeric = children(data, 'numDim')
+  const areaSize =
+    layout === 'treemap' ? numeric.find((d) => attr(d, 'type') === 'size') : undefined
+  const values = dimension(areaSize ?? numeric.find((d) => attr(d, 'type') === 'val'), lookup)
   const dimensionNode = children(data, 'strDim').find((d) => attr(d, 'type') === 'cat')
   const cats = dimension(dimensionNode, lookup)
   if (!values || values.data.length !== 1 || !cats) return
@@ -125,7 +127,13 @@ export function readExtended(space: NodeRef, lookup?: RangeLookup) {
     const category = categoryName || (dimensionNode ? '' : String(i + 1))
     const item = controls.get(i)
     const individual = get(item, 'visibility')
-    const enabled = (key: string) => yes(attr(individual, key) ?? attr(defaults, key))
+    const enabled = (key: string) => {
+      const flag = attr(individual, key) ?? attr(defaults, key)
+      // A treemap identifies each leaf even without a dataLabels block.
+      return flag === undefined
+        ? !labels && layout === 'treemap' && key === 'categoryName'
+        : yes(flag)
+    }
     const format = attr(get(item, 'numFmt'), 'formatCode') ?? labelFormat
     const separator = get(item, 'separator')?.textContent ?? delimiter
     if (

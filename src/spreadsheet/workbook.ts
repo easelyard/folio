@@ -106,9 +106,24 @@ export function workbook(pkg: Package, path: string) {
   const links = new SheetLinks()
   const wrapped = new WrappedRows(maxCols, mdw, pkg.fonts)
   const rawNumbers = new WeakMap<Cell, number>()
+  // Excel can serialize an uncached chart through a hidden defined
+  // name. Resolve one such reference, respecting the worksheet scope.
+  const ranges = new Map<string, string>()
+  for (const entry of children(get(book, 'definedNames'), 'definedName')) {
+    const name = attr(entry, 'name')
+    if (!name || name.length > 255) continue
+    ranges.set(
+      (attr(entry, 'localSheetId') ?? '') + ':' + name.toLowerCase(),
+      entry.textContent ?? '',
+    )
+  }
   // For charts with no serialized cache, accept only local, one-dimensional
   // A1 references. Never evaluate a formula or follow a workbook link.
-  function lookup(formula: string, current: string) {
+  function lookup(formula: string, current: string, index: number) {
+    if (formula.length <= 255 && !formula.includes('!')) {
+      const key = ':' + formula.toLowerCase()
+      formula = ranges.get(index + key) ?? ranges.get(key) ?? formula
+    }
     const match =
       /^(?:(?:'((?:[^']|'')+)'|([^![\]]+))!)?(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?$/i.exec(
         formula,
@@ -455,7 +470,7 @@ export function workbook(pkg: Package, path: string) {
       root,
       images,
       part('theme'),
-      (formula) => lookup(formula, name),
+      (formula) => lookup(formula, name, index),
       { name, rows, columns, rowHeight, columnWidth },
       links,
       budget,

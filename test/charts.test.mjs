@@ -225,7 +225,9 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     `<xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:row>2</xdr:row></xdr:from><xdr:ext ${extent}/>${body}<xdr:clientData/></xdr:oneCellAnchor>`
   const book = {
     'xl/workbook.xml': strToU8(
-      `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets></workbook>`,
+      `<workbook xmlns:r="${rel}"><sheets><sheet name="Bay" r:id="s"/></sheets><definedNames>
+      <definedName name="_xlchart.v1.5" hidden="1">Bay!$A$1:$A$2</definedName>
+      </definedNames></workbook>`,
     ),
     'xl/_rels/workbook.xml.rels': links('s', 'worksheet', 'sheet.xml'),
     'xl/sheet.xml': strToU8(
@@ -251,6 +253,9 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     `<plot:lvl ptCount="${a.length}">${a.map((v, i) => (v == null ? '' : `<plot:pt idx="${i}">${v}</plot:pt>`)).join('')}</plot:lvl>`
   const sample = (files, kind, data, preview = image) => {
     const flow = kind === 'waterfall'
+    const tree = kind === 'treemap'
+    const labels =
+      '<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels>'
     const fills = ['1B5490', 'D43808', '72B52B']
       .map(
         (val, i) =>
@@ -263,10 +268,10 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
         'plot.xml':
           strToU8(`<plot:chartSpace ${ns} fallbackImg="backup"><plot:chartData><plot:data id="4">
     <plot:strDim type="cat">${level(flow ? ['Start', 'Cost', 'Total'] : ['East', 'West'])}</plot:strDim>
-    <plot:numDim type="val">${data}</plot:numDim></plot:data></plot:chartData>
+    <plot:numDim type="${tree ? 'size' : 'val'}">${data}</plot:numDim></plot:data></plot:chartData>
     <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx></plot:title>
      <plot:plotArea><plot:plotAreaRegion><plot:series layoutId="sunburst" hidden="1"/>
-     <plot:series layoutId="${kind}">${fills}<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels><plot:dataId val="4"/>
+     <plot:series layoutId="${kind}">${fills}${tree ? '' : labels}<plot:dataId val="4"/>
        ${flow ? '<plot:layoutPr><plot:subtotals><plot:idx val="2"/></plot:subtotals></plot:layoutPr>' : ''}
      </plot:series></plot:plotAreaRegion></plot:plotArea></plot:chart></plot:chartSpace>`),
         'green.png': preview,
@@ -279,7 +284,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   const values = level([6, -2, 4])
   const cases = [
     sample(deck, 'waterfall', values),
-    sample(book, 'funnel', '<plot:f>Bay!$A$1:$A$2</plot:f>'),
+    sample(book, 'funnel', '<plot:f>_xlchart.v1.5</plot:f>'),
     sample(word, 'treemap', level([6, 3])),
     sample(word, 'sunburst', level([1, 2])),
     sample(deck, 'waterfall', level([6, null, 4]), image.subarray(0, 20)),
@@ -334,6 +339,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   assert.ok(funnel.text.includes('8') && wide.top < narrow.top)
   assert.ok(Math.abs(wide.left + wide.right - narrow.left - narrow.right) <= 2)
   assert.ok(Math.abs(wide.right - wide.left - 2 * (narrow.right - narrow.left)) < 4)
+  assert.ok(tree.text.includes('East') && tree.text.includes('West'))
   assert.ok(Math.abs(tree.boxes[0].area / tree.boxes[1].area - 2) < 0.1)
   for (const { boxes, text } of saved) {
     assert.deepEqual(text, [])

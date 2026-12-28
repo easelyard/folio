@@ -158,7 +158,26 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
     const n = Math.min(120, Math.max(5, num(style, 'sz', size * 75) / 75))
     if (height < n || width < n / 2) return
     const fill = color(get(style, 'solidFill'), theme, inner ? '#fff' : ink)
-    ctx.label(p.label, x, y, width, 'center', n, fill, yes(attr(style, 'b')), style)
+    const corner =
+      plot.layout === 'treemap' &&
+      (!plot.labels || (attr(p.item, 'pos') ?? attr(plot.labels, 'pos')) === 'inEnd')
+    if (corner) {
+      const inset = Math.min(n * 0.4, width / 6, (height - n) / 2)
+      x += inset - width / 2
+      y += (height - n) / 2 - inset
+      width -= 2 * inset
+    }
+    ctx.label(
+      p.label,
+      x,
+      y,
+      width,
+      corner ? 'left' : 'center',
+      n,
+      fill,
+      yes(attr(style, 'b')),
+      style,
+    )
   }
   if (plot.layout === 'treemap') return treeMap(ctx, plot, box, bar, label)
   const gap = Math.min(5, Math.max(0, num(get(cat, 'catScaling'), 'gapWidth', 0.25)))
@@ -254,13 +273,9 @@ export function paintExtended(ctx: ChartContext, plot: Extended, pkg: Parts) {
           : inside
             ? (low + high) / 2
             : high - offset
-    label(
-      p,
-      x,
-      Math.max(size / 2, Math.min(ctx.h - size / 2, center)),
-      stride - 2,
-      inside ? height : b - t,
-      inside,
-    )
+    // Outside data labels must fit between the step and the plot
+    // boundary. In particular, a decrease to zero can touch the axis.
+    const room = inside ? height : 2 * Math.min(center - t, b - center)
+    label(p, x, center, stride - 2, room, inside)
   }
 }
