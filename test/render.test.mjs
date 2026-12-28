@@ -583,6 +583,27 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.match(await at(0, 2).evaluate((el) => el.firstElementChild.style.transform), /^scale\(0\./)
   assert.equal(await at(1, 0).evaluate((el) => el.style.height), '39px')
 
+  // Recompute automatic heights beside a vertical merge. Respect
+  // the fixed height and include a formatted blank in the row baseline.
+  await open(
+    'heights.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet>
+    <fonts><font><name val="Calibri"/><sz val="11"/></font>
+      <font><name val="Calibri"/><sz val="16"/></font></fonts>
+    <cellXfs><xf/><xf fontId="1"/></cellXfs></styleSheet>`),
+      'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>
+    <row r="1" ht="27"><c r="A1" t="str"><v>Group</v></c><c r="B1" s="1"><v>12</v></c></row>
+    <row r="2" ht="9"><c r="B2" s="1"/></row>
+    <row r="3" ht="27" thickBot="1"><c r="A3" s="1"/><c r="B3"><v>12</v></c></row>
+    <row r="4" ht="27" customHeight="1"><c r="B4" s="1"><v>12</v></c></row>
+    </sheetData><mergeCells><mergeCell ref="A1:A3"/></mergeCells></worksheet>`),
+    }),
+  )
+  for (const [row, height] of [28, 28, 19.5, 36].entries())
+    assert.equal(await at(row, 1).evaluate((el) => parseFloat(el.style.height)), height)
+
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)

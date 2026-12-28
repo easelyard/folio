@@ -221,14 +221,20 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
     }
-    // Vertical anchors span several baselines. They must not contribute
-    // their descent to the other cells on their first row.
+    // Vertically merged cells, including formatted blanks under the
+    // anchor, do not participate in any single row's baseline.
     const merges = children(get(root, 'mergeCells'), 'mergeCell').map((merge) =>
       (attr(merge, 'ref') ?? '').split(':', 2).map(position),
     )
     const vertical = new Set<number>()
-    for (const [a, b] of merges)
-      if (a && b && a.row < b.row && a.col <= b.col) vertical.add(key(a.row, a.col))
+    for (const [a, b] of merges) {
+      if (!a || !b || a.row > b.row || a.col > b.col) continue
+      if ((budget -= (b.row - a.row + 1) * (b.col - a.col + 1)) < 0)
+        throw Error('Workbook too large')
+      if (a.row !== b.row)
+        for (let y = a.row; y <= b.row; y++)
+          for (let x = a.col; x <= b.col; x++) vertical.add(key(y, x))
+    }
     const wrappedCells = new Map<Cell, number>()
     for (const [i, line] of lines.entries()) {
       const row = indices[i]
@@ -373,13 +379,12 @@ export function workbook(pkg: Package, path: string) {
       wrappedCells.clear()
       if (floor !== automatic) exceptions.set(row, floor)
       if (resize && floor !== rowHeight(row)) {
-        if (hasDrawings && !hasWrap && !hasRotation && !extra.has(row)) canShrink = false
-        // A cached, taller single-line font can be more precise than its
-        // estimated pitch. Discard stale caches for ordinary uniform rows.
+        // Automatic heights can be stale in either direction. Keep a
+        // stored single-line height when the face is only estimated.
         if (
           !line.hasAttribute('ht') ||
           ((hasRich || hasRotation) && floor > rowHeight(row)) ||
-          (!hasWrap && !hasRotation && canShrink && floor <= automatic)
+          (!hasWrap && !hasRotation && canShrink)
         )
           singleLines.set(row, floor)
         else if ((hasRotation || hasWrap) && canShrink && rowHeight(row) > floor) {
@@ -388,6 +393,7 @@ export function workbook(pkg: Package, path: string) {
         }
       }
     }
+    vertical.clear()
     conditional(rules, values, bookStyles, rightToLeft, date1904, rawNumbers, zeros)
     if (zeros) hideZeros(zeros)
     for (const [a, b] of merges) {
@@ -395,9 +401,8 @@ export function workbook(pkg: Package, path: string) {
       rows = Math.max(rows, b.row + 1)
       columns = Math.max(columns, b.col + 1)
       for (let y = a.row; y <= b.row; y++) {
-        singleLines.delete(y)
+        if (a.row === b.row) singleLines.delete(y)
         for (let x = a.col; x <= b.col; x++) {
-          if (--budget < 0) throw Error('Workbook too large')
           const k = key(y, x)
           if (y === a.row && x === a.col) {
             const anchor = cells.get(k) ?? { text: '' }
