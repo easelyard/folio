@@ -4944,6 +4944,43 @@ test('Word justifies split Western quotes and hangs a full Chinese closing mark'
   }
 })
 
+test('Word counts a Western prefix when comparing breaks inside Japanese text', async (t) => {
+  const page = await openPage(t)
+  const plain = 'x'.repeat(21),
+    spaced = 'Riding by a riverside'
+  const tail = '日月。火水木金土春夏秋冬山、'
+  const p = (text) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+    <w:r><w:t>${text}</w:t></w:r><w:r><w:t>${tail}川空</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles', 'settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+    <w:characterSpacingControl w:val="compressPunctuation"/>
+    <w:compat><w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault><w:rPr>
+    <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+    <w:sz w:val="16"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/>
+  </w:rPr></w:rPrDefault></w:docDefaults></w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:tbl><w:tblPr><w:tblW w:w="4232" w:type="dxa"/>
+      <w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid><w:gridCol w:w="4232"/></w:tblGrid>
+    <w:tr><w:tc>${p(spaced)}${p(plain)}</w:tc></w:tr></w:tbl>
+    <w:sectPr><w:pgSz w:w="8000" w:h="12000"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+  </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  // Both prefixes have 21 half-width cells. Three stretchable spaces
+  // let Word fill the shorter line without taking the next ideograph.
+  assert.deepEqual(textLines(items).map(selected), [
+    spaced + tail,
+    '川空',
+    plain + tail + '川',
+    '空',
+  ])
+})
+
 test('Word tightens a Western prefix to fit the first Japanese cell', async (t) => {
   const page = await openPage(t)
   const p = (

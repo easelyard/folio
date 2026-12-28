@@ -982,7 +982,13 @@ export function lineBuilder(
           : measurement.pairKerning(prior, text, font)
         : 0)
     const space = compressJapanese && plainJapanese && western ? interwordSpace(cursor.items) : 0
-    const afterPrefix = compressJapanese && balancedPrefix && western && prefixShrink > 0
+    // After the first Japanese cell, earlier Western spaces still
+    // stretch on a shorter line and tighten on the longer one.
+    const afterPrefix =
+      compressJapanese &&
+      balancedPrefix &&
+      (western || (japanese && font.japanese)) &&
+      prefixShrink > 0
     // Classic Word fits unbalanced spaces between half and all of
     // the Latin average. A balanced space uses a half-em average.
     // Modern Word permits 75–150% of the shaped space.
