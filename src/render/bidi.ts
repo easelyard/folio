@@ -1,4 +1,4 @@
-import { arabicJoin } from '../fonts/arialBidi.js'
+import { arabicJoin } from '../fonts/bidiMetrics.js'
 
 export const bidiScript =
   /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u

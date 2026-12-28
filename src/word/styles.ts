@@ -1,5 +1,5 @@
 import type { Edge } from './model.js'
-import { arialBidiUnits, tahomaBidiUnits } from '../fonts/arialBidi.js'
+import { arialBidiUnits, tahomaBidiUnits } from '../fonts/bidiMetrics.js'
 import { arialAscii } from '../fonts/latinWidthData.js'
 import {
   measuredAsianWidths,

@@ -1,5 +1,5 @@
 import { measureToken } from './tokenMetrics.js'
-import { arialBidiUnits } from '../fonts/arialBidi.js'
+import { arialBidiUnits } from '../fonts/bidiMetrics.js'
 import { documentCells } from '../fonts/fallback.js'
 import { measureAdvance } from '../render/advances.js'
 import { bidiScript, browserOrder, joinedForms } from '../render/bidi.js'
