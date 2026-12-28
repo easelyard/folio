@@ -25,7 +25,7 @@ export function chartBounds(ctx: ChartContext): Bounds {
     inset <= w / scale &&
     inset <= h / (flatCategoryPlot(ctx) ? 4 : scale) &&
     (ctx.measuredLayout || !groups.some((g) => g.node.localName.endsWith('3DChart'))) &&
-    !get(chart, 'title', 'layout', 'manualLayout') &&
+    (ctx.worksheet || !get(chart, 'title', 'layout', 'manualLayout')) &&
     !get(chart, 'legend', 'layout', 'manualLayout')
   return arrange(ctx, classic)
 }
@@ -120,12 +120,32 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
     const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
-    const center = top + (classic ? (pitch + padding) / 2 : n / 2)
+    let center = top + (classic ? (pitch + padding) / 2 : n / 2)
+    let x = w / 2
+    // A worksheet keeps the automatic title reservation when the
+    // frame moves. Edge positions start at the chart origin, factors
+    // offset the natural top-left. Clamp the padded frame as a unit.
+    const manual = classic && ctx.worksheet ? get(heading, 'layout', 'manualLayout') : undefined
+    if (manual) {
+      const span = Math.min(
+        w,
+        2 * padding + Math.max(...lines.map((line) => ctx.measure(line, n, bold, rp, titleFont))),
+      )
+      function place(key: 'x' | 'y', origin: number, length: number, extent: number) {
+        const offset = num(get(manual, key), 'val') * length
+        const base = get(manual, key) && val(manual, key + 'Mode') === 'edge' ? 0 : origin
+        return Math.max(0, Math.min(length - extent, base + offset))
+      }
+      const frameW = num(get(manual, 'w'), 'val') * w
+      const frameH = num(get(manual, 'h'), 'val') * h
+      x = place('x', (w - span) / 2, w, frameW > 0 ? frameW : span) + span / 2
+      center += place('y', top, h, frameH > 0 ? frameH : natural) - top
+    }
     drawTitle = () => {
       for (const [i, text] of lines.entries())
         label(
           text,
-          w / 2,
+          x,
           center + i * pitch,
           width,
           'center',

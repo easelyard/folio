@@ -120,7 +120,7 @@ export function chartContext(
   const textLayout =
     officeLayout &&
     !!space.namespaceURI &&
-    !get(chart, 'title', 'layout', 'manualLayout') &&
+    (worksheet || !get(chart, 'title', 'layout', 'manualLayout')) &&
     !get(chart, 'legend', 'layout', 'manualLayout')
   const categoryChart =
     textLayout &&

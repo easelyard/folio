@@ -293,7 +293,7 @@ test('worksheet doughnuts anchor manual labels on the ring before shifting their
     const { drawChart } = await import(
       URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
     )
-    async function render(offset, show = true) {
+    async function render(offset, show = true, title = '') {
       const labels = [1, -1]
         .map(
           (sign, i) => `<dLbl><idx val="${i}"/>
@@ -305,7 +305,7 @@ test('worksheet doughnuts anchor manual labels on the ring before shifting their
         .join('')
       const chart = new DOMParser().parseFromString(
         `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:x="http://schemas.microsoft.com/office/drawing/2012/chart">
-        <chart><plotArea><doughnutChart><ser>
+        <chart>${title}<plotArea><doughnutChart><ser>
         <cat><strLit><pt idx="0"><v>中部地方</v></pt><pt idx="1"><v>東北地方</v></pt></strLit></cat>
         <val><numLit><pt idx="0"><v>1</v></pt><pt idx="1"><v>1</v></pt></numLit></val></ser>
         <dLbls>${labels}<showCatName val="1"/><showPercent val="1"/><showLeaderLines val="${Number(show)}"/>
@@ -335,13 +335,24 @@ test('worksheet doughnuts anchor manual labels on the ring before shifting their
       )
       return { leader, items: items.map((i) => [i.text, i.x + i.width / 2, i.y + i.height / 2]) }
     }
-    return [await render(0), await render(0.2), await render(0.2, false)]
+    const title = `<title><tx><rich><p><r><rPr sz="1600" b="0"><latin typeface="Noto Sans JP"/></rPr><t>季節</t></r></p></rich></tx>
+      <layout><manualLayout><xMode val="edge"/><yMode val="edge"/><x val=".3"/><y val=".05"/></manualLayout></layout><overlay val="1"/></title>`
+    return [
+      await render(0),
+      await render(0.2),
+      await render(0.2, false),
+      await render(0, true, title),
+    ]
   }, outputFiles[0].text)
-  const [original, moved, hidden] = result
+  const [original, moved, hidden, titled] = result
   assert.deepEqual(
     result.map((r) => r.leader),
-    [false, true, false],
+    [false, true, false, false],
   )
+  const [[name, x, y], ...points] = titled.items
+  assert.equal(name, '季節')
+  assert.ok(Math.abs(x - 180 - 19 / 0.75) < 0.1 && Math.abs(y - 15 - 16.56 / 0.75) < 0.1)
+  assert.deepEqual(points, original.items)
   assert.deepEqual(moved.items, hidden.items)
   assert.deepEqual(
     moved.items.map((i) => i[0]),
