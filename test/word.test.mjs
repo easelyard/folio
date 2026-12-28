@@ -1330,6 +1330,53 @@ test('Word extends frame shading into indents and paints horizontal rules over c
   )
 })
 
+test('Word wraps a Western suffix with a fitted Japanese phrase', async (t) => {
+  const page = await openPage(t)
+  const title = '山川住民文化交流広場案内'
+  const run = (text, fit = '') => `<w:r><w:rPr>
+    <w:rFonts w:ascii="MS PMincho" w:hAnsi="MS PMincho" w:eastAsia="MS PMincho"/>
+    <w:b/><w:sz w:val="${fit ? 24 : 21}"/><w:lang w:eastAsia="ja-JP"/>
+    ${fit}</w:rPr><w:t>${text}</w:t></w:r>`
+  const row = (separator, id, off = false) => {
+    const fit = `<w:w w:val="57"/><w:fitText w:val="1658" w:id="${id}"/>`
+    return `<w:tr><w:tc><w:tcPr><w:tcW w:w="2024" w:type="dxa"/></w:tcPr>
+    <w:p><w:pPr><w:jc w:val="center"/>${off ? '<w:wordWrap w:val="0"/>' : ''}</w:pPr>
+    ${run('春夏秋冬')}${run(separator)}
+    ${run(title.slice(0, -1), fit)}${run(title.slice(-1), fit + '<w:spacing w:val="40"/>')}
+    </w:p></w:tc></w:tr>`
+  }
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+     <w:characterSpacingControl w:val="compressPunctuation"/>
+     <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+     <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+     </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:tbl><w:tblPr><w:tblW w:w="2024" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="2024"/></w:tblGrid>
+    ${row('/', 1)}${row('/', 2, true)}${row('-', 3)}${row(')', 4)}
+    </w:tbl><w:sectPr/></w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  // Selection tops differ slightly for the two sizes on the same line.
+  const lines = []
+  for (const item of items) {
+    if (!lines.length || Math.abs(lines.at(-1)[0].y - item.y) > 4) lines.push([])
+    lines.at(-1).push(item)
+  }
+  assert.deepEqual(lines.map(selected), [
+    '春夏秋冬',
+    '/' + title,
+    '春夏秋冬/',
+    title,
+    '春夏秋冬-',
+    title,
+    '春夏秋',
+    '冬)' + title,
+  ])
+})
+
 test('Word fits runs with automatic spacing around numbers', async (t) => {
   const page = await openPage(t)
   const run = (text) => `<w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic"/>

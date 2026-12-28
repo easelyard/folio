@@ -386,7 +386,8 @@ export class Layout {
           break
         }
         case 'fit': {
-          if (cursor.x + run.target > metrics.end + 0.01 && cursor.items.length) finish()
+          if (cursor.x + run.target > metrics.end + 0.01 && cursor.items.length)
+            builder.wrapFit(run)
           cursor.x = placeFit(cursor.items, cursor.x, run)
           break
         }

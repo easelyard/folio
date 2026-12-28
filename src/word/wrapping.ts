@@ -29,6 +29,8 @@ import {
   interwordToken,
   greekWord,
   westernWord,
+  plainText,
+  afterSpaces,
   wholeWordStart,
   wordStart,
 } from './wordBreaks.js'
@@ -46,7 +48,14 @@ import type { Item, Line, Note, Paragraph, PageField } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
 import type { Font } from './styles.js'
 import { positionTab, splitRightTab, tabStops } from './tabs.js'
-import { balancedAdvance, east, fixedClusters, wordUnits, type WordMeasure } from './typography.js'
+import {
+  balancedAdvance,
+  east,
+  fixedClusters,
+  wordUnits,
+  type FittedRun,
+  type WordMeasure,
+} from './typography.js'
 import { fitSubstitutes } from './slotProjection.js'
 
 function kanaBefore(item: Item | undefined) {
@@ -678,6 +687,45 @@ export function lineBuilder(
       cursor.items = tail
       cursor.x = tail.at(-1)!.x + tail.at(-1)!.width
     }
+  }
+
+  // A fitted Japanese phrase joins the preceding Western word. A slash
+  // stays inside that word, while a hyphen provides a break after it.
+  function wrapFit(run: FittedRun) {
+    const { items } = cursor
+    const { wholeWords, betweenLetters, wordEnd } = style.wrapping
+    const initial = run.fitted[0]
+    if (
+      (wholeWords || betweenLetters) &&
+      !metrics.vertical &&
+      !tabField &&
+      !typedTab &&
+      savedAt < 0 &&
+      initial.font.japanese
+    ) {
+      let start = items.length
+      let next = initial.text
+      while (start) {
+        const item = items[start - 1]
+        if (!plainText(item) || item.field) break
+        const word = wholeWords && westernWord.test(item.text) && !wordEnd.test(item.text)
+        // Even with letter wrapping, opening brackets cannot end a line.
+        if (
+          !word &&
+          !noBreak(item.text, next, false, initial.font, true) &&
+          !(kinsoku && (item.text === '[' || item.text === '{'))
+        )
+          break
+        next = item.text[0]
+        start--
+      }
+      if (start < items.length && start > afterSpaces(items)) {
+        carryFrom(start)
+        // The suffix itself may leave too little room for the whole fit.
+        if (cursor.x + run.target <= metrics.end + 0.01) return
+      }
+    }
+    finish()
   }
 
   type TextOptions = {
@@ -1683,6 +1731,7 @@ export function lineBuilder(
     hint,
     push,
     fitRange,
+    wrapFit,
     pending: () => !!fragment,
   }
 }
