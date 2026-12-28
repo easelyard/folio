@@ -173,15 +173,22 @@ export function workbook(pkg: Package, path: string) {
         columnStyle.set(i, num(col, 'style'))
       }
     }
-    // Mixed faces share a baseline. The largest extents above and below
-    // it can come from different cells, including blank styled columns.
+    // Bottom-aligned faces share a baseline, including blank styled
+    // columns. The other cells each contribute a whole line.
     const normal = Math.max(
       bookStyles.normalHeight ?? storedHeight,
       bookStyles.normalEstimated ? storedHeight : 0,
     )
-    const above = columnPitches(maxCols, normal - bookStyles.normalBelow, columnStyle, format)
-    const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, format, true)
-    const automatic = above.height + below.height
+    const above = columnPitches(
+      maxCols,
+      normal - bookStyles.normalBelow,
+      columnStyle,
+      format,
+      'above',
+    )
+    const below = columnPitches(maxCols, bookStyles.normalBelow, columnStyle, format, 'below')
+    const whole = columnPitches(maxCols, 0, columnStyle, format, 'whole')
+    const automatic = Math.max(above.height + below.height, whole.height)
     const defaultHeight = yes(attr(defaults, 'customHeight')) ? storedHeight : automatic
     const exceptions = new Map<number, number>()
     const cells = new Map<number, Cell>()
@@ -248,8 +255,9 @@ export function workbook(pkg: Package, path: string) {
       const rowXF = rowStyle ? format(Number(rowStyle)) : undefined
       let canShrink =
         resize && line.hasAttribute('ht') && !(rowXF ? rowXF.estimated : bookStyles.normalEstimated)
-      let down = rowStyle ? (rowXF?.below ?? below.height) : 0
-      let up = rowStyle ? (rowXF?.pitch ?? automatic) - down : 0
+      let own = rowXF && !rowXF.baseline ? (rowXF.pitch ?? automatic) : 0
+      let down = rowStyle && !own ? (rowXF?.below ?? below.height) : 0
+      let up = rowStyle && !own ? (rowXF?.pitch ?? automatic) - down : 0
       let hasWrap = false
       let hasRotation = false
       let hasRich = false
@@ -340,9 +348,13 @@ export function workbook(pkg: Package, path: string) {
           if (!rowStyle) {
             above.replace(col)
             below.replace(col)
+            whole.replace(col)
           }
-          up = Math.max(up, label?.up ?? xf.pitch - xf.below)
-          down = Math.max(down, descent)
+          const ascent = label?.up ?? xf.pitch - xf.below
+          if (xf.baseline) {
+            up = Math.max(up, ascent)
+            down = Math.max(down, descent)
+          } else own = Math.max(own, ascent + descent)
         }
         if ((text || numeric || storedText) && columnWidth(col)) {
           if (report && rowHeight(row)) report.cell(text, face, label?.runs)
@@ -358,7 +370,7 @@ export function workbook(pkg: Package, path: string) {
               hasWrap = true
               if (!wrapped.consider(index)) canShrink = false
             }
-            if (xf.pitch) wrappedCells.set(cell, descent)
+            if (xf.pitch && xf.baseline) wrappedCells.set(cell, descent)
           }
         }
         // Preserve formatted numeric inputs for charts on other worksheets.
@@ -377,8 +389,9 @@ export function workbook(pkg: Package, path: string) {
       if (!rowStyle) {
         up = Math.max(up, above.remaining())
         down = Math.max(down, below.remaining())
+        own = Math.max(own, whole.remaining())
       }
-      const floor = up + down
+      const floor = Math.max(own, up + down)
       // Only the last wrapped line shares the row's baseline.
       for (const [cell, descent] of wrappedCells) {
         if (down > descent) cell.style = { ...cell.style, paddingBottom: down - descent + 'px' }

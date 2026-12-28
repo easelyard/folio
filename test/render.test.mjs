@@ -671,9 +671,15 @@ test('worksheet zero suppression and text formats preserve stored values', async
       ...bookParts,
       'xl/styles.xml': strToU8(`<styleSheet>
     <fonts><font><name val="Calibri"/><sz val="11"/></font>
-      <font><name val="Calibri"/><sz val="16"/></font></fonts>
-    <cellXfs><xf/><xf fontId="1"/><xf fontId="1"><alignment wrapText="1"/></xf></cellXfs></styleSheet>`),
-      'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>
+      <font><name val="Calibri"/><sz val="16"/></font>
+      <font><name val="MS PGothic"/><sz val="12"/></font></fonts>
+    <cellXfs><xf/><xf fontId="1"/><xf fontId="1"><alignment wrapText="1"/></xf>
+      <xf fontId="2"><alignment vertical="center"/></xf>
+      <xf fontId="2"><alignment vertical="top" wrapText="1"/></xf>
+      <xf fontId="2"><alignment wrapText="1"/></xf>
+    </cellXfs></styleSheet>`),
+      'xl/worksheets/a.xml':
+        strToU8(`<worksheet><cols><col min="3" max="3" style="3"/></cols><sheetData>
     <row r="1" ht="27"><c r="A1" t="str"><v>Group</v></c><c r="B1" s="1"><v>12</v></c></row>
     <row r="2" ht="9"><c r="B2" s="1"/></row>
     <row r="3" ht="27" thickBot="1"><c r="A3" s="1"/><c r="B3"><v>12</v></c></row>
@@ -683,6 +689,10 @@ test('worksheet zero suppression and text formats preserve stored values', async
     <row r="7"><c r="A7" s="2" t="str"><v>A</v></c><c r="B7" s="1"/></row>
     <row r="8"><c r="A8" s="2"/><c r="B8"/></row>
     <row r="9" ht="27"><c r="A9" s="2" t="str"><v/></c><c r="B9"/></row>
+    <row r="10"><c r="A10" s="3"/><c r="B10"><v>1</v></c></row>
+    <row r="11"><c r="A11" s="5"/><c r="B11"><v>1</v></c></row>
+    <row r="12" ht="36"><c r="A12" s="4" t="str"><v>A&#10;B&#10;C</v></c></row>
+    <row r="13" ht="36"><c r="A13" s="5" t="str"><v>A&#10;B&#10;C</v></c></row>
     </sheetData><mergeCells><mergeCell ref="A1:A3"/><mergeCell ref="A5:B5"/>
       <mergeCell ref="A6:B6"/><mergeCell ref="A7:B7"/>
       <mergeCell ref="A8:B8"/><mergeCell ref="A9:B9"/></mergeCells></worksheet>`),
@@ -694,6 +704,11 @@ test('worksheet zero suppression and text formats preserve stored values', async
     assert.equal(await at(i + 4, 0).evaluate((el) => parseFloat(el.style.height)), height)
   for (const [row, height] of [28, 28, 19.5, 36].entries())
     assert.equal(await at(row, 1).evaluate((el) => parseFloat(el.style.height)), height)
+
+  // Both faces use 19 px lines. Only bottom-aligned labels need the
+  // extra 1.5 px of descent from the adjacent Calibri cells.
+  for (const [i, height] of [19, 20.5, 57, 58.5].entries())
+    assert.equal(await at(i + 9, 0).evaluate((el) => parseFloat(el.style.height)), height)
 
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()

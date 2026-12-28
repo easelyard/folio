@@ -21,8 +21,8 @@ export function columnPitches(
   count: number,
   normal: number,
   columns: ReadonlyMap<number, number>,
-  format: (index: number) => { pitch?: number; below: number } | undefined,
-  below = false,
+  format: (index: number) => { pitch?: number; below: number; baseline: boolean } | undefined,
+  part: 'above' | 'below' | 'whole',
 ) {
   const counts = new Map<number, number>()
   if (columns.size < count) counts.set(normal, count - columns.size)
@@ -30,7 +30,9 @@ export function columnPitches(
     const style = columns.get(col)
     const xf = style ? format(style) : undefined
     if (!xf?.pitch) return normal
-    return below ? xf.below : xf.pitch - xf.below
+    if (part === 'whole') return xf.baseline ? 0 : xf.pitch
+    if (!xf.baseline) return 0
+    return part === 'below' ? xf.below : xf.pitch - xf.below
   }
   for (const col of columns.keys()) {
     const height = pitch(col)

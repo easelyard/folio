@@ -249,6 +249,7 @@ export function styles(
     }
     const shrink = !rotation && yes(attr(align, 'shrinkToFit'))
     return {
+      baseline: va !== 'center' && va !== 'top' && va !== 'justify' && va !== 'distributed',
       centerAcross: ha === 'centerContinuous',
       indent: Math.min(100, num(align, 'indent')),
       measurable: !rotation && !shrink,
