@@ -186,7 +186,7 @@ test('3D columns and slide legends respect labels, order, spacing and fills', as
     <dLbl><idx val="1"/><tx><rich><p>
       <fld type="CELLRANGE"><t>[CELLRANGE]</t></fld><r><t>,  </t></r><fld type="VALUE"><t>[値]</t></fld>
     </p></rich></tx></dLbl><numFmt formatCode="0.00"/><dLblPos val="ctr"/>
-    <showVal val="1"/><extLst><ext><x:showDataLabelsRange val="1"/></ext></extLst></dLbls>
+    <showVal val="1"/><extLst><ext><x:showDataLabelsRange val="0"/></ext></extLst></dLbls>
     <val><numLit><pt idx="0"><v>12</v></pt><pt idx="1"><v>7</v></pt></numLit></val>
     <extLst><ext/><ext><x:datalabelsRange><x:dlblRangeCache>
     <pt idx="1"><v>35%</v></pt></x:dlblRangeCache></x:datalabelsRange></ext></extLst>

@@ -32,7 +32,7 @@ function properties(g: Group, s: Series, p: Point) {
     )
   const visibility =
     s.labelRange && settings.map((n) => labelExtension(n, 'showDataLabelsRange')).find(Boolean)
-  const showRange = visibility ? yes(attr(visibility, 'val') ?? '1') : !!get(point, 'tx', 'rich')
+  const showRange = visibility && yes(attr(visibility, 'val') ?? '1')
   const range = showRange ? s.labelRange?.get(p.index) : undefined
   return { point, settings, show, pick, range }
 }
@@ -126,12 +126,14 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     // empty separator also requests that default in slide charts.
     const separator = pick('separator')?.textContent
     const stacked = flat && !separator && share && pieces.length === 2 && show('showCatName')
+    // The automatic visibility flag does not suppress an explicit
+    // rich-text field. Point deletion hides either representation.
     const rich =
       point &&
       title(
         point,
         new Map([
-          ['CELLRANGE', range ?? ''],
+          ['CELLRANGE', s.labelRange?.get(p.index) ?? ''],
           ['VALUE', value],
           ['CATEGORYNAME', name],
           ['SERIESNAME', s.name],
