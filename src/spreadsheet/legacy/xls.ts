@@ -1,3 +1,4 @@
+import { setTextFormat } from '../textFormat.js'
 import {
   displayText,
   indexedLookup,
@@ -488,6 +489,8 @@ export function binaryWorkbook(
           : value === null
             ? { text: '', blank: true }
             : { text: typeof value === 'boolean' ? (value ? 'TRUE' : 'FALSE') : value }
+      // Formula STRING follows its cell. Resolve its text only at layout.
+      if (label) setTextFormat(cell, fmt, formats.get(fmt))
       const style = xf?.style
       if (label?.formats && label.text) Strings.formats(label, faces)
       if (report && rowHeight(row) && columnWidth(col)) report.cell(cell.text, style, label?.runs)
@@ -514,7 +517,8 @@ export function binaryWorkbook(
     for (const { type, part: p, parts } of records(book, offset)) {
       if (--budget < 0) throw Error('Workbook too large')
       conditional.record(type, p)
-      const cell = (v: string | number | boolean | null) => put(p.u16(0), p.u16(2), p.u16(4), v)
+      const cell = (v: string | number | boolean | null) =>
+        put(p.u16(0), p.u16(2), p.u16(4), v, v === '' ? { text: v } : undefined)
       switch (type) {
         case 0xec:
         case 0x5d:

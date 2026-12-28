@@ -2,7 +2,7 @@ import type { Cell } from '../api.js'
 import { calendarLocale, calendarName } from './calendarNames.js'
 
 // SpreadsheetML built-in formats. Localized IDs use a stable, unambiguous date order.
-const builtins: Record<number, string> = {
+export const builtins: Record<number, string> = {
   1: '0',
   2: '0.00',
   3: '#,##0',
@@ -208,10 +208,10 @@ function matches(test: ReturnType<typeof condition>, value: number) {
 
 // Width-independent display instructions. A chart or a clipboard consumer
 // only needs the original text, even when the grid repeats a character.
-type Spacing = { left: string; right: string; fill: string; at?: number }
+export type Spacing = { left: string; right: string; fill: string; at?: number }
 export const numberSpacing = new WeakMap<Cell, Spacing | 'overflow'>()
 type Pad = { section: number; pos: number; token: string }
-const unsafePad = /[\p{C}\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}]/u
+export const unsafePad = /[\p{C}\p{M}\p{Emoji_Modifier}\p{Regional_Indicator}]/u
 
 function untag(part: string) {
   return part.replace(/"[^"]*"|\[([^\]]*)\]/g, (token, tag?: string) => {

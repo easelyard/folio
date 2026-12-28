@@ -1,3 +1,4 @@
+import { setTextFormat } from './textFormat.js'
 import { SheetLinks } from './links.js'
 import {
   displayText,
@@ -286,6 +287,13 @@ export function workbook(pkg: Package, path: string) {
           }
         } else if (type === 'b')
           cell.text = /^(1|true)$/i.test(value) ? 'TRUE' : /^(0|false)$/i.test(value) ? 'FALSE' : ''
+        // A cached empty string is distinct from an absent value.
+        const storedText =
+          !uncached &&
+          ((type === 'str' && !!cached) ||
+            (type === 'inlineStr' && !!get(node, 'is')) ||
+            (type === 's' && label !== undefined))
+        if (storedText && xf) setTextFormat(cell, xf.id, xf.format)
         const align = uncached
           ? undefined
           : type === 'n' || type === 'd'
@@ -315,7 +323,7 @@ export function workbook(pkg: Package, path: string) {
           up = Math.max(up, label?.up ?? xf.pitch - xf.below)
           down = Math.max(down, descent)
         }
-        if ((text || numeric) && columnWidth(col)) {
+        if ((text || numeric || storedText) && columnWidth(col)) {
           if (report && rowHeight(row)) report.cell(text, xf?.style, label?.runs)
           // A stored height can be a stale automatic measurement in
           // either direction. Measure the final label after merges.
@@ -337,14 +345,9 @@ export function workbook(pkg: Package, path: string) {
         // Compare stored values, including numbers hidden by their format.
         // Never use a displayed formula or error in place of a cached value.
         if (rules.length && !uncached) {
-          // A cached empty string is distinct from an absent value.
-          const storedText =
-            (type === 'str' && cached) ||
-            (type === 'inlineStr' && get(node, 'is')) ||
-            (type === 's' && label !== undefined)
           if (numeric || storedText || ((type === 'b' || type === 'd') && text)) {
             const scalar = numeric ? +value : type === 'b' ? text === 'TRUE' : text
-            values.push({ row, col, cell, raw: scalar })
+            values.push({ row, col, cell, raw: scalar, storedText })
           }
         }
         rows = Math.max(rows, row + 1)

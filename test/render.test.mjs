@@ -370,7 +370,7 @@ test('offline reader preserves document order, page breaks and stored cell value
   assert.deepEqual(requests, [])
 })
 
-test('worksheet zero suppression preserves stored values and explicit zero sections', async (t) => {
+test('worksheet zero suppression and text formats preserve stored values', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -397,8 +397,13 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
       <numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/>
       <numFmt numFmtId="165" formatCode="&quot;USD&quot; 0.00"/>
       <numFmt numFmtId="166" formatCode=" &quot;flat&quot; "/>
-      <numFmt numFmtId="167" formatCode="?/8"/></numFmts>
-      <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs>
+      <numFmt numFmtId="167" formatCode="?/8"/>
+      <numFmt numFmtId="168" formatCode="&quot;#&quot;@&quot;;&quot;@"/>
+      <numFmt numFmtId="169" formatCode=";;;"/>
+      <numFmt numFmtId="170" formatCode="0;0;0;\\@@*."/>
+      <numFmt numFmtId="171" formatCode="0;0;0;&quot;none&quot;"/></numFmts>
+      <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/>
+        <xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="171"/></cellXfs>
       <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
     'xl/worksheets/a.xml':
       strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
@@ -408,22 +413,31 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
       <c r="E1" s="2"><v>0</v></c><c r="F1"><v>-0</v></c></row>
       <row r="2"><c r="A2"><v>0</v></c><c r="C2" s="2"><v>0</v></c>
       <c r="D2" s="3"><v>3.5</v></c><c r="E2" s="4"><v>-2</v></c></row>
-      <row r="3"><c r="A3" s="5"><v>4096</v></c><c r="B3" s="5"><v>4096</v></c></row></sheetData>
+      <row r="3"><c r="A3" s="5"><v>4096</v></c><c r="B3" s="5"><v>4096</v></c></row>
+      <row r="4">
+        <c r="B4" s="6" t="inlineStr"><is><r><rPr><b/></rPr><t>A</t></r><r><t>b</t></r></is></c>
+        <c r="C4" s="7" t="str"><v>hidden</v></c>
+        <c r="D4" s="8" t="str"><f>"x"</f><v>x</v></c>
+        <c r="E4" s="9" t="str"><f>""</f><v/></c>
+        <c r="F4" s="7" t="str"><v>restored</v></c>
+      </row></sheetData>
       <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
+      <conditionalFormatting sqref="F4"><cfRule type="cellIs" operator="equal" priority="3" dxfId="1"><formula>"restored"</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="C2"><cfRule type="cellIs" operator="equal" priority="2" dxfId="1"><formula>0</formula></cfRule></conditionalFormatting>
       <conditionalFormatting sqref="F1"><cfRule type="cellIs" operator="equal" priority="1" dxfId="0"><formula>0</formula></cfRule></conditionalFormatting></worksheet>`),
   })
   await open('zero.xlsx', book)
   await at(0, 0).click()
   assert.equal(await page.locator('#cell-value').textContent(), '0.00')
-  const copy = await page.evaluate(() => {
-    const clipboardData = new DataTransfer()
-    document.activeElement.dispatchEvent(
-      new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }),
-    )
-    return clipboardData.getData('text/plain')
-  })
-  assert.equal(copy, '0.00')
+  const copy = () =>
+    page.evaluate(() => {
+      const clipboardData = new DataTransfer()
+      document.activeElement.dispatchEvent(
+        new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true }),
+      )
+      return clipboardData.getData('text/plain')
+    })
+  assert.equal(await copy(), '0.00')
   assert.deepEqual(await Promise.all([0, 1, 2, 3, 4, 5].map((i) => at(0, i).textContent())), [
     '',
     'FALSE',
@@ -441,6 +455,22 @@ test('worksheet zero suppression preserves stored values and explicit zero secti
   assert.equal(await at(2, 0).textContent(), '')
   assert.equal(await page.locator('#cell-value').textContent(), '4096')
   assert.match(await at(2, 1).textContent(), /^#+$/)
+  await at(3, 1).click()
+  assert.equal(await at(3, 1).textContent(), '#Ab;Ab')
+  assert.deepEqual(
+    await at(3, 1)
+      .locator('span')
+      .evaluateAll((runs) =>
+        runs.filter((s) => s.style.fontWeight === 'bold').map((s) => s.textContent),
+      ),
+    ['A', 'A'],
+  )
+  assert.equal(await copy(), 'Ab')
+  assert.equal(await page.locator('#cell-value').textContent(), 'Ab')
+  assert.equal(await at(3, 2).textContent(), '')
+  assert.match(await at(3, 3).textContent(), /^@x\.+$/)
+  assert.equal(await at(3, 4).textContent(), 'none')
+  assert.equal(await at(3, 5).textContent(), 'restored')
   // Window2 follows the Number record in the BIFF8 stream.
   const legacy = legacyWorkbook()
   legacy.writeDoubleLE(0, 1536 + 69)

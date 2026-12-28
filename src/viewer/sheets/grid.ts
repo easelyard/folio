@@ -10,6 +10,7 @@ import {
   diagonalLine,
   fitLeading,
   fittedLabel,
+  gridCell,
   paintCellText,
   scaledLabel,
   sheetLayout,
@@ -144,6 +145,8 @@ export function sheetReader(
         const row = data?.ownerRow ?? r,
           col = data?.ownerCol ?? c
         if (data?.covered) data = sheet.cell(row, col)
+        const original = data
+        if (data) data = gridCell(data)
         const address = columnName(col) + (row + 1)
         if (used.has(address)) continue
         used.add(address)
@@ -214,7 +217,7 @@ export function sheetReader(
           text.append(...el.childNodes)
           el.append(text)
         } else el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
-        el.title = data?.text ?? ''
+        el.title = original?.text ?? ''
         const isSelected = selected?.row === row && selected.col === col
         if (isSelected) el.classList.add('selected')
         if (found?.index === active && found.row === row && found.col === col)

@@ -19,6 +19,7 @@ import {
 } from '../fonts/metrics.js'
 import { officeCell, substitutePitch } from '../fonts/wordMetrics.js'
 import { measureAdvance, setTextFont } from '../render/advances.js'
+import { textFormats, textSection } from './textFormat.js'
 import { numberSpacing } from '../render/numbers.js'
 
 type Style = Partial<CSSStyleDeclaration>
@@ -298,6 +299,40 @@ export type CellRun = {
 export const richCells = new WeakMap<Cell, readonly CellRun[]>()
 export const shrinkToFit = new WeakSet<Cell>()
 
+// Use one display cell for measurement and paint. Raw text still drives
+// search, selection, charts and the clipboard.
+export const measuredLabels = new WeakMap<Cell, Cell>()
+export function gridCell(cell: Cell) {
+  const format = textFormats.get(cell)
+  if (!format) return cell
+  const known = measuredLabels.get(cell)
+  if (known) return known
+  const raw = displayText(cell.text)
+  const result = textSection(format, raw)
+  if (!result) return cell
+  const { parts, spacing } = result
+  const text = parts.map((p) => p ?? raw).join('')
+  const label = { ...cell, text }
+  const original = richCells.get(cell)
+  if (original) {
+    const runs: CellRun[] = []
+    for (const part of parts) {
+      if (runs.length + (part === null ? original.length : 1) > 4096) return cell
+      if (part === null) runs.push(...original)
+      else runs.push({ text: part, style: {} })
+    }
+    if (runs.length) richCells.set(label, runs)
+  }
+  if (spacing.left || spacing.right || spacing.fill) numberSpacing.set(label, spacing)
+  setCellRotation(label, cellRotations.get(cell))
+  if (shrinkToFit.has(cell)) shrinkToFit.add(label)
+  return label
+}
+
+export function hasFormatSpacing(cell: Cell) {
+  return numberSpacing.has(cell)
+}
+
 // A format overflow, like an invalid date, shows width-dependent markers
 // even when the original value itself would fit.
 export function invalidNumber(cell: Cell) {
@@ -493,6 +528,31 @@ function paintSubstitute(box: HTMLElement, cell: Cell, text: string, inline?: HT
   }
 }
 
+function displayRuns(cell: Cell, text: string): readonly CellRun[] | undefined {
+  if (cell.numberKind) return
+  const runs = richCells.get(cell)
+  if (text === displayText(cell.text)) return runs
+  const pad = numberSpacing.get(cell)
+  if (!pad || pad === 'overflow' || !pad.fill || pad.at === undefined) return
+  const length = text.length - cell.text.length
+  if (length <= 0) return
+  const fill = {
+    text: text.slice(pad.at, pad.at + length),
+    style: { letterSpacing: 'var(--folio-fill-spacing,normal)' },
+  }
+  if (!runs)
+    return [
+      { text: cell.text.slice(0, pad.at), style: {} },
+      fill,
+      { text: cell.text.slice(pad.at), style: {} },
+    ]
+  // A * token ends the preceding literal, so it always lands at a run boundary.
+  let offset = 0,
+    i = 0
+  while (i < runs.length && offset < pad.at) offset += runs[i++].text.length
+  return [...runs.slice(0, i), fill, ...runs.slice(i)]
+}
+
 // A single grid item keeps adjacent runs in the same inline formatting
 // context. Suppress the parent font strut so small lines can shrink.
 export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: string) {
@@ -500,11 +560,12 @@ export function paintCellText(box: HTMLElement, cell: Cell | undefined, text: st
   // ideographic space can still hang outside the line in pre-wrap.
   if (cell?.style?.lineBreak === 'anywhere' || cell?.style?.wordBreak === 'keep-all')
     box.style.setProperty('text-spacing-trim', 'space-all')
-  // A measured numeric fill belongs on one line, also in row AutoFit.
-  if (cell?.numberKind && numberSpacing.has(cell)) box.style.whiteSpace = 'pre'
-  const runs = cell && !cell.numberKind && richCells.get(cell)
-  if (!runs || text !== displayText(cell.text)) {
-    if (cell && !runs && box.style.height && paintSubstitute(box, cell, text)) return
+  // A measured fill belongs on one line, also in row AutoFit.
+  const pad = cell && numberSpacing.get(cell)
+  if (pad && (cell?.numberKind || (pad !== 'overflow' && pad.fill))) box.style.whiteSpace = 'pre'
+  const runs = cell && displayRuns(cell, text)
+  if (!runs) {
+    if (cell && box.style.height && paintSubstitute(box, cell, text)) return
     box.textContent = text
     return
   }
@@ -627,7 +688,7 @@ export function cellMetrics(cell: Cell) {
     } else append(displayText(text), font, style)
     return Math.max(result, advance)
   }
-  const pad = cell.numberKind && numberSpacing.get(cell)
+  const pad = numberSpacing.get(cell)
   if (!pad || pad === 'overflow') return { inset, width }
   // An _x or an unoccupied ? already contributes one blank to the
   // cell text. Reserve the difference using the final styled face.
@@ -677,9 +738,9 @@ function sourceFonts(identity: FontIdentity, aliases?: ReadonlyMap<string, strin
     return aliases
 }
 
-// Overflow uses the cell's digit margins and a half-pixel gridline.
+// Fills and overflow markers use the same half-pixel grid.
 // Measure the selected face at design size to avoid small bitmap strikes.
-export function markerGrid(style?: Style, sheet?: Sheet) {
+function gridAdvance(style?: Style, sheet?: Sheet) {
   const { identity, face, size, spacing } = cellFont(style)
   const { family } = identity
   const em = Math.round(2 * size)
@@ -699,13 +760,40 @@ export function markerGrid(style?: Style, sheet?: Sheet) {
   c.font = face.replace(/[\d.]+px/, '2048px')
   c.letterSpacing = '0px'
   const advance = (ch: string) => {
-    const ratio = fixed
-      ? 0.5
-      : profile
-        ? profile.units(ch) / profile.em
-        : c.measureText(ch).width / 2048
-    return Math.round(ratio * em)
+    const ratio =
+      fixed && ch >= ' ' && ch <= '~' ? 0.5 : profile ? profile.units(ch) / profile.em : 0
+    // A substitute can have a half-width missing glyph for a full ideograph.
+    const width = ratio || (/^[\u3400-\u9fff]$/.test(ch) ? 1 : c.measureText(ch).width / 2048)
+    return Math.round(width * em)
   }
+  return { advance, spacing }
+}
+
+// Text fills share the marker grid. Account for each rich run in
+// its own face, then fit the repeated character in the cell face.
+export function textFill(cell: Cell, sheet: Sheet | undefined, fill: string, room: number) {
+  const base = gridAdvance(cell.style, sheet)
+  const step = base.advance(fill)
+  if (!(step > 0)) return
+  let left = room * 2
+  const runs = richCells.get(cell)
+  for (const run of runs ?? [cell]) {
+    const { advance } = runs ? gridAdvance({ ...cell.style, ...run.style }, sheet) : base
+    for (const ch of run.text) {
+      left -= advance(ch)
+      if (left < step) return
+    }
+  }
+  const count = Math.min(
+    1024,
+    Math.floor((32767 - cell.text.length) / fill.length),
+    Math.floor(left / step),
+  )
+  if (count > 0) return { count, width: (count * step) / 2 }
+}
+
+export function markerGrid(style?: Style, sheet?: Sheet) {
+  const { advance, spacing } = gridAdvance(style, sheet)
   const digit = Math.max(...Array.from('0123456789', advance))
   return { step: Math.max(1, advance('#') / 2), margin: Math.ceil(digit / 4) / 2, spacing }
 }

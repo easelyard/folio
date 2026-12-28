@@ -1,3 +1,4 @@
+import { setTextFormat } from './textFormat.js'
 import { formatCellNumber, numberSpacing } from '../render/numbers.js'
 import type { styles } from './styles.js'
 import { key, position } from './grid.js'
@@ -13,6 +14,7 @@ export interface Value {
   col: number
   cell: Cell
   raw: Scalar
+  storedText: boolean
 }
 
 type Test = (value: Value) => boolean
@@ -286,8 +288,9 @@ export function conditional(
   }
   // Resolve display formats once, after all predicates have read the
   // cached values. Uncached chart ranges must still see the original number.
-  for (const [{ cell, raw }, { style, iconSet, dataBar, format }] of patches) {
-    if (format && typeof raw === 'number') {
+  for (const [{ cell, raw, storedText }, { style, iconSet, dataBar, format }] of patches) {
+    if (format && storedText) setTextFormat(cell, format.id, format.code)
+    else if (format && typeof raw === 'number') {
       rawNumbers.set(cell, raw)
       delete cell.general
       const result = formatCellNumber(String(raw), format.id, format.code, date1904, zeros)

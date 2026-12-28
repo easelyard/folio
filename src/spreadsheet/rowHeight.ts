@@ -2,11 +2,15 @@ import type { Cell } from '../api.js'
 import {
   cellRotations,
   hiddenZeros,
+  gridCell,
+  hasFormatSpacing,
+  measuredLabels,
   measureBox,
   orientedSize,
   richCells,
   substituteLabels,
 } from './typography.js'
+import { textFormats } from './textFormat.js'
 import { wrapSpacing } from './wrapSpacing.js'
 
 // Blank columns participate in the automatic row height, including
@@ -141,7 +145,7 @@ export class WrappedRows {
         const row = Math.floor(index / this.stride)
         if (
           !reflow.has(row) ||
-          !cell.text ||
+          (!cell.text && !textFormats.has(cell)) ||
           hiddenZeros.has(cell) ||
           wraps.has(index) ||
           !columnWidth(index % this.stride)
@@ -166,7 +170,8 @@ export class WrappedRows {
       substitute?: Cell
     }[] = []
     for (const [i, index] of pending.entries()) {
-      const cell = cells.get(index)
+      const source = cells.get(index)
+      const cell = source && gridCell(source)
       const row = Math.floor(index / this.stride)
       const wrap = i < wrapCount
       const rotated = i >= ordinary
@@ -195,7 +200,11 @@ export class WrappedRows {
       const box = document.createElement('div')
       // The host reset clears the locale used for font fallback.
       if (lang) box.lang = lang
-      const substitute = wrap && !runs ? this.spacing(cell) : undefined
+      // Only retain labels with measured wrap adjustments, after checking
+      // the shared run and character budgets.
+      const adjust = wrap && !runs && !hasFormatSpacing(cell)
+      if (adjust && source && source !== cell) measuredLabels.set(source, cell)
+      const substitute = adjust ? this.spacing(cell) : undefined
       measureBox(box, cell, width)
       if (root === host) {
         box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText

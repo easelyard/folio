@@ -5,9 +5,12 @@ import {
   cellRotations,
   displayText,
   hiddenZeros,
+  gridCell,
+  hasFormatSpacing,
   invalidNumber,
   fitColumnText,
   markerGrid,
+  textFill,
   measureBox,
   orientedSize,
   richCells,
@@ -18,7 +21,7 @@ import {
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
-export { cellRotations, paintCellText, rotationAxes, richCells }
+export { gridCell, cellRotations, paintCellText, rotationAxes, richCells }
 export { diagonalLine } from '../../spreadsheet/typography.js'
 
 export type Axis = 'row' | 'column'
@@ -183,8 +186,9 @@ export function visibleValue(
   box?: HTMLElement,
   sheet?: Sheet,
 ) {
-  if (!cell?.text || hiddenZeros.has(cell)) return ''
-  if (!cell.numberKind) return displayText(cell.text)
+  if (!cell || hiddenZeros.has(cell)) return ''
+  cell = gridCell(cell)
+  if ((!cell.text || !cell.numberKind) && !hasFormatSpacing(cell)) return displayText(cell.text)
   const invalid = invalidNumber(cell)
   if (cellRotations.has(cell) && !invalid) return displayText(cell.text)
   const metrics = cellMetrics(cell)
@@ -192,15 +196,25 @@ export function visibleValue(
   const fits = (label: string) => metrics.width(label) <= available + 0.5
   const { spacing } = metrics
   if (spacing) {
-    if (fits(cell.text)) {
+    if (!cell.numberKind || fits(cell.text)) {
       const { left, right, fill, at = cell.text.length } = spacing
       if (box) {
         if (left) box.style.paddingLeft = cellPadding(cell.style, 'paddingLeft') + left + 'px'
         if (right) box.style.paddingRight = cellPadding(cell.style, 'paddingRight') + right + 'px'
       }
-      return fill && Number.isFinite(available)
-        ? fillText(cell.text, fill, at, available, metrics.width)
-        : cell.text
+      if (!fill || !Number.isFinite(available)) return cell.text
+      if (cell.numberKind) return fillText(cell.text, fill, at, available, metrics.width)
+      const target = textFill(cell, sheet, fill, available + left + right - 0.5)
+      if (!target) return cell.text
+      const repeated = fill.repeat(target.count)
+      if (box) {
+        const room = Math.min(target.width, Math.max(0, available - metrics.width(cell.text)))
+        box.style.setProperty(
+          '--folio-fill-spacing',
+          (room - metrics.width(repeated)) / target.count + 'px',
+        )
+      }
+      return cell.text.slice(0, at) + repeated + cell.text.slice(at)
     }
   } else if (cell.general && !invalid) {
     const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
@@ -296,10 +310,12 @@ export function autoFit(
   host.className = 'grid measure'
   host.append(probe)
   try {
-    for (const { row, col, cell } of sheet.entries()) {
+    for (const { row, col, cell: source } of sheet.entries()) {
       const first = axis === 'row' ? row : col
-      const end = first + (axis === 'row' ? (cell.rowSpan ?? 1) : (cell.colSpan ?? 1))
-      if (index < first || index >= end || !cell.text || hiddenZeros.has(cell)) continue
+      const end = first + (axis === 'row' ? (source.rowSpan ?? 1) : (source.colSpan ?? 1))
+      if (index < first || index >= end || hiddenZeros.has(source)) continue
+      const cell = gridCell(source)
+      if (!cell.text) continue
       const width = cols[col + (cell.colSpan ?? 1)] - cols[col]
       const height = rows[row + (cell.rowSpan ?? 1)] - rows[row]
       if (!width || !height) continue
