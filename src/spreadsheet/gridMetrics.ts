@@ -219,6 +219,14 @@ function gridOffset(
   }
 }
 
+// A Latin grid can fall back to proportional Japanese glyphs. Measure
+// them against this label's full stack, independent of the cached
+// primary face, and place them on whole worksheet cells.
+export function fullWidthOffsets(c: CanvasRenderingContext2D, font: MeasuredFont) {
+  const em = Math.round(2 * font.size)
+  return gridOffset(c, font, () => em)
+}
+
 // Cell styles may already contain the target of a user or embedded alias.
 function unmodifiedFace(font: MeasuredFont, aliases?: ReadonlyMap<string, string>) {
   const { name, alias, embedded } = font.identity

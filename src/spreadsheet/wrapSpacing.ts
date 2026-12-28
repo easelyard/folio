@@ -1,6 +1,6 @@
 import type { Cell } from '../api.js'
 import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
-import { gridMetrics } from './gridMetrics.js'
+import { fullWidthOffsets, gridMetrics } from './gridMetrics.js'
 import { halfWidthSpacing, japaneseKind, japaneseLabels } from './japaneseGrid.js'
 import {
   cellFont,
@@ -126,7 +126,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   // marks. Unsupported symbols still leave the label to the browser.
   const label = scaled ? text.replace(/[々〇※…〜□■○●①-⑳★☆]/g, '') : text
   if (
-    (scaled || font.family === 'Calibri') &&
+    (scaled || font.family === 'Calibri' || font.family === 'Cambria') &&
     /[ぁ-ゖァ-ヺ\u3400-\u9fff０-９]/.test(text) &&
     /^[ -~ぁ-ゖァ-ヺー・「」、。【】\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
   )
@@ -271,13 +271,19 @@ export function wrapSpacing(
       // and use the Latin offsets at the original size. A substitute
       // fitted to Latin alone would also shrink the adjacent Han.
       const wide = Math.round((font.size * 2) / (meiryo ? wrapScale(mdw) : 1)) / 2 - font.size
+      const full =
+        mixed && latin && (family === 'Calibri' || family === 'Cambria')
+          ? fullWidthOffsets(canvas, font)
+          : undefined
       if (mixed) canvas.font = font.face
-      const punctuation = mixed ? Math.round(font.size * 2) / 2 - canvas.measureText('、').width : 0
+      const punctuation =
+        mixed && !full ? Math.round(font.size * 2) / 2 - canvas.measureText('、').width : 0
       const device =
         mixed && !scaled
           ? {
               margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
               offset: (ch: string) => {
+                if (full && ch >= '\u3000') return full(ch)
                 if (ch === '、' || ch === '。') return punctuation
                 if (ch >= '\u3000') return wide
                 return ch <= '~' ? (latin?.original(ch) ?? 0) : 0

@@ -651,11 +651,15 @@ test('worksheet zero suppression and text formats preserve stored values', async
       'xl/styles.xml': strToU8(`<styleSheet><fonts>
     <font><name val="Calibri"/><sz val="11"/></font>
     <font><name val="游ゴシック"/><sz val="11"/><charset val="128"/></font>
-    <font><name val="游ゴシック"/><sz val="11"/><charset val="128"/><scheme val="minor"/></font></fonts>
+    <font><name val="游ゴシック"/><sz val="11"/><charset val="128"/><scheme val="minor"/></font>
+    <font><name val="Calibri"/><sz val="11"/><scheme val="major"/></font>
+    <font><name val="Arial"/><sz val="11"/><scheme val="minor"/></font></fonts>
     <borders><border/><border><left style="thin"/><right style="thin"/></border></borders>
     <cellXfs><xf/><xf fontId="1" numFmtId="14" borderId="1"/><xf fontId="2" numFmtId="14" borderId="1"/>
       <xf fontId="2"><alignment wrapText="1"/></xf>
-      <xf fontId="1"><alignment wrapText="1"/></xf></cellXfs>
+      <xf fontId="1"><alignment wrapText="1"/></xf>
+      <xf fontId="3"><alignment vertical="center" wrapText="1"/></xf>
+      <xf fontId="4"><alignment vertical="center" wrapText="1"/></xf></cellXfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
         strToU8(`<worksheet><cols><col min="1" max="1" width="10.9375"/><col min="2" max="2" width="11"/>
@@ -663,7 +667,9 @@ test('worksheet zero suppression and text formats preserve stored values', async
     <sheetData><row r="1"><c r="A1" s="1"><v>45625</v></c><c r="B1" s="1"><v>45625</v></c></row>
     <row r="2"><c r="A2" s="2"><v>45625</v></c><c r="B2" s="2" t="str"><v>月</v></c></row>
       <row r="4" ht="37.5"><c r="C4" s="3" t="str"><v>1234夏の空（青色3種類別）</v></c></row>
-      <row r="5"><c r="D5" s="4" t="str"><v>${referenceMarks}</v></c></row></sheetData>
+      <row r="5"><c r="D5" s="4" t="str"><v>${referenceMarks}</v></c></row>
+      <row r="6"><c r="C6" s="5" t="str"><v>1234夏の空（青色3種類別）</v></c></row>
+      <row r="7"><c r="C7" s="6" t="str"><v>${'0'.repeat(24)}</v></c></row></sheetData>
     <mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>`),
     }),
   )
@@ -679,6 +685,10 @@ test('worksheet zero suppression and text formats preserve stored values', async
   // Explicit Yu Gothic wraps these marks on the full-width grid.
   assert.equal(await at(4, 3).evaluate((el) => el.style.height), '47px')
   assert.equal(await at(4, 3).textContent(), referenceMarks)
+
+  // A Western cached name also yields to the applicable theme.
+  assert.equal(await at(5, 2).evaluate((el) => el.style.height), '36px')
+  assert.equal(await at(6, 2).evaluate((el) => el.style.height), '19px')
 
   // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
   await open(

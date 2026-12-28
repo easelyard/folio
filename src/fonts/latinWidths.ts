@@ -1169,13 +1169,15 @@ function matchesDeviceCut(
   // side of a device half step. Verify the cut before placing unkerned
   // glyphs on the original grid. Keep shaped pairs on the usual path.
   const decimal = !kern && (table.em === 1000 || table.em === 2000)
-  const projected =
-    face && (grid || decimal || face.deviceOnly || face.devicePairs || (face.compressed && bold))
+  // Cambria also has measured cuts outside the shared Office table.
+  const projected = grid
+    ? face || identity.family === 'Cambria'
+    : face && (decimal || face.deviceOnly || face.devicePairs || (face.compressed && bold))
   if (!slant && !fixed && !nirmala && !projected && !(kern && table.probePair)) return false
   const cells = documentCells(fonts)
   const target = alias ?? name.trim()
   const local = !alias && cells.localFamily(target)
-  if (grid && (!local || !face)) return false
+  if (grid && (!local || !projected)) return false
   const matches = (style: number, widths: LatinWidths) =>
     cells.matchesAscii(target, style, widths, true)
   if (!local) {

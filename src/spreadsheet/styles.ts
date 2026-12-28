@@ -231,18 +231,16 @@ export function styles(
     const id = index('numFmtId')
     // Numeric dates follow the theme's Latin face even when the
     // stored face supplies Japanese text in the same format.
-    const latin =
-      name !== display && japaneseFamily(display) && !substitute(aliases, display)
-        ? cellFamily(name, aliases, tail)
-        : undefined
+    const themed = name !== display && !substitute(aliases, display)
+    const latin = themed && japaneseFamily(display) ? cellFamily(name, aliases, tail) : undefined
     let wrapTheme
     if (yes(attr(align, 'wrapText'))) {
-      // The theme's Latin face supplies Western glyphs even in a
-      // mixed label. Keep the Japanese face for the remaining glyphs.
-      const eastAsian = !rotation && latin && !japaneseFamily(name) && style.fontFamily
-      if (eastAsian)
+      // A cached family can differ from the theme's Latin face even
+      // in a Western workbook. Keep it for unsupported glyphs.
+      const fallback = !rotation && themed && !japaneseFamily(name) && style.fontFamily
+      if (fallback)
         wrapTheme = {
-          fontFamily: cellFamily(name, aliases, eastAsian),
+          fontFamily: cellFamily(name, aliases, fallback),
           fontSize: style.fontSize,
           fontKerning: undefined,
         }
