@@ -914,10 +914,16 @@ export class WordStyles {
     return { latin, asian, slot: select, latinOnly }
   }
 
-  font(props: NodeRef[], east: boolean, link = false, reference = false, sizeProps = props): Font {
+  font(
+    props: NodeRef[],
+    east: boolean,
+    link = false,
+    reference = false,
+    labelProps?: NodeRef[],
+  ): Font {
     const script = scriptFor(this.language(props))
     const name = this.fontName(props, east ? 'eastAsia' : 'ascii', script)!
-    return this.createFont(props, name, east, script, link, false, reference, sizeProps)
+    return this.createFont(props, name, east, script, link, false, reference, labelProps)
   }
 
   private createFont(
@@ -928,8 +934,9 @@ export class WordStyles {
     link: boolean,
     rotate: boolean,
     reference = false,
-    sizeProps = props,
+    labelProps?: NodeRef[],
   ): Font {
+    const sizeProps = labelProps ?? props
     // MS-DOC §2.6.1. Resolve the East Asian LID through direct and
     // inherited CHPX without changing the font selected for the run.
     const legacyLid =
@@ -1065,7 +1072,12 @@ export class WordStyles {
       this.useFELayout &&
       this.authoredRunDefaults &&
       /^zh(?:-|$)/i.test(this.language(props) ?? '')
-    const kern = number(setting(props, 'kern'), useRunDefaults || chineseDefaults ? 0 : -1)
+    // DOCX numbering keeps ligatures but ignores pair kerning, even
+    // when the level explicitly sets the threshold.
+    const kern =
+      labelProps && !east
+        ? 0
+        : number(setting(props, 'kern'), useRunDefaults || chineseDefaults ? 0 : -1)
     let kerning: CanvasFontKerning = east ? 'auto' : this.defaultKerning
     if (Number.isInteger(kern) && kern >= 0 && kern <= 3277)
       kerning = kern > 0 && halfPoints >= kern ? 'normal' : 'none'

@@ -220,7 +220,7 @@ export function paragraphStyle(
           east.test(marker),
           false,
           false,
-          styles.legacy || !mark ? undefined : [markerStyle, mark, ...runs],
+          styles.legacy ? undefined : [markerStyle, mark, ...runs],
         ),
       }
     : undefined

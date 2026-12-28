@@ -621,6 +621,35 @@ test('Word resolves list number width from the level, paragraph mark and style',
   assert.ok(Math.abs(level / full - 0.8) < 0.01)
 })
 
+test('Word keeps automatic numbers unkerned without changing the body', async (t) => {
+  const page = await openPage(t)
+  const font = '<w:rFonts w:ascii="Yu Gothic Light"/><w:sz w:val="20"/><w:kern w:val="2"/>'
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('numbering', 'settings', 'styles'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
+      <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr>${font}</w:rPr></w:style>
+    </w:styles>`),
+    'word/numbering.xml': strToU8(`<w:numbering xmlns:w="${ns}">
+      <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="4"/>
+        <w:numFmt w:val="lowerRoman"/><w:suff w:val="nothing"/><w:lvlText w:val="%1."/>
+      </w:lvl></w:abstractNum>
+      <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>
+        <w:r><w:t>iv.</w:t></w:r></w:p>
+    </w:body></w:document>`),
+  })
+  const [[number, body]] = await render(page, doc)
+  assert.equal(number.text, 'iv.')
+  assert.equal(body.text, number.text)
+  assert.ok(Math.abs(number.width * 0.75 - 8.88) < 0.1)
+  assert.ok(Math.abs(body.x - number.x - number.width) < 0.01)
+  assert.ok(Math.abs(body.width * 0.75 - 8.17) < 0.1)
+})
+
 test('Word draws symbol font slots while retaining searchable Unicode', async (t) => {
   const page = await openPage(t)
   // Simulate two distinct arrows with the same Unicode equivalent.
