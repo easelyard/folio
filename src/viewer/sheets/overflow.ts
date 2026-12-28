@@ -1,10 +1,26 @@
 import type { Cell, Sheet } from '../../api.js'
-import { contentWidth } from './layout.js'
+import { cellRotations, contentWidth, rotationAxes, richCells } from './layout.js'
 
 type Gap = [number, number]
 
 function unoccupied(cell?: Cell) {
   return !cell || cell.blank
+}
+
+// A diagonal can cross the ordinary text in the neighboring column.
+// Preserve the existing clipping of other rotations and merges.
+function plain(cell?: Cell) {
+  return (
+    cell?.text &&
+    !cell.numberKind &&
+    !cellRotations.has(cell) &&
+    !richCells.has(cell) &&
+    !cell.colSpan &&
+    !cell.rowSpan &&
+    !cell.covered &&
+    cell.style?.whiteSpace !== 'pre-wrap' &&
+    !/[\r\n]/.test(cell.text)
+  )
 }
 
 // A visible blank can contain part of a label that begins offscreen.
@@ -23,6 +39,14 @@ export function overflowColumns(sheet: Sheet, cols: Float64Array) {
       function neighbor(edge: number, left: boolean) {
         if (edge < frozen || (!left && edge === sheet.columns - 1)) return []
         if (left && edge === frozen) return []
+        // The first visible value may contain a diagonal from an
+        // offscreen neighbor. Reuse the same sparse gap if needed.
+        if (edge !== sheet.columns && plain(sheet.cell(row, edge))) {
+          edge += left ? -1 : 1
+          if (cols[edge] === cols[edge + 1]) return []
+          const source = sheet.cell(row, edge)
+          if (source && cellRotations.has(source)) return [edge]
+        }
         const contains = ([a, b]: Gap) => a < edge && edge < b
         let gap = gaps.find(contains) ?? previous.get(row)?.find(contains)
         if (!gap) {
@@ -45,7 +69,7 @@ export function overflowColumns(sheet: Sheet, cols: Float64Array) {
   }
 }
 
-// Only the text may extend into unused cells. Keep the source cell's box,
+// Only the text may extend past a cell. Keep the source cell's box,
 // selection and hit area independent of its neighbors.
 export function textOverflow(
   sheet: Sheet,
@@ -69,9 +93,19 @@ export function textOverflow(
     return
   const align = cell.style?.textAlign || 'left'
   if (!['left', 'right', 'center'].includes(align)) return
-  const extra = (projected ?? contentWidth(cell, rotation)) - (cols[col + 1] - cols[col])
+  const width = projected ?? contentWidth(cell, rotation)
+  const extra = width - (cols[col + 1] - cols[col])
   if (extra <= 0.5) return
   const need = Math.ceil(align === 'center' ? extra / 2 : extra)
+  // A diagonal crosses the baseline of its neighbor. For shallow
+  // turns that travel less than one pitch, keep ordinary clipping.
+  const pitch = parseFloat(cell.style?.lineHeight ?? '')
+  const cross =
+    rotation &&
+    !projected &&
+    rotation !== 90 &&
+    rotation !== 180 &&
+    width * rotationAxes(rotation).sin >= pitch
   const start = col < frozen ? 0 : frozen
   const end = col < frozen ? frozen : Infinity
   const room = (step: 1 | -1) => {
@@ -80,7 +114,12 @@ export function textOverflow(
       // The sparse model ends at the last used column, even when the
       // worksheet has room for a longer label to its right.
       if (i >= sheet.columns) return need
-      if (cols[i + 1] === cols[i] || !unoccupied(sheet.cell(row, i))) break
+      if (cols[i + 1] === cols[i]) break
+      const next = sheet.cell(row, i)
+      if (!unoccupied(next)) {
+        if (cross && plain(next)) space += cols[i + 1] - cols[i]
+        break
+      }
       space += cols[i + 1] - cols[i]
     }
     return Math.min(space, need)

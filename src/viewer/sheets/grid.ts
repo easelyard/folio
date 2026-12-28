@@ -202,7 +202,14 @@ export function sheetReader(
           paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
         // Each pane has one extra paint layer for labels over empty cells.
-        el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
+        if (!spill && !fit && data?.text && occupied > cols[col] && col >= fx && row >= fy) {
+          // The next value paints over the diagonal in column order.
+          // Its background stays on the grid's original layer.
+          const text = document.createElement('span')
+          text.style.zIndex = '1'
+          text.append(...el.childNodes)
+          el.append(text)
+        } else el.style.zIndex = String((col < fx ? 2 : 0) + (row < fy ? 4 : 0) + (spill ? 1 : 0))
         el.title = data?.text ?? ''
         const isSelected = selected?.row === row && selected.col === col
         if (isSelected) el.classList.add('selected')

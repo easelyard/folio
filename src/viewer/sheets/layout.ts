@@ -15,7 +15,7 @@ import {
 } from '../../spreadsheet/typography.js'
 import { offsets } from './axis.js'
 
-export { cellRotations, paintCellText, rotationAxes }
+export { cellRotations, paintCellText, rotationAxes, richCells }
 export { diagonalLine } from '../../spreadsheet/typography.js'
 
 export type Axis = 'row' | 'column'
