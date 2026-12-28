@@ -281,8 +281,10 @@ export function lineBuilder(
     // Account for a Western prefix only when testing an Asian cell.
     // Pure Western lines use the ordinary interword fit calculation.
     if (japanese || mixedWords || cellWords(item.font)) stretch += item.spaceStretch ?? 0
-    if ((mixedWords || (compressJapanese && balancedPrefix)) && !japanese && item.spaceStretch)
-      prefixShrink += item.spaceStretch / 2
+    if ((mixedWords || (compressJapanese && balancedPrefix)) && !japanese && item.spaceStretch) {
+      if (item.shrink === 0) stretch += item.spaceStretch
+      else prefixShrink += item.spaceStretch / 2
+    }
     if (!item.shrink) return
     if (!compressJapanese && (item.text !== ' ' || (!cellWords(item.font) && !mixedWords))) return
     if (middleDot.test(item.text)) middleSpace += item.shrink
@@ -993,7 +995,11 @@ export function lineBuilder(
     // the Latin average. A balanced space uses a half-em average.
     // Modern Word permits 75–150% of the shaped space.
     let spaceStretch: number | undefined
-    const prefixSpace = !japanese && japaneseRun && balancedPrefix
+    // With a fixed Japanese face, a balanced space can expand by
+    // half its width but retains at least its half-cell advance.
+    const fixedSpace =
+      naturalSpace && font.fixedJapanese && balancedPrefix && compressJapanese && align === 'both'
+    const prefixSpace = !japanese && balancedPrefix && (japaneseRun || fixedSpace)
     if (
       text === ' ' &&
       ((compressJapanese && (japanese || prefixSpace)) || cellWords(font) || mixedWords) &&
@@ -1021,7 +1027,7 @@ export function lineBuilder(
           east.test(prior) && east.test(next)
             ? 0
             : Math.max(0, 1.5 * (naturalSpace || length) - length)
-      } else if ((prefixSpace || (mixedWords && !japanese)) && !naturalSpace)
+      } else if (prefixSpace || (mixedWords && !japanese && !naturalSpace))
         spaceStretch = length / 2
       else if (!naturalSpace) {
         const classic = classicJapanese || style.wrapping.classicSpaces
@@ -1672,7 +1678,7 @@ export function lineBuilder(
         gap && (adjustsGap(font) || (prev?.kind === 'text' && adjustsGap(prev.font)))
           ? gap
           : undefined,
-      shrink: shrink || undefined,
+      shrink: fixedSpace && spaceStretch ? 0 : shrink || undefined,
       naturalWidth: japaneseText && fullMark ? length : undefined,
       spaceStretch,
       x: cursor.x,

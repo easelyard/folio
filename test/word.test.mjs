@@ -5030,6 +5030,47 @@ test('Word justifies split Western quotes and hangs a full Chinese closing mark'
   }
 })
 
+test('Word expands balanced spaces in a Western prefix on a justified Japanese line', async (t) => {
+  const page = await openPage(t)
+  const plain = 'Ａ' + '天'.repeat(62)
+  const marks = '天'.repeat(15) + '、' + '地'.repeat(20) + '。' + '日'.repeat(20)
+  const p = (
+    align,
+    text,
+    right = 0,
+  ) => `<w:p><w:pPr><w:jc w:val="${align}"/><w:ind w:right="${right}"/></w:pPr>
+   <w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>1</w:t></w:r>
+   <w:r><w:t xml:space="preserve">  ${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles', 'settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+   <w:characterSpacingControl w:val="compressPunctuation"/>
+   <w:compat><w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+     <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+   </w:compat></w:settings>`),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault><w:rPr>
+   <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+   <w:kern w:val="2"/><w:sz w:val="21"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/>
+   </w:rPr></w:rPrDefault></w:docDefaults></w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   <w:tbl><w:tblPr><w:tblW w:w="10062" w:type="dxa"/>
+    <w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+   </w:tblPr><w:tblGrid><w:gridCol w:w="10062"/></w:tblGrid>
+   <w:tr><w:tc>${p('both', plain)}${p('left', plain)}${p('both', marks, 210)}</w:tc></w:tr></w:tbl>
+   <w:sectPr><w:pgSz w:w="14000" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const [both, left] = items.filter((item) => item.text === '1')
+  const [expanded, normal] = items.filter((item) => item.text.startsWith('Ａ'))
+  // The two balanced spaces absorb the available 4.3 points.
+  assert.ok(Math.abs((expanded.x - both.x) * 0.75 - 19.8) < 0.2)
+  assert.ok(Math.abs((normal.x - left.x) * 0.75 - 15.5) < 0.2)
+  // With two compressible punctuation marks Word still chooses
+  // the shorter line when those spaces can stretch.
+  assert.equal(selected(textLines(items).at(-1)), marks.slice(44))
+})
+
 test('Word counts a Western prefix when comparing breaks inside Japanese text', async (t) => {
   const page = await openPage(t)
   const plain = 'x'.repeat(21),
