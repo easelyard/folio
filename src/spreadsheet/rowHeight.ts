@@ -217,7 +217,14 @@ export class WrappedRows {
       const adjust = wrap && (!hasFormatSpacing(cell) || (!runs && wrappedFill(cell)))
       if (adjust && source && source !== cell) measuredLabels.set(source, cell)
       const substitute = adjust ? this.spacing(cell) : undefined
-      if (wrap && guarded?.has(row) && !cell.style?.gridTemplateColumns) natural.add(row)
+      // A single visible character has no internal soft break.
+      if (
+        wrap &&
+        guarded?.has(row) &&
+        !cell.style?.gridTemplateColumns &&
+        !/^[\p{L}\p{N}\p{S}\p{P}]$/u.test(cell.text)
+      )
+        natural.add(row)
       measureBox(box, cell, width)
       if (root === host) {
         box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText

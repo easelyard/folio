@@ -47,6 +47,7 @@ function workbook(png, overlong = false) {
       <sheetData>
       <row r="17" ht="30"><c r="A17" s="1" t="str"><v>fit</v></c></row>
       <row r="18" ht="30"><c r="A18" s="1" t="str"><v>fit</v></c><c r="B18" s="1" t="str"><v>☃</v></c></row>
+      <row r="19" ht="30"><c r="A19" s="1" t="str"><v>fit</v></c><c r="B19" s="1" t="str"><v>☃☃</v></c></row>
       <row r="25"><c r="K25"><v>1</v></c></row></sheetData><drawing r:id="d"/></worksheet>`,
     'xl/worksheets/_rels/sheet1.xml.rels': rels(['d', 'drawing', '../drawings/drawing1.xml']),
     'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
@@ -205,7 +206,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         layout.resize(legacy, 'row', row, legacy.rowHeight(row) + size)
       }
       return {
-        single: [sheet.rowHeight(16), sheet.rowHeight(17)],
+        single: [sheet.rowHeight(16), sheet.rowHeight(17), sheet.rowHeight(18)],
         strokes,
         edges,
         w,
@@ -233,8 +234,8 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   const both = [8, 8, 8, 8],
     fixed = [0, 0, 0, 0]
   // A drawing only guards an old single-line height when some wrapped
-  // labels still rely on browser advances.
-  assert.deepEqual(result.single, [19, 40])
+  // labels can break and rely on browser advances.
+  assert.deepEqual(result.single, [19, 19, 40])
   assert.deepEqual(result.strokes, [
     [4, 4, 48, 2, 255, 255],
     [3, 5, 2, 48, 255, 255],
