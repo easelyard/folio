@@ -786,13 +786,17 @@ export function diagonalLine(cell: Cell, rotation: number, height: number, colum
   const entries: { text: string; style?: Cell['style'] }[] = []
   const runs = richCells.get(cell)
   const text = displayText(cell.text)
+  if (!text.trim()) return
   const metrics = cellMetrics(cell)
   let index = 0,
     end = runs?.[0]?.text.length ?? 0
   for (const item of graphemes.segment(text)) {
     while (runs && index + 1 < runs.length && item.index >= end) end += runs[++index].text.length
     const letter = item.segment
-    if (entries.length && /^\s+$/u.test(letter)) entries[entries.length - 1].text += letter
+    const previous = entries.at(-1)
+    // A soft break consumes trailing spaces. Each empty hard line
+    // keeps its own grid position, even with no visible glyph.
+    if (previous && /^\s+$/u.test(letter) && !previous.text.includes('\n')) previous.text += letter
     else entries.push({ text: letter, style: runs?.[index].style })
   }
   const step = pitch / sin
@@ -804,6 +808,8 @@ export function diagonalLine(cell: Cell, rotation: number, height: number, colum
     width: width + metrics.inset,
     paint(label: HTMLElement) {
       label.style.display = 'flex'
+      // A clockwise turn places the next line to the left.
+      if (angle > 0) label.style.flexDirection = 'row-reverse'
       label.style.alignSelf = 'center'
       label.style.alignItems = 'center'
       label.style.width = width + 'px'
