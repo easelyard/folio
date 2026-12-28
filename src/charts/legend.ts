@@ -1,6 +1,6 @@
 import { slideColor } from '../drawing/colors.js'
 import { radarSeriesStroke } from './radar.js'
-import { wrapWords } from './wrapping.js'
+import { flatCategoryPlot, wrapWords } from './wrapping.js'
 import { attr, children, get, num, px, yes } from '../container/package.js'
 import { accent, color } from '../drawing/style.js'
 import { flag, title, val, type Group } from './model.js'
@@ -15,11 +15,14 @@ const legendCell = 2475 / 2048
 
 export function chartBounds(ctx: ChartContext): Bounds {
   const { chart, groups, w, h } = ctx
-  // Respect the existing margin limits on compact charts.
+  // An automatic category chart can keep fixed vertical margins even
+  // in a short frame. Preserve the compact fallback for narrow charts.
+  const scale = ctx.pieInset || ctx.xy ? 4 : 12
   const classic =
     (ctx.classic || ctx.standard || ctx.measuredLayout || ctx.xy) &&
     ctx.autoPlot &&
-    inset <= Math.min(w, h) / (ctx.pieInset || ctx.xy ? 4 : 12) &&
+    inset <= w / scale &&
+    inset <= h / (flatCategoryPlot(ctx) ? 4 : scale) &&
     (ctx.measuredLayout || !groups.some((g) => g.node.localName.endsWith('3DChart'))) &&
     !get(chart, 'title', 'layout', 'manualLayout') &&
     !get(chart, 'legend', 'layout', 'manualLayout')
@@ -65,8 +68,9 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
     // of the chart's tick and legend size.
     const plain = classic && !ctx.classic && !!rich
     const family = plain && !rp ? 'Arial' : undefined
+    const flat = classic && flatCategoryPlot(ctx)
     const n = Math.min(
-      h / 4,
+      h / (flat ? 2 : 4),
       Math.max(5, num(source('sz'), 'sz', plain ? 1800 : fallback * 75) / 75),
     )
     const bold = yes(property('b') ?? (plain && !(ctx.measuredLayout && rp) ? '0' : '1'))
@@ -105,10 +109,11 @@ function arrange(ctx: ChartContext, classic: boolean): Bounds {
       pitch = n * (leading + externalLeading)
       baseline = n * (ascent + externalLeading) - pitch / 2
     }
-    const block = pitch * lines.length + (classic ? padding : 0)
-    // A measured title can use more than a third of a short frame
-    // without forcing its legend and axes onto compact spacing.
-    if (classic && !ctx.xy && edge + block + inset > (ctx.measuredLayout ? h / 2 : h / 3))
+    // A shallow 2-D frame caps the title's reservation at half its height
+    // while retaining the requested line cell for painting.
+    const natural = pitch * lines.length + (classic ? padding : 0)
+    const block = flat ? Math.min(natural, h / 2) : natural
+    if (classic && !flat && !ctx.xy && edge + block + inset > (ctx.measuredLayout ? h / 2 : h / 3))
       return arrange(ctx, false)
     const space = Math.max(0, Math.min(size, (h / 3 - block) / 1.5))
     const top = classic ? edge : ctx.autoPlot ? space * 0.6 : t
@@ -276,7 +281,10 @@ function legendLayout(ctx: ChartContext, bounds: Bounds, classic: boolean) {
   let n = requested,
     layout = pack(n)
   const available = (b - t) * (vertical ? 1 : 0.33)
-  if (layout.height > available && !ctx.xy) {
+  // A single measured row retains its cell when the plot gets shorter.
+  const row =
+    inline && flatCategoryPlot(ctx) && layout.lines.length === 1 && layout.height <= ctx.h / 2
+  if (layout.height > available && !ctx.xy && !row) {
     if (classic) return
     n *= Math.max(0.75, available / layout.height)
     layout = pack(n)

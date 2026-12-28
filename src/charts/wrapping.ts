@@ -103,6 +103,20 @@ export function wrapWords(
   return [...lines, line]
 }
 
+// A projected 3-D plot reserves additional camera and depth-axis margins.
+export function flatCategoryPlot(ctx: ChartContext) {
+  return ctx.categoryPlot && ctx.groups[0]?.node.localName !== 'bar3DChart'
+}
+
+export function categoryInterval(axis: NodeRef, count: number) {
+  const manual = Math.max(0, Math.min(count, Math.floor(num(get(axis, 'tickLblSkip'), 'val'))))
+  return {
+    manual,
+    fit: (across: number, cell: number) =>
+      manual || Math.ceil(count / Math.max(1, Math.floor(across / cell))),
+  }
+}
+
 export function categoryLayout(
   ctx: ChartContext,
   axis: NodeRef,
@@ -122,7 +136,8 @@ export function categoryLayout(
   const extra = ctx.autoPlot ? Math.max(0, labelOffset(axis) - 1) * size * labelClearance : 0
   const { rp, bold, ink, hidden, measure } = classic ?? tickText(ctx, axis, size)
   const rotation = axisAngle(axis)
-  const manual = Math.max(0, Math.min(count, Math.floor(num(get(axis, 'tickLblSkip'), 'val'))))
+  const intervalPlan = categoryInterval(axis, count)
+  const { manual } = intervalPlan
   const slots = Math.max(1, between ? count : count - 1)
   const spacing = (horizontal ? height : width) / slots
   const slot = spacing * Math.max(1, manual)
@@ -188,7 +203,7 @@ export function categoryLayout(
   const upright = textAxis && Math.abs(angle) === Math.PI / 2
   // Fit whole rows before choosing the displayed category interval.
   const across = horizontal && classic && ctx.categoryPlot && !angle ? height : upright ? width : 0
-  const intervalFit = across ? Math.ceil(count / Math.max(1, Math.floor(across / cell))) : 0
+  const intervalFit = across ? intervalPlan.fit(across, cell) : 0
   if (upright && !manual && intervalFit > 1 && stride === 1)
     longest = lengths.reduce((m, length, i) => (i % intervalFit ? m : Math.max(m, length)), 0)
   const corner = tilted && !verticalDates && !upright
@@ -209,7 +224,13 @@ export function categoryLayout(
       ? Math.min(naturalLimit, Math.max(0, right - left - cell * sin) / cos)
       : naturalLimit
   const linePitch = classic ? cell : size * 1.15
-  const depth = angle ? limit * sin + cell * cos : cell + (rows - 1) * linePitch
+  let depth = angle ? limit * sin + cell * cos : cell + (rows - 1) * linePitch
+  // A flat row reserves at most half the available height, less the
+  // half-cell overhang already taken by the end labels outside the plot.
+  if (textAxis && flatCategoryPlot(ctx) && !angle && rows === 1) {
+    const excess = Math.max(0, cell / 2 - 6 * pt)
+    depth = Math.min(cell, Math.max(0, height / 2 - excess))
+  }
   // Compare perpendicular separation with a full font cell plus the
   // normal label clearance. Explicit angles keep their authored layout.
   const autoDate = dates && rotation === undefined ? classic : undefined

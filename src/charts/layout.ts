@@ -1,5 +1,12 @@
 import { axisCrossing, automaticAxis, automaticScale, valueAxes } from './scales.js'
-import { axisAngle, categoryLayout, classicTicks, tickText } from './wrapping.js'
+import {
+  axisAngle,
+  categoryInterval,
+  categoryLayout,
+  classicTicks,
+  flatCategoryPlot,
+  tickText,
+} from './wrapping.js'
 import { depthLabels, barProjection } from './projection.js'
 import { get, px, type NodeRef } from '../container/package.js'
 import { fillNode, paint } from '../drawing/style.js'
@@ -18,6 +25,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
   const { groups, size, textSize, c, categories, w, h, epoch, chart, theme, count } = ctx
   let { l, r, t, b } = bounds
   const { classic } = bounds
+  const flat = classic && flatCategoryPlot(ctx)
   const cartesian = groups.filter((g) => !circular(g) && g.type !== 'radar')
   const horizontal = cartesian[0]?.horizontal
   // Compact charts can fall back from a classic style to standard spacing.
@@ -62,16 +70,24 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
       : val(axis, 'axPos') === (horizontal ? 't' : 'r')
   const sideWidth = new Map<NodeRef, number>()
   if (first) {
-    if (horizontal) {
+    const reserveSide = () => {
       if (showCat) {
+        // Only displayed labels contribute to a horizontal plot's margin.
+        // Decide their interval after reserving the numeric axes above and below.
+        const angle = ctx.categoryPlot && catTicks ? (axisAngle(cat) ?? 0) : 0
+        const step =
+          catTicks && flat && !angle && count
+            ? categoryInterval(cat, count).fit(b - t, catTicks.cell)
+            : 1
         const names = catTicks
-          ? Array.from({ length: Math.min(count, 1000) }, (_, i) => ctx.category(i))
+          ? Array.from({ length: Math.min(Math.ceil(count / step), 1000) }, (_, i) =>
+              ctx.category(i * step),
+            )
           : categories.slice(0, 1000)
         const { measure } = catTicks ?? tickText(ctx, cat, catSize)
         const widest = names.reduce((m, v) => Math.max(m, measure(v)), catTicks ? 0 : size * 2)
         const cross = catPos === 'nextTo' ? base : 0
         // A nextTo label may already fit between the left edge and zero.
-        const angle = ctx.categoryPlot && catTicks ? (axisAngle(cat) ?? 0) : 0
         const projected =
           Math.abs(Math.cos(angle)) * widest + Math.abs(Math.sin(angle)) * (catTicks?.cell ?? 0)
         const available = ctx.categoryPlot && catTicks ? (r - l) / 2 : w * 0.33
@@ -87,7 +103,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
               : required
       }
       if (catTitle) l += size * 1.6
-    } else {
+    }
+    if (!horizontal) {
       if (showCat && first.numeric) {
         // Diagonal labels reserve their projected height. A quarter
         // turn changes tick density but keeps the unrotated side depth.
@@ -149,6 +166,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         l += outsideDepth(span, r - l, cross) + extra
       }
     }
+    if (horizontal) reserveSide()
   }
   const crossing = val(first?.axis, 'crossBetween')
   // Dates on a classic line axis use the endpoint ticks. A column
@@ -249,8 +267,9 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     r = l + side
     b = t + side
   }
-  // An automatic XY plot may collapse to a line and still display symbols.
-  const compact = ctx.xy && classic && bounds.b > t
+  // In a shallow frame the automatic plot may collapse to a line.
+  // Its labels and symbols still occupy their requested positions.
+  const compact = classic && (ctx.xy ? bounds.b > t : flat && t < h)
   if (r - l < 8 || (!compact && b - t < 8)) return
   let width = r - l,
     height = Math.max(0, b - t)
@@ -314,7 +333,7 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
         l = Math.max(l, bounds.l + inset - u * width)
         r = Math.min(r, bounds.r - inset + (1 - u) * width)
       } else {
-        const available = ctx.xy ? bounds.b - bounds.t : height
+        const available = !angle && flat ? ticks.cell : ctx.xy ? bounds.b - bounds.t : height
         const half = Math.min(available / 2, (length * sin + ticks.cell * cos) / 2) - 6 * pt
         t = Math.max(t, bounds.t + half - (1 - u) * height)
         b = Math.min(b, bounds.b - half + u * height)
@@ -333,7 +352,8 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     for (const [axis, domain] of axes) endpoints(axis, domain, horizontal)
     for (const [axis, domain] of xDomain) endpoints(axis, domain, true)
     width = r - l
-    if (compact) b = Math.max(b, t + px(10))
+    // A collapsed category plot keeps a hairline one 600-dpi dot high.
+    if (compact) b = Math.max(b, t + (ctx.xy ? px(10) : (72 / 600) * pt))
     height = b - t
     if (width < 8 || (!compact && height < 8)) return
   }
