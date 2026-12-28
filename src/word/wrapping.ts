@@ -1,4 +1,4 @@
-import { gbLetters } from './fontSlots.js'
+import { gbCell } from './fontSlots.js'
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
 import { cellHeight, sideInset, sameBorder, printerSpacing } from './characters.js'
@@ -1175,7 +1175,8 @@ export function lineBuilder(
       style.wrapping.classicSpaces &&
       (next === ' ' || (!next && !punctuationSpacing)) &&
       (!trailing || trailing.x <= end + 0.01) &&
-      westernHangingMark(text, font)
+      (westernHangingMark(text, font) ||
+        (!punctuationSpacing && align === 'both' && font.eastAsianLanguage && /[”’]$/u.test(text)))
     ) {
       const mark = measurement.advance(text.at(-1)!, font)
       if (wordUnits(excess) <= wordUnits(mark + capacity)) overhang = mark
@@ -1431,6 +1432,17 @@ export function lineBuilder(
     }
     if (retained && pair < 0) trimMark(item, -pair)
     if (overhang) item.overhang = overhang
+    // Keep a hanging full cell out of the justification width
+    // even when Western spaces follow it on the same line.
+    else if (
+      hangJapanese &&
+      metrics.classicWords &&
+      cursor.x <= end + 0.01 &&
+      cursor.x + length > end + 0.01 &&
+      /^[”’]$/u.test(text) &&
+      gbCell(text, font)
+    )
+      item.overhang = length
     cursor.items.push(item)
     reserve(item, retained ? prev : undefined)
     cursor.x += item.width + pad
@@ -1473,12 +1485,7 @@ export function lineBuilder(
     // Keep proportional words and combining sequences intact.
     if (
       (classicXml && splitDashRun(text, font)) ||
-      (text.length > 1 &&
-        (font.chinese || font.japanese) &&
-        font.identity.family === 'SimSun' &&
-        !font.identity.alias &&
-        !font.identity.embedded &&
-        gbLetters.test(text))
+      (text.length > 1 && gbCell(text, font) && !/^[“”‘’]+$/u.test(text))
     ) {
       for (let i = 0; i < text.length; i++)
         add(text[i], font, { next: text[i + 1] ?? next, japaneseRun })

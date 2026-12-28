@@ -1,4 +1,5 @@
 import { get, num } from '../container/package.js'
+import { gbCell } from './fontSlots.js'
 import { columnCell, verticalPitch } from './vertical.js'
 import { sourceMetrics } from '../fonts/metrics.js'
 import {
@@ -751,7 +752,8 @@ export function finishLine(
   // reference, like an interword space, stays in the justified field.
   if (justify && metrics.balanceWidths && align === 'both' && !start) start = afterSpaces(items)
   // Classic justification treats a full-width space as an ordinary
-  // ideographic cell. Initial Western spaces are indentation.
+  // ideographic cell. Hinted alphabetic cells and quotes also share
+  // each interval. Initial Western spaces are indentation.
   const classic =
     metrics.classicWords &&
     justify &&
@@ -762,7 +764,7 @@ export function finishLine(
         i < visible &&
         plainText(item) &&
         (item.font.chinese || item.font.japanese) &&
-        /\p{Script=Han}/u.test(item.text),
+        (/\p{Script=Han}/u.test(item.text) || gbCell(item.text, item.font)),
     )
   if (classic) start = afterSpaces(items)
   const japanese =
@@ -993,7 +995,8 @@ export function finishLine(
         // word. Subsequent spaces participate independently.
         if (
           wordFragment(prior, latinWords) &&
-          (word.text === ' ' || wordFragment(word, latinWords))
+          !gbCell(prior.text, prior.font) &&
+          (word.text === ' ' || (wordFragment(word, latinWords) && !gbCell(word.text, word.font)))
         )
           (joined ??= new Set()).add(i)
         continue
@@ -1158,7 +1161,10 @@ export function finishLine(
           : punctuationMark(left) && (right === '\u3000' || punctuationMark(right)))
       if (
         !font.caps &&
-        (japanesePair || (font.chinese && (punctuation(left) || punctuation(right)))) &&
+        // A quoted alphabetic run also needs an origin between two
+        // full cells. Its fallback ink can have proportional letters.
+        (japanesePair ||
+          (font.chinese && (punctuation(left) || punctuation(right) || gbCell(right, font)))) &&
         measurement?.cellProfile(font)?.substitute
       ) {
         spans ??= [{ start: 0, end: start, x: 0, font }]

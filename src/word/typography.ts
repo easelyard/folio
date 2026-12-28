@@ -3,7 +3,7 @@ import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
-import { gbLetters, gbText } from './fontSlots.js'
+import { gbLetters, gbSymbols, gbText } from './fontSlots.js'
 import { punctuationMark } from './japanese.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
@@ -71,7 +71,7 @@ function fullCell(text: string, font: Font) {
   return (
     cellText.test(text) ||
     (font.identity.family === 'SimSun' &&
-      (gbLetters.test(text) || ((font.chinese || font.regional) && /^[“”‘’]+$/u.test(text)))) ||
+      (font.chinese || font.japanese || font.regional ? gbSymbols : gbLetters).test(text)) ||
     ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text)) ||
     (font.fullWidthSymbols &&
       (font.chinese || font.japanese ? /^[“”‘’—]+$/u.test(text) : gbText.test(text)))
@@ -1151,8 +1151,8 @@ export class WordMeasure {
         text.length > 1 &&
         (profile.letters ||
           // A proportional substitute needs an origin for every full-width
-          // Greek or Cyrillic letter, even in a run without spaces.
-          (font.identity.family === 'SimSun' && gbLetters.test(text)) ||
+          // Greek or Cyrillic letter and its surrounding quotes.
+          (font.identity.family === 'SimSun' && gbSymbols.test(text)) ||
           (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
       ) {
         // Latin and proportional kana need their own origins. Preserve

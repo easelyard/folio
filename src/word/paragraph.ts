@@ -408,7 +408,11 @@ export class Layout {
                 word.length > 1 &&
                 // The line builder fits a hanging East Asian quote after
                 // its word. Charging its full width here moves both too soon.
-                !(style.wrapping.hangJapanese && last?.font.chinese && /^[”’]$/u.test(last.text)) &&
+                !(
+                  style.wrapping.hangJapanese &&
+                  (last?.font.chinese || last?.font.japanese) &&
+                  /^[”’]$/u.test(last.text)
+                ) &&
                 // A Chinese closing quote belongs to its own cell,
                 // even when its Latin neighbour shares this run.
                 !(

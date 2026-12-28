@@ -2569,6 +2569,47 @@ test('Word preserves Greek kerning and fits Western closing quotes on justified 
   }
 })
 
+test('Word justifies full-width quoted letters and hangs a closing quote before a space', async (t) => {
+  const page = await openPage(t)
+  const quote = '“AB CD” “EF GH” “IJ KL” “MN OP”'
+  const cells = '“ΑΒ” “ΓΔ” “ΕΖ” “ΗΘ” “ΙΚ” “ΛΜ”'
+  const p = (
+    width,
+    text,
+    lang = 'zh-CN',
+    hint = 'eastAsia',
+  ) => `<w:p><w:pPr><w:ind w:right="${(165 - width) * 20}"/><w:jc w:val="both"/></w:pPr>
+  <w:r><w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="${hint}"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="${lang}"/></w:rPr>
+  <w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/></w:compat>
+ </w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${p(148, cells)}${p(165, quote, 'ja-JP')}${p(165, quote, 'zh-CN', 'default')}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  const split = ['“AB CD” “EF GH” “IJ KL”', '“MN OP”']
+  assert.deepEqual(
+    lines.map((line) => selected(line).trimEnd()),
+    ['“ΑΒ” “ΓΔ” “ΕΖ”', '“ΗΘ” “ΙΚ” “ΛΜ”', ...split, ...split],
+  )
+  for (const [i, width] of [
+    [0, 148],
+    [2, 165],
+  ]) {
+    const line = lines[i],
+      mark = line.findLast((item) => item.text === '”')
+    assert.ok(mark)
+    assert.ok(Math.abs((mark.x - line[0].x) * 0.75 - width) < 0.25)
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

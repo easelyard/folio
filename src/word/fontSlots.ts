@@ -93,10 +93,20 @@ const western = (ch: string) => (ideograph.test(ch) ? 'SimSun' : serif(ch))
 // cell for the Greek and Russian alphabets even when the Western face has the glyph.
 const gbAlphabet = 'Α-ΡΣ-Ωα-ρσ-ωА-Яа-яЁё'
 export const gbLetters = new RegExp('^[' + gbAlphabet + ']+$', 'u')
+export const gbSymbols = new RegExp('^[“”‘’' + gbAlphabet + ']+$', 'u')
+// Hinted letters and quotes occupy separate East Asian cells.
+export function gbCell(text: string, font: Font) {
+  return (
+    (font.chinese || font.japanese) &&
+    font.identity.family === 'SimSun' &&
+    !font.identity.alias &&
+    !font.identity.embedded &&
+    gbSymbols.test(text)
+  )
+}
 // A high ANSI run can coalesce with its half-width Latin neighbours.
 export const gbText = new RegExp('^[ -~“”‘’' + gbAlphabet + ']+$', 'u')
-const westernEast = (ch: string) =>
-  gbLetters.test(ch) || /^[“”‘’]$/u.test(ch) ? 'SimSun' : western(ch)
+const westernEast = (ch: string) => (gbSymbols.test(ch) ? 'SimSun' : western(ch))
 const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))
 
 export function regionalFace(family: string, latinOnly = false) {
