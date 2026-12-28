@@ -388,7 +388,14 @@ export class Layout {
         case 'fit': {
           if (cursor.x + run.target > metrics.end + 0.01 && cursor.items.length)
             builder.wrapFit(run)
-          cursor.x = placeFit(cursor.items, cursor.x, run)
+          cursor.x = placeFit(
+            cursor.items,
+            cursor.x,
+            run,
+            balance && !metrics.legacy && !metrics.vertical && p.parentElement?.localName === 'tc'
+              ? this.measurement
+              : undefined,
+          )
           break
         }
         case 'math': {

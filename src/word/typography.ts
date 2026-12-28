@@ -1649,17 +1649,61 @@ export function* fitRuns(
   if (fitted.length) yield { kind: 'fit', fitted, target }
 }
 
+// A single-width Japanese table entry uses a whole width percentage
+// before its cells are rounded in the face's design units.
+function fittedCell({ fitted, target }: FittedRun, measurement: WordMeasure) {
+  const n = fitted.length
+  const { font, width } = fitted[0]
+  const { family, bold } = font.identity
+  if (!font.japanese || !family || !/^MS P?(?:Gothic|Mincho)$/.test(family) || n < 2 || !width)
+    return
+  if (
+    !fitted.every(
+      ({ text, font: g, before }, i) =>
+        !before &&
+        /^\p{Script=Han}$/u.test(text) &&
+        g.japanese &&
+        !g.shift &&
+        !g.identity.alias &&
+        !g.identity.embedded &&
+        g.identity.family === family &&
+        g.identity.bold === bold &&
+        g.size === font.size &&
+        g.widthScale === font.widthScale &&
+        (!g.spacing || (i === n - 1 && g.spacing > 0)),
+    )
+  )
+    return
+  const tail = fitted.at(-1)!.font.spacing
+  const original = measurement.fixedAdvance(font)
+  // Half a point of error on the whole group preserves an untracked run.
+  if (!tail && Math.abs(original * n - target) <= 2 / 3) return original
+  if (target > original * n + tail * font.widthScale) return
+  // The final glyph may carry the residual tracking from a previous fit.
+  // Recompute the percentage from full cells at the unscaled size.
+  const natural = measurement.fixedAdvance({ ...font, widthScale: 1 })
+  const units = Math.floor(wordUnits(target) / n)
+  const percent = Math.floor((100 * units) / wordUnits(natural))
+  if (percent > 0 && percent <= 100)
+    return measurement.fixedAdvance({ ...font, widthScale: percent / 100 })
+}
+
 // Expand inter-grapheme spacing or compress the run horizontally.
-export function placeFit(items: Item[], x: number, run: FittedRun) {
+export function placeFit(items: Item[], x: number, run: FittedRun, cellMeasure?: WordMeasure) {
   const { fitted, target } = run
   const natural = fitted.reduce((sum, g) => sum + g.before + g.width, 0)
-  const scale = natural > 0 && (natural > target || fitted.length === 1) ? target / natural : 1
-  const gap = fitted.length > 1 ? Math.max(0, target - natural) / (fitted.length - 1) : 0
+  const cell = cellMeasure && fittedCell(run, cellMeasure)
+  const scale = cell
+    ? cell / fitted[0].width
+    : natural > 0 && (natural > target || fitted.length === 1)
+      ? target / natural
+      : 1
+  const gap = !cell && fitted.length > 1 ? Math.max(0, target - natural) / (fitted.length - 1) : 0
   const start = x
   for (const g of fitted) {
     x += g.before * scale
     const font = scale === 1 ? g.ink : { ...g.ink, widthScale: g.ink.widthScale * scale }
-    const width = g.width * scale
+    const width = cell ?? g.width * scale
     items.push({
       kind: 'text',
       text: g.text,

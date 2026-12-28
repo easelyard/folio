@@ -1366,8 +1366,8 @@ test('Word wraps a Western suffix with a fitted Japanese phrase', async (t) => {
     <w:rFonts w:ascii="MS PMincho" w:hAnsi="MS PMincho" w:eastAsia="MS PMincho"/>
     <w:b/><w:sz w:val="${fit ? 24 : 21}"/><w:lang w:eastAsia="ja-JP"/>
     ${fit}</w:rPr><w:t>${text}</w:t></w:r>`
-  const row = (separator, id, off = false) => {
-    const fit = `<w:w w:val="57"/><w:fitText w:val="1658" w:id="${id}"/>`
+  const row = (separator, id, off = false, target = 1658) => {
+    const fit = `<w:w w:val="57"/><w:fitText w:val="${target}" w:id="${id}"/>`
     return `<w:tr><w:tc><w:tcPr><w:tcW w:w="2024" w:type="dxa"/></w:tcPr>
     <w:p><w:pPr><w:jc w:val="center"/>${off ? '<w:wordWrap w:val="0"/>' : ''}</w:pPr>
     ${run('春夏秋冬')}${run(separator)}
@@ -1384,7 +1384,7 @@ test('Word wraps a Western suffix with a fitted Japanese phrase', async (t) => {
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
     <w:tbl><w:tblPr><w:tblW w:w="2024" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
     <w:tblGrid><w:gridCol w:w="2024"/></w:tblGrid>
-    ${row('/', 1)}${row('/', 2, true)}${row('-', 3)}${row(')', 4)}
+    ${row('/', 1)}${row('/', 2, true)}${row('-', 3, false, 1460)}${row(')', 4)}
     </w:tbl><w:sectPr/></w:body></w:document>`),
   })
   const [items] = await render(page, doc)
@@ -1404,6 +1404,17 @@ test('Word wraps a Western suffix with a fitted Japanese phrase', async (t) => {
     '春夏秋',
     '冬)' + title,
   ])
+  // The 82.9pt and 73pt groups shrink to 57% and 50% respectively.
+  // Their design cells remain uniform across the final run's tracking.
+  for (const [phrase, advance] of [
+    [lines[3], 6.75],
+    [lines[5], 5.953125],
+  ]) {
+    assert.equal(phrase.length, title.length)
+    assert.ok(
+      Math.abs((phrase.at(-1).x - phrase[0].x) * 0.75 - (title.length - 1) * advance) < 0.05,
+    )
+  }
 })
 
 test('Word fits runs with automatic spacing around numbers', async (t) => {
