@@ -1888,6 +1888,42 @@ test('Word paints complete table rules at page breaks and below repeated headers
   }
 })
 
+test('Word continues nested rows at independent cell boundaries', async (t) => {
+  const page = await openPage(t)
+  const p = (text) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
+    w:line="360" w:lineRule="exact"/></w:pPr>
+    <w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
+  const row = (a, b, flags = '') => `<w:tr><w:trPr>${flags}</w:trPr>
+    <w:tc>${a}</w:tc><w:tc>${b}</w:tc></w:tr>`
+  const table = (width, rows) => `<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr>
+    <w:tblGrid><w:gridCol w:w="${width}"/><w:gridCol w:w="${width}"/></w:tblGrid>
+    ${rows}</w:tbl>`
+  const header = '<w:tblHeader/>'
+  // Five lines per page. The second lead leaves only one line,
+  // so J must wait for the first fragment of its body row.
+  for (const [lead, body, expected] of [
+    ['Z', 'abcdefg', ['ZHJabXqrs', 'Hcdef', 'HgYE']],
+    ['Zuv', 'abc', ['ZuvHq', 'HJabcXrs', 'HYE']],
+  ]) {
+    const child = table(1500, row(p('J'), p(''), header) + row(p(body), p('X'), '<w:cantSplit/>'))
+    const outer = table(3400, row(p('H'), p(''), header) + row(child + p('Y'), p('qrs')))
+    const doc = zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p(lead)}${outer}${p('E')}
+      <w:sectPr><w:pgSz w:w="8640" w:h="3240"/><w:pgMar w:top="720" w:bottom="720"
+        w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+    })
+    const pages = await render(page, doc)
+    assert.deepEqual(pages.map(selected), expected)
+    const columns = pages
+      .flat()
+      .filter((item) => /^[a-g]$/.test(item.text))
+      .map((item) => item.x)
+    assert.equal(new Set(columns).size, 1)
+  }
+})
+
 test('Word splits a table row on the section line grid when enabled', async (t) => {
   const page = await openPage(t)
   const lines = [...'ABCDEFGHI'].map((s) => '<w:t>' + s + '</w:t>').join('<w:br/>')

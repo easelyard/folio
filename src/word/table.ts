@@ -8,10 +8,14 @@ import type { Layout } from './paragraph.js'
 import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
 
+interface CellLine extends Line {
+  opening?: number
+  nested?: { row: TableRow; first: number; left: number }
+}
 interface CellLayout {
   x: number
   width: number
-  lines: Line[]
+  lines: CellLine[]
   fill?: string
   borders: Borders
   align?: string
@@ -27,6 +31,7 @@ export interface TableRow {
   together: boolean
   exact?: boolean
   minimum?: number
+  exposedTop?: number
   breakHint?: boolean
 }
 
@@ -113,6 +118,7 @@ function reserveBorders(row: TableRow) {
   // bottom rule. The preceding row already owns half of a shared top rule.
   const included = row.exact ? Math.min(row.height, top + sharedTop) : 0
   const extra = top + bottom - included
+  if (2 * sharedTop > top) row.exposedTop = 2 * sharedTop - top
   row.height += extra
   if (row.minimum) row.minimum += extra
   for (const cell of row.cells) {
@@ -436,7 +442,7 @@ function layoutRows(
       const content = Math.max(1, w - left - right)
       topPadding = Math.max(topPadding, top)
       bottomPadding = Math.max(bottomPadding, bottom)
-      const lines: Line[] = [{ items: [], height: top }]
+      const lines: CellLine[] = [{ items: [], height: top }]
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
       const cellBlocks = blocks(node)
       let currentBlock = cellBlocks.next()
@@ -510,10 +516,39 @@ function layoutRows(
             target = []
             floats.tables.push({ props, at: lines.length, rows: target, cells: rows[0].cells })
           }
-          for (const row of rows) target.push(...splitRow(row, Infinity))
+          const begin = target.length
+          for (const row of rows) {
+            const line: CellLine = renderRow(row.cells, row.height)
+            // In an ordinary nested table the outer row owns page
+            // boundaries. Inner cantSplit cannot prevent a fragment.
+            if (docx && !props) {
+              const first = rowStart({ ...row, together: false }, Infinity)
+              if (first < row.height - 0.01 || row.exposedTop) line.nested = { row, first, left }
+            }
+            target.push(line)
+          }
+          // Inner headers stay with the first legal body fragment
+          // but only the outer table repeats its header on later pages.
+          if (docx && !props && rows[0]?.header) {
+            let opening = 0
+            for (const [index, row] of rows.entries()) {
+              const line = target[begin + index]
+              opening += row.header ? row.height : (line.nested?.first ?? line.height)
+              if (!row.header) break
+            }
+            target[begin].opening = opening
+          }
         }
       }
-      floats?.place(lines)
+      if (floats) {
+        // A floating layout combines text and table ink into bands.
+        // Keep those bands intact, including any inline neighbors.
+        for (const line of lines) {
+          delete line.nested
+          delete line.opening
+        }
+        floats.place(lines)
+      }
       for (const line of lines) for (const item of line.items) item.x += left
       lines.push({ items: [], height: bottom })
       const cell: CellLayout = {
@@ -599,6 +634,7 @@ function cellFlow(cell: CellLayout) {
   const inset = !cell.omitTop && !cell.omitBottom && lines.length >= 2
   return {
     cell,
+    child: undefined as RowFlow | undefined,
     next: inset ? 1 : 0,
     end: inset ? lines.length - 1 : lines.length,
     top: inset ? lines[0].height : 0,
@@ -606,11 +642,15 @@ function cellFlow(cell: CellLayout) {
   }
 }
 
-function firstLine({ cell, next, end, top, bottom }: ReturnType<typeof cellFlow>, content = false) {
+function firstLine(
+  { cell, next, end, top, bottom, child }: ReturnType<typeof cellFlow>,
+  content = false,
+) {
   let height = top + bottom
   for (let i = next; i < end; i++) {
     const line = cell.lines[i]
-    height += line.height
+    if (i === next) height += line.nested?.row.exposedTop ?? 0
+    height += line.opening ?? child?.first() ?? line.nested?.first ?? line.height
     if (!content || line.items.length) return height
   }
   return Infinity
@@ -754,26 +794,92 @@ export function* splitRow(
     yield renderRow(row.cells, row.height)
     return
   }
+  const flow = rowFlow(row, legacy)
+  do {
+    capacity = (yield flow.take(capacity)) ?? capacity
+  } while (flow.more)
+}
+
+interface RowFlow {
+  first(): number
+  take(capacity: number): RowFragment
+  readonly more: boolean
+}
+
+function placeNested(piece: RowFragment, left: number, edge: number, more: boolean) {
+  const frame = { items: piece.items, start: 0, count: piece.frameCount }
+  // No preceding half-rule shares a nested row's upper edge
+  // when the containing cell resumes on another page.
+  if (edge) {
+    expose(frame, 'top')
+    piece.height += edge
+  }
+  for (const [i, item] of piece.items.entries()) {
+    item.x += left
+    if (i < piece.frameCount) item.height += edge
+    else item.y += edge
+  }
+  if (more) expose(frame, 'bottom')
+}
+
+// A nested row is normally a single measured line. At a page edge
+// resume its cells independently, just as for the containing row.
+function rowFlow(row: TableRow, legacy = false): RowFlow {
+  const tolerance = legacy ? 0 : 0.01
   const flow = row.cells.map((cell) => ({
     ...cellFlow(cell),
     remaining: lineHeight(cell.lines),
   }))
   let minimum = row.minimum ?? 0
-  do {
+  let continuing = false
+  function first() {
+    if (legacy) return 0
+    let shortest = Infinity,
+      opening = 0
+    for (const part of flow) {
+      const height = firstLine(part)
+      shortest = Math.min(shortest, height)
+      // Allow an indivisible opening to displace the outer repeated
+      // header if the combination would exceed a fresh page.
+      if (continuing && part.next < part.end && part.cell.lines[part.next].opening)
+        opening = Math.max(opening, height)
+    }
+    return Math.max(shortest, opening)
+  }
+  function take(capacity: number) {
     // If even a fresh page cannot take one line, advance by the shortest
     // indivisible line. Never consume an inset on its own.
-    const first = legacy ? 0 : flow.reduce((n, cell) => Math.min(n, firstLine(cell)), Infinity)
-    const limit = Math.max(capacity, first) + tolerance
+    const limit = Math.max(capacity, first()) + tolerance
     let height = Math.min(capacity, minimum)
     const cells = flow.map((part) => {
       const { cell, next, end, top, bottom } = part
+      const lines: Line[] = []
       let used = top + bottom
       let hint: { index: number; height: number } | undefined
       while (part.next < end) {
         const line = cell.lines[part.next]
+        if (line.opening && used + line.opening > limit) break
+        const nested = line.nested
+        const edge = part.next === next ? (nested?.row.exposedTop ?? 0) : 0
+        if (nested && (edge || part.child || used + line.height > limit)) {
+          if (used + edge + (part.child?.first() ?? nested.first) > limit) break
+          if (!part.child && used + edge + line.height > limit) part.child = rowFlow(nested.row)
+          const piece =
+            part.child?.take(limit - used - edge - tolerance) ??
+            renderRow(nested.row.cells, nested.row.height)
+          placeNested(piece, nested.left, edge, !!part.child?.more)
+          lines.push(piece)
+          used += piece.height
+          hint = undefined
+          if (part.child?.more) break
+          part.child = undefined
+          part.next++
+          continue
+        }
         if (used + line.height > limit && (!legacy || part.next > next)) break
         if (!legacy && line.breakHint && line.items.length && used > top + bottom)
           hint = { index: part.next, height: used }
+        lines.push(line)
         used += line.height
         part.next++
       }
@@ -782,9 +888,9 @@ export function* splitRow(
       if (hint && part.next < end && part.remaining - hint.height + top + bottom <= limit) {
         part.next = hint.index
         used = hint.height
+        lines.length = part.next - next
       }
       part.remaining -= used - top - bottom
-      const lines = cell.lines.slice(next, part.next)
       if (lines.length) {
         height = Math.max(height, used)
         if (top) lines.unshift({ items: [], height: top })
@@ -793,6 +899,14 @@ export function* splitRow(
       return { ...cell, lines, align: !legacy && part.next === end ? cell.align : 'top' }
     })
     minimum = 0
-    capacity = (yield renderRow(cells, height)) ?? capacity
-  } while (flow.some((part) => part.next < part.end))
+    continuing = true
+    return renderRow(cells, height)
+  }
+  return {
+    first,
+    take,
+    get more() {
+      return flow.some((part) => part.next < part.end)
+    },
+  }
 }
