@@ -67,3 +67,17 @@ test('denominator slots wrap at the 16-bit format boundary', () => {
   assert.equal(text(0.125, '# ?/65535'), ' 1/6    ')
   assert.equal(text(0.125, '# ?/65537'), '0        ')
 })
+
+test('explicit calendar locales use the serial weekday and retain literal dates', () => {
+  assert.equal(text(0, '[$-804]yyyy"年"m"月"d"日" dddd'), '1900年1月0日 星期六')
+  assert.equal(text(60, '[$-fr-FR]dddd d mmmm yyyy'), 'mercredi 29 février 1900')
+  assert.equal(text(61, '[$-0407]ddd d mmm yyyy'), 'Do 1 Mrz 1900')
+  assert.equal(text(60, '[$-411]ddd mmm'), '水 2')
+  assert.equal(text(60, '[$-ja-JP]dddd mmmm'), '水曜日 2月')
+  assert.equal(text(45967, '[$-404]dd mmmmm yy'), '06 十 25')
+  assert.equal(text(45967, '[$-411]dd mmmmm yy'), '06 1 25')
+  assert.equal(text(0, 'ddd mmm'), 'Sat Jan')
+  assert.equal(text(0, '[$-zz-ZZ]ddd mmm'), 'Sat Jan')
+  assert.equal(text(0, '"[$-804]"ddd mmm'), '[$-804]Sat Jan')
+  assert.equal(formatNumber('0', 0, '[$-40C]dddd d mmmm yyyy', true), 'vendredi 1 janvier 1904')
+})

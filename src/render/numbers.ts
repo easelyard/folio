@@ -1,4 +1,5 @@
 import type { Cell } from '../api.js'
+import { calendarLocale, calendarName } from './calendarNames.js'
 
 // SpreadsheetML built-in formats. Localized IDs use a stable, unambiguous date order.
 const builtins: Record<number, string> = {
@@ -66,7 +67,7 @@ function calendar(
   pattern: string,
   mask: string,
   date1904: boolean,
-  japanese: boolean,
+  locale: string | undefined,
 ) {
   // Excel rounds to the displayed precision in seconds even when
   // the format omits seconds. Carry into the day before reading dates.
@@ -129,13 +130,13 @@ function calendar(
             return pad(Math.floor(minutes), length)
           }
           const month = date.getUTCMonth()
-          if (length >= 3 && japanese) return month + 1 + '月'
+          if (length >= 3 && locale) return calendarName(locale, true, month, length)
           if (length >= 3)
             return months[month].slice(0, length === 3 ? 3 : length === 5 ? 1 : undefined)
           return pad(month + 1, length)
         }
         case 'd':
-          if (length > 2 && japanese) return '日月火水木金土'[weekday] + (length >= 4 ? '曜日' : '')
+          if (length > 2 && locale) return calendarName(locale, false, weekday, length)
           if (length > 2) return days[weekday].slice(0, length === 3 ? 3 : undefined)
           return pad(zero ? 0 : !date1904 && day === 60 ? 29 : date.getUTCDate(), length)
         case 'h':
@@ -285,7 +286,6 @@ export function formatCellNumber(
   }
   const pattern = untag(part)
   const mask = pattern.replace(/"[^"]*"/g, (s) => ' '.repeat(s.length))
-  const japanese = /\[\$[^\]]*-(?:0*411|ja-JP)\]/i.test(part)
   const placeholder = /general/i.exec(mask)
   if (placeholder) {
     // Only bare General can be shortened by the grid. Keep literals
@@ -299,7 +299,7 @@ export function formatCellNumber(
     })
   }
   if (dateField.test(mask)) {
-    const text = calendar(value, pattern, mask, date1904, japanese)
+    const text = calendar(value, pattern, mask, date1904, calendarLocale(part))
     if (text === undefined) return formatted({ text: raw, numberKind: 'invalid-date' })
     return formatted({ text: sign + text, numberKind: 'date' })
   }
