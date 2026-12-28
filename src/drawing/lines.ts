@@ -105,6 +105,7 @@ function wrapParagraph(
   presentation: boolean,
   slideMetrics: boolean,
   advances?: Map<string, GlyphWidths>,
+  caption = false,
 ) {
   const { c } = frame
   const defs = ps.map((n) => get(n, 'defRPr'))
@@ -253,6 +254,9 @@ function wrapParagraph(
     const rp = get(r, 'rPr'),
       latin = runStyle(rp, false),
       asian = runStyle(rp, true)
+    // Form captions use their authored font's line metrics even
+    // when another face supplies an East Asian glyph.
+    if (caption && get(rp, 'latin') && !get(rp, 'ea')) asian.cellFont = latin.font
     const raw = texts[index]
     const typeface = /[\uf000-\uf0ff]/.test(raw)
       ? attr(child([rp, ...defs], 'sym'), 'typeface')
@@ -714,7 +718,12 @@ function fontLine(frame: TextFrame, line: Row, base: Run, worksheet: boolean) {
 
 export const singleSpacing = 1.2
 
-export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
+export function layoutText(
+  frame: TextFrame,
+  scale: number,
+  anchorCtr = false,
+  captionHeight?: number,
+) {
   const { bodies, styles, c, width, fit } = frame
   const body = bodies[0]
   const rows: Row[] = []
@@ -759,6 +768,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
       presentation,
       slideMetrics,
       advances,
+      captionHeight !== undefined,
     )
     // Standalone slide math owns its justification, even if the text
     // paragraph has an explicit alignment of its own.
@@ -874,6 +884,14 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
           above = advance - below
         }
       }
+      // Form captions center only the lines that fit. Keep the first
+      // line in a shallow box and let its canvas clip the ink.
+      if (
+        captionHeight !== undefined &&
+        rows.length &&
+        y + above + below + endAdjustment > captionHeight
+      )
+        return { rows, x: 0, y }
       line.top = y + above
       y += above + below
       // Remove logical trailing blanks before ordering the ink. Distribute

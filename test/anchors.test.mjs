@@ -12,13 +12,14 @@ const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
 const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
 
+const rels = (...entries) =>
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  entries
+    .map(([id, type, path]) => `<Relationship Id="${id}" Type="${r}/${type}" Target="${path}"/>`)
+    .join('') +
+  '</Relationships>'
+
 function workbook(png, overlong = false) {
-  const rels = (...entries) =>
-    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-    entries
-      .map(([id, type, path]) => `<Relationship Id="${id}" Type="${r}/${type}" Target="${path}"/>`)
-      .join('') +
-    '</Relationships>'
   const marker = (name, col, row, x, y) =>
     `<xdr:${name}><xdr:col>${col}</xdr:col><xdr:colOff>${x * 9525}</xdr:colOff>
        <xdr:row>${row}</xdr:row><xdr:rowOff>${y * 9525}</xdr:rowOff></xdr:${name}>`
@@ -149,7 +150,7 @@ function legacy() {
   return file
 }
 
-test('resizing rows and columns respects drawing anchors and reflows chart labels', async (t) => {
+async function drawingPage(t) {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -166,6 +167,11 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     write: false,
     define: await presetConstants(),
   })
+  return { page, outputFiles }
+}
+
+test('resizing rows and columns respects drawing anchors and reflows chart labels', async (t) => {
+  const { page, outputFiles } = await drawingPage(t)
   const png = await page.evaluate(() => {
     const tile = document.createElement('canvas')
     tile.width = tile.height = 1
@@ -398,4 +404,107 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   assert.ok(Math.abs(result.projected[0] - result.initial[0] - 24) < 0.01)
   assert.equal(result.original, result.initial[0])
   assert.deepEqual(delta(result.prior, result.legacy), [[16, 12, 16, 36], [8, 8, 0, 0], fixed])
+})
+
+test('worksheet checkboxes use one read-only drawing per visible anchor', async (t) => {
+  const { page, outputFiles } = await drawingPage(t)
+  const x14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main'
+  const choice = (ns, part) =>
+    `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="${ns}">${part}</mc:Choice><mc:Fallback>${part}</mc:Fallback></mc:AlternateContent>`
+  const control = (id, state) =>
+    choice('x14', `<control shapeId="${id}" r:id="${state}"><controlPr defaultSize="1"/></control>`)
+  const shape = (
+    id,
+    label,
+    y = 0,
+  ) => `<xdr:sp macro="Ignore"><xdr:nvSpPr><xdr:cNvPr id="${id}" hidden="1">
+  <a:extLst><a:ext><a14:compatExt spid="_x0000_s${id}"/></a:ext></a:extLst></xdr:cNvPr></xdr:nvSpPr>
+  <xdr:spPr><a:xfrm><a:off x="0" y="${y}"/><a:ext cx="140" cy="30"/></a:xfrm><a:prstGeom prst="rect"/><a:noFill/></xdr:spPr>
+  <xdr:txBody><a:bodyPr lIns="36576" rIns="0" tIns="50292" bIns="50292" anchor="ctr" upright="1"/><a:p>
+  <a:r><a:rPr sz="800"><a:latin typeface="Segoe UI"/></a:rPr><a:t>${label}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`
+  const single = choice(
+    'a14',
+    `<xdr:twoCellAnchor><xdr:from/><xdr:to><xdr:col>2</xdr:col><xdr:row>2</xdr:row></xdr:to>${shape(1, 'First')}</xdr:twoCellAnchor>`,
+  )
+  // The caption wraps at the anchor width before shifting right past the mark.
+  const narrow = choice(
+    'a14',
+    `<xdr:oneCellAnchor><xdr:from><xdr:row>7</xdr:row></xdr:from>
+  <xdr:ext cx="152400" cy="257175"/>${shape(6, 'Selection')}</xdr:oneCellAnchor>`,
+  )
+  const group = choice(
+    'a14',
+    `<xdr:oneCellAnchor><xdr:from><xdr:row>3</xdr:row></xdr:from>
+  <xdr:ext cx="1333500" cy="571500"/><xdr:grpSp><xdr:grpSpPr><a:xfrm>
+  <a:chOff x="0" y="0"/><a:chExt cx="140" cy="60"/></a:xfrm></xdr:grpSpPr>
+  ${shape(2, '')}${shape(3, 'Third</a:t></a:r><a:br/><a:r><a:rPr sz="800"/><a:t>Clipped', 30)}${shape(4, 'Hidden')}${shape(5, 'Unrelated')}</xdr:grpSp></xdr:oneCellAnchor>`,
+  )
+  const workbook = {
+    'xl/workbook.xml': `<workbook xmlns:r="${r}"><sheets><sheet name="Tasks" r:id="s"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels': rels(['s', 'worksheet', 'worksheets/tasks.xml']),
+    'xl/worksheets/tasks.xml': `<worksheet xmlns:r="${r}" xmlns:x14="${x14}"><sheetData/>
+   <drawing r:id="d"/><legacyDrawing r:id="v"/>
+   ${choice('x14', '<controls>' + control(1, 'off') + control(2, 'on') + control(3, 'mix') + control(4, 'off') + control(5, 'other') + control(6, 'off') + '</controls>')}</worksheet>`,
+    'xl/worksheets/_rels/tasks.xml.rels': rels(
+      ['d', 'drawing', '../drawing.xml'],
+      ['v', 'vmlDrawing', '../drawing.vml'],
+      ['off', 'ctrlProp', '../off.xml'],
+      ['on', 'ctrlProp', '../on.xml'],
+      ['mix', 'ctrlProp', '../mix.xml'],
+      ['other', 'control', '../on.xml'],
+    ),
+    'xl/on.xml': `<formControlPr xmlns="${x14}" objectType="CheckBox" checked="Checked" fmlaLink="A1"/>`,
+    'xl/off.xml': `<formControlPr xmlns="${x14}" objectType="CheckBox" noThreeD="1"/>`,
+    'xl/mix.xml': `<formControlPr xmlns="${x14}" objectType="CheckBox" checked="Mixed"/>`,
+    'xl/drawing.vml': `<xml xmlns:o="urn:schemas-microsoft-com:office:office"><shape id="Old" o:spid="_x0000_s4" style="position:absolute;visibility:hidden"><ClientData ObjectType="Checkbox"/></shape></xml>`,
+    'xl/drawing.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main">${single}${single}${group}${narrow}</xdr:wsDr>`,
+  }
+  const bytes = zipSync(
+    Object.fromEntries(Object.entries(workbook).map(([path, xml]) => [path, strToU8(xml)])),
+  )
+  const controls = await page.evaluate(
+    async ({ module, bytes }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openDocument, sheetLayout } = await import(url)
+      URL.revokeObjectURL(url)
+      const doc = await openDocument(new Uint8Array(bytes), { bundledFonts: false })
+      const sheet = doc.sheets[0]
+      const layout = sheetLayout()
+      layout.resize(sheet, 'column', 0, sheet.columnWidth(0) + 36)
+      const views = layout.sizes(sheet).pictures
+      const output = []
+      for (const [i, pic] of views.entries()) {
+        const canvas = document.createElement('canvas')
+        canvas.width = pic.width * 4
+        canvas.height = pic.height * 4
+        await pic.render(canvas)
+        const c = canvas.getContext('2d')
+        const mark = (center) => {
+          const y = center * 4
+          const inside = c.getImageData(17, y - 5, 12, 10).data.filter((_, i) => i % 4 === 0)
+          return [c.getImageData(11, y, 1, 1).data[3], Math.min(...inside), Math.max(...inside)]
+        }
+        output.push([
+          pic.width - sheet.pictures[i].width,
+          pic.textItems.map((t) => t.text),
+          i === 1 ? [mark(15), mark(45)] : [mark(pic.height / 2)],
+        ])
+      }
+      doc.dispose()
+      return output
+    },
+    { module: outputFiles[0].text, bytes: [...bytes] },
+  )
+  assert.deepEqual(controls, [
+    [36, ['First'], [[255, 255, 255]]],
+    [
+      0,
+      ['Third'],
+      [
+        [255, 0, 255],
+        [255, 128, 128],
+      ],
+    ],
+    [0, ['Se'], [[255, 255, 255]]],
+  ])
 })

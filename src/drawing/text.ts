@@ -459,6 +459,7 @@ export function text(
   hidden?: (paragraph: number) => boolean,
   slide?: TextFrame['slide'],
   defer?: TextLayout,
+  formCaption = false,
 ) {
   const body = bodies[0]
   if (!body) return 0
@@ -512,7 +513,8 @@ export function text(
     width,
   }
   const anchorCtr = yes(prop(props, 'anchorCtr'))
-  const layout = (adjustment: number) => layoutText(frame, adjustment, anchorCtr)
+  const layout = (adjustment: number) =>
+    layoutText(frame, adjustment, anchorCtr, formCaption ? height : undefined)
   let result = layout(scale)
   // Default horizontal insets can split a centered worksheet label even
   // when the word fits the shape. Keep explicit margins and hard breaks.

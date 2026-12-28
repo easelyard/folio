@@ -1,4 +1,5 @@
 import { anchoredPicture, type PictureBox, type AnchorEnd, type AnchorMap } from './anchors.js'
+import { checkboxAnchors, checkboxInset, paintCheckbox, type Checkboxes } from './checkboxes.js'
 import { refreshFonts } from '../fonts/ready.js'
 import { paintShape, plainPicture, pictureTurn } from '../drawing/shape.js'
 import { text } from '../drawing/text.js'
@@ -52,9 +53,10 @@ export function drawings(
   const pictures: Picture[] = []
   const anchors: AnchorMap = new Map()
   const theme = { root: get(themePart, 'themeElements'), map: undefined, fonts: pkg.fonts }
-  const path = pkg.link(pkg.paths.get(root.ownerDocument)!, undefined, rel(get(root, 'drawing')))
-  const drawing = pkg.xml(path)
-  for (const node of children(drawing)) {
+  const sheet = pkg.paths.get(root.ownerDocument)!
+  const path = pkg.link(sheet, undefined, rel(get(root, 'drawing')))
+  const { anchors: items, boxes, captions } = checkboxAnchors(pkg, sheet, root, pkg.xml(path))
+  for (const node of items) {
     const outer = node.localName === 'AlternateContent'
     const holder = chartChoice(outer ? node : get(node, 'AlternateContent'), outer) ?? node
     const anchor = outer ? holder : node
@@ -130,7 +132,8 @@ export function drawings(
     const diagonal = rotation % 5400000 !== 0
     const line = connector(shape)
     const strokes = line || shape?.localName === 'grpSp'
-    const enclose = !!framed || diagonal || strokes
+    const caption = captions?.has(anchor)
+    const enclose = !!framed || diagonal || strokes || caption
     const create = ({ x, y, width, height }: PictureBox, box: PictureBox): Picture | undefined => {
       if (line && !box.width && !box.height) return
       let w = line ? box.width : width,
@@ -162,7 +165,7 @@ export function drawings(
         let right = x + width,
           bottom = y + height
         const origin = new DOMMatrix().translate(cx - w / 2, cy - h / 2)
-        for (const frame of frames(shape, w, h, origin)) {
+        for (const frame of frames(shape, w, h, boxes, origin)) {
           if (!connector(frame.shape)) continue
           const ln = get(frame.pr, 'ln')
           const pen = resolveStroke(theme, ln, get(frame.shape, 'style', 'lnRef'), {
@@ -181,6 +184,10 @@ export function drawings(
         width = right - x
         height = bottom - y
         if (!(width > 0 && height > 0) || Math.max(width, height) > 50000) return
+      }
+      if (caption) {
+        width += checkboxInset
+        if (width > 50000) return
       }
       const textItems: TextItem[] | undefined = shape || chart || diagramRef ? [] : undefined
       return {
@@ -210,7 +217,7 @@ export function drawings(
             else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
             else if (drawable) {
               c.translate(cx - x - w / 2, cy - y - h / 2)
-              await sheetShape(page, images, theme, drawable, w, h)
+              await sheetShape(page, images, theme, drawable, w, h, boxes)
             }
           } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
         },
@@ -252,7 +259,7 @@ export function drawings(
     }
     const click = get(props, 'hlinkClick')
     const id = rel(click)
-    if (id && !hidden && !attr(click, 'action')) {
+    if (id && !hidden && !(shape && boxes?.has(shape)) && !attr(click, 'action')) {
       const target = pkg.link(path, 'hyperlink', id)
       if (target.startsWith('#')) links.add(picture, grid.name, target)
     }
@@ -268,6 +275,7 @@ function* frames(
   shape: Element,
   w: number,
   h: number,
+  boxes?: Checkboxes,
   parent = new DOMMatrix(),
   depth = 0,
   groupFill?: NodeRef,
@@ -283,7 +291,9 @@ function* frames(
   const group = shape.localName === 'grpSp'
   const pr = get(shape, group ? 'grpSpPr' : 'spPr')
   const xf = get(pr, 'xfrm')
-  if (yes(attr(get(shape.firstElementChild, 'cNvPr'), 'hidden'))) return
+  const check = boxes?.get(shape)
+  if (check === 'hidden' || (!check && yes(attr(get(shape.firstElementChild, 'cNvPr'), 'hidden'))))
+    return
   const map = parent
     .translate(w / 2, h / 2)
     .rotate(num(xf, 'rot') / 60000)
@@ -308,7 +318,7 @@ function* frames(
           (num(off, 'x') - num(origin, 'x')) * sx,
           (num(off, 'y') - num(origin, 'y')) * sy,
         )
-        yield* frames(child, width, height, position, depth + 1, fill)
+        yield* frames(child, width, height, boxes, position, depth + 1, fill)
       }
   } else yield { shape, pr, groupFill, map, w, h }
 }
@@ -320,9 +330,10 @@ export async function sheetShape(
   root: Element,
   width: number,
   height: number,
+  boxes?: Checkboxes,
 ) {
   const c = page.canvas
-  for (const { shape, pr, groupFill, map, w, h } of frames(root, width, height)) {
+  for (const { shape, pr, groupFill, map, w, h } of frames(root, width, height, boxes)) {
     c.save()
     c.transform(map.a, map.b, map.c, map.d, map.e, map.f)
     c.save()
@@ -339,6 +350,8 @@ export async function sheetShape(
       h,
     })
     c.restore()
+    const check = boxes?.get(shape)
+    if (check) paintCheckbox(c, check, w, h)
     const body = get(shape, 'txBody')
     if (body) {
       let width = tw,
@@ -377,7 +390,29 @@ export async function sheetShape(
           }
         }
       } else c.translate(x, y)
-      text(page, c, theme, [body], [], get(shape, 'style', 'fontRef'), width, height)
+      if (check) {
+        c.beginPath()
+        c.translate(checkboxInset, 0)
+        c.rect(0, 0, width, height)
+        c.clip()
+      }
+      text(
+        page,
+        c,
+        theme,
+        [body],
+        [],
+        get(shape, 'style', 'fontRef'),
+        width,
+        height,
+        false,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        undefined,
+        !!check,
+      )
     }
     c.restore()
   }
