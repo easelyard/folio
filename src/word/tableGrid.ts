@@ -277,9 +277,10 @@ export function fixedColumns(
   rtl: boolean,
   requested: number,
   limit: number,
-  percentageOnly: boolean,
 ) {
-  const count = grid.length,
+  // With no explicit grid, a complete row of absolute cell widths
+  // still defines the columns. Reject spans and mixed types below.
+  const count = grid.length || (rows.length ? Array.from(blocks(rows[0], 'tc')).length : 0),
     min: number[] = [],
     pref: number[] = []
   if (!count || count > 63 || !rows.length || count * rows.length > 4096) return
@@ -292,7 +293,7 @@ export function fixedColumns(
       if (j >= count || number(value(get(cp, 'gridSpan')), 1) !== 1 || get(cp, 'hMerge')) return
       const tc = get(cp, 'tcW')
       const kind = cellPreference(tc, pref, j, i, true)
-      if (!kind || (type && type !== kind) || (percentageOnly && kind !== 'pct')) return
+      if (!kind || (type && type !== kind)) return
       type = kind
       const { margins } = cellStyle(cp, i, j, j + 1, count, rtl)
       min[j] = Math.max(min[j] ?? 0, margins.left + margins.right + 20 / 15)
@@ -302,7 +303,8 @@ export function fixedColumns(
   }
   const percentage = type === 'pct'
   const unit = percentage ? Math.max(...min.map((m, i) => m / pref[i])) : 1 / 15
-  const target = grid.map((w, i) => Math.max(min[i], type === 'auto' ? w : pref[i] * unit))
+  if (!grid.length && type !== 'dxa') return
+  const target = pref.map((w, i) => Math.max(min[i], type === 'auto' ? grid[i] : w * unit))
   if (!Number.isFinite(sum(target)) || !Number.isFinite(unit)) return
   if (percentage && !requested) {
     const width = Math.min(5000 * unit, limit, maxSize)

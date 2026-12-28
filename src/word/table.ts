@@ -283,9 +283,11 @@ function layoutRows(
     layout.styles,
     paddedPercentage,
   )
-  // The outermost table selects fixed layout for its nested grids.
-  const inheritedFixed =
-    inline && (parentFixed || (!depth && value(property(base, 'tblLayout'), 'type') === 'fixed'))
+  // A floating table can select fixed widths for its own grid.
+  // Only inline tables propagate fixed layout to nested grids.
+  const rootFixed = docx && !depth && value(property(base, 'tblLayout'), 'type') === 'fixed'
+  const fixedFloat = rootFixed && !inline
+  const inheritedFixed = inline && (parentFixed || rootFixed)
   const standard = dimensions(
     children(get(table, 'tblGrid'), 'gridCol').map((n) => twips(value(n, 'w'))),
     base,
@@ -300,7 +302,7 @@ function layoutRows(
     const leading = align !== 'center' && right === rtl
     const indent = property(base, 'tblInd')
     const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
-    const ind = indented ? twips(value(indent, 'w')) : 0
+    const ind = indented && !(fixedFloat && !classic) ? twips(value(indent, 'w')) : 0
     let total = grid.reduce((a, b) => a + b, 0)
     const fixedGrid = parentFixed || value(property(base, 'tblLayout'), 'type') === 'fixed'
     // A floating grid can extend through the cell margins up to its rules.
@@ -311,6 +313,7 @@ function layoutRows(
     if (
       rows.length &&
       (positioned ||
+        (fixedFloat && kind === 'pct') ||
         paddedPercentage ||
         grids ||
         (inline &&
@@ -340,15 +343,13 @@ function layoutRows(
         : ind
     const limit = (inline || paddedPercentage) && kind === 'pct' ? available : available - inset
     // TDefTable's cell centers already specify physical widths.
-    // An inline fixed grid or an explicit absolute preference can
-    // extend beyond the column. Keep the Word table size bound.
+    // A floating fixed grid can extend beyond the text column
+    // just like an inline fixed grid. Keep the Word size bound.
     let size = Math.max(1, Math.min(limit, requested || total || width))
     if (fixed && total > 0) size = total
     else if (
-      inline &&
       total > 0 &&
-      kind !== 'pct' &&
-      (fixedGrid || (kind === 'dxa' && requested > 0))
+      (fixedFloat || (inline && kind !== 'pct' && (fixedGrid || (kind === 'dxa' && requested > 0))))
     )
       size = Math.max(1, Math.min(31680 / 15, requested || total))
     else if (
@@ -364,25 +365,28 @@ function layoutRows(
     )
       size = requested
     const plan = grids?.get(table)
-    // Preserve the auto-width percentage row algorithm for floating tables.
-    const floating =
-      !inline && docx && !depth && fixedGrid && !requested && value(tblW, 'type') === 'auto'
     const fitted = plan
       ? fitGrid(plan, requested, limit, depth)
-      : inheritedFixed || floating
-        ? fixedColumns(
-            rows,
-            grid,
-            cellStyle,
-            rtl,
-            requested,
-            parentFixed ? 31680 / 15 : width,
-            floating,
-          )
+      : fixedFloat || (inheritedFixed && grid.length)
+        ? fixedColumns(rows, grid, cellStyle, rtl, requested, parentFixed ? 31680 / 15 : width)
         : undefined
     if (fitted) {
       grid = fitted
       total = size = grid.reduce((a, b) => a + b, 0)
+    }
+    if (fixedFloat && total > 0) {
+      // Round cumulative boundaries to twips. Rounding each column
+      // independently can lose the last character of a narrow cell.
+      let end = 0,
+        prior = 0
+      grid = grid.map((w) => {
+        end += w
+        const next = Math.round((end * size * 15) / total) / 15
+        const span = next - prior
+        prior = next
+        return span
+      })
+      size = total = prior
     }
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
     return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
@@ -595,10 +599,10 @@ function layoutRows(
         shift = dims.centered ? (before - after) / 2 : leading ? before : -after
       } else if (
         dims.indented ||
-        (leading && (defaultStyle || (inline ? styled : paddedPercentage)))
+        (leading && (defaultStyle || (inline ? styled : paddedPercentage || fixedFloat)))
       ) {
-        // Word 2007 and 2010 align the first text cell when the
-        // document supplies a default table style or an indent.
+        // Classic fixed floats align the first text cell even
+        // without a default table style or an explicit indent.
         shift = -Math.max(leadingInset, before)
       } else if (!leading && !dims.centered) {
         // In older modes the trailing alignment uses the leading margin.

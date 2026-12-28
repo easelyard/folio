@@ -2179,6 +2179,43 @@ test('Word wraps hyphens across formatted runs in paragraphs and table cells', a
   }
 })
 
+test('Word lets a fixed floating grid extend past the text column', async (t) => {
+  const page = await openPage(t)
+  const first = '春夏秋冬青山白雲海'
+  const widths = [2400, 1440, 720]
+  const cell = (text, i) => `<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="${widths[i]}"/></w:tcPr>
+    <w:p><w:r><w:rPr><w:rFonts w:ascii="MS PMincho" w:eastAsia="MS PMincho"/>
+    <w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p></w:tc>`
+  for (const mode of [14, 15]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+    </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    <w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="0"/>
+    <w:tblW w:type="dxa" w:w="4560"/><w:tblLayout w:type="fixed"/>
+    <w:tblCellMar><w:left w:type="dxa" w:w="108"/><w:right w:type="dxa" w:w="108"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>
+    <w:tr>${[first, 'B', 'C'].map(cell).join('')}</w:tr></w:tbl><w:p/>
+    <w:sectPr><w:pgSz w:w="5760" w:h="7200"/>
+    <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    // A 228pt grid exceeds the text column by 12pt. Reducing it
+    // proportionally would move the ninth ideograph to a second line.
+    assert.deepEqual(
+      items.map((item) => item.text),
+      [first, 'B', 'C'],
+    )
+    const [a, b, c] = items
+    assert.ok(Math.abs(0.75 * a.x - (mode === 14 ? 36 : 41.4)) < 0.15)
+    assert.ok(Math.abs(0.75 * (b.x - a.x) - 120) < 0.15)
+    assert.ok(Math.abs(0.75 * (c.x - a.x) - 192) < 0.15)
+  }
+})
+
 test('Word offsets only the first floating table fragment and wraps beside the last', async (t) => {
   const page = await openPage(t)
   const p = (text) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
