@@ -103,7 +103,8 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
   const { name, family } = identity
   const cells = documentCells(fonts)
   if (cells.declaredCss(name)) return
-  if (run.kernAscii) {
+  const other = family && compatibleLatin.get(family)
+  if (run.kernAscii && !other) {
     const profile = deviceLatinWidths(identity, fonts, true, true)
     if (profile?.pair) prepareDeviceWidths(run, profile, true)
     return
@@ -114,7 +115,6 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
     if (metrics) return prepareDeviceWidths(run, metrics, true)
   }
   const local = cells.localFamily(name)
-  const other = family && compatibleLatin.get(family)
   if (!local && other && (fonts.has(other.toLowerCase()) || cells.declaredCss(other))) return
   if (
     local ||
@@ -122,7 +122,9 @@ function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
       cells.missingLatin(identity) &&
       (cells.localFamily(other) || (family === 'Calibri' && bundledFamilies.has(fonts))))
   ) {
-    run.slideWidths = new Map()
+    // Preserve pair shaping on the requested or compatible face.
+    // If both are missing, use the nominal advances below.
+    if (!run.kernAscii) run.slideWidths = new Map()
     return
   }
   if (family === 'Courier New' && cells.missingLatin(identity)) {

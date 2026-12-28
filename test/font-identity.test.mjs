@@ -796,6 +796,15 @@ test('worksheet labels use missing Latin advances and warn once per authored fac
   assert.equal(layout('Aptos', fonts, true, { ...active, kern: '1500' })[1], 103.355)
   assert.equal(layout('Segoe UI', fonts, false, active)[1], 101.04)
   assert.equal(layout('Palatino Linotype', fonts, false, active)[1], 101.1)
+  // If the metric substitute is also absent, an active threshold
+  // must not replace the nominal design with an unrelated font.
+  assert.equal(layout('Arial', fonts, false, active)[1], 106.61)
+  assert.equal(layout('Times New Roman', fonts, false, active)[1], 94.86)
+  assert.equal(layout('Calibri', fonts, false, active)[1], 94.885)
+  assert.equal(
+    layout('Times New Roman', new Map([['liberation serif', 'Private']]), false, active)[1],
+    210,
+  )
   assert.deepEqual(layout('CSS Test'), ['CSS Test', 150, 12])
   assert.deepEqual(layout('Local Test'), ['Local Test', 150, 12])
   assert.deepEqual(layout('Arial', new Map([['arial', 'Private']])), ['Arial', 150, 12])

@@ -513,7 +513,9 @@ export function runFormat(
         : identity.name.trim()
     const worksheetKern = worksheet && !ea && threshold > 0 && scaled >= threshold
     const worksheetPairs =
-      worksheetKern && /^(Aptos|Segoe UI|Palatino Linotype)$/i.test(identity.name.trim())
+      worksheet &&
+      !ea &&
+      /^(Aptos|Segoe UI|Palatino Linotype|Calibri|Arial|Times New Roman)$/i.test(latinName)
     // An explicit zero disables kana kerning, even over a positive inherited threshold.
     const kanaThreshold = kernFace && (presentation || cell) ? number(rs, 'kern', 1200) : 0
     const ink = fillNode(rp) ? rp : inheritedInk
@@ -547,13 +549,9 @@ export function runFormat(
       rtlLanguage,
       caps,
       worksheetWidths:
-        worksheet &&
-        !ea &&
-        (worksheetPairs ||
-          /^(Courier New|Microsoft Sans Serif)$/i.test(latinName) ||
-          (!worksheetKern &&
-            /^(Calibri|Arial|Times New Roman|Aptos|Segoe UI|Palatino Linotype)$/i.test(latinName))),
-      kernAscii: worksheetPairs,
+        worksheetPairs ||
+        (worksheet && !ea && /^(Courier New|Microsoft Sans Serif)$/i.test(latinName)),
+      kernAscii: worksheetPairs && worksheetKern,
       font: metrics,
       reduced: reduced
         ? {
