@@ -227,16 +227,25 @@ export function visibleValue(
     !invalid &&
     sheet &&
     Number.isFinite(available) &&
-    ((cell.numberKind === 'number' && /^[0-9][0-9,.]*$/.test(cell.text)) || numericDate(cell))
+    ((cell.numberKind === 'number' && /^-?[0-9][0-9,.]*$/.test(cell.text)) || numericDate(cell))
   ) {
     // General chooses precision from whole digit positions before
     // indentation. Fit the resulting glyphs on the same grid as markers.
     const { advance, pad } = markerGrid(cell, sheet)
-    let room = available - 2 * pad - 0.5
+    // Cell borders are painted on the grid. Only the text box
+    // loses that space when a numeric label is drawn.
+    const interior =
+      cell.numberKind === 'number'
+        ? width - cellPadding(cell.style, 'paddingLeft') - cellPadding(cell.style, 'paddingRight')
+        : available
+    let room = interior - 2 * pad - 0.5
     let label: string | undefined = cell.text
     if (cell.general) {
       const full = room + Math.abs(cellIndents.get(cell) ?? 0)
-      label = fitGeneral(cell.text, Math.floor(full / Math.max(1, advance('0') / 2)), () => true)
+      // Reserve the minus at its own advance, then count whole digits.
+      const sign = cell.text.startsWith('-') ? advance('-') / 2 : 0
+      const positions = Math.floor((full - sign) / Math.max(1, advance('0') / 2))
+      label = fitGeneral(cell.text, positions + (sign ? 1 : 0), () => true)
     }
     if (label) {
       for (const ch of label) {
@@ -251,6 +260,7 @@ export function visibleValue(
         return label
       }
     }
+    return overflowValue(cell, interior, metrics, sheet, box)
   } else if (cell.general && !invalid) {
     const positions = Math.floor((available + 0.5) / Math.max(1, metrics.width('0')))
     const compact = fitGeneral(cell.text, positions, fits)

@@ -604,6 +604,40 @@ test('worksheet zero suppression and text formats preserve stored values', async
     assert.equal(await copy(), value)
   }
 
+  // Number precision follows the worksheet grid even when the
+  // browser draws a border inside the cell. Copy keeps the full value.
+  const decimal = '12.3456789123456'
+  await open(
+    'precision.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet><fonts>
+    <font><name val="Calibri"/><sz val="11"/></font>
+    <font><name val="Meiryo"/><sz val="10"/><charset val="128"/></font>
+    <font><name val="Meiryo UI"/><sz val="10"/><charset val="128"/></font></fonts>
+    <borders><border/><border><left style="thin"/><right style="thin"/></border>
+    <border><left style="thick"/><right style="thick"/></border></borders>
+    <cellXfs><xf/><xf fontId="1" borderId="1"><alignment horizontal="left"/></xf>
+    <xf fontId="2" borderId="2"><alignment horizontal="center"/></xf>
+    <xf fontId="1" borderId="2" numFmtId="2"/></cellXfs></styleSheet>`),
+      'xl/worksheets/a.xml': strToU8(`<worksheet><cols>
+    <col min="1" max="1" width="9.733333"/><col min="2" max="2" width="10"/>
+    <col min="3" max="3" width="9.333333"/></cols><sheetData>
+    <row r="1"><c r="A1" s="1"><v>${decimal}</v></c><c r="B1" s="1"><v>${decimal}</v></c>
+    <c r="C1" s="3"><v>12345.78</v></c></row>
+    <row r="2"><c r="A2" s="2"><v>${decimal}</v></c><c r="B2" s="2"><v>${decimal}</v></c>
+    <c r="C2" s="1"><v>-${decimal}</v></c></row></sheetData></worksheet>`),
+    }),
+  )
+  for (const row of [0, 1]) {
+    assert.equal(await at(row, 0).textContent(), '12.3457')
+    assert.equal(await at(row, 1).textContent(), '12.34568')
+  }
+  assert.equal(await at(0, 2).textContent(), '12345.78')
+  assert.equal(await at(1, 2).textContent(), '-12.346')
+  await at(0, 1).click()
+  assert.equal(await copy(), decimal)
+
   // The theme uses Calibri for ASCII dates. An explicit Yu Gothic
   // date needs a wider column and still fits at the grid boundary.
   await open(

@@ -840,11 +840,13 @@ function gridAdvance(style?: Style, aliases?: ReadonlyMap<string, string>, devic
     fonts &&
     (family === 'MS Gothic' || family === 'SimSun') &&
     missingAsian(identity, fonts, family, family === 'SimSun' ? '宋体' : 'ＭＳ ゴシック')
+  const names = family && japaneseFamily(family)
   const jp =
-    (family === 'Meiryo' || family === 'Yu Gothic') &&
+    (family === 'Meiryo' || family === 'Meiryo UI' || family === 'Yu Gothic') &&
+    names &&
     fonts &&
     !identity.italic &&
-    missingAsian(identity, fonts, family, family === 'Meiryo' ? 'メイリオ' : '游ゴシック')
+    missingAsian(identity, fonts, names[0], names[1])
       ? japaneseWidths.get(family)
       : undefined
   const faceWidths = identity.bold ? jp?.bold : jp
