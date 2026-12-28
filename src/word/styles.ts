@@ -334,6 +334,7 @@ export class WordStyles {
   readonly compressPunctuation: boolean
   readonly noPunctuationKerning: boolean
   readonly useFELayout: boolean
+  readonly westernLayout: boolean
   readonly scriptSpacing: boolean
   readonly compressKana: boolean
   readonly noGridCompression: boolean
@@ -426,9 +427,13 @@ export class WordStyles {
     const eastDefault = !this.legacy && defaultEastAsianLayout(run)
     this.useFELayout =
       enabled(get(settings, 'compat', 'useFELayout')) || (this.compressPunctuation && eastDefault)
-    // Automatic DE/DN spacing uses the document's East Asian font
-    // default even when punctuation compression is disabled.
-    this.scriptSpacing = this.legacy || this.useFELayout || eastDefault
+    // An explicit rPrDefault with no East Asian font clears the minor
+    // theme. useFELayout can still select regional break rules, but it
+    // cannot restore the missing slot for punctuation or script gaps.
+    const cleared = !eastDefault && !value(get(this.defaultRun, 'rFonts'), 'eastAsia')?.trim()
+    this.westernLayout = !this.legacy && this.compressPunctuation && (!this.useFELayout || cleared)
+    // Automatic DE/DN spacing also applies when compression is disabled.
+    this.scriptSpacing = this.legacy || eastDefault || (this.useFELayout && !this.westernLayout)
     this.noGridCompression =
       this.legacy && enabled(get(settings, 'compat', 'doNotUseEastAsianBreakRules'))
     this.noGridHanging = this.legacy && enabled(get(settings, 'compat', 'doNotWrapTextWithPunct'))

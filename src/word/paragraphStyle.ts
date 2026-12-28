@@ -90,10 +90,12 @@ export function paragraphStyle(
   const align = setting(props, 'jc')
   const defaultOn = (key: string) => !property(props, key) || enabled(property(props, key))
   const bidi = enabled(property(props, 'bidi'))
-  // With a Western document default and no FE layout, an explicit
-  // compression request still leaves Asian text on Western word rules.
-  const westernLayout = !styles.legacy && styles.compressPunctuation && !styles.useFELayout
-  const kinsoku = !westernLayout && defaultOn('kinsoku')
+  // Modern Word can keep closing punctuation off a new line even
+  // when the document default leaves the ideographs uncompressed.
+  const { westernLayout } = styles
+  const kinsoku =
+    (!westernLayout || (styles.compatibilityMode >= 15 && styles.useFELayout)) &&
+    defaultOn('kinsoku')
   const letters = defaultOn('autoSpaceDE'),
     digits = defaultOn('autoSpaceDN')
   const autoSpace = (ch: string) => (letters && /[a-z]/i.test(ch)) || (digits && /[0-9]/.test(ch))
@@ -157,7 +159,8 @@ export function paragraphStyle(
   const hangClosing = compress && canHang
   // Before Word 2013 a Japanese mark can hang on a ragged line even
   // without compression. Newer Word requires justification.
-  const classicHanging = classicJapanese || (!styles.compatibilityMode && styles.useFELayout)
+  const classicHanging =
+    classicJapanese || (!styles.compatibilityMode && styles.useFELayout && !westernLayout)
   const hangJapanese = !styles.legacy && !compress && (classicHanging || adjustJapanese) && canHang
 
   const end = width - right
@@ -262,7 +265,7 @@ export function paragraphStyle(
       compress,
       classicWestern: westernLayout && styles.compatibilityMode < 15,
       punctuationSpacing,
-      noPunctuationKerning: styles.noPunctuationKerning,
+      noPunctuationKerning: styles.noPunctuationKerning || westernLayout,
       compressKana: !styles.legacy && styles.compressKana,
       classicJapanese,
       classicSpaces,

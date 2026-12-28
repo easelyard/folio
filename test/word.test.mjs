@@ -4194,6 +4194,54 @@ test('Word uses the document East Asian default for punctuation spacing', async 
   ])
 })
 
+test('Word uses the document default face before Asian punctuation spacing', async (t) => {
+  const page = await openPage(t)
+  const row = (text) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+   <w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="eastAsia"/>
+   <w:sz w:val="24"/><w:lang w:eastAsia="zh-CN"/></w:rPr><w:t>${text}天地日月</w:t></w:r></w:p>`
+  for (const asian of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:useFELayout/><w:compatSetting w:name="compatibilityMode"
+       w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`),
+      'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults><w:rPrDefault><w:rPr>
+      ${asian ? '<w:rFonts w:eastAsia="SimSun"/>' : ''}<w:sz w:val="24"/>
+     </w:rPr></w:rPrDefault></w:docDefaults>
+     <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr>
+      <w:rFonts w:eastAsia="SimSun"/><w:kern w:val="2"/>
+     </w:rPr></w:style></w:styles>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${row('青岩水「（南山月雲')}${row('青岩水南山月雲日。')}${row('青岩水123南山月雲日')}
+      <w:sectPr><w:pgSz w:w="3500" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+     </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const lines = textLines(items).map(selected)
+    assert.deepEqual(
+      lines,
+      asian
+        ? [
+            '青岩水「（南山月雲',
+            '天地日月',
+            '青岩水南山月雲日。',
+            '天地日月',
+            '青岩水123南山月',
+            '雲日天地日月',
+          ]
+        : [
+            '青岩水「（南山月',
+            '雲天地日月',
+            '青岩水南山月雲',
+            '日。天地日月',
+            '青岩水123南山月雲',
+            '日天地日月',
+          ],
+    )
+  }
+})
+
 test('Word applies Western line breaks in classic and modern documents', async (t) => {
   const page = await openPage(t)
   const quote = '“222漢漢”漢“222漢漢”'
