@@ -62,6 +62,8 @@ export type Item = Box &
         /** Fitted Latin glyphs, including multi-character ligatures. */
         latinSpans?: readonly CaseSpan[]
         fitted?: boolean
+        /** Unsplit phonetic pair. Part origins are relative to the selectable base box. */
+        ruby?: { left: number; width: number; parts: Extract<Item, { kind: 'text' }>[] }
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number
         shrink?: number

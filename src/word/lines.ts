@@ -75,7 +75,7 @@ export function gridTail(line: Line) {
       item.kind !== 'text' ||
       item.note ||
       item.field ||
-      item.fitted ||
+      (item.fitted && !item.ruby) ||
       item.font.vertical ||
       item.font.border ||
       item.text === '\t'

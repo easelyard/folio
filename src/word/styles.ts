@@ -36,6 +36,7 @@ import {
   japaneseSlot,
   fontSelector,
   regionalFace,
+  pinyinVowels,
   defaultEastFace,
   japaneseSubstitute,
 } from './fontSlots.js'
@@ -762,7 +763,7 @@ export class WordStyles {
     return used.has(family) ? 0.5 : average
   }
 
-  runFonts(props: NodeRef[], link: boolean, rotate: boolean, scope?: number) {
+  runFonts(props: NodeRef[], link: boolean, rotate: boolean, scope?: number, reading = false) {
     const language = this.language(props)
     const script = scriptFor(language)
     const make = (name: FontRequest, east = false) => {
@@ -997,6 +998,8 @@ export class WordStyles {
     }
     if (registered) return { latin, asian, slot }
     const fallback = regionalFace(family, latinOnly)
+    // Hinted Pinyin vowels in these Western cuts take the Chinese slot.
+    const pinyin = reading && chinese && (family === 'Arial' || family === 'Calibri')
     const privateUse =
       hint && this.fonts && !rotate && !latinOnly && privateWidths(asian, this.fonts)
     if (!fallback && !privateUse) return { latin, asian, slot }
@@ -1023,7 +1026,9 @@ export class WordStyles {
         (cells.missingIdeograph(asian.identity, segment) ??
           (cells.missingCjk(asian.identity) && !japaneseHan(segment)))
           ? missingKanji
-          : fallback?.(segment[0])
+          : pinyin && pinyinVowels.test(segment)
+            ? 'SimSun'
+            : fallback?.(segment[0])
       if (!name) return asian
       if (first?.identity.name === name) return first
       if (second?.identity.name === name) return second

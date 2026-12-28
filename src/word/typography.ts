@@ -501,6 +501,16 @@ export class WordMeasure {
     return Math.max(0, (size * average + font.spacing + asian.spacing / 2) * font.widthScale)
   }
 
+  // Keep a marked vowel on its Latin base cell when the requested
+  // face is missing. These MS Mincho forms use a full cell instead.
+  pinyinAdvance(text: string, font: Font) {
+    if (font.identity.family === 'MS Mincho' && /[ǎǐǒǔǖǘǚǜ]/u.test(text)) {
+      if (--this.budget < 0) throw Error('Document layout too large')
+      return this.fixedAdvance(font)
+    }
+    return this.measure(text.normalize('NFD')[0], font)
+  }
+
   // The scaled em of a fixed Japanese face rounds in design units.
   // The same cell controls full-width punctuation, spaces and digits.
   fixedAdvance(font: Font) {
@@ -1434,6 +1444,7 @@ export class WordMeasure {
 
   // Repeated decorations already have their final field advances.
   finishText(item: TextItem, values: FieldValues, aligned = false) {
+    if (item.ruby) return
     const { field, font } = item
     if (field) {
       const text = values(field)

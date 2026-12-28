@@ -130,6 +130,7 @@ function drawRun(
   item: Readonly<TextItem>,
   host: FeatureHost,
   vertical: boolean,
+  selectable = true,
 ) {
   const { canvas: c } = paint
   const { font, text, width } = item
@@ -148,13 +149,13 @@ function drawRun(
       c.translate(item.x, item.y + item.height)
       c.rotate(-Math.PI / 2)
       paintRun(0, ascent(font) - offset, item.height, font.size)
-      record(paint, text, 0, 0, item.height, cellHeight(font))
+      if (selectable) record(paint, text, 0, 0, item.height, cellHeight(font))
     } finally {
       c.restore()
     }
   } else {
     paintRun(item.x, item.y, width, item.height)
-    record(paint, text, item.x, item.y, width, item.height)
+    if (selectable) record(paint, text, item.x, item.y, width, item.height)
   }
   function paintRun(x: number, y: number, w: number, height: number) {
     c.fillStyle = font.ink
@@ -354,6 +355,12 @@ async function draw(
             c.fillRect(x, y, width, height)
           }
           drawBorders(c, item, borderOrder)
+        } else if (item.ruby) {
+          for (const part of item.ruby.parts) {
+            drawRun(paint, { ...part, x: x + part.x, y: y + part.y }, host, false, false)
+            if (report) reportSlots(part.font, part.text, report)
+          }
+          record(paint, item.text, x + item.ruby.left, y, item.ruby.width, height)
         } else {
           drawRun(paint, item, host, vertical)
           if (report) reportSlots(item.font, item.text, report)

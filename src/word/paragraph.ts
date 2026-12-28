@@ -8,6 +8,7 @@ import { vmlTextBoxes } from './vml.js'
 import type { Sheet } from './pagination.js'
 import { paragraphRuns, descendant, type Inline } from './runs.js'
 import type { FieldValues, Item, Line, Paragraph, Note } from './model.js'
+import { rubyItem } from './ruby.js'
 import { gridTail } from './lines.js'
 import { latinToken } from './wordBreaks.js'
 import { wordSymbolCandidate } from '../fonts/wordSymbols.js'
@@ -326,6 +327,15 @@ export class Layout {
         case 'word': {
           prepareWord(run.parts)
           for (const part of run.parts) add(part.text, part.font, { length: part.width })
+          break
+        }
+        case 'ruby': {
+          const item = rubyItem(run, this.styles, this.measurement)
+          if (!item) break
+          if (cursor.items.length && cursor.x + item.width > metrics.end + 0.01) finish()
+          item.x = cursor.x
+          cursor.items.push(item)
+          cursor.x += item.width
           break
         }
         case 'fit': {

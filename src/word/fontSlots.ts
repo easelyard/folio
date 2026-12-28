@@ -10,6 +10,7 @@ const hinted =
   /[\u00a1\u00a4\u00a7\u00a8\u00aa\u00ad\u00af-\u00b4\u00b6-\u00ba\u00bc-\u00bf\u00d7\u00f7\u02b0-\u03cf\u0400-\u04ff\u2000-\u27bf\u2e80-\u2eff\ue000-\uf8ff\ufb00-\ufb1c]/u
 const chinese =
   /[\u00e0\u00e1\u00e8-\u00ea\u00ec\u00ed\u00f2\u00f3\u00f9\u00fa\u00fc\u1e00-\u1eff]/u
+export const pinyinVowels = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]/u
 const extended = /[\u0100-\u02af]/u
 
 // KS X 1001 rows 42–93 contain Hanja. Malgun Gothic covers this

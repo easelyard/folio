@@ -17,6 +17,7 @@ export function* blocks(parent: NodeRef, member?: 'tr' | 'tc', depth = 0): Gener
 }
 
 export type Inline =
+  | { kind: 'ruby'; node: Element; runs: NodeRef[]; link: boolean }
   | { kind: 'math'; node: Element }
   | { kind: 'text'; text: string; font: Font; field?: PageField; note?: Note; split?: boolean }
   | {
@@ -58,7 +59,11 @@ export function pageInstruction(code: string): Pick<PageField, 'name' | 'format'
   return { name, format }
 }
 
-function* inline(parent: NodeRef, depth = 0, cached?: ReadonlySet<Element>): Generator<Element> {
+export function* inline(
+  parent: NodeRef,
+  depth = 0,
+  cached?: ReadonlySet<Element>,
+): Generator<Element> {
   if (depth > 40) throw Error('Excessive inline nesting')
   for (const n of children(parent)) {
     if (['r', 'oMath', 'oMathPara'].includes(n.localName)) yield n
@@ -351,6 +356,9 @@ export function* paragraphRuns(
         else if (fallback) n = fallback
       }
       switch (n.localName) {
+        case 'ruby':
+          yield { kind: 'ruby', node: n, runs, link }
+          break
         case 'footnoteReference':
         case 'endnoteReference':
         case 'footnoteRef':

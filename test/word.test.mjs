@@ -1942,6 +1942,102 @@ test('Word keeps kerning across an East Asian hint inside a Latin word', async (
   assert.ok(Math.abs(leftOff - rightOff) < 0.01)
 })
 
+async function rubyInk(file) {
+  const canvas = document.createElement('canvas')
+  const size = file.pageSize(0)
+  canvas.width = size.width
+  canvas.height = size.height
+  const ctx = canvas.getContext('2d')
+  const ink = []
+  ctx.fillText = (s, x, y) => {
+    const p = ctx.getTransform().transformPoint({ x, y })
+    ink.push({ s, x: p.x, y: p.y, color: ctx.fillStyle })
+  }
+  return { items: await file.renderPage(0, canvas), ink }
+}
+
+test('Word places ruby over one selectable base and wraps each pair together', async (t) => {
+  const page = await openPage(t)
+  const run = (
+    s,
+    extra = '',
+  ) => `<w:r><w:rPr><w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+ <w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/>${extra}</w:rPr><w:t>${s}</w:t></w:r>`
+  const pair = (
+    align,
+  ) => `<w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="${align}"/><w:hps w:val="12"/><w:hpsRaise w:val="24"/></w:rubyPr>
+ <w:rt>${run('とうきょう', '<w:color w:val="13569B"/>')}</w:rt>
+ <w:rubyBase>${run('東')}${run('京')}</w:rubyBase></w:ruby></w:r>`
+  const alignments = ['center', 'distributeLetter', 'distributeSpace', 'left', 'right']
+  const row = (align, width = 84) => `<w:p><w:pPr><w:ind w:right="${(84 - width) * 20}"/>
+ <w:spacing w:line="600" w:lineRule="exact" w:after="0"/></w:pPr>
+ ${run('前')}${pair(align)}${run('後')}</w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ ${alignments.map((a) => row(a)).join('')}${row('center', 41.95)}${row('center', 42)}
+ <w:sectPr><w:pgSz w:w="3120" w:h="14400"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, rubyInk)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [
+    ...alignments.map(() => '前東京後'),
+    '前',
+    '東京',
+    '後',
+    '前東京',
+    '後',
+  ])
+  assert.equal(ink.map((t) => t.s).join(''), '前東京とうきょう後'.repeat(7))
+  const left = ink.filter((t) => t.s === '東'),
+    right = ink.filter((t) => t.s === '京')
+  const reading = ink.filter((t) => t.color === '#13569b')
+  assert.equal(reading.map((t) => t.s).join(''), 'とうきょう'.repeat(7))
+  for (const [i, [x1, x2]] of [
+    [3, 15],
+    [0, 18],
+    [1.5, 16.5],
+    [0, 12],
+    [6, 18],
+  ].entries()) {
+    const origin = lines[i][0].x * 0.75 + 12
+    assert.ok(Math.abs(left[i].x * 0.75 - origin - x1) < 0.2)
+    assert.ok(Math.abs(right[i].x * 0.75 - origin - x2) < 0.2)
+    const top = reading.find((t) => Math.abs((left[i].y - t.y) * 0.75 - 12) < 0.15)
+    assert.ok(top && Math.abs(top.x * 0.75 - origin) < 0.2)
+  }
+})
+
+test('Word places ruby above Chinese text using the nominal size and automatic line spacing', async (t) => {
+  const page = await openPage(t)
+  const run = (s, name = 'SimSun') => `<w:r><w:rPr>
+ <w:rFonts w:ascii="${name}" w:hAnsi="${name}" w:eastAsia="${name}" w:hint="eastAsia"/>
+ <w:lang w:eastAsia="zh-CN"/><w:sz w:val="24"/></w:rPr><w:t>${s}</w:t></w:r>`
+  const row = (
+    raise = '',
+  ) => `<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr>
+ ${run('前')}<w:r><w:ruby><w:rubyPr><w:hps w:val="12"/><w:hpsBaseText w:val="20"/>${raise}</w:rubyPr>
+ <w:rt>${run('zhōngguó', 'Arial')}</w:rt><w:rubyBase><w:ins>${run('中国')}</w:ins></w:rubyBase></w:ruby></w:r>${run('後')}</w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+ ${row()}${row('<w:hpsRaise w:val="25"/>')}${row()}
+ <w:sectPr><w:pgSz w:w="6120" w:h="14400"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+ </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, rubyInk)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), Array(3).fill('前中国後'))
+  assert.equal(ink.map((t) => t.s).join(''), '前中国zhōngguó後'.repeat(3))
+  const base = ink.filter((t) => t.s === '前'),
+    reading = ink.filter((t) => t.s.startsWith('z'))
+  for (const [i, rise] of [9, 12, 9].entries()) {
+    assert.ok(Math.abs((base[i].y - reading[i].y) * 0.75 - rise) < 0.15)
+    assert.ok(Math.abs(lines[i][1].x * 0.75 - 48.84) < 0.2)
+  }
+  assert.ok(Math.abs((base[1].y - base[0].y) * 0.75 - 21.52) < 0.15)
+  assert.ok(Math.abs((base[2].y - base[1].y) * 0.75 - 18.52) < 0.15)
+})
+
 test('Word keeps emoji sequences selectable and positions adjacent glyphs independently', async (t) => {
   const page = await openPage(t)
   const cells = ['🎨', '👩‍🔬', '☀', '☀️', '👍🏽', '1️⃣', '👨‍👩‍👦']
