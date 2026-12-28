@@ -118,10 +118,16 @@ function gridRuns(
   return runs
 }
 
-function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity) {
+function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, scaled: boolean) {
   if (!text.trim()) return
   if (!fixed && /^[ -~\u00a0]+$/.test(text)) return 'latin'
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
+  if (
+    scaled &&
+    /[ぁ-ゖァ-ヺ\u3400-\u9fff]/.test(text) &&
+    /^[ -~ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff\uff01-\uff60]+$/.test(text)
+  )
+    return 'proportional'
   if (
     /^[ -~\u2010-\u2027、。\u3400-\u9fff\uff01-\uff60]+$/.test(text) &&
     /[\u3400-\u9fff]/.test(text) &&
@@ -129,7 +135,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity) 
   )
     return 'proportional'
   if (/[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text))
-    return 'asian'
+    return font.family === 'Calibri' ? 'proportional' : 'asian'
 }
 
 // Called within the workbook's bounded plain-text row fitting pass.
@@ -156,19 +162,26 @@ export function wrapSpacing(
       !track ||
       !style?.fontSize ||
       !style.fontFamily ||
-      ((style.paddingLeft || style.paddingRight) && !cellIndents.has(cell)) ||
-      style.borderLeft ||
-      style.borderRight ||
+      (((style.paddingLeft && !style.borderLeft) || (style.paddingRight && !style.borderRight)) &&
+        !cellIndents.has(cell)) ||
+      parseFloat(style.borderLeft ?? '0') > 2 ||
+      parseFloat(style.borderRight ?? '0') > 2 ||
       style.letterSpacing ||
       cell.numberKind
     )
       return
     const font = cellFont(style)
-    const fixed = font.identity.family === 'MS Gothic' || font.identity.family === 'MS Mincho'
-    const meiryo = font.identity.family === 'Meiryo'
-    if ((fixed || meiryo) !== (style.fontKerning === 'none')) return
+    const { family } = font.identity
+    const fixed = family === 'MS Gothic' || family === 'MS Mincho'
+    const meiryo = family === 'Meiryo'
+    const scaled =
+      family === 'MS PGothic' ||
+      family === 'Meiryo UI' ||
+      family === 'Yu Gothic' ||
+      family === 'Yu Gothic UI'
+    if ((fixed || meiryo || scaled) !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')
-    const kind = wrapKind(cell, text, fixed, font.identity)
+    const kind = wrapKind(cell, text, fixed, font.identity, scaled)
     if (!kind) return
     const asian = kind === 'asian'
     if (meiryo && asian) return
@@ -186,7 +199,8 @@ export function wrapSpacing(
       if (canvas === undefined) canvas = document.createElement('canvas').getContext('2d')
       if (!canvas || !('letterSpacing' in canvas)) return
       canvas.fontKerning = 'none'
-      const { metrics, design } = measure(canvas, font, asian, japanese)
+      const { metrics, design } = measure(canvas, font, asian || scaled, japanese, scaled)
+      if (scaled && !design) return
       if ((!metrics && !design) || (meiryo && !metrics?.device)) return
       slant = design?.slant
       // Keep browser shaping. Return only a confirmed substitute to
@@ -214,18 +228,19 @@ export function wrapSpacing(
       const wide = Math.round((font.size * 2) / (meiryo ? wrapScale(mdw) : 1)) / 2 - font.size
       if (mixed) canvas.font = font.face
       const punctuation = mixed ? Math.round(font.size * 2) / 2 - canvas.measureText('、').width : 0
-      const device = mixed
-        ? {
-            margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
-            offset: (ch: string) => {
-              if (ch === '、' || ch === '。') return punctuation
-              if (ch >= '\u3000') return wide
-              return ch <= '~' ? (latin?.original(ch) ?? 0) : 0
-            },
-          }
-        : cells
-          ? metrics?.japanese
-          : latin
+      const device =
+        mixed && !scaled
+          ? {
+              margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
+              offset: (ch: string) => {
+                if (ch === '、' || ch === '。') return punctuation
+                if (ch >= '\u3000') return wide
+                return ch <= '~' ? (latin?.original(ch) ?? 0) : 0
+              },
+            }
+          : cells && !scaled
+            ? metrics?.japanese
+            : latin
       const hyphen = /[ A-Za-z0-9-]-/.test(label)
       const dash = cells && hyphen ? hyphenMetrics(canvas, font, half?.width) : undefined
       const hangingOffset = mixed ? undefined : design?.local ? design.offset : metrics?.offset
@@ -332,6 +347,16 @@ export function wrapSpacing(
         }
       }
       if (generated) {
+        // An opening bracket is drawn against the far edge of a full-width
+        // glyph. Move its ink along with the reduced fallback advance.
+        if (scaled && !design?.local)
+          for (const run of generated) {
+            const shift = parseFloat(run.style.letterSpacing ?? '')
+            if (shift < 0 && /^[（「『〔［｛【〈《]$/.test(run.text)) {
+              run.style.position = 'relative'
+              run.style.left = shift + 'px'
+            }
+          }
         if (fitted) for (const run of generated) run.style.fontSize = fitted.size + 'px'
         if (useDevice) deviceBudget -= generated.length
         else budget -= generated.length
@@ -345,6 +370,12 @@ export function wrapSpacing(
 
     // Only the quarter-digit margins are fixed. The single grid track
     // follows the available width even after a column resize or reset.
+    // wrapCell places thin and medium rules one pixel beyond the
+    // normal inset. Count that pixel within the measured wrap margin.
+    const padding = (side: 'Left' | 'Right') => {
+      const inset = style[`border${side}`] ? 3 : 2
+      return Math.max(0, margin / 2 + cellPadding(style, `padding${side}`) - inset) + 'px'
+    }
     const align = style.textAlign
     cell.style = {
       ...style,
@@ -357,8 +388,8 @@ export function wrapSpacing(
       justifyContent: align === 'right' || align === 'center' || align === 'left' ? align : 'start',
       fontKerning: mixed ? style.fontKerning : 'none',
       letterSpacing: spacing,
-      paddingLeft: margin / 2 + cellPadding(style, 'paddingLeft') - 2 + 'px',
-      paddingRight: margin / 2 + cellPadding(style, 'paddingRight') - 2 + 'px',
+      paddingLeft: padding('Left'),
+      paddingRight: padding('Right'),
     }
     return substitute
   }

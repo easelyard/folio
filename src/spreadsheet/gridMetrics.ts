@@ -2,7 +2,7 @@ import { documentCells } from '../fonts/fallback.js'
 import { embeddedFaces, japaneseFamily, substitute } from '../fonts/family.js'
 import { gridCuts, gridDeltas } from '../fonts/gridDeltas.js'
 import { gridWidths, probes } from '../fonts/gridWidthData.js'
-import { japaneseWidths } from '../fonts/japaneseWidths.js'
+import { japaneseWidths, japaneseAdvance } from '../fonts/japaneseWidths.js'
 import { deviceLatinWidths } from '../fonts/latinWidths.js'
 import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
@@ -240,19 +240,49 @@ function fitLatin(
 
 // Excel applies the same device grid to available and missing faces.
 // Leave aliases, CSS subsets and unverified local styles to the browser.
+function japaneseProfile(
+  identity: FontIdentity,
+  aliases: ReadonlyMap<string, string>,
+  local: boolean,
+) {
+  const names = japaneseFamily(identity.name)
+  if (!names || identity.italic) return
+  const widths = japaneseWidths.get(names[0])
+  const table = identity.bold ? widths?.bold : widths
+  if (!table) return
+  const cells = documentCells(aliases)
+  if (
+    local
+      ? !cells.matchesAscii(identity.name, 2 * Number(identity.bold), table, true) ||
+        !cells.coversCjk(identity)
+      : !missingAsian(identity, aliases, names[0], names[1])
+  )
+    return
+  return {
+    em: 256,
+    units: (ch: string) => japaneseAdvance(ch, table),
+    simulatedBold: false,
+    compressed: false,
+  }
+}
+
+// The Japanese wrap allowance belongs to the CSS face only. Recover
+// the original em before rounding each worksheet advance.
 function designGrid(
   c: CanvasRenderingContext2D,
   font: MeasuredFont,
   asian: boolean,
   aliases: ReadonlyMap<string, string>,
+  scale: number,
 ) {
-  const em = Math.round(2 * font.size)
+  const em = Math.round((2 * font.size) / scale)
   if (em < 18 || em > 255 || !unmodifiedFace(font, aliases)) return
   const cells = documentCells(aliases)
   const local = cells.localFamily(font.identity.name)
   const verified = local ? 'grid' : false
   const profile = asian
-    ? deviceAsianWidths(font.identity, aliases, verified)
+    ? (deviceAsianWidths(font.identity, aliases, verified) ??
+      japaneseProfile(font.identity, aliases, local))
     : deviceLatinWidths(font.identity, aliases, false, verified)
   if (!profile) return
   // CSS can register another spelling of the same Japanese face.
@@ -412,6 +442,7 @@ export function gridMetrics(mdw: number, aliases?: ReadonlyMap<string, string>) 
     font: MeasuredFont,
     asian: boolean,
     japanese: boolean,
+    scaled = false,
   ) => {
     const primary = font.face.split(',', 1)[0]
     const upright = !asian && !font.identity.italic
@@ -425,12 +456,12 @@ export function gridMetrics(mdw: number, aliases?: ReadonlyMap<string, string>) 
     const metrics = upright ? profiles.get(primary) : undefined
     let design: ReturnType<typeof designGrid>
     if (!metrics?.device && !japanese && aliases) {
-      const key = (asian ? 'ea:' : 'latin:') + font.face
+      const key = (scaled ? 'jp:' : asian ? 'ea:' : 'latin:') + font.face
       if (!measured.has(key)) {
         // The row fitter already bounds the work. Keep only a window
         // of profiles without dropping later styles in large workbooks.
         if (measured.size === 512) measured.clear()
-        measured.set(key, designGrid(canvas, font, asian, aliases))
+        measured.set(key, designGrid(canvas, font, asian, aliases, scaled ? wrapScale(mdw) : 1))
       }
       design = measured.get(key)
     }

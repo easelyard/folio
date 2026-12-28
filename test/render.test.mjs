@@ -510,6 +510,30 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(6, 3).textContent(), '')
   assert.equal(await at(6, 4).textContent(), '1')
 
+  // Thin and medium rules share the wrap margin. A long mixed
+  // word keeps the preceding space as its first break opportunity.
+  const mixed = '東京 2025年度（第3回）資料A'
+  await open(
+    'rules.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(`<styleSheet>
+    <fonts><font><name val="MS PGothic"/><sz val="10"/><charset val="128"/></font></fonts>
+    <borders><border/><border><left style="thin"/><right style="thin"/></border>
+    <border><left style="medium"/><right style="medium"/></border></borders>
+    <cellXfs>${[0, 1, 2].map((i) => `<xf borderId="${i}"><alignment wrapText="1"/></xf>`).join('')}</cellXfs>
+    </styleSheet>`),
+      'xl/worksheets/a.xml':
+        strToU8(`<worksheet><cols><col min="1" max="1" width="9.7109375"/></cols>
+    <sheetData>${[0, 1, 2].map((i) => `<row><c s="${i}" t="str"><v>${mixed}</v></c></row>`).join('')}</sheetData>
+    </worksheet>`),
+    }),
+  )
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await at(i, 0).evaluate((el) => el.style.height), '64px')
+    assert.equal(await at(i, 0).textContent(), mixed)
+  }
+
   // The text section controls the label. AutoFit still wraps the unfilled text.
   await open(
     'wrap.xlsx',
