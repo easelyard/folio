@@ -207,6 +207,16 @@ export function workbook(pkg: Package, path: string) {
     const defaultHeight = yes(attr(defaults, 'customHeight')) ? storedHeight : automatic
     const exceptions = new Map<number, number>()
     const cells = new Map<number, Cell>()
+    // Share blank cells by style without discarding their addresses or
+    // row-height contributions. Merges, links and callers get independent cells.
+    const blanks = new Map<Cell['style'], Cell>()
+    function materialize(index: number) {
+      const cell = cells.get(index)
+      if (!cell?.blank || cell !== blanks.get(cell.style)) return cell
+      const own = { ...cell }
+      cells.set(index, own)
+      return own
+    }
     let centers = false
     const values: Value[] = []
     const hiddenDefault = yes(attr(defaults, 'zeroHeight'))
@@ -351,7 +361,12 @@ export function workbook(pkg: Package, path: string) {
         }
         const { text } = cell
         const index = key(row, col)
-        cells.set(index, cell)
+        // Center Across and table styles depend on the specific address.
+        if (cell.blank && !cell.centerAcross && !active.length) {
+          const template = blanks.get(cell.style)
+          if (!template) blanks.set(cell.style, cell)
+          cells.set(index, template ?? cell)
+        } else cells.set(index, cell)
         const numeric = cell.numberKind !== undefined
         const descent = label?.down ?? xf?.below ?? 0
         if (xf?.estimated) canShrink = false
@@ -440,7 +455,7 @@ export function workbook(pkg: Package, path: string) {
         for (let x = a.col; x <= b.col; x++) {
           const k = key(y, x)
           if (y === a.row && x === a.col) {
-            const anchor = cells.get(k) ?? { text: '' }
+            const anchor = materialize(k) ?? { text: '' }
             delete anchor.blank
             cells.set(k, Object.assign(anchor, { rowSpan: b.row - y + 1, colSpan: b.col - x + 1 }))
           } else cells.set(k, { text: '', covered: true, ownerRow: a.row, ownerCol: a.col })
@@ -462,7 +477,7 @@ export function workbook(pkg: Package, path: string) {
     for (const link of children(get(root, 'hyperlinks'), 'hyperlink')) {
       if (rel(link) !== undefined) continue
       const ref = position(attr(link, 'ref') ?? '')
-      const cell = ref && cells.get(key(ref.row, ref.col))
+      const cell = ref && materialize(key(ref.row, ref.col))
       if (cell && !cell.covered) links.add(cell, name, attr(link, 'location'))
     }
     const media = drawings(
@@ -501,12 +516,13 @@ export function workbook(pkg: Package, path: string) {
         for (const [index, cell] of cells) {
           const row = Math.floor(index / maxCols),
             col = index % maxCols
-          if (!cell.covered && rowHeight(row) > 0 && columnWidth(col) > 0) yield { row, col, cell }
+          if (!cell.covered && rowHeight(row) > 0 && columnWidth(col) > 0)
+            yield { row, col, cell: cell.blank ? { ...cell } : cell }
         }
       },
       cell(row, col) {
         if (!validIndex(row, rows) || !validIndex(col, columns)) return
-        const cell = cells.get(key(row, col))
+        const cell = materialize(key(row, col))
         if (cell) return cell
         const index = columnStyle.get(col)
         const column = index ? format(index) : undefined

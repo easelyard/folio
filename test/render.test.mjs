@@ -697,6 +697,29 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.match(await at(0, 2).evaluate((el) => el.firstElementChild.style.transform), /^scale\(0\./)
   assert.equal(await at(1, 0).evaluate((el) => el.style.height), '39px')
 
+  // Large sheets can store entire blocks of styled blanks. A merge
+  // or local jump must only affect its own cell in the block.
+  const denseRow = '<row>' + '<c s="1"/>'.repeat(1000) + '</row>'
+  await open(
+    'styled.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(
+        '<styleSheet><cellXfs><xf/><xf><alignment horizontal="center"/></xf></cellXfs></styleSheet>',
+      ),
+      'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>${denseRow.repeat(600)}
+    <row><c><v>31</v></c></row></sheetData>
+    <mergeCells><mergeCell ref="A1:B1"/></mergeCells>
+    <hyperlinks><hyperlink ref="C1" location="A601"/></hyperlinks></worksheet>`),
+    }),
+  )
+  await at(0, 3).click()
+  assert.ok(await page.locator('#jump').isHidden())
+  assert.equal(await at(0, 3).evaluate((el) => el.style.textAlign), 'center')
+  await at(0, 2).click()
+  await page.locator('#jump').click()
+  assert.equal(await at(600, 0).textContent(), '31')
+
   // Recompute automatic heights beside a vertical merge. Respect
   // the fixed height and include a formatted blank in the row baseline.
   await open(

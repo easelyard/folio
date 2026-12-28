@@ -126,8 +126,14 @@ export class Package {
     const data = this.bytes(path)
     if (!data) return
     if (this.sheetElements <= 0) throw Error('Workbook XML too large')
-    const root = parse(data, Math.min(600000, this.sheetElements))
+    // Large rectangular exports often store a cell for every styled blank.
+    // Only worksheets get the extra space, within the same aggregate limit.
+    const otherLimit = 600_000
+    const limit = tag === 'worksheet' ? 1_000_000 : otherLimit
+    const root = parse(data, Math.min(limit, this.sheetElements))
     const count = root.ownerDocument.getElementsByTagName('*').length
+    if (count > otherLimit && root.localName !== 'worksheet')
+      throw Error('Invalid or oversized XML')
     this.sheetElements -= count
     if (root.localName !== tag && !(tag === 'worksheet' && root.localName === 'chartsheet')) return
     this.paths.set(root.ownerDocument, path)
