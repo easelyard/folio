@@ -138,11 +138,11 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
   // A verified Japanese profile also supplies advances for common
   // marks. Unsupported symbols still leave the label to the browser.
-  const label = scaled ? text.replace(/[々〇※…〜□■○●★☆⇒\uff61-\uff9f]/g, '') : text
+  const label = scaled ? text.replace(/[々〇※…〜□★☆⇒\uff61-\uff9f]/g, '') : text
   if (
     (scaled || font.family === 'Calibri' || font.family === 'Cambria') &&
     /[ぁ-ゖァ-ヺ\u3000\u3400-\u9fff０-９]/.test(text) &&
-    /^[ -~ぁ-ゖァ-ヺー・「」、。【】①-⑳\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
+    /^[ -~ぁ-ゖァ-ヺー・「」、。【】①-⑳■○●\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
   )
     return 'proportional'
   if (
@@ -155,7 +155,7 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
     return 'asian'
 }
 
-// Try the Latin theme for Western text and circled numbers. Keep the
+// Try the Latin theme for Western text and verified symbols. Keep the
 // original Japanese face and wrap allowance unless the grid succeeds.
 export const wrapThemes = new WeakMap<Cell, Cell['style']>()
 
@@ -214,7 +214,7 @@ export function wrapSpacing(
   }
   const space = (cell: Cell, authored?: readonly CellRun[]) => {
     const theme = wrapThemes.get(cell)
-    const style = theme && /[ -~①-⑳]/.test(cell.text) ? { ...cell.style, ...theme } : cell.style
+    const style = theme && /[ -~①-⑳■○●]/.test(cell.text) ? { ...cell.style, ...theme } : cell.style
     if (
       !track ||
       !style?.fontSize ||
@@ -302,7 +302,7 @@ export function wrapSpacing(
           ? {
               margin: latin?.margin ?? metrics?.margin ?? Math.ceil(mdw / 2),
               offset: (ch: string) => {
-                if (full && (ch >= '\u3000' || (ch >= '①' && ch <= '⑳'))) return full(ch)
+                if (full && (ch >= '\u3000' || /[①-⑳■○●]/.test(ch))) return full(ch)
                 if (ch === '、' || ch === '。') return punctuation
                 if (ch >= '\u3000') return wide
                 return ch <= '~' ? (latin?.original(ch) ?? 0) : 0

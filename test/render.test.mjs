@@ -677,7 +677,8 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <row r="11"><c r="D11" s="4" t="str"><v>${tabLabel}</v></c></row>
       <row r="12"><c r="D12" s="4" t="str"><v>${tabLabel.replaceAll('\t', '')}</v></c></row>
       <row r="13"><c r="D13" s="4" t="str"><v>夏${'⇒'.repeat(13)}冬</v></c></row>
-      <row r="14"><c r="D14" s="4" t="str"><v>夏${'ﾃﾞｰﾀ'.repeat(6)}ﾀ冬</v></c></row></sheetData>
+      <row r="14"><c r="D14" s="4" t="str"><v>夏${'ﾃﾞｰﾀ'.repeat(6)}ﾀ冬</v></c></row>
+      <row r="15"><c r="C15" s="3" t="str"><v>夏${'■○●'.repeat(5)}○○○冬</v></c></row></sheetData>
     <mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>`),
     }),
   )
@@ -714,6 +715,9 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(13, 3).evaluate((el) => el.style.height), '23.5px')
   await at(10, 3).click()
   assert.equal(await copy(), tabLabel)
+
+  // The theme uses narrower geometric marks than a Japanese cell.
+  assert.equal(await at(14, 2).evaluate((el) => el.style.height), '19px')
 
   // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
   await open(

@@ -224,10 +224,19 @@ function gridOffset(
 // primary face, and place them on whole worksheet cells.
 export function fullWidthOffsets(c: CanvasRenderingContext2D, font: MeasuredFont) {
   const em = Math.round(2 * font.size)
-  // The enclosed digits U+2460–U+2473 are supplied by the Latin
-  // cut itself. They share one advance, wider than a Japanese cell.
-  const circled = Math.round((em * (font.identity.family === 'Cambria' ? 2459 : 2720)) / 2048)
-  return gridOffset(c, font, (ch) => (ch >= '①' && ch <= '⑳' ? circled : em))
+  // Enclosed digits and geometric marks use 2048 design units.
+  // Cambria regular has wider solid marks than the other cuts.
+  const { family, bold, italic } = font.identity
+  const cambria = family === 'Cambria'
+  const regular = cambria && !bold && !italic
+  function units(ch: string) {
+    if (ch >= '①' && ch <= '⑳') return cambria ? 2459 : 2720
+    if (ch === '○') return cambria ? 1230 : 1126
+    if (ch === '■') return regular ? 1730 : 1237
+    if (ch === '●') return regular ? 1711 : 1237
+    return 2048
+  }
+  return gridOffset(c, font, (ch) => Math.round((em * units(ch)) / 2048))
 }
 
 // Cell styles may already contain the target of a user or embedded alias.
