@@ -1007,6 +1007,75 @@ test('isometric solids light the fill and pen without covering the background', 
     )
 })
 
+test('DrawingML preserves packaged previews for missing SVG artwork', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  // A one-pixel green PNG. The embedded image stays outside the safe SVG subset.
+  const green =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQmpkEAAH+AR52+7NiAAAAAElFTkSuQmCC'
+  const vector = (body) =>
+    strToU8(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100">
+    <defs><image id="badge" width="100" height="100" xlink:href="data:image/png;base64,${green}"/></defs>
+    <rect width="100" height="100" fill="blue"/>${body}</svg>`)
+  const picture = (i, id, preview = 'preview') => `<p:pic>
+    <p:blipFill><a:blip r:embed="${preview}"><a:extLst><a:ext>
+    <asvg:svgBlip r:embed="${id}"/></a:ext></a:extLst></a:blip></p:blipFill>
+    <p:spPr><a:xfrm><a:off x="${i * 190500}" y="0"/><a:ext cx="190500" cy="952500"/></a:xfrm>
+    <a:prstGeom prst="rect"/></p:spPr></p:pic>`
+  const links = ['preview', 'broken', 'used', 'unused', 'large', 'text'].map(
+    (id, i) =>
+      `<Relationship Id="${id}" Type="${rel}/image" Target="${id}.${i < 2 ? 'png' : 'svg'}"/>`,
+  )
+  const bytes = zipSync({
+    ...parts,
+    'ppt/slides/_rels/slide2.xml.rels': strToU8(`<Relationships>${links.join('')}</Relationships>`),
+    'ppt/slides/slide2.xml':
+      strToU8(`<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+      xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${rel}" xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG">
+      <p:cSld><p:spTree>${picture(0, 'used')}${picture(1, 'used', 'broken')}${picture(2, 'unused')}
+      ${picture(3, 'large')}${picture(4, 'text', 'absent')}</p:spTree></p:cSld></p:sld>`),
+    'ppt/slides/preview.png': Buffer.from(green, 'base64'),
+    'ppt/slides/broken.png': Buffer.from(green, 'base64').subarray(0, 24),
+    'ppt/slides/used.svg': vector('<use xlink:href="#badge"/>'),
+    'ppt/slides/unused.svg': vector(''),
+    'ppt/slides/large.svg': strToU8(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="8000" height="100"><rect x="5000" width="3000" height="100" fill="red"/></svg>',
+    ),
+    'ppt/slides/text.svg': vector(
+      '<text x="50" y="20" font-size="18" writing-mode="tb-rl" fill="white">HHHHH</text>',
+    ),
+  })
+  const actual = await page.evaluate(
+    async ({ module, bytes }) => {
+      const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
+      const { openPresentation } = await import(url)
+      URL.revokeObjectURL(url)
+      const deck = await openPresentation(new Uint8Array(bytes))
+      const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+      c.canvas.width = c.canvas.height = 100
+      await deck.renderSlide(0, c.canvas)
+      const samples = [10, 30, 50, 76, 82].map((x) =>
+        [...c.getImageData(x, 50, 1, 1).data].slice(0, 3),
+      )
+      const vertical = c.getImageData(84, 42, 12, 52).data.some((v, i) => i % 4 === 0 && v > 60)
+      return { samples, vertical }
+    },
+    { module, bytes: [...bytes] },
+  )
+  assert.deepEqual(actual.samples, [
+    [34, 153, 98],
+    [0, 0, 255],
+    [0, 0, 255],
+    [255, 0, 0],
+    [0, 0, 255],
+  ])
+  assert.equal(actual.vertical, true)
+})
+
 test('a slide camera projects the cropped picture and frame as one plane', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

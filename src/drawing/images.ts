@@ -18,7 +18,7 @@ const attributes = new Set(
     'id viewBox preserveAspectRatio x y x1 x2 y1 y2 width height r rx ry cx cy fx fy d points transform ' +
     'fill stroke opacity fill-rule fill-opacity stroke-opacity stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset ' +
     'marker-start marker-mid marker-end markerWidth markerHeight markerUnits refX refY orient overflow ' +
-    'clip-path clip-rule mask font-family font-size font-style font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod patternUnits patternTransform'
+    'writing-mode text-orientation clip-path clip-rule mask font-family font-size font-style font-weight text-anchor dominant-baseline offset stop-color stop-opacity gradientUnits gradientTransform spreadMethod patternUnits patternTransform'
   ).split(' '),
 )
 
@@ -26,7 +26,7 @@ const attributes = new Set(
 // the sheet and its expansion across many elements with the same class.
 function svgClasses(root: Element) {
   const paint =
-    /^(?:fill(?:-opacity|-rule)?|stroke(?:-opacity|-width|-linecap|-linejoin|-dasharray|-dashoffset)?|opacity|stop-color|stop-opacity)$/
+    /^(?:fill(?:-opacity|-rule)?|stroke(?:-opacity|-width|-linecap|-linejoin|-dasharray|-dashoffset)?|opacity|stop-color|stop-opacity|writing-mode|text-orientation)$/
   const valueSyntax = /^[\w #.,%+-]+$|^(?:rgba?|hsla?)\([\d.e %,+-]+\)$|^url\(/i
   const classes = new Map<string, { key: string; value: string; order: number }[]>()
   let budget = 65536,
@@ -72,17 +72,55 @@ function svgClasses(root: Element) {
   }
 }
 
+const definitions = new Set(
+  'defs marker symbol clipPath mask pattern linearGradient radialGradient'.split(' '),
+)
+const omittedGraphics = new Set(['image', 'foreignObject', 'textPath', 'switch', 'a'])
+const partialVectors = new WeakSet<HTMLImageElement | ImageBitmap>()
+
+// An unused image in defs loses no visible ink. Follow local references
+// in the sanitized tree once, including chains of nested use elements.
+function incomplete(root: Element, dropped: Set<Element | string>) {
+  if (!dropped.size) return false
+  const byId = new Map<string, Element>()
+  for (const n of root.getElementsByTagName('*')) {
+    const id = n.getAttribute('id')
+    if (id) byId.set(id, n)
+  }
+  const visible = new Set([root])
+  for (const n of visible) {
+    if (dropped.has(n)) return true
+    for (const child of n.children) if (!definitions.has(child.localName)) visible.add(child)
+    for (const { localName, value } of n.attributes) {
+      const id =
+        localName === 'href' ? value.slice(1) : value.startsWith('url(#') ? value.slice(5, -1) : ''
+      if (!id) continue
+      if (dropped.has(id)) return true
+      const target = byId.get(id)
+      if (target) visible.add(target)
+    }
+  }
+  return false
+}
+
 // Construct an inert subset. Only local fragments may supply paint servers.
 function svg(data: Uint8Array) {
   const root = parse(data)
   if (root.localName !== 'svg') return
   const styles = svgClasses(root)
+  const dropped = new Set<Element | string>()
   const doc = document.implementation.createDocument(null, '')
-  function copy(n: Element, depth: number): Element {
+  function copy(n: Element, depth: number, legacy = false): Element {
     const out = doc.createElementNS('http://www.w3.org/2000/svg', n.localName)
     const set = (key: string, v: string) => {
       if (key === 'href' && /^#[\w.-]+$/.test(v)) out.setAttribute(key, v)
       if (!attributes.has(key) || /[\\/:;@]/.test(v)) return
+      if (key === 'writing-mode') {
+        v = v.trim().toLowerCase()
+        if (!/^(?:horizontal-tb|vertical-rl|vertical-lr|lr|lr-tb|rl|rl-tb|tb|tb-rl)$/.test(v))
+          return
+      }
+      if (key === 'text-orientation' && !/^(?:upright|mixed|sideways)$/i.test(v)) return
       if (/url/i.test(v)) {
         const fragment = v.match(/^url\(\s*(['"]?)(#[\w.-]+)\1\s*\)$/i)
         if (!fragment) return
@@ -97,22 +135,55 @@ function svg(data: Uint8Array) {
       const value = pair.slice(i + 1).trim()
       if (i > 0 && value) set(pair.slice(0, i).trim(), value)
     }
+    // Legacy vertical text in Office uses a different baseline and
+    // glyph orientation. Keep a vertical approximation for SVG-only files.
+    const mode = out.getAttribute('writing-mode')
+    if (mode) {
+      legacy = mode === 'tb-rl' || mode === 'tb'
+      if (legacy) out.setAttribute('writing-mode', 'vertical-rl')
+    }
+    if (legacy && (n.localName === 'text' || n.localName === 'tspan')) {
+      dropped.add(out)
+      if (!out.hasAttribute('dominant-baseline'))
+        out.setAttribute('dominant-baseline', 'alphabetic')
+    }
     if (depth < 64)
       for (const child of n.childNodes) {
         if (child.nodeType === 3) out.append(child.textContent ?? '')
         else if (child instanceof Element && tags.has(child.localName))
-          out.append(copy(child, depth + 1))
+          out.append(copy(child, depth + 1, legacy))
+        else if (child instanceof Element && omittedGraphics.has(child.localName)) {
+          if (
+            child.localName === 'image' &&
+            !Array.from(child.attributes).some((a) => a.localName === 'href' && a.value)
+          )
+            continue
+          dropped.add(out)
+          const id = child.getAttribute('id')
+          if (id) dropped.add(id)
+        }
       }
+    else if (n.childElementCount) dropped.add(out)
     return out
   }
   const out = copy(root, 0)
-  const box = out.getAttribute('viewBox')?.split(/[ ,]+/).map(Number)
-  for (const [i, key] of ['width', 'height'].entries()) {
+  const box = out
+    .getAttribute('viewBox')
+    ?.trim()
+    .split(/[\s,]+/, 4)
+    .map(Number)
+  const axes = ['width', 'height']
+  const size = axes.map((key, i) => {
     const v = out.getAttribute(key)
-    const size = (v && !v.includes('%') ? parseFloat(v) : 0) || box?.[2 + i] || 300
-    out.setAttribute(key, String(Math.min(4096, Math.max(1, size))))
-  }
-  return new Blob([new XMLSerializer().serializeToString(out)], { type: 'image/svg+xml' })
+    const value = (v && !v.includes('%') ? parseFloat(v) : 0) || box?.[2 + i] || 300
+    return Number.isFinite(value) ? Math.max(1, value) : 300
+  })
+  const scale = Math.min(1, 4096 / Math.max(...size))
+  // Resizing the viewport alone would crop graphics in user units.
+  if (scale < 1 && !box) out.setAttribute('viewBox', '0 0 ' + size.join(' '))
+  for (const [i, key] of axes.entries()) out.setAttribute(key, String(Math.max(1, size[i] * scale)))
+  const blob = new Blob([new XMLSerializer().serializeToString(out)], { type: 'image/svg+xml' })
+  return { blob, partial: incomplete(out, dropped) }
 }
 
 const maxPixels = 64_000_000
@@ -164,8 +235,9 @@ async function decode(data: Uint8Array, vector: boolean, pattern = false) {
             : data[0] === 82
               ? 'webp'
               : ''
+  const sanitized = vector ? svg(data) : undefined
   const blob = vector
-    ? svg(data)
+    ? sanitized?.blob
     : type
       ? new Blob([data.slice()], { type: 'image/' + type })
       : undefined
@@ -178,7 +250,9 @@ async function decode(data: Uint8Array, vector: boolean, pattern = false) {
     const img = new Image()
     img.src = url
     await img.decode()
-    if (img.naturalWidth * img.naturalHeight <= maxPixels) return img
+    if (sanitized?.partial) partialVectors.add(img)
+    const pixels = img.naturalWidth * img.naturalHeight
+    if (pixels > 0 && pixels <= maxPixels) return img
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -245,8 +319,12 @@ export class Images {
       const path = this.pkg.link(base, undefined, id)
       const metafile = /\.(emf|wmf)$/i.test(path)
       if (retained) {
-        resolved = retained.sources.get(path)
-        if (resolved) break
+        const cached = retained.sources.get(path)
+        if (cached) {
+          resolved = cached
+          if (node !== vector || !partialVectors.has(cached.img)) break
+          continue
+        }
         if (
           retained.sources.has(path) ||
           retained.sources.size >= maxImages ||
@@ -257,12 +335,15 @@ export class Images {
       }
       const data = this.pkg.bytes(path)
       if (!data) continue
+      const preview = !!resolved && data[0] === 137
+      if (preview && !patternPng(data)) continue
       const fallback = this.pkg instanceof LegacyParts && this.pkg.patternFallbacks.get(fill)
       let source = this.cache.get(path)
       if (!source) {
-        const request = fallback
-          ? decode(data, false, true)
-          : packageImage(data, path, /\.svg$/i.test(path) || node === vector)
+        const request =
+          fallback || preview
+            ? decode(data, false, true)
+            : packageImage(data, path, /\.svg$/i.test(path) || node === vector)
         source = request.catch(() => undefined)
         // A slide can reuse existing images. Keep marker-only decodes
         // under the slide's own budget, out of the document cache.
@@ -307,8 +388,10 @@ export class Images {
         }
         continue
       }
+      // Prefer the packaged preview only when the safe SVG lost
+      // graphics. Retain that SVG if the preview cannot be decoded.
       resolved = { img, data }
-      break
+      if (node !== vector || !partialVectors.has(img)) break
     }
     if (!resolved) return
     const { img, data } = resolved
