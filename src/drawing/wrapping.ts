@@ -40,6 +40,9 @@ function numericBoundary(ch?: string) {
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const asciiWord = /^[!-~]+$/
 const opening = /^[「『【〔（〈《［｛]$/u
+const westernClosing = /^[.,:;!?%)\]}]/
+const westernFragment = /^[!-~°§※\p{Script=Latin}\p{Script=Greek}\p{M}]+$/u
+const joiningSpace = /^[ \u00a0\u3000]$/u
 const continuation = /^[\p{Grapheme_Extend}\p{M}]/u
 const numericPath = /^\d+(?:\/\d+)+[.,;:!?)]*$/
 const numericField = /^\d+(?:[.:/]\d+)*$/
@@ -82,6 +85,20 @@ function* separateSymbols(parts: string[], { raw, symbols }: SymbolSlots) {
   }
 }
 
+// A reference mark, digits and letters can occupy separate runs.
+function western(text: string) {
+  return !east.test(text) && westernFragment.test(text)
+}
+
+function joinsWord(run: Run | undefined, japanese: boolean) {
+  return (
+    run &&
+    !run.box &&
+    !run.text.endsWith('-') &&
+    (japanese ? western(run.text) : asciiWord.test(run.text))
+  )
+}
+
 // Walk back to the first legal boundary. Commit the move only if the
 // complete suffix fits beside the incoming token and leaves a line behind.
 function carryRuns(
@@ -91,14 +108,27 @@ function carryRuns(
   len: number,
   room: number,
   slide: boolean,
+  japanese: boolean,
 ) {
   const runs = row.runs
   let start = runs.length,
     width = 0
   let bracket: Run | undefined
+  let allowCloser = true
   while (start) {
-    // A mark or variation selector can have its own run properties.
+    const closer =
+      allowCloser &&
+      (closing.test(slide ? token[0] : token) ||
+        (slide && token[0] === '・') ||
+        (japanese && westernClosing.test(token)))
     let base = start - 1
+    // A Japanese closer carries spaces and the preceding word as a
+    // unit, even if the word is in a different language.
+    if (japanese && closer) {
+      while (base && joiningSpace.test(runs[base].text)) base--
+      if (western(runs[base].text)) while (base && joinsWord(runs[base - 1], true)) base--
+    }
+    // A mark or variation selector can have its own run properties.
     while (slide && base && continuation.test(runs[base].text)) base--
     const last = runs[base]
     if (last.box || last.text === '\t') break
@@ -120,13 +150,13 @@ function carryRuns(
         break
       }
     }
-    const closer = closing.test(slide ? token[0] : token) || (slide && token[0] === '・')
     // A closing mark can carry a complete number, time or path with it.
     const connected =
       paren ||
       opening.test(slide ? last.text[0] : last.text) ||
       (closer &&
         (east.test(last.text) ||
+          (japanese && western(last.text)) ||
           (slide && (numericField.test(last.text) || latinPath.test(last.text))))) ||
       (slide && continuation.test(token))
     if (!connected) break
@@ -137,6 +167,7 @@ function carryRuns(
     }
     if (width + len > room + 1e-9) return
     if (!slide) break
+    allowCloser = !japanese || !!last.japaneseBreaks
     token = last.text
   }
   if (start === runs.length && !bracket) return
@@ -248,6 +279,7 @@ export function lineBuilder(
   let row = makeRow((slideLtr || list.reverse) && !marker ? Math.max(0, firstLeft) : firstLeft)
   const lines = [row]
   const tableWords = !!frame.cell && slideLtr && wrap && !splitLatin
+  const slideLtrText = slideLtr && slideBidi
   const hanging = slideLtr && row.left < margin
   const tabs = paragraphTabs(ps, hanging ? margin : undefined)
   let afterRtl = false
@@ -257,8 +289,10 @@ export function lineBuilder(
     row = makeRow(margin)
     lines.push(row)
   }
-  function breakBefore(token: string, len: number, kinsoku: boolean) {
-    const tail = kinsoku ? carryRuns(frame, row, token, len, room, japaneseLineRules) : undefined
+  function breakBefore(token: string, len: number, kinsoku: boolean, japanese = false) {
+    const tail = kinsoku
+      ? carryRuns(frame, row, token, len, room, japaneseLineRules, japanese)
+      : undefined
     newline()
     if (tail) {
       row.runs = tail.runs
@@ -302,18 +336,23 @@ export function lineBuilder(
     row.width = advance
     row.height = tail.reduce((max, run) => Math.max(max, run.size), 0)
   }
-  // Table cells keep printable ASCII together across formatting changes,
-  // except after a hyphen. Find the last legal boundary before resorting
-  // to a character break, even when the word itself exceeds a full line.
-  function wrapTableWord() {
+  // Keep printable ASCII in table cells and Western fragments in
+  // Japanese text together across formatting changes, except after
+  // a hyphen. Try the last legal break even for overlong words.
+  function wrapWesternWord(token: string, len: number, japanese: boolean) {
     let start = row.runs.length,
       advance = 0
-    while (start) {
-      const prev = row.runs[start - 1]
-      if (prev.box || prev.text.endsWith('-') || !asciiWord.test(prev.text)) break
-      advance += prev.width
-      start--
-    }
+    while (start && joinsWord(row.runs[start - 1], japanese)) advance += row.runs[--start].width
+    // The first mark of a styled word can itself prohibit a break.
+    const first = row.runs[start]
+    const initial = first?.text ?? token
+    if (
+      start &&
+      (first?.japaneseBreaks ?? japanese) &&
+      westernClosing.test(initial) &&
+      len + advance <= room + 1e-9
+    )
+      return breakBefore(initial, len, true, true)
     while (eastBreaks && start && opening.test(row.runs[start - 1].text))
       advance += row.runs[--start].width
     if (!start) return
@@ -348,6 +387,10 @@ export function lineBuilder(
     // A middle dot alone must not enable Japanese breaks in Chinese text.
     const japanese =
       asian.eastScript === 'Jpan' || (slideHorizontal ? /[ぁ-ヺー-ヿ]/u : /[ぁ-ヿ]/u).test(content)
+    // Kana still select Japanese measurement, but PowerPoint chooses
+    // line-start prohibitions from the resolved lang/altLang.
+    const japaneseRules = slideLtrText && eastBreaks && asian.eastScript === 'Jpan'
+    if (slideLtrText) latin.japaneseBreaks = asian.japaneseBreaks = japaneseRules
     if (japanese) asian.eastScript = 'Jpan'
     const chinese =
       presentation && horizontal && (asian.eastScript === 'Hans' || asian.eastScript === 'Hant')
@@ -412,9 +455,13 @@ export function lineBuilder(
         japanese ||
         ((slideHorizontal || frame.cell) && row.runs.at(-1)?.eastScript === 'Jpan')) &&
       eastBreaks
+    const inferredKana = slideLtrText && japanese && !japaneseRules
     let keepPunctuation: boolean | undefined
     let numeric: Run | undefined
     let offset = 0
+    const keepWord = (token: string, path: boolean) =>
+      (tableWords && asciiWord.test(token)) ||
+      (japaneseRules && !splitLatin && !path && joinsWord(row.runs.at(-1), true) && western(token))
     const add = (token: string, style: Run, split = true, path = false) => {
       const script = slideBidi && bidiScript.test(token)
       const measured = measureToken(
@@ -450,8 +497,8 @@ export function lineBuilder(
       const precise = style.latinLayout === 'diagram'
       const next = row.left + (widths && !precise ? fit(span) : span)
       if (wrap && exceeds(next, width - right, precise) && !/^\s+$/.test(token)) {
-        if (tableWords && style === latin && split && asciiWord.test(token)) {
-          wrapTableWord()
+        if (style === latin && split && keepWord(token, path)) {
+          wrapWesternWord(token, len, japaneseRules)
           if (token.length > 1 && row.left + row.width + len > width - right + 1e-9)
             splitWord(token, true)
           else add(token, style, false)
@@ -515,7 +562,12 @@ export function lineBuilder(
               for (const { segment } of graphemes.segment(token)) add(segment, style, false)
               return
             }
-            breakBefore(token, len + delta, !!kinsoku)
+            breakBefore(
+              token,
+              len + delta,
+              !!kinsoku && (!inferredKana || continuation.test(token)),
+              japaneseRules,
+            )
           }
         }
       }
@@ -611,15 +663,15 @@ export function lineBuilder(
             (token.includes('/') && (/\p{Script=Latin}/u.test(token) || numericPath.test(token))) ||
             (token.indexOf('@') > 0 && token.lastIndexOf('.') > token.indexOf('@') + 1))
         // A range may break after its dash, including between numbers.
-        const tableWord = tableWords && asciiWord.test(token)
+        const wholeWord = keepWord(token, path)
         const parts = token.split(
-          path || tableWord
+          path || wholeWord
             ? /(?<=[-–—])(?!\p{M})/u
             : slideHorizontal
               ? /(?<=[-/;!?–—])(?!\p{M})|(?<=[.,:])(?=\p{L})/u
               : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u,
         )
-        if ((presentation || path) && wrap && row.runs.length && !tableWord) {
+        if ((presentation || path) && wrap && row.runs.length && !wholeWord) {
           const last = row.runs.at(-1)!
           const afterSpace = /^[^\S\t]$/u.test(last.text)
           // A single part after a space already wraps as a unit in add().
@@ -635,7 +687,13 @@ export function lineBuilder(
             // cannot fit, allow ordinary URL segment breaks instead.
             const carry =
               eastBreaks && (japanese || last.eastScript === 'Jpan') && opening.test(last.text)
-            if (span + (carry ? last.width : 0) <= room + 1e-9) breakBefore(token, span, carry)
+            if (span + (carry ? last.width : 0) <= room + 1e-9)
+              breakBefore(
+                token,
+                span,
+                carry || (japaneseRules && westernClosing.test(token)),
+                japaneseRules,
+              )
           }
         }
         // Classify before splitting on slash so address paths never qualify.

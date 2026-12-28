@@ -1161,11 +1161,16 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
     delete host.createElement
   })
   const face = { typeface: 'Example Sans' }
-  const run = (text, lang = 'en-US') =>
-    node('r', {}, node('rPr', { lang, sz: '1000' }, node('latin', face), node('ea', face)), {
-      ...node('t'),
-      textContent: text,
-    })
+  const run = (text, lang = 'en-US', altLang) =>
+    node(
+      'r',
+      {},
+      node('rPr', { lang, altLang, sz: '1000' }, node('latin', face), node('ea', face)),
+      {
+        ...node('t'),
+        textContent: text,
+      },
+    )
   const layout = (props, ...content) => {
     const body = node('txBody', {}, node('p', {}, node('pPr', props), ...content))
     body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -1195,6 +1200,25 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
   // do not split a word. A hard hyphen still supplies a legal break.
   const lines = (props, ...runs) =>
     layout(props, ...runs).map((row) => row.runs.map((r) => r.text).join(''))
+
+  // Japanese line-start rules use the run's language or alternate
+  // language, even for Western marks. Kana alone do not select them.
+  const lead = '青山白雲春夏'
+  const marks = () => [run(lead, ja), run('!?', 'en-US', ja), run('桜', ja)]
+  assert.deepEqual(lines({}, ...marks()), ['青山白雲春', '夏!?桜'])
+  assert.deepEqual(lines({ eaLnBrk: '0' }, ...marks()), [lead, '!?桜'])
+  assert.deepEqual(lines({}, run(lead, ja), run('!?'), run('桜', ja)), [lead, '!?桜'])
+  assert.deepEqual(lines({}, run(lead + 'ッ秋', 'en-JP')), [lead, 'ッ秋'])
+  assert.deepEqual(lines({}, run(lead, ja), node('br'), run('!?', ja)), [lead, '!?'])
+  assert.deepEqual(lines({}, run(lead + 'ッ秋', ja)), ['青山白雲春', '夏ッ秋'])
+  // A closing mark takes intervening spaces, or a styled Western
+  // word and its opener, to the next line.
+  assert.deepEqual(lines({}, run('青山白雲ッカ 】春', ja)), ['青山白雲ッ', 'カ 】春'])
+  assert.deepEqual(lines({}, run('青山白（', ja), run('※'), run('9'), run('）', ja)), [
+    '青山白',
+    '（※9）',
+  ])
+
   const head = () => run('春夏', ja)
   const url = 'https://x.invalid/'
   const expected = ['春夏', url.slice(0, 12), url.slice(12)]
