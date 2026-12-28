@@ -347,6 +347,46 @@ test('Word aligns trailing tabs and carries a wrapped page reference with its le
   }
 })
 
+test('Word fits leader cells between printed paragraph and right tab edges', async (t) => {
+  const page = await openPage(t)
+  const title = (n) => '1.2.3　' + '春'.repeat(n)
+  const row = (indent, text, bold, stop = 9628, size = 21) => `<w:p><w:pPr><w:tabs>
+    <w:tab w:val="right" w:leader="dot" w:pos="${stop}"/></w:tabs><w:ind ${indent}/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="MS Gothic" w:eastAsia="MS Gothic"/>
+    <w:sz w:val="${size}"/>${bold ? '<w:b/>' : ''}</w:rPr><w:t>${text}</w:t></w:r>
+    <w:r><w:tab/><w:t>34</w:t></w:r></w:p>`
+  const file = zipSync({
+    ...compressed,
+    'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+    'word/styles.xml':
+      strToU8(`<w:styles xmlns:w="${ns}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+      <w:rPr><w:rFonts w:ascii="Yu Mincho" w:eastAsia="Yu Mincho"/><w:sz w:val="21"/>
+      <w:lang w:eastAsia="ja-JP"/></w:rPr></w:style></w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${row('w:left="422" w:hanging="4" w:leftChars="199" w:hangingChars="2"', title(14), true)}
+      ${row('w:left="423" w:hanging="4"', title(14), true)}
+      ${row('w:left="419" w:hanging="4"', title(30), false)}
+      ${row('w:left="423" w:hanging="4"', title(14), true, 9174)}
+      ${row('w:left="407"', 'ABCDEFG　' + '春'.repeat(19), true, 9426, 23)}
+      <w:sectPr><w:pgSz w:w="11906" w:h="15840"/>
+      <w:pgMar w:left="1134" w:right="1134" w:top="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const counts = await render(page, file, async (doc) => {
+    const canvas = document.createElement('canvas')
+    const ink = []
+    canvas.getContext('2d').fillText = (s) => ink.push(s)
+    await doc.renderPage(0, canvas)
+    return ink
+      .join('')
+      .match(/\.{2,}/g)
+      ?.map((run) => run.length)
+  })
+  // Check adjacent indent positions, long regular and bold runs,
+  // and a stop where the page number excludes one last cell.
+  assert.deepEqual(counts, [91, 90, 32, 82, 57])
+})
+
 test('Word resolves shared header and footer fields at each section margin', async (t) => {
   const page = await openPage(t)
   const paragraph = (items, section = '') => `<w:p><w:pPr>

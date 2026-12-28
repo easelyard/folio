@@ -39,6 +39,18 @@ export const wordUnits = (px: number) => Math.round(px * unitsPerPixel)
 
 export const leaderUnitsPerPixel = dotsPerPixel
 
+// Page and tab positions convert directly from Word units to print dots.
+export function positionDots(px: number) {
+  return Math.round((wordUnits(px) * dotsPerPixel) / unitsPerPixel)
+}
+
+// A 21-bit fractional scale reproduces print rounding on long text advances.
+const advancePrecision = 2 ** 21
+const advanceScale = Math.round((dotsPerPixel * advancePrecision) / unitsPerPixel)
+export function advanceDots(px: number) {
+  return Math.round((wordUnits(px) * advanceScale) / advancePrecision)
+}
+
 // Case (§17.3.2.5) and Japanese backslash substitution only affect the
 // displayed glyphs. Preserve one-to-one mapping and selection offsets.
 export function displayText(text: string, font: Font) {

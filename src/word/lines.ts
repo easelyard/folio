@@ -6,7 +6,13 @@ import { positionLine } from './justification.js'
 import { measureLine, type LineMetrics } from './lineMetrics.js'
 import type { CaseSpan, Item, Line } from './model.js'
 import type { Font } from './styles.js'
-import { wordUnits, type WordMeasure } from './typography.js'
+import {
+  advanceDots,
+  leaderUnitsPerPixel,
+  positionDots,
+  wordUnits,
+  type WordMeasure,
+} from './typography.js'
 import { columnCell } from './vertical.js'
 import { plainText } from './wordBreaks.js'
 
@@ -91,6 +97,27 @@ export function gridTail(line: Line, marker?: Font) {
   return visible ? Math.max(0, line.height - bottom) : 0
 }
 
+// Keep selections in CSS pixels. Before coalescing runs, round the indent
+// and each span of up to 1,024 printer dots independently. A right tab
+// subtracts the rounded field width from the rounded stop.
+function leaderPositions(items: Item[]) {
+  let origin = items[0].x
+  let dots = positionDots(origin)
+  for (const item of items) {
+    if (item.kind === 'text' && item.text === '\t') {
+      const field = item.leaderField ?? 0
+      const end = positionDots(item.x + item.width + field) - positionDots(field)
+      if (item.leader)
+        item.leaderPrint = { x: item.x, start: dots + advanceDots(item.x - origin), end }
+      origin = item.x + item.width
+      dots = end
+    } else if ((item.x + item.width - origin) * leaderUnitsPerPixel > 1024) {
+      dots += advanceDots(item.x - origin)
+      origin = item.x
+    }
+  }
+}
+
 export function finishLine(
   input: Item[],
   x: number,
@@ -133,6 +160,7 @@ export function finishLine(
     (rtlWidth !== undefined ||
       items.some((item) => item.kind === 'text' && (item.font.rtl || bidiScript.test(item.text))))
   if (bidi) positionBidi(items, visible, rtlWidth, marker, measurement)
+  else if (!metrics.vertical && box.start) leaderPositions(items)
   // Coalesce contiguous fragments with identical typography. Preserve real
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []

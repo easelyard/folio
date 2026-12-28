@@ -311,7 +311,11 @@ export function lineBuilder(
     const offset = empty
       ? Math.max(0, target - start)
       : Math.max(0, Math.min(target - anchor, end - cursor.x))
-    if (tab.kind === 'text' && tab.text === '\t') tab.width = offset
+    if (tab.kind === 'text' && tab.text === '\t') {
+      tab.width = offset
+      if (tab.leader && (align === 'right' || align === 'end'))
+        tab.leaderField = empty ? 0 : cursor.x - start
+    }
     for (let i = index + 1; i < cursor.items.length; i++) cursor.items[i].x += offset
     cursor.x += offset
     tabField = undefined

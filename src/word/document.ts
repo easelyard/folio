@@ -18,7 +18,7 @@ import { Images } from '../drawing/images.js'
 import { paginate, type PaperPage } from './pagination.js'
 import { pageTextBoxes } from './textBox.js'
 import { paintTextPath } from './vml.js'
-import { displayText, leaderUnitsPerPixel } from './typography.js'
+import { displayText, leaderUnitsPerPixel, positionDots } from './typography.js'
 import { fillNode, type Theme } from '../drawing/style.js'
 
 // ST_Underline reverses the order of "dash" and "dot" in heavy styles.
@@ -116,8 +116,12 @@ function drawLeaders(
   // coordinates so margins and nested text-box offsets retain the phase.
   const origin = paint.inverse.multiply(c.getTransform()).e
   const step = Math.round(leaderAdvance * leaderUnitsPerPixel)
-  const start = Math.ceil(Math.round((x + origin) * leaderUnitsPerPixel) / step)
-  const end = Math.floor(Math.round((x + origin + width) * leaderUnitsPerPixel) / step)
+  const local = item.leaderPrint
+  const margin = local ? positionDots(x + origin - local.x) : 0
+  const first = local ? margin + local.start : Math.round((x + origin) * leaderUnitsPerPixel)
+  const last = local ? margin + local.end : Math.round((x + origin + width) * leaderUnitsPerPixel)
+  const start = Math.ceil(first / step)
+  const end = Math.floor(last / step)
   const count = Math.min(1024, end - start)
   for (let i = 0; i < count; i++) {
     const left = ((start + i) * step) / leaderUnitsPerPixel - origin

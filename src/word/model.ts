@@ -59,6 +59,8 @@ export type Item = Box &
         note?: Note
         leader?: string
         leaderAdvance?: number
+        leaderField?: number
+        leaderPrint?: { x: number; start: number; end: number }
         underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         caseSpans?: readonly CaseSpan[]
         /** Fitted Latin glyphs, including multi-character ligatures. */
