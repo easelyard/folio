@@ -60,7 +60,10 @@ const eras = [
   [18680908, '明治', 'M'],
 ] as const
 
-const dateField = /[ymdhs]|g+e+|aaa/i
+// Standalone era and Buddhist year fields also select calendar formatting.
+// Leave unquoted units next to numeric placeholders on the numeric path.
+const calendarField = (mask: string) =>
+  /[ymdhs]|aaa/i.test(mask) || (/[ge]|b(?![12])/i.test(mask) && !/[0#?@]/.test(mask))
 
 function calendar(
   serial: number,
@@ -77,7 +80,7 @@ function calendar(
   const rounded = Math.abs(serial) + half
   // A standalone elapsed unit has no epoch or calendar limit.
   // A clock field or a fractional second restores the date rules.
-  const scalar = !precision && !dateField.test(mask.replace(/\[[hms]+\]/gi, ''))
+  const scalar = !precision && !calendarField(mask.replace(/\[[hms]+\]/gi, ''))
   if (!scalar && (rounded >= (date1904 ? 2957004 : 2958466) || (serial < 0 && !date1904))) return
   const day = scalar ? 0 : Math.floor(rounded)
   const hours = (rounded % 1) * 24
@@ -92,13 +95,15 @@ function calendar(
   const date = new Date(epoch + (zero ? 1 : day) * 86400000)
   const hour = Math.floor(hours)
   const dateKey = date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate()
-  const era = eras.find(([start]) => start <= dateKey)
+  // Gregorian g is empty and e displays the calendar year.
+  const era = /^ja(-|$)/i.test(locale ?? '') ? eras.find(([start]) => start <= dateKey) : undefined
   const twelve = /AM\/PM|A\/P/i.test(mask)
   let previous = '',
     seenMinute = false,
     residual = seconds
+  // Leave B1/B2 calendar selectors untouched.
   return pattern.replace(
-    /"[^"]*"|\[[hms]+\]|am\/pm|a\/p|a{3,4}|g+|e+|y+|m+|d+|h+|s+|\.0+/gi,
+    /"[^"]*"|\[[hms]+\]|am\/pm|a\/p|a{3,4}|g+|e+|b+(?![12])|y+|m+|d+|h+|s+|\.0+/gi,
     (part, offset) => {
       const key = part[0].toLowerCase()
       const length = part.length
@@ -115,8 +120,9 @@ function calendar(
             era ? date.getUTCFullYear() - Math.floor(era[0] / 10000) + 1 : date.getUTCFullYear(),
             length,
           )
+        case 'b':
         case 'y':
-          return pad(date.getUTCFullYear(), 4).slice(length <= 2 ? -2 : 0)
+          return pad(date.getUTCFullYear() + (key === 'b' ? 543 : 0), 4).slice(length <= 2 ? -2 : 0)
         case 'm': {
           // A short m beside seconds is a minute unless the clock
           // already used one, as in h:mm:ss m/d/yy.
@@ -314,7 +320,7 @@ export function formatCellNumber(
       numberKind: 'number',
     })
   }
-  if (dateField.test(mask)) {
+  if (calendarField(mask)) {
     const text = calendar(value, pattern, mask, date1904, calendarLocale(part))
     if (text === undefined) return formatted({ text: raw, numberKind: 'invalid-date' })
     return formatted({ text: sign + text, numberKind: 'date' })

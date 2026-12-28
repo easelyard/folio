@@ -97,6 +97,23 @@ test('localized date IDs fall back to the short date and honor explicit masks', 
   assert.equal(formatNumber('61', 31, undefined, false), '1900年3月1日')
 })
 
+test('era fields follow the selected calendar and leave General and literals intact', () => {
+  assert.equal(text(12.25, 'General'), '12.25')
+  assert.equal(text(12.25, 'General "g"'), '12.25 g')
+  assert.equal(text(12.25, 'G/標準'), '/標準')
+  assert.equal(text(12.25, 'g"/ABC"'), '/ABC')
+  assert.equal(text(12.25, 'g/\\Abb\\C'), '/A43C')
+  assert.equal(text(12.25, '0.00g'), '12.25g')
+  assert.equal(text(12.25, 'ggg'), '')
+  assert.equal(text(12.25, '"G"/標準'), 'G/標準')
+  assert.equal(text(12.25, '\\G/標準'), 'G/標準')
+  assert.equal(text(45967, 'ggge/m/d'), '2025/11/6')
+  assert.equal(text(45967, 'bbbb'), '2568')
+  assert.equal(text(43585, '[$-411]g'), 'H')
+  assert.equal(text(43586, '[$-30411]ggge'), '令和1')
+  assert.equal(formatCellNumber('-12', 0, 'g', false).numberKind, 'invalid-date')
+})
+
 test('explicit calendar locales use the serial weekday and retain literal dates', () => {
   assert.equal(text(0, '[$-804]yyyy"年"m"月"d"日" dddd'), '1900年1月0日 星期六')
   assert.equal(text(60, '[$-fr-FR]dddd d mmmm yyyy'), 'mercredi 29 février 1900')
