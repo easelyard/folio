@@ -1021,16 +1021,21 @@ export function lineBuilder(
     // Without width balancing, U+3000 can tighten to a quarter em.
     if (text === '\u3000' && japaneseText && compressJapanese && !balanceWidths && !classicJapanese)
       shrink = Math.max(0, length - (font.size * font.widthScale) / 4)
-    // Modern Word rechecks a hanging mark before an opening mark.
-    // In older Word versions the comma or period can remain outside the shorter line.
-    const hangingBeforeOpen =
+    // Modern Word rechecks a closing mark before an opening mark.
+    // Without hanging, a paired mark cannot use its trailing bearing
+    // both for the pair and to make the shorter line fit.
+    const breakBeforeClosingGroup =
       plainJapanese &&
       !classicJapanese &&
-      hangClosing &&
+      (hangClosing || (compressJapanese && kinsoku && font.japanese)) &&
       pair > 0 &&
       leadingMark.test(text) &&
       japaneseHang.test(prior) &&
-      !fitsGroup(group, cursor.x - end, capacity + middleSpace + scripts / 2, classicJapanese)
+      !fitsGroup(
+        group,
+        cursor.x - end,
+        capacity + middleSpace + scripts / 2 - (hangClosing ? 0 : pair),
+      )
     // Save the last legal boundary. If a punctuation group later crosses
     // the margin, evaluate the entire group against the same shorter line.
     // A Western word can also win the space-delimited break.
@@ -1052,7 +1057,7 @@ export function lineBuilder(
         !(group.afterDash && /^\p{Script=Han}$/u.test(text)) &&
         !linked &&
         !noBreak(prior, text, edge.closing, font) &&
-        !hangingBeforeOpen)
+        !breakBeforeClosingGroup)
     )
       group = {
         index: cursor.items.length,
@@ -1248,7 +1253,7 @@ export function lineBuilder(
       !font.koreanLanguage &&
       (text === ' ' || westernWord.test(text))
     const exceeds =
-      (hangingBeforeOpen || exceedsWidth()) &&
+      (breakBeforeClosingGroup || exceedsWidth()) &&
       !hanging &&
       ((byLetter && text === ' ') || !/^\s+$/.test(text))
     const plain = exceeds && split && horizontal && !tabField && savedAt < 0

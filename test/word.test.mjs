@@ -3370,6 +3370,60 @@ test('Word compresses Japanese punctuation within simulated bold cells', async (
   assert.ok(Math.abs(start(1) - 96.41) < 0.05)
 })
 
+test('Word rechecks a closing group before a paired opening mark inside a table', async (t) => {
+  const page = await openPage(t)
+  const prefix = '日'.repeat(37) + '「' + '月'.repeat(7)
+  const p = (tail) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:eastAsia="MS Mincho"/><w:sz w:val="21"/>
+      <w:kern w:val="2"/><w:lang w:eastAsia="ja-JP"/></w:rPr>
+      <w:t>${prefix}火」、${tail}水</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+      <w:characterSpacingControl w:val="compressPunctuation"/>
+      <w:compat><w:balanceSingleByteDoubleByteWidth/><w:useFELayout/>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+      </w:compat></w:settings>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      <w:tbl><w:tblPr><w:tblW w:w="10062" w:type="dxa"/>
+        <w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>
+      </w:tblPr>
+        <w:tblGrid><w:gridCol w:w="10062"/></w:tblGrid>
+        <w:tr><w:tc>${p('「')}${p('木')}</w:tc></w:tr></w:tbl>
+      <w:sectPr><w:pgSz w:w="14000" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(textLines(items).map(selected), [
+    prefix,
+    '火」、「水',
+    prefix + '火」、',
+    '木水',
+  ])
+})
+
+test('Word uses Normal for both character indents despite an explicit mark size', async (t) => {
+  const page = await openPage(t)
+  const p = (side, align) => `<w:p><w:pPr><w:ind w:${side}Chars="50" w:${side}="150"/>
+    <w:jc w:val="${align}"/><w:rPr><w:sz w:val="16"/></w:rPr></w:pPr>
+    <w:r><w:t>Text</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('styles'),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}">
+      <w:style w:type="paragraph" w:styleId="Normal" w:default="1">
+        <w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+    </w:styles>`),
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p('left', 'left')}${p('right', 'right')}${p('end', 'right')}
+      <w:sectPr><w:pgSz w:w="5440" w:h="7200"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [[left, right, end]] = await render(page, doc)
+  // The 200 pt text area starts at 36 pt. Half a 13 pt cell is 6.5 pt.
+  assert.ok(Math.abs(left.x * 0.75 - 42.5) < 0.05)
+  for (const item of [right, end]) assert.ok(Math.abs((item.x + item.width) * 0.75 - 229.5) < 0.05)
+})
+
 test('Word distributes the space freed by a Japanese final stop on a full line', async (t) => {
   const page = await openPage(t)
   const text = '春夏秋、山川草木空。'

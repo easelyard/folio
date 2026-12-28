@@ -44,11 +44,11 @@ function paragraphIndents(
     return { chars: chars ?? 0, physical: physical ?? 0 }
   }
   const end = resolve('end', 'right')
-  const right = end.chars ? (end.chars * base.size) / 100 : end.physical
+  const right = end.chars ? (end.chars * styles.normalSize) / 100 : end.physical
   if (legacyIndents) layers = legacyIndents.map((p) => get(p, 'ind'))
   const start = resolve('start', 'left')
   const offset = resolve('hanging', 'firstLine')
-  // Character starts use the default paragraph style. First-line and
+  // Both paragraph edges use the default paragraph style. First-line and
   // hanging offsets use the horizontal scale of the first run's
   // nominal em. A leading page break carries its own formatting.
   let first = offset.physical
