@@ -2639,7 +2639,8 @@ test('Word justifies full-width quoted letters and hangs a closing quote before 
     text,
     lang = 'zh-CN',
     hint = 'eastAsia',
-  ) => `<w:p><w:pPr><w:ind w:right="${(165 - width) * 20}"/><w:jc w:val="both"/></w:pPr>
+    align = 'both',
+  ) => `<w:p><w:pPr><w:ind w:right="${(165 - width) * 20}"/><w:jc w:val="${align}"/></w:pPr>
   <w:r><w:rPr><w:rFonts w:ascii="SimSun" w:hAnsi="SimSun" w:eastAsia="SimSun" w:hint="${hint}"/>
    <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="${lang}"/></w:rPr>
   <w:t>${text}</w:t></w:r></w:p>`
@@ -2650,6 +2651,7 @@ test('Word justifies full-width quoted letters and hangs a closing quote before 
  </w:settings>`),
     'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
    ${p(148, cells)}${p(165, quote, 'ja-JP')}${p(165, quote, 'zh-CN', 'default')}
+   ${p(165, quote, 'zh-CN', 'eastAsia', 'left')}
   <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
  </w:body></w:document>`),
   })
@@ -2658,11 +2660,12 @@ test('Word justifies full-width quoted letters and hangs a closing quote before 
   const split = ['“AB CD” “EF GH” “IJ KL”', '“MN OP”']
   assert.deepEqual(
     lines.map((line) => selected(line).trimEnd()),
-    ['“ΑΒ” “ΓΔ” “ΕΖ”', '“ΗΘ” “ΙΚ” “ΛΜ”', ...split, ...split],
+    ['“ΑΒ” “ΓΔ” “ΕΖ”', '“ΗΘ” “ΙΚ” “ΛΜ”', ...split, ...split, ...split],
   )
   for (const [i, width] of [
     [0, 148],
     [2, 165],
+    [6, 165],
   ]) {
     const line = lines[i],
       mark = line.findLast((item) => item.text === '”')

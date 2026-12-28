@@ -194,7 +194,7 @@ export function paragraphStyle(
       !westernLayout &&
       classicSpaces &&
       !punctuationSpacing &&
-      justified,
+      (justified || hangJapanese),
     // In modern justified text, word spaces and automatic script gaps
     // can change independently of punctuation compression.
     mixedWords:

@@ -89,7 +89,9 @@ export function lineBuilder(
         (classicJapanese && font.markScript) ||
         ((balanceWidths || mixedWords) && font.chinese)
       : (expandGaps && classicGap(font)) ||
-        (metrics.classicWords && (font.chinese || font.japanese))
+        (metrics.classicWords &&
+          (align === 'both' || align === 'distribute') &&
+          (font.chinese || font.japanese))
   // In a classic East Asian face, Western words still use the
   // half-cell space even before the first ideograph on the line.
   const cellWords = (font: Font) =>
