@@ -44,8 +44,11 @@ export interface CaseSpan {
   font: Font
 }
 
-export type Item = Box &
-  (
+export type Item = Box & {
+  underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
+  /** Offset from the item top to the first shared underline. */
+  underlineRule?: { top: number; weight: number }
+} & (
     | { kind: 'formula'; box: Formula; scale: number }
     | {
         kind: 'text'
@@ -61,7 +64,6 @@ export type Item = Box &
         leaderAdvance?: number
         leaderField?: number
         leaderPrint?: { x: number; start: number; end: number }
-        underlineSpans?: ReadonlyArray<readonly [start: number, width: number]>
         caseSpans?: readonly CaseSpan[]
         /** Fitted Latin glyphs, including multi-character ligatures. */
         latinSpans?: readonly CaseSpan[]

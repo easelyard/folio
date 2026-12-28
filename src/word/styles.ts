@@ -789,8 +789,7 @@ export class WordStyles {
     const make = (name: FontRequest, east = false) => {
       const font = this.createFont(props, name, east, script, options)
       if (complex === 'rtl') font.rtl = true
-      if (scope && font.underline && font.underline !== 'words' && !complex)
-        font.underlineScope = scope
+      if (scope && font.underline && !complex) font.underlineScope = scope
       return font
     }
     const ascii = this.fontName(props, complex ? 'cs' : 'ascii', script)

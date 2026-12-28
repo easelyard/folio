@@ -46,22 +46,21 @@ function underline(
   x: number,
   y: number,
   w: number,
-  anchor: 'center' | 'top' = 'center',
+  topWeight?: number,
 ) {
   const kind = font.underline
   if (!kind || kind === 'none' || !(w > 0)) return
-  const picture = anchor === 'top'
-  const base = picture ? font.size * 0.05 : Math.max(0.8, font.size * 0.05)
+  const base = topWeight ?? Math.max(0.8, font.size * 0.05)
   const wave = kind === 'wave' || kind === 'wavyDouble' || kind === 'wavyHeavy'
   const double = kind === 'double' || kind === 'wavyDouble'
   const heavy = kind.endsWith('Heavy') || kind === 'thick'
   let weight = base
   if (wave) weight = ((heavy ? 4 : 1) * base) / 3
-  else if (double && !picture) weight /= 2
-  else if (heavy) weight *= picture ? 2 : 1.8
+  else if (double && topWeight === undefined) weight /= 2
+  else if (heavy) weight *= topWeight === undefined ? 1.8 : 2
   const amplitude = kind === 'wavyDouble' ? weight : base
-  // The first rule below a picture starts at the supplied top edge.
-  if (picture) y += weight / 2 + (double ? amplitude : 0)
+  // Shared rules and inline pictures supply the top of the first stroke.
+  if (topWeight !== undefined) y += weight / 2 + (double ? amplitude : 0)
   c.save()
   c.strokeStyle = font.underlineColor ?? font.ink
   c.lineWidth = weight
@@ -94,6 +93,25 @@ function underline(
   }
   c.stroke()
   c.restore()
+}
+
+function paintUnderline(
+  c: CanvasRenderingContext2D,
+  item: Readonly<Item>,
+  font: Font,
+  x = item.x,
+  y = item.y,
+  width = item.width,
+  height = item.height,
+) {
+  const rule = item.underlineRule
+  const frame = item.kind === 'image' ? item.picture?.underline : undefined
+  const top = y + (rule?.top ?? (frame ? height + frame.descent / 2 : height * 0.98))
+  const size = rule?.weight ?? (frame ? font.size * 0.05 : undefined)
+  if (item.underlineSpans) {
+    for (const [start, length] of item.underlineSpans)
+      underline(c, font, x + start, top, length, size)
+  } else underline(c, font, x, top, width, size)
 }
 
 function drawLeaders(
@@ -188,10 +206,7 @@ function drawRun(
     } finally {
       if (scoped) c.restore()
     }
-    if (item.underlineSpans) {
-      for (const [start, length] of item.underlineSpans)
-        underline(c, font, x + start, y + height * 0.98, length)
-    } else if (font.underline) underline(c, font, x, y + height * 0.98, w)
+    if (font.underline) paintUnderline(c, item, font, x, y, w, height)
     if (font.strike) c.fillRect(x, y + 0.55 * height, w, Math.max(0.8, height * 0.05))
   }
 }
@@ -320,12 +335,8 @@ async function draw(
       await diagram(paint, pkg, images, item.fill, theme, item.width, item.height)
     else await images.draw(c, item.fill, w, h, theme)
     c.restore()
-    if (frame?.underline) {
-      // The rule spans the inline advance, including effects. Its top
-      // lies halfway down the reserved descent, outside the bitmap clip.
-      const { font, descent } = frame.underline
-      underline(c, font, item.x, item.y + item.height + descent / 2, item.width, 'top')
-    }
+    // Paint the entire advance, including effects, outside the bitmap clip.
+    if (frame?.underline) paintUnderline(c, item, frame.underline.font)
   }
   async function paintItems(items: Item[], vertical = false, borderOrder?: readonly Side[]) {
     const layers = items.filter(

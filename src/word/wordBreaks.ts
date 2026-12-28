@@ -4,7 +4,7 @@ import type { Item } from './model.js'
 import type { Font } from './styles.js'
 import { east, wordUnits } from './typography.js'
 
-export function plainText(item: Item): item is TextItem {
+export function plainText(item: Item, allowShift = false): item is TextItem {
   return (
     item.kind === 'text' &&
     !item.note &&
@@ -12,7 +12,7 @@ export function plainText(item: Item): item is TextItem {
     (!item.shrink || item.text === ' ') &&
     !item.font.vertical &&
     !item.font.border &&
-    !item.font.shift
+    (allowShift || !item.font.shift)
   )
 }
 

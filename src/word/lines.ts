@@ -1,5 +1,12 @@
 import { bidiScript, positionBidi } from './bidi.js'
-import { characterBorders, runCell, type TextItem } from './characters.js'
+import {
+  ascent,
+  cellHeight,
+  characterBorders,
+  dotsPerPixel,
+  runCell,
+  type TextItem,
+} from './characters.js'
 import { gbCell } from './fontSlots.js'
 import { punctuationMark } from './japanese.js'
 import { positionLine } from './justification.js'
@@ -16,6 +23,92 @@ import {
 import { columnCell } from './vertical.js'
 import { plainText } from './wordBreaks.js'
 
+// Word shares a rule over changes of size and over inline pictures. Raised
+// runs use the least raised baseline. Each lowered baseline starts a new rule.
+function mixedUnderlines(items: Item[], end: number, baseline: number) {
+  const kind = (font: Font) => (font.underline === 'words' ? 'single' : font.underline)
+  const snap = (x: number) => Math.round(x * dotsPerPixel) / dotsPerPixel
+  const wordGap = (item: Item, space: RegExp) =>
+    item.kind === 'text' && item.font.underline === 'words' && space.test(item.text)
+  const fonts = items.map((item) => {
+    if (item.width <= 0) return
+    if (item.kind === 'image') return item.picture?.underline?.font
+    if (plainText(item, true) && !item.field && !item.leader) return item.font
+  })
+  const suppressed = [] as const
+  for (let i = 0; i < items.length; ) {
+    const start = i,
+      first = fonts[i++]
+    if (!first?.underlineScope || !first.underline) continue
+    let mixed = false
+    while (i < items.length) {
+      const next = fonts[i],
+        prev = items[i - 1]
+      if (
+        !next ||
+        next.underlineScope !== first.underlineScope ||
+        kind(next) !== kind(first) ||
+        wordGap(prev, /\s$/u) ||
+        wordGap(items[i], /^\s/u) ||
+        wordUnits(items[i].x - prev.x - prev.width) < 0
+      )
+        break
+      mixed ||=
+        items[i].kind !== items[start].kind ||
+        next.size !== first.size ||
+        next.shift !== first.shift
+      i++
+    }
+    if (!mixed) continue
+    for (let j = start; j < i; ) {
+      const begin = j,
+        lowered = Math.min(0, fonts[j]!.shift)
+      let shift = Infinity,
+        advance = 0,
+        top = 0,
+        weight = 0
+      // Average the contributing cells' offsets and stroke weights by
+      // advance, rounding each metric and then the result in printer dots.
+      while (j < i && Math.min(0, fonts[j]!.shift) === lowered) {
+        const font = fonts[j]!,
+          width = items[j++].width
+        if (font.shift > shift) continue
+        if (font.shift < shift) {
+          advance = top = weight = 0
+          shift = font.shift
+        }
+        advance += width
+        top += width * snap((cellHeight(font) - ascent(font)) / 2)
+        weight += width * snap(font.size * 0.05)
+      }
+      const y = baseline - shift + snap(top / advance)
+      const pen = Math.max(1 / dotsPerPixel, snap(weight / advance))
+      let x = items[begin].x
+      for (let n = begin; n < j; n++) {
+        const item = items[n],
+          font = fonts[n]!
+        item.underlineRule = { top: y - item.y, weight: pen }
+        // Words keep their own measured spans. Color changes split ink
+        // without changing the shared geometry.
+        const next = n + 1 < i ? fonts[n + 1] : undefined
+        if (font.underline !== 'words') {
+          const same =
+            next &&
+            next.underline === font.underline &&
+            (next.underlineColor ?? next.ink) === (font.underlineColor ?? font.ink)
+          if (same && n + 1 < j) {
+            item.underlineSpans = suppressed
+            continue
+          }
+          const right = Math.min(end, same ? items[n + 1].x : item.x + item.width)
+          item.underlineSpans = right > x ? [[x - item.x, right - x]] : suppressed
+        }
+        if (n + 1 < j) x = items[n + 1].x
+      }
+    }
+  }
+}
+
 // Use final positions inside a single line fragment. Automatic script
 // spacing and justification advance the next cell without widening
 // the text or its selection. Paint one rule after its last run.
@@ -23,6 +116,8 @@ function underlineRuns(items: Item[], end: number) {
   const suppressed = [] as const
   const eligible = (item: Item): item is TextItem =>
     plainText(item) &&
+    !item.underlineRule &&
+    item.font.underline !== 'words' &&
     !!item.font.underlineScope &&
     !bidiScript.test(item.text) &&
     item.text !== '\t' &&
@@ -241,8 +336,10 @@ export function finishLine(
     previousAdjusted = adjusted
   }
 
-  if (underlined && !metrics.vertical && (compact.length > 1 || underlineEnd < Infinity))
+  if (underlined && !metrics.vertical && (compact.length > 1 || underlineEnd < Infinity)) {
+    if (!bidi) mixedUnderlines(compact, underlineEnd, baseline)
     underlineRuns(compact, underlineEnd)
+  }
   if (decorated) characterBorders(compact)
   return { items: compact, height, breakHint, baseline }
 }

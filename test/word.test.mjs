@@ -3850,6 +3850,59 @@ test('Word justifies Japanese body and table text across split Western words', a
   }
 })
 
+test('Word shares underlines across raised runs, size changes and picture captions', async (t) => {
+  const page = await openPage(t)
+  const run = (text, extra = '', color = 'FF0000', kind = 'single', size = 24) => `<w:r><w:rPr>
+  <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+  <w:sz w:val="${size}"/><w:u w:val="${kind}" w:color="${color}"/><w:lang w:eastAsia="ja-JP"/>${extra}
+ </w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`
+  const p = (...runs) => `<w:p>${runs.join('')}</w:p>`
+  const sup = '<w:vertAlign w:val="superscript"/>',
+    sub = '<w:vertAlign w:val="subscript"/>'
+  const a = run('AB'),
+    b = run('CD'),
+    raised = run('2', sup)
+  const doc = photoDoc(
+    await bluePhoto(page),
+    [
+      p(run('山'), raised, run('川')),
+      p(a, run('2', sub), b),
+      p(a, run('2', '<w:position w:val="6"/>', '0000FF'), b),
+      p(a, run('X', '', 'FF0000', 'single', 36), b),
+      inlinePhoto('single', false).replace('</w:p>', raised + run('Caption') + '</w:p>'),
+      p(run('AB ', '', 'FF0000', 'words'), run('2', sup, 'FF0000', 'words')),
+    ].join(''),
+  )
+  const { items, rules } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas'),
+      c = canvas.getContext('2d')
+    const rules = []
+    let start
+    c.moveTo = (x) => {
+      start = x
+    }
+    c.lineTo = (x, y) => {
+      if (['#ff0000', '#0000ff'].includes(c.strokeStyle))
+        rules.push({ start, x, y, weight: c.lineWidth, color: c.strokeStyle })
+    }
+    return { items: await file.renderPage(0, canvas), rules }
+  })
+  const [han, left, lower, right, before, blue, after, large, caption, word, alone] = rules
+  assert.equal(rules.length, 11)
+  // Fill both script gaps without changing the raised selection.
+  assert.ok(items[1].y < items[0].y && items[1].x > items[0].x + items[0].width)
+  assert.equal(han.start, items[0].x)
+  assert.ok(Math.abs(han.x - items[2].x - items[2].width) < 0.01)
+  assert.ok(lower.y > left.y && Math.abs(left.y - right.y) < 0.01)
+  assert.equal(blue.color, '#0000ff')
+  assert.ok(Math.abs(blue.y - before.y) < 0.01 && Math.abs(blue.y - after.y) < 0.01)
+  assert.ok(large.weight > han.weight && large.weight < 1.2)
+  // The bitmap's right effect occupies three pixels before the caption.
+  assert.ok(Math.abs(caption.start - han.start) < 0.01)
+  assert.ok(caption.x - caption.start > 99 && Math.abs(caption.weight - han.weight) < 0.01)
+  assert.ok(word.x < alone.start && alone.y < word.y)
+})
+
 test('Word underlines automatic and distributed spacing within one run group', async (t) => {
   const page = await openPage(t)
   const run = (text, u = 'single', color = 'FF0000') => `<w:r><w:rPr>
