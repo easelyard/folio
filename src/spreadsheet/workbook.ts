@@ -407,7 +407,9 @@ export function workbook(pkg: Package, path: string) {
           if (!uncached && xf?.measurable && !numeric && wraps && !excluded) {
             if (resize) {
               hasWrap = true
-              if (!wrapped.consider(index)) canShrink = false
+              // Conditional formatting can still expand the displayed value.
+              const stable = rules.length || !xf.pitch || columnWidth(col) <= 4 ? undefined : cell
+              if (!wrapped.consider(index, stable)) canShrink = false
             }
             if (xf.pitch && xf.baseline) wrappedCells.set(cell, descent)
           }

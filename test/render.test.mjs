@@ -720,6 +720,25 @@ test('worksheet zero suppression and text formats preserve stored values', async
   await page.locator('#jump').click()
   assert.equal(await at(600, 0).textContent(), '31')
 
+  // Large runs of single characters and empty caches cannot wrap.
+  // Leave room to measure labels that can change the row height.
+  const marks = '<c s="1" t="str"><v>☃</v></c><c s="1" t="str"><v/></c>'
+  await open(
+    'marks.xlsx',
+    zipSync({
+      ...bookParts,
+      'xl/styles.xml': strToU8(
+        '<styleSheet><fonts><font><name val="Calibri"/><sz val="11"/></font></fonts><cellXfs><xf/><xf><alignment wrapText="1"/></xf></cellXfs></styleSheet>',
+      ),
+      'xl/worksheets/a.xml': strToU8(`<worksheet><sheetData>
+    <row ht="37.5">${marks.repeat(8192)}</row>
+    <row ht="37.5"><c s="1" t="str"><v>A&#10;B</v></c></row>
+    </sheetData></worksheet>`),
+    }),
+  )
+  assert.equal(await at(0, 0).evaluate((el) => el.style.height), '19px')
+  assert.equal(await at(1, 0).evaluate((el) => el.style.height), '38px')
+
   // Recompute automatic heights beside a vertical merge. Respect
   // the fixed height and include a formatted blank in the row baseline.
   await open(

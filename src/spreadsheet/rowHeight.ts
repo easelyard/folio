@@ -55,13 +55,29 @@ export function columnPitches(
   }
 }
 
+// A plain cached empty value or single printable character cannot
+// wrap. Its line pitch has already contributed to the row floor.
+const single = /^[\p{L}\p{N}\p{S}\p{P}]$/u
+function plainLine(cell: Cell) {
+  return (
+    cell.style?.whiteSpace === 'pre-wrap' &&
+    !cell.numberKind &&
+    !cell.rowSpan &&
+    (!cell.text || single.test(cell.text)) &&
+    !richCells.has(cell) &&
+    !textFormats.has(cell)
+  )
+}
+
 // Checking siblings must not consume later sheets' wrap measurements.
 const limits = { cells: 8192, characters: 1_000_000, runs: 65_536 }
 
 // Resolve merges and style overrides before measuring. Only XLSX supplies
 // floors for cached automatic heights that can also shrink.
 export class WrappedRows {
-  private growth = { ...limits }
+  // Reserve capacity for later sheets, keeping the per-sheet layout
+  // and workbook-wide character and run limits unchanged.
+  private growth = { ...limits, cells: 2 * limits.cells }
   private oriented = { ...limits }
   private rotations: number[] = []
   private siblings = { ...limits }
@@ -80,8 +96,9 @@ export class WrappedRows {
     this.spacing = wrapSpacing(mdw, aliases, limits.runs)
   }
 
-  consider(index: number) {
-    if (!this.growth.cells) return false
+  consider(index: number, stable?: Cell) {
+    if (stable && plainLine(stable)) return true
+    if (!this.growth.cells || this.pending.length >= limits.cells) return false
     this.pending.push(index)
     this.growth.cells--
     return true
@@ -116,7 +133,7 @@ export class WrappedRows {
     const rotations = this.rotations
     this.rotations = []
     if (
-      (!pending.length && !rotations.length) ||
+      (!pending.length && !rotations.length && !reflow?.size) ||
       typeof document === 'undefined' ||
       !document.defaultView ||
       !document.body?.isConnected ||
@@ -141,6 +158,7 @@ export class WrappedRows {
     const lang = document.documentElement.lang
     // Siblings can raise a row's floor but never trigger auto-growth.
     // Drop the entire row from shrink consideration on any missed box.
+    const measured = new Set<number>()
     const wrapCount = pending.length
     if (reflow?.size) {
       const wraps = new Set(pending)
@@ -149,12 +167,17 @@ export class WrappedRows {
         const row = Math.floor(index / this.stride)
         if (
           !reflow.has(row) ||
-          (!cell.text && !textFormats.has(cell)) ||
+          cell.blank ||
           hiddenZeros.has(cell) ||
           wraps.has(index) ||
           !columnWidth(index % this.stride)
         )
           continue
+        if (plainLine(cell)) {
+          measured.add(row)
+          continue
+        }
+        if (!cell.text && !textFormats.has(cell)) continue
         if (!this.siblings.cells) reflow.delete(row)
         else {
           pending.push(index)
@@ -164,7 +187,6 @@ export class WrappedRows {
     }
     const ordinary = pending.length
     if (rotations.length) pending.push(...rotations)
-    const measured = new Set<number>()
     const natural = new Set<number>()
     const widths = [0]
     const boxes: {
@@ -238,12 +260,7 @@ export class WrappedRows {
       if (adjust && source && source !== cell) measuredLabels.set(source, cell)
       const substitute = adjust ? this.spacing(cell) : undefined
       // A single visible character has no internal soft break.
-      if (
-        wrap &&
-        guarded?.has(row) &&
-        !cell.style?.gridTemplateColumns &&
-        !/^[\p{L}\p{N}\p{S}\p{P}]$/u.test(cell.text)
-      )
+      if (wrap && guarded?.has(row) && !cell.style?.gridTemplateColumns && !single.test(cell.text))
         natural.add(row)
       measureBox(box, cell, width)
       if (root === host) {
@@ -257,7 +274,7 @@ export class WrappedRows {
       budget.characters -= cell.text.length
       budget.runs -= runs
     }
-    if (!boxes.length) return
+    if (!boxes.length && !measured.size) return
     try {
       document.body.appendChild(host)
       for (const { row, box, wrap, rotation, substitute, cell } of boxes) {
