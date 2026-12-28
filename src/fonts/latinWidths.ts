@@ -1303,6 +1303,75 @@ const calibriAscii = data.calibriBases.map((letters, cut) => {
   return ascii
 })
 
+// Widths of complete clusters in distributed text. Keep the same
+// four cuts as calibriAscii, with pair kerning disabled.
+const calibriClusters = [
+  'ff',
+  'fi',
+  'fj',
+  'fl',
+  'ft',
+  'ffi',
+  'ffl',
+  'ti',
+  'tt',
+  'fb',
+  'fh',
+  'fk',
+  'ffb',
+  'ffh',
+  'ffj',
+  'ffk',
+  'fft',
+  'tti',
+  'ttf',
+  'tf',
+]
+// prettier-ignore
+const calibriAdvances = [
+  [1195, 1084, 1084, 1084, 1261, 1654, 1654, 1141, 1299, 1690, 1691, 1545, 2261, 2261, 1654, 2115, 1832, 1753, 1867, 1254],
+  [1195, 1084, 1084, 1084, 1252, 1654, 1654, 1141, 1299, 1668, 1667, 1545, 2238, 2237, 1655, 2115, 1823, 1753, 1867, 1254],
+  [1230, 1135, 1135, 1135, 1302, 1718, 1718, 1199, 1344, 1730, 1730, 1613, 2313, 2313, 1718, 2197, 1886, 1832, 1930, 1296],
+  [1230, 1135, 1135, 1135, 1293, 1718, 1718, 1199, 1344, 1713, 1711, 1613, 2296, 2293, 1719, 2197, 1877, 1832, 1930, 1296],
+]
+
+// Prefer an available metric-compatible substitute or a bundled face.
+function calibriFallback(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  return (
+    !bundledFamilies.has(fonts) &&
+    !fonts.has('carlito') &&
+    documentCells(fonts).missingLatin({ ...identity, name: 'Carlito' })
+  )
+}
+
+const calibriProfiles: LatinWidths[] = []
+
+export function missingCalibri(identity: FontIdentity, fonts: ReadonlyMap<string, string>) {
+  if (
+    identity.alias ||
+    identity.embedded ||
+    identity.name.trim().toLowerCase() !== 'calibri' ||
+    !documentCells(fonts).missingLatin(identity) ||
+    !calibriFallback(identity, fonts)
+  )
+    return
+  const cut = Number(identity.bold) * 2 + Number(identity.italic)
+  const existing = calibriProfiles[cut]
+  if (existing) return existing
+  const adjust = pair(pairTable(data.calibriPairs[cut]))
+  return (calibriProfiles[cut] = {
+    em: 2048,
+    ascii: calibriAscii[cut],
+    yen: 1038,
+    symbols: { '·': identity.bold ? 548 : 517 },
+    average: identity.bold ? 1098 : sourceMetrics.Calibri.averageWidth * 2048,
+    ligatures: new Map(calibriClusters.map((t, i) => [t, calibriAdvances[cut][i]])),
+    classicPair: adjust,
+    // Joining ff and tt replaces their internal pair adjustment.
+    substitutePair: (a, b) => (a === b && (a === 0x66 || a === 0x74) ? 0 : adjust(a, b)),
+  })
+}
+
 // Use the known pair adjustments where available, otherwise nominal
 // advances. The substitute's kerning belongs to its own outlines.
 // A registered fallback or a caller-provided CSS subset has priority.
@@ -1318,12 +1387,7 @@ export function missingLatinWidths(
   let row: readonly number[]
   switch (name.trim().toLowerCase()) {
     case 'calibri':
-      if (
-        bundledFamilies.has(fonts) ||
-        fonts.has('carlito') ||
-        !cells.missingLatin({ ...identity, name: 'Carlito' })
-      )
-        return
+      if (!calibriFallback(identity, fonts)) return
       row = calibriAscii[cut]
       break
     case 'arial':

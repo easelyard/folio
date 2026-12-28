@@ -17,7 +17,16 @@ import type { Inline } from './runs.js'
 import { value, twips, type Font } from './styles.js'
 
 const hebrewOrArabic = /[\u0590-\u06ff]/u
-const standardLigatures = new Set([...clusters, ...joinedClusters, 'fﬁ', 'fﬂ'])
+const standardLigatures = new Set([
+  ...clusters,
+  ...joinedClusters,
+  'fft',
+  'tf',
+  'ttf',
+  'tti',
+  'fﬁ',
+  'fﬂ',
+])
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 export const east = /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/u
 // Break Latin compounds at a dash without splitting Asian dash sequences.

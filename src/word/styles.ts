@@ -12,6 +12,7 @@ import {
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
+  missingCalibri,
   missingOfficeWidths,
   wordKernedWidths,
   wordNotoWidths,
@@ -1424,6 +1425,7 @@ export class WordStyles {
       } else if (classic || this.compatibilityMode >= 12)
         widths =
           registered?.widths ??
+          (direct && !resolved.stack ? missingCalibri(identity, direct) : undefined) ??
           retained ??
           fixedWidths ??
           (direct && !resolved.stack && kerning === 'normal'

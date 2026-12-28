@@ -52,6 +52,80 @@ export const calibriPunctuation = [
   ],
 ]
 
+// Calibri pair spacing from rendered two-letter runs at 12 pt.
+// Group nearby advances by ten design units, in the same cut order
+// as the shared letters above.
+// prettier-ignore
+export const calibriPairs: [number,string][][]=[
+  [
+    [-260, "P."], [-250, "P,Y,"], [-240, "Y."], [-220, "W,"], [-210, "T,W.r."], [-200, "F,T.V."],
+    [-190, ".YF."], [-180, "TcTeTor,w,"], [-170, "LYV,v."], [-160, "ATTATaW;Ycv,"],
+    [-150, ",W,Y.T.VAYLTLVPATdTgTqTsY:YAYeYoy,"], [-140, ",V.WPJTzY;Ygf.y."],
+    [-130, ",TT:TmTnTpTrTuYaYdYqf,w."], [-120, "FALWYs"], [-110, "FJT;V;VaYJ"],
+    [-100, "KOKQKvKwVAVcVeVgYz"], [-90, "AVTvTwTxTyVdVoVqVsWAWJWoYmYnYpYrYu"],
+    [-80, ".v.yAWKCKGKyLvLyVJVzWcWe"], [-70, ".wA?LwV:WaWdWqWsYCYGYOYQYvYxkeko"],
+    [-60, "BYD,EfFaOTOXOYTGTJTOTQWmWnWpWrWuXCXGXOXQXvYfYwYyfgkdkqxo"],
+    [-50, "AtBTD.EvEyLGO,QTQYVmVnVpVrVuWgWyXwYjfdfefqkcxcxezdzezq"],
+    [-40, ",t.C.G.f.tAvAyBXDYEeEoFsJAKcKeKoKtLOLQLULtOZPXPaPcPePoReRoTCU.UAUJVyXdXeXoXqXuXyYtZvZwZyaybxfafcfogahykamynyo,oxpxrarssyxaxdxqzczo"],
+    [-30, "AUB,DADXEOEQEaEcEdEqEwFSFcFeFoGYGvGyJ,KUKWKaKdKmKnKpKqKrKuO.OJPZPdPqPsRSRVRYRvRwRyU,VOVQWvXtYiZeZoavbzexfsgthvkumvnvozpzrcrdrergrorqsvttvavgvzyaycygza"],
+    [-20, ".O.Q.UACAGAOAQBABVBWBZBfBtBvBxByCGCOCQDJDTDVDZEAECEGESEtFCFGFOFQFXFdFqGwJ.JXKSKfKsLCLfOAOVOWQVRCRGRORQRTRWSASWSYSvSwSyVCVGWCWGWOWQXSYSZCZGZOZQZdZqataxbfcacoefezfffzgdgegqhthxksmtmxntnxpfsfstsxsztatctdtetotqvcvdvevovqwawcwdwewgwowqwswzxuydyeyoyqysyzzgzszvzwzy"],
+    [-10, "C,DWEZFZGTGVGWGxOxOzPTPVPYQWSJSTSVSXTSVSWSWXXgYZZAZWZYZaZcafawbsbtbvbwbyeteveweygcgohfhwktmfmwnfnwovowoypsptpvpwpyswvsxszfzu"],
+    [10, ",X.A.zA.CJCTPfPtPyQXR.VVfvfwfyqgrwryvfvtvvvwvywfwvwwwyxtyfytyvywyy"],
+    [20, ",A,J.J.gA,AJL,LJg,ggrv"], [30, "QxTT"], [40, "QJ"], [60, "Q;Qg"], [80, "Qj"],
+    [100, "Q,"],
+  ],
+  [
+    [-250, "P."], [-230, "P,"], [-200, "F,T,T.V.W.Y."], [-190, "F.Y,"], [-180, "AY"],
+    [-170, ".YATTaTcTdTeTgToTqV,r."], [-160, ",WLTLYW,"], [-150, ",V,YAVLVTATsYAr,"],
+    [-140, ",T.T.VPJTzYaYcYdYeYgYoYq"], [-130, "LWPAT:v,v."], [-120, ".WA?AWY:Y;Ysw,y,"],
+    [-110, "FAT;V;"], [-100, "FJKOKQKvKwTmTnTpTrTuVaVcVdVeVgVqYmYnYpYrYuf,f.y."],
+    [-90, "KyLULvTvTwTyVAVoVsWAYJYzw."], [-80, ".vAyKCKGLwLyTxVJVzWJWaWcWdWeWgWoWq"],
+    [-70, ".w.yAvLGLOLQV:YvYxkakdkekgkokq"],
+    [-60, "AOAQAUAtBYD,D.EfLCOXQYTJVmVnVpVrVuWmWnWpWrWuXCXGXOXQXvYCYGYwYykc"],
+    [-50, ",tACAGBTBXEvEyO,OTOYQTRTRVTGTOTQUAW;WsWyXwYOYQYfxaxcxdxgxq"],
+    [-40, ".C.G.tBVDTDXDYEaEdEeEgEoEqEwFsJAKWKaKcKdKeKgKoKqKtLtOZPaPcPdPePgPoPqRYReRoTCU,U.XaXdXeXgXoXqXyYtZvZwZybxexhvhykumvmynvnyo,oxpxsyxexozazdzgzq"],
+    [-30, "B,BWBfBtBxByDADJDVECEGEOEQEcEtFSFaFcFdFeFgFmFnFoFpFqFrFuGYGvGyJ,KUO.OJOVPXPZQVRSRWRvRwRySVSYSvVOVQVyWvXtXuYjZobzfcfeozpztatdtgtqvzzczezo"],
+    [-20, ".O.Q.UBABZBvCGCOCQDWDZEAESEmEnEpErEuFCFGFOFQFXGwJ.JXKSKfKmKnKpKrKsKuOAOWQWRCRGRORQSWSwSyUJVCVGWCWGWOWQXSYSYiZCZGZOZQZaZcZdZeZgZqcccoezfafdfgfofqfzhthwhxksmtmwmxntnwnxstsvsxsztctetottxuzszu"],
+    [-10, "C,EZFZGTGVGWGxOxOzPTPVPYSASTSXVSWSWXYZZAZYbsbtbvbwbycacdcecgcqeteveweyfsktovowoypsptpvpwpyswvovsxs"],
+    [10, ",X.A.zA.CJCTPfPtPyQXR.VVfvfwfyrwryvfvtvvvwvyxtyfyt"], [20, ",A,J.JA,AJL,LJrv"],
+    [30, "QxTT"], [50, "QJ"], [60, "Q;"], [80, "Qj"], [100, "Q,"],
+  ],
+  [
+    [-240, "Y,"], [-230, "P.Y."], [-220, "P,"], [-200, "V."], [-190, "T,"],
+    [-180, ".YF,LYTcTeToW.YAr."], [-170, "AYT.W,Yc"], [-160, "ATF.LVTATaV,YeYo"],
+    [-150, "LTTdTgTqYgr,w,"], [-140, ".T.VPATsY:Y;YaYdYqv."], [-130, "Ys"],
+    [-120, ",YFAPJYJv,w.y,y."], [-110, "FJLWTzVAVaVcW;Yzf."],
+    [-100, ",T,V,W.WAVTmTnTpTrTuVeVgVoWAYmYnYpYrYuf,"], [-90, "KOKQKvT:VdVqVsYx"],
+    [-80, "A?AWKCKGKwKyLvLyT;TxV;VJVzWJWcWoXGYCYGYOYQYy"],
+    [-70, ".v.yBYLwOXTJWaWdWeWqWsXCXOXQXvYv"],
+    [-60, ".wAtAyDYEfFaOYQYTGTOTQTvTwTyUAV:VmVnVpVrVuWgWmWnWpWrWuXwXyYfYwkeko"],
+    [-50, ".tAvBXDADXEvEyKtLUXdXqXtYjYtkdkqxcxexo"],
+    [-40, ".C.G.fAUBTBVD,D.EOEQEwJAKcKdKeKfKqLGLOLQLtO,OTOVPXPaPcQTQVRYRoSYTCVGVOVQWyXeXoXuZvZwZyaybxfcfdfefgfqgahykcmynyoxpxraxdxqzczdzezozq"],
+    [-30, ",tAOAQBWDTDVECEGEaEdEeEoEqEtFSFeGYGvGyKUKaKoLfO.OAOZPZPePoReSyU.UJVCVyWCYSYiZCZGZOZQZeZoavexfafohvmvnvo,rcsvsytcvaxayaycza"],
+    [-20, ".O.Q.UACAGB,BABZBfBtBvBxByCGCOCQDJDWDZEAESEcFCFGFOFQFXFcFdFoFqFsGwGxJ,J.JXKSKWKmKnKpKrKsKuLCOJOWPdPqPsQWRCRGRORQRSRTRVRWRvRwRySASTSVSWSXSvSwU,VSWGWOWQWXWvXSZcZdZqatawaxbzefeyezfsfzgcgdgegogqgththwhxkakskumtmwmxntnwnxozpzrdrergrorqrssfstsxsztatdtetotqttvcvdvevgvovqvzwawcwdwewgwowqxsxuydyeygyoyqzszvzwzy"],
+    [-10, "C,EZFZGTGVGWOxOzPTPVPYSJTSWSXgYZZAZWZYZaafbfbsbtbvbwbycacoetevewhfktmfnfovoypfpsptpvpwpyswvswswzysyzzfzgzu"],
+    [10, ".zCTR.VVfwfyqgrwryvfvtwfwtwwyfytywyy"],
+    [20, ",X.A.gA,A.CJPfPtPyQxTTfvggrvvvvwvywvwyyv"], [30, ",AAJL,LJQJg,"], [40, ",J.J"],
+    [60, "Q;Qg"], [80, "Qj"], [100, "Q,"],
+  ],
+  [
+    [-210, "P.Y."], [-200, "P,Y,"], [-190, "V."], [-180, "AYLYT,W."], [-170, ".YT.YA"],
+    [-160, "ATF,LTLVV,YcYeYo"], [-150, "F.TaTcTdTeTgToTqYaYdYgYqr."], [-140, ",YAVTA"],
+    [-130, ",T.T.VTsW,Ysr,"], [-120, ",V,WLWPAY:Y;v."], [-110, "A?PJVc"],
+    [-100, "AWFATzVAVaVdVeVgVqWAYJYmYnYpYrYuYzv,w,y,y."], [-90, "FJKOKQKvKyT:Vof.w."],
+    [-80, ".WAyKCKGKwLULvLwLyT;V;VJVsWJWcWeWoYx"],
+    [-70, ".vAtAvBYTmTnTpTrTuVzWaWdWgWqXCXGXOXQXvYCYGYvYyf,"],
+    [-60, ".w.yAUDYLCLGLOLQOXOYQYTJTwTxTyUAV:XwXyYOYQYfYwkckeko"],
+    [-50, ".tAGAOAQBTBXD,D.DXEvEwEyKaKdKgKqKtTvVmVnVpVrVuWsXtYtexkakdkgkqxc"],
+    [-40, ",t.C.GACBVBWDADTECEOEQEaEdEeEfEgEoEqJAKcKeKoLtO,OTOVPXQTQVRTRVRYRoSYTGTOTQVOVQW;WmWnWpWrWuWyXaXdXeXgXoXqXuYjZvZwZybxoxpxxaxdxexgxoxq"],
+    [-30, "B,BxDVEGEcEtFcFeFoFsGYKUO.OAOZPaPcPdPePgPoPqReSVSvSyTCU,VCVGYiZCZOZQZeZobzhvhykumvmynvnyo,pzsyzazczdzgzozq"],
+    [-20, ".O.Q.UBABZBfBtBvByCGCOCQDJDWEAESFCFGFOFQFSFXFaFdFgFmFnFpFqFrFuGvGwGxGyJ,J.JXKSKWKfKsOJOWPZQWRCRGRORQRSRWRvRwRySTSWSXSwU.UJVSVyWCWGWOWQWvXSYSZGZaZcZdZgZqcacccdcecgcocqeveweyezfafcfdfefgfofqhthwhxksmtmwmxntnwnxoyozstsvsxsztatctdtetgtotqvzxuzezu"],
+    [-10, "C,DZEZEmEnEpErEuFZGTGVGWKmKnKpKrKuOxOzPVPYSAWSWXYZZAZWZYbsbtbvbwbyetfzktovowpsptpvpwpyswtttxvovsxszs"],
+    [10, ".zCTR.SJVVfwrwryvtwvwwwyytyvyw"], [20, ",X.AA,A.CJPfPtPyQxfffvfyrvvfvvvwvyyf"],
+    [30, ",A.JAJL,TT"], [40, ",JLJQJ"], [60, "Q;"], [80, "Qj"], [100, "Q,"],
+  ],
+]
+
 // Printable ASCII from space to tilde. Arial shares each weight's
 // widths with its italic. Times uses all four cuts in the order above.
 // prettier-ignore

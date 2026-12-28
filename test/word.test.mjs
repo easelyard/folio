@@ -4294,6 +4294,34 @@ test('Word distributes letters across run boundaries after automatic script spac
   assert.ok(Math.abs((lines[6][0].x - lines[0][0].x) * 0.75 - 78.5) < 0.05)
 })
 
+test('Word keeps Calibri substitutions together in distributed text', async (t) => {
+  const page = await openPage(t)
+  const row = (text, mode = 'standard') => `<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>
+    <w:sz w:val="24"/><w:kern w:val="2"/><w14:ligatures w14:val="${mode}"/>
+    </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const file = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:useFELayout/><w:balanceSingleByteDoubleByteWidth/>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="${ns}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+    <w:body>${row('office.')}${row('fi')}${row('fi', 'none')}${row('fftf')}${row('tti')}
+    <w:sectPr><w:pgSz w:w="4700" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, file, renderPages, { bundledFonts: false })
+  const rows = textLines(items)
+  assert.deepEqual(
+    rows.map((line) => line.map((item) => item.text)),
+    [['o', 'ffi', 'c', 'e', '.'], ['fi'], ['f', 'i'], ['fft', 'f'], ['tti']],
+  )
+  // A single cluster occupies the center of the 163 pt text area.
+  assert.ok(Math.abs(rows[1][0].x * 0.75 - 114.3) < 0.1)
+})
+
 test('Word distributes shaped Latin clusters without splitting ligatures or accents', async (t) => {
   const page = await openPage(t)
   // Simulate an installed cut with three standard ligatures and a
