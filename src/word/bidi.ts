@@ -1,12 +1,11 @@
-import { arabicJoin } from '../fonts/arialBidi.js'
+import { bidiScript, joinedForms, browserOrder } from '../render/bidi.js'
 import type { TextItem } from './characters.js'
 import type { Item } from './model.js'
 import type { Font } from './styles.js'
 import type { WordMeasure } from './typography.js'
 import { bidiWord, plainText } from './wordBreaks.js'
 
-export const bidiScript =
-  /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
+export { bidiScript }
 
 // Keep the contextual forms across formatting changes without adding
 // either joiner to the document text or to selection offsets.
@@ -22,19 +21,17 @@ export function joinRuns(
     previous.field ||
     previous.ruby ||
     previous.font.spacing ||
-    previous.font.rtl !== font.rtl ||
-    !arabicJoin(previous.text, text)
+    previous.font.rtl !== font.rtl
   )
     return
-  // A lam-alef ligature inherits the lam's ink, even across a
-  // color change. Keep the whole cluster in one selection box.
-  const ligature =
-    previous.text.endsWith('\u0644') &&
-    /^[\u0622\u0623\u0625\u0627](?!\p{M})/u.test(text) &&
-    previous.font.face === font.face &&
-    previous.font.widthScale === font.widthScale
-  const left = (previous.joinedText ?? previous.text) + (ligature ? text[0] : '\u200d')
-  const right = ligature ? text.slice(1) : '\u200d' + text
+  const joined = joinedForms(
+    previous.text,
+    text,
+    previous.font.face === font.face && previous.font.widthScale === font.widthScale,
+    previous.joinedText,
+  )
+  if (!joined) return
+  const { left, right, ligature } = joined
   const before = measurement.joinedAdvance(left, previous.font) - previous.width
   const after = right ? measurement.joinedAdvance(right, font) : 0
   return { left, right, before, after, ligature, adjustment: before + after - length }
@@ -86,36 +83,23 @@ function nativeOrder(words: TextItem[], rtl: boolean, measurement?: WordMeasure)
   if (size > 4096) return
   const root = measurement.bidiRoot(128 + size + words.length * 8)
   if (!root) return
-  const line = document.createElement('div')
-  try {
-    line.style.cssText =
-      'all:initial;display:block;width:max-content;white-space:pre;writing-mode:horizontal-tb;unicode-bidi:isolate;font:16px monospace'
-    line.style.direction = rtl ? 'rtl' : 'ltr'
-    const cells = words.map((item, i) => {
-      const span = document.createElement('span')
-      span.textContent = item.text
-      line.appendChild(span)
-      const gap = i ? item.x - words[i - 1].x - words[i - 1].width : 0
-      return { span, item, gap, x: 0 }
-    })
-    root.appendChild(line)
-    const edge = line.getBoundingClientRect()
-    if (!edge.width || !edge.height) return
-    for (const cell of cells) cell.x = cell.span.getBoundingClientRect().left
-    let x = words[0].x
-    cells.sort((a, b) => a.x - b.x)
-    for (const { item, gap } of cells) {
-      const ch = item.text.match(/[\p{L}\p{N}]/u)?.[0]
-      item.rtl = ch ? bidiScript.test(ch) && !/\p{N}/u.test(ch) : rtl
-      item.x = x + (rtl ? 0 : gap)
-      x += gap + item.width
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    line.remove()
+  const order = browserOrder(
+    words.map((word) => word.text),
+    rtl,
+    root,
+  )
+  if (!order) return
+  const gaps = words.map((item, i) => (i ? item.x - words[i - 1].x - words[i - 1].width : 0))
+  let x = words[0].x
+  for (const i of order) {
+    const item = words[i],
+      gap = gaps[i]
+    const ch = item.text.match(/[\p{L}\p{N}]/u)?.[0]
+    item.rtl = ch ? bidiScript.test(ch) && !/\p{N}/u.test(ch) : rtl
+    item.x = x + (rtl ? 0 : gap)
+    x += gap + item.width
   }
+  return true
 }
 
 // A style change interrupts Canvas shaping. Resolve the boundaries of
