@@ -712,6 +712,11 @@ export function lineBuilder(
       !style.bidi &&
       (font.japanese || font.chinese) &&
       (!legacy || (punctuationSpacing && unspaced))
+    // A measured cell already includes any simulated bold unit.
+    const cellWidth =
+      font.japanese && profile?.extra
+        ? measurement.fixedAdvance(font)
+        : (font.size + font.spacing) * font.widthScale
     const fullMark =
       !font.latinOnly &&
       (compress || japaneseText) &&
@@ -719,7 +724,7 @@ export function lineBuilder(
       length > 0 &&
       !font.shift &&
       (japaneseText ? bearingSide(text, font) : trailingMark.test(text)) &&
-      Math.abs(length - (font.size + font.spacing) * font.widthScale) < 1 / 64
+      Math.abs(length - cellWidth) < 1 / 64
     if (
       japaneseText &&
       font.fixedJapanese &&
@@ -730,7 +735,13 @@ export function lineBuilder(
         (!punctuationSpacing && font.markScript && /^[”’]$/u.test(text)))
     )
       length = measurement.fixedAdvance(font)
-    const bearing = fullMark ? length / 2 : 0
+    // The simulated weight belongs to the Japanese cell before
+    // dividing it between the ink and the compressible bearing.
+    const boldAdvance =
+      horizontal && length > 0 && !profile
+        ? measurement.boldAdvance(text, original, !!japaneseRun)
+        : 0
+    const bearing = fullMark ? (length + (font.japanese ? boldAdvance : 0)) / 2 : 0
     let shrink = japaneseText ? bearing : Math.min(bearing, (font.size * font.widthScale) / 2)
     if (!punctuationSpacing) shrink = 0
     const edge = rules.lineEnd(text, font, next, shrink)
@@ -745,10 +756,6 @@ export function lineBuilder(
       priorFont &&
       priorFont.kerning !== 'none'
         ? pairReduction(prev, text, bearing, font)
-        : 0
-    const boldAdvance =
-      horizontal && length > 0 && !profile
-        ? measurement.boldAdvance(text, original, !!japaneseRun)
         : 0
     length += boldAdvance * text.length
     const mandatory = Math.abs(pair)

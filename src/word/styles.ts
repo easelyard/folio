@@ -1010,9 +1010,10 @@ export class WordStyles {
     // The language also selects hanging marks without compression.
     if (this.useFELayout && !latinOnly && (asian.chinese || asian.japanese)) {
       asian.markScript = script
-      // With the implicit modern run defaults Word trims the advance
-      // without moving the punctuation ink relative to the text cell.
-      asian.keepMarkOrigin = this.compatibilityMode >= 15 && !this.authoredRunDefaults
+      // Japanese punctuation moves with its trimmed bearing even
+      // when the document has no explicit run defaults.
+      asian.keepMarkOrigin =
+        !asian.japanese && this.compatibilityMode >= 15 && !this.authoredRunDefaults
     }
     if (registered) return { latin, asian, slot }
     const fallback = regionalFace(family, latinOnly)
