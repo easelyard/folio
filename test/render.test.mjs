@@ -1041,7 +1041,11 @@ test('DrawingML preserves packaged previews for missing SVG artwork', async (t) 
     'ppt/slides/preview.png': Buffer.from(green, 'base64'),
     'ppt/slides/broken.png': Buffer.from(green, 'base64').subarray(0, 24),
     'ppt/slides/used.svg': vector('<use xlink:href="#badge"/>'),
-    'ppt/slides/unused.svg': vector(''),
+    // Neither invisible graphics nor empty labels require a preview.
+    'ppt/slides/unused.svg': vector(`<style>.off{display:none}</style>
+      <g display="none"><use href="#badge"/><rect width="100" height="100" fill="red"/></g>
+      <image class="off" width="100" height="100" href="data:image/png;base64,${green}"/>
+      <g opacity="0"><use href="#badge"/></g><text writing-mode="tb-rl"/>`),
     'ppt/slides/large.svg': strToU8(
       '<svg xmlns="http://www.w3.org/2000/svg" width="8000" height="100"><rect x="5000" width="3000" height="100" fill="red"/></svg>',
     ),
