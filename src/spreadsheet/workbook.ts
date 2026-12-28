@@ -83,6 +83,15 @@ function richString(node: NodeRef, book: ReturnType<typeof styles>) {
   return { text, runs, measurable, up: up || undefined, down: down || undefined }
 }
 
+// Keep the pane element out of the closure shared by the live sheet
+// callbacks. A single captured element retains the whole worksheet DOM.
+function frozen(pane: NodeRef, key: string, limit: number) {
+  const value = num(pane, key)
+  return ['frozen', 'frozenSplit'].includes(attr(pane, 'state') ?? '') && Number.isInteger(value)
+    ? Math.max(0, Math.min(limit, value))
+    : 0
+}
+
 export function workbook(pkg: Package, path: string) {
   const book = pkg.xml(path)
   const part = (type: string) => pkg.xml(pkg.link(path, type))
@@ -494,17 +503,12 @@ export function workbook(pkg: Package, path: string) {
     columns = media.columns
     budget = media.budget
     const pane = get(view, 'pane')
-    const frozen = (name: string, limit: number) =>
-      ['frozen', 'frozenSplit'].includes(attr(pane, 'state') ?? '') &&
-      Number.isInteger(num(pane, name))
-        ? Math.max(0, Math.min(limit, num(pane, name)))
-        : 0
     sheets.push({
       name,
       rows: Math.max(1, rows),
       columns: Math.max(1, columns),
-      frozenRows: frozen('ySplit', rows),
-      frozenColumns: frozen('xSplit', columns),
+      frozenRows: frozen(pane, 'ySplit', rows),
+      frozenColumns: frozen(pane, 'xSplit', columns),
       rightToLeft,
       showGridLines:
         root.localName !== 'chartsheet' &&
