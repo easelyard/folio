@@ -7,6 +7,7 @@ import {
   fitColumnText,
   measureBox,
   orientedSize,
+  richCells,
   rotationAxes,
   paintCellText,
   sheetMetrics,
@@ -97,9 +98,18 @@ export function sheetLayout() {
   }
 }
 
-export function contentWidth(cell: Cell, text = cell.text) {
+export function contentWidth(cell: Cell, rotation = 0) {
   const { inset, width } = cellMetrics(cell)
-  return inset + width(text)
+  const advance = width(cell.text)
+  if (!rotation) return inset + advance
+  // The same projection as column AutoFit, without a live layout
+  // probe for each offscreen label bordering a visible gap.
+  const { cos, sin } = rotationAxes(rotation)
+  let pitch = parseFloat(cell.style?.lineHeight ?? '') || 0
+  for (const run of richCells.get(cell) ?? [])
+    if (run.style.lineHeight?.endsWith('px'))
+      pitch = Math.max(pitch, parseFloat(run.style.lineHeight))
+  return inset + advance * cos + pitch * sin
 }
 
 // General has eleven positions including the decimal point. The leading

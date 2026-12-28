@@ -55,9 +55,11 @@ export function textOverflow(
   frozen: number,
   occupied: number,
   cell?: Cell,
+  rotation?: number,
 ) {
   if (
     !cell?.text ||
+    rotation === 255 ||
     cell.numberKind ||
     cell.colSpan ||
     cell.rowSpan ||
@@ -67,7 +69,7 @@ export function textOverflow(
     return
   const align = cell.style?.textAlign || 'left'
   if (!['left', 'right', 'center'].includes(align)) return
-  const extra = contentWidth(cell) - (cols[col + 1] - cols[col])
+  const extra = contentWidth(cell, rotation) - (cols[col + 1] - cols[col])
   if (extra <= 0.5) return
   const need = Math.ceil(align === 'center' ? extra / 2 : extra)
   const start = col < frozen ? 0 : frozen
@@ -85,6 +87,6 @@ export function textOverflow(
   }
   let left = align === 'left' ? 0 : Math.min(room(-1), Math.max(0, cols[col] - occupied))
   let right = align === 'right' ? 0 : room(1)
-  if (align === 'center') left = right = Math.min(left, right)
+  if (!rotation && align === 'center') left = right = Math.min(left, right)
   if (left || right) return { left, right, align }
 }

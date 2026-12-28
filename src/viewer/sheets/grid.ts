@@ -152,8 +152,9 @@ export function sheetReader(
           h = bottom - rows[row]
         const rotation = data && cellRotations.get(data)
         const fit = fittedLabel(data, w)
-        const spill =
-          rotation || fit ? undefined : textOverflow(sheet, row, col, cols, fx, occupied, data)
+        const spill = fit
+          ? undefined
+          : textOverflow(sheet, row, col, cols, fx, occupied, data, rotation)
         if (spill) occupied = cols[col + 1] + spill.right
         if (
           col >= fx &&
@@ -179,12 +180,21 @@ export function sheetReader(
         let label: HTMLElement = el
         if (rotation && data) label = orientLabel(el, rotation, w, h, data, diagonals)
         else if (fit?.scale) label = scaledLabel(el, fit.scale)
-        else if (spill) {
-          label = document.createElement('span')
-          label.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
-          label.style.justifyContent = spill.align
+        if (spill) {
+          const clip = document.createElement('span')
+          clip.style.margin = `0 ${-spill.right}px 0 ${-spill.left}px`
+          if (rotation) {
+            // Keep projected text aligned to the source column, even when
+            // only one side of a centered label has room to spill.
+            clip.style.gridTemplate = `100% / ${spill.left}px minmax(0,1fr) ${spill.right}px`
+            label.style.gridColumn = '2'
+            clip.append(label)
+          } else {
+            clip.style.justifyContent = spill.align
+            label = clip
+          }
           el.classList.add('spill')
-          el.replaceChildren(label)
+          el.replaceChildren(clip)
         }
         paintCellText(label, data, fit?.text ?? visibleValue(data, fit?.scale ? Infinity : w, el))
         if (!rotation && !fit?.scale && data?.text) fitLeading(label, data.style, h)
