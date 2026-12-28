@@ -281,6 +281,11 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
     const flow = kind === 'waterfall'
     const tree = kind === 'treemap'
     const funnel = kind === 'funnel'
+    const names = flow
+      ? ['Start', 'Cost', 'Total']
+      : tree
+        ? ['East', 'West', 'North', 'South', 'Hill', 'Bay', 'Lake', 'Park']
+        : ['East', 'West']
     const labels =
       '<plot:dataLabels><plot:visibility value="1"/><plot:dataLabelHidden idx="1"/></plot:dataLabels>'
     const tag = flow ? 'fmtOvr' : 'dataPt'
@@ -295,7 +300,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
         ...files,
         'plot.xml':
           strToU8(`<plot:chartSpace ${ns} fallbackImg="backup" featureList="mp"><plot:chartData><plot:data id="4">
-    <plot:strDim type="cat">${level(flow ? ['Start', 'Cost', 'Total'] : ['East', 'West'])}</plot:strDim>
+    <plot:strDim type="cat">${level(names)}</plot:strDim>
     <plot:numDim type="${tree ? 'size' : 'val'}">${data}</plot:numDim></plot:data></plot:chartData>
     <plot:chart><plot:title><plot:tx><plot:txData><plot:v>Harbor</plot:v></plot:txData></plot:tx>${flow ? '<plot:txPr><a:p><a:pPr><a:defRPr/></a:pPr><a:r><a:rPr sz="1350"/></a:r></a:p></plot:txPr>' : ''}<plot:offset left="0.125" top="0"/></plot:title>
      <plot:plotArea><plot:plotAreaRegion><plot:series layoutId="sunburst" hidden="1"/>
@@ -325,7 +330,7 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   const cases = [
     sample(deck, 'waterfall', values),
     sample(book, 'funnel', '<plot:f>_xlchart.v1.5</plot:f>'),
-    sample(word, 'treemap', level([6, 3])),
+    sample(word, 'treemap', level([25, 19, 12, 10, 8, 7, 6, 5])),
     sample(word, 'sunburst', level([1, 2])),
     sample(deck, 'waterfall', level([6, null, 4]), image.subarray(0, 20)),
   ]
@@ -391,7 +396,10 @@ test('ChartEx paints a live plot or one usable packaged preview across Office ho
   assert.ok(Math.abs(wide.left + wide.right - narrow.left - narrow.right) <= 2)
   assert.ok(Math.abs(wide.right - wide.left - 2 * (narrow.right - narrow.left)) < 4)
   assert.ok(tree.text.includes('East') && tree.text.includes('West'))
-  assert.ok(Math.abs(tree.boxes[0].area / tree.boxes[1].area - 2) < 0.1)
+  // The two largest leaves take a full column each. The next pair share one.
+  const [east, west, north] = tree.boxes
+  assert.ok(Math.abs(east.area / west.area - 25 / 19) < 0.1)
+  assert.ok(Math.abs(east.bottom - west.bottom) <= 1 && north.bottom < west.bottom)
   for (const { boxes, text } of saved) {
     assert.deepEqual(text, [])
     assert.ok(boxes[3].area > 50000)

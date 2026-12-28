@@ -6,8 +6,9 @@ type Point = Extended['points'][number]
 type Tile = { weight: number; name: string; children: Map<string, Tile>; points: Point[] }
 type Box = { x: number; y: number; w: number; h: number }
 
-// Split each level into strips. Add a tile while doing so improves the
-// worst aspect ratio. The first and last weights bound that ratio.
+// Split each level into strips. Measure the worst departure of width /
+// height from one. Keep that order for both rows and columns, since
+// swapping the ratio also changes when the strip should end.
 function tile<T>(
   items: T[],
   weight: (item: T) => number,
@@ -21,19 +22,25 @@ function tile<T>(
     const column = w >= h
     const side = column ? h : w
     const first = weight(items[i])
-    const factor = (side * total) / (column ? w : h)
+    const length = column ? w : h
     let sum = 0,
       stop = i,
       score = Infinity
     for (; stop < items.length; stop++) {
       const last = weight(items[stop])
       const next = sum + last
-      const ratio = Math.max((first * factor) / (next * next), (next * next) / (last * factor))
-      if (ratio > score) break
-      score = ratio
+      // Sorted weights put the widest and narrowest tiles at the ends.
+      const span = length * (next / total)
+      const firstSide = side * (first / next)
+      const lastSide = side * (last / next)
+      const narrow = column ? span / firstSide : lastSide / span
+      const wide = column ? span / lastSide : firstSide / span
+      const error = Math.max(1 - narrow, wide - 1)
+      if (error > score) break
+      score = error
       sum = next
     }
-    const span = (column ? w : h) * Math.min(1, sum / total)
+    const span = length * Math.min(1, sum / total)
     let edge = 0
     for (; i < stop; i++) {
       const u = items[i]
