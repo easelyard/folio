@@ -673,13 +673,23 @@ function bidiUnits(text: string, cut: Cut) {
     else if (n >= 32 && n <= 126 && !/[a-z]/i.test(c) && cut.ascii[n - 32] !== undefined)
       sum += cut.ascii[n - 32]
     else return
-    if (pairs && last)
-      sum += pairs(
+    if (pairs && last) {
+      let delta = pairs(
         last,
         c,
         Number(before) * 2 + Number(after),
         n < 0x0600 ? (cut.hebrewWeight ?? weight) : weight,
       )
+      // In Calibri the next joining form can suppress this pair or
+      // extend the initial beh or yeh after a reh- or waw-shaped letter.
+      if (pairs === calibriPairs && after && /[رزؤو]/u.test(last)) {
+        const final = !joinsFollowing(text[i + 2])
+        if (final && /[ئىي]/u.test(next) && /[ئبتثفقلنىي]/u.test(c)) delta = 0
+        else if ((c === 'ب' || c === 'ي') && (final ? /[جحخعغ]/u.test(next) : next === 'ه'))
+          delta += [190, 212, 178][weight] * (final && c === 'ي' ? 2 : 1)
+      }
+      sum += delta
+    }
     last = c
     before = previous
     previous = after
