@@ -3105,6 +3105,45 @@ test('Word keeps Cambria Cyrillic advances and quotation pairs in each cut', asy
   }
 })
 
+test('Word tightens interword spaces on a justified right-to-left line', async (t) => {
+  const page = await openPage(t)
+  const prefix = 'יום חדש בעיר ליד הים הכחול'
+  const p = (text, align, rtl = true) => `<w:p><w:pPr><w:bidi/><w:jc w:val="${align}"/></w:pPr>
+   <w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>
+   <w:sz w:val="24"/><w:szCs w:val="24"/>${rtl ? '<w:rtl/>' : ''}</w:rPr>
+   <w:t>${text}</w:t></w:r></w:p>`
+  const doc = (body, width) =>
+    zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${body}
+    <w:sectPr><w:pgSz w:w="${width + 1440}" w:h="15840"/>
+    <w:pgMar w:left="720" w:right="720"/></w:sectPr></w:body></w:document>`),
+    })
+  // Allow two points less than the natural width in the current face.
+  const [[measure]] = await render(page, doc(p(prefix, 'left'), 9000))
+  const width = Math.round(measure.width * 15) - 40
+  const text = prefix + ' היום'
+  const [items] = await render(
+    page,
+    doc(p(text, 'both') + p(text, 'left') + p(text, 'both', false), width),
+  )
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [
+    prefix + ' ',
+    'היום',
+    'יום חדש בעיר ליד הים ',
+    'הכחול היום',
+    'יום חדש בעיר ליד הים ',
+    'הכחול היום',
+  ])
+  const first = lines[0]
+  assert.ok(first[0].x > first.at(-1).x)
+  assert.ok(Math.abs(first[0].x + first[0].width - 48 - width / 15) < 0.05)
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

@@ -83,6 +83,8 @@ export function wholeWordStart(
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
 // Hyphens and slashes still give the following fragment a break opportunity.
 export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,…;:!?'‘’“”"()/‑-]+$/u
+// Plain Hebrew and Arabic words can use the same interword fit.
+export const bidiWord = /^(?=\p{L}[\p{L}\p{M}]*$)[\p{Script=Arabic}\p{Script=Hebrew}\p{M}]+$/u
 // Greek words in proportional faces have the same interword
 // spacing opportunities as Latin words on justified lines.
 export const greekWord = /^\p{Script=Greek}+$/u
@@ -119,9 +121,11 @@ export function fitInterwordSpaces(
   kern = 0,
   end?: number,
   hanging = 0,
+  bidi = false,
 ) {
-  if (!interwordToken(next)) return
-  let letters = /[\p{Script=Latin}\p{Script=Greek}]/u.test(next)
+  const token = bidi ? (text: string) => bidiWord.test(text) : interwordToken
+  if (!token(next)) return
+  let letters = bidi || /[\p{Script=Latin}\p{Script=Greek}]/u.test(next)
   let available = 0
   let word = false
   let boundary = 0,
@@ -159,7 +163,7 @@ export function fitInterwordSpaces(
       available += allowance(item)
       word = false
     } else {
-      if (!interwordToken(item.text)) return
+      if (!token(item.text)) return
       // A suffix split across runs has the same break after a hyphen
       // or slash as one supplied in a single text run.
       if (end !== undefined && /[-/]$/.test(item.text)) boundary = -1

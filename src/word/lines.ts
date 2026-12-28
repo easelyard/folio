@@ -129,7 +129,7 @@ export function finishLine(
     !metrics.vertical &&
     (rtlWidth !== undefined ||
       items.some((item) => item.kind === 'text' && (item.font.rtl || bidiScript.test(item.text))))
-  if (bidi) positionBidi(items, rtlWidth, marker, measurement)
+  if (bidi) positionBidi(items, visible, rtlWidth, marker, measurement)
   // Coalesce contiguous fragments with identical typography. Preserve real
   // spaces; gaps introduced by justification or tabs remain positional.
   const compact: Item[] = []

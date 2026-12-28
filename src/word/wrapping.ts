@@ -22,6 +22,7 @@ import {
 } from './japanese.js'
 import { finishLine } from './lines.js'
 import {
+  bidiWord,
   fitInterwordSpaces,
   latinToken,
   interwordToken,
@@ -970,6 +971,19 @@ export function lineBuilder(
       else if (prev.font.face !== font.face || prev.font.widthScale !== font.widthScale)
         numberStart = -1
     } else numberStart = -1
+    // An implicit right-to-left word in an opposing run keeps its
+    // following separator in the fit until the line breaks.
+    const bidiSpace =
+      rtl &&
+      !font.rtl &&
+      !tabField &&
+      !field &&
+      !note &&
+      next === ' ' &&
+      style.wrapping.bidiWords &&
+      bidiWord.test(text)
+        ? measurement.advance(' ', font)
+        : 0
     // A trailing space can affect the last letter or punctuation
     // advance even when the space itself falls outside the measure.
     const trailingPair =
@@ -989,7 +1003,7 @@ export function lineBuilder(
     const precedingAdvance = () => ((gap || kern) && cursor.items.at(-1) === prev ? gap + kern : 0)
     const exceedsWidth = () => {
       const position =
-        cursor.x + precedingAdvance() + length + trailingPair + (joined ? 0 : 2 * pad)
+        cursor.x + precedingAdvance() + length + trailingPair + bidiSpace + (joined ? 0 : 2 * pad)
       const projected = position + cursor.provisional + (options.provisional ?? 0)
       const need = projected - end
       if (need <= 0) return false
@@ -1137,6 +1151,7 @@ export function lineBuilder(
       !japanese &&
       font.widthScale === 1 &&
       prior === ' '
+    const bidi = plain && style.wrapping.bidiWords && align === 'both' && bidiWord.test(text)
     const latin = ordinary && !japanese && interwordToken(text)
     // A mixed line already compared both breaks. A second plain
     // Latin fit would ignore the cost of expanding the shorter line.
@@ -1144,9 +1159,10 @@ export function lineBuilder(
       !afterPrefix &&
       (align === 'both' || distributeWords) &&
       (punctuation ||
+        bidi ||
         latin ||
         (ordinary && japanese && (prior === ' ' || /\p{Script=Latin}/u.test(prior))))
-    const excess = cursor.x + length + kern - end
+    const excess = cursor.x + length + kern + bidiSpace - end
     let overhang: number | undefined
     // Classic Korean and Japanese runs allow Western punctuation
     // to hang even with tracking or explicit letter wrapping.
@@ -1182,8 +1198,11 @@ export function lineBuilder(
           kern,
           // A quoted word can already have failed the shorter-line
           // comparison above. Retain that comparison on the space-only retry.
-          latin || (ordinary && japanese && mixedWords && prior === ' ') ? end : undefined,
+          bidi || latin || (ordinary && japanese && mixedWords && prior === ' ')
+            ? end - bidiSpace
+            : undefined,
           hanging,
+          bidi,
         )
       // A detached Western stop that crosses a justified grid line
       // can hang before the interword spaces have to contract.

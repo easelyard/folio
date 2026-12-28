@@ -282,6 +282,7 @@ export function paragraphStyle(
         (styles.compatibilityMode >= 12 || (classicJapanese && styles.useFELayout)) &&
         !wordWrap,
       wrapWords,
+      bidiWords: !styles.legacy && !marker && body && wordWrap && styles.compatibilityMode >= 15,
       compressSpaces,
       strictBreaks: styles.strictBreaks,
       balanceWidths: styles.balanceWidths,

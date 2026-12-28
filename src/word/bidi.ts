@@ -2,6 +2,7 @@ import type { TextItem } from './characters.js'
 import type { Item } from './model.js'
 import type { Font } from './styles.js'
 import type { WordMeasure } from './typography.js'
+import { bidiWord } from './wordBreaks.js'
 
 export const bidiScript =
   /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
@@ -123,6 +124,7 @@ function words(items: Item[], start: number, end: number, rtl: boolean) {
 // label or drawing separates groups and follows the paragraph instead.
 export function positionBidi(
   items: Item[],
+  visible: number,
   width?: number,
   marker?: Font,
   measurement?: WordMeasure,
@@ -142,8 +144,26 @@ export function positionBidi(
       const next = items[i]
       if (!text(next) || next.font.rtl !== rtl) break
       multiple ||=
-        next.font !== first.font || Math.abs(items[i - 1].x + items[i - 1].width - next.x) > 0.001
+        !!next.shrink ||
+        next.font !== first.font ||
+        Math.abs(items[i - 1].x + items[i - 1].width - next.x) > 0.001
       i++
+    }
+    // A soft wrap leaves the separator outside the measure on the
+    // left, even when the paragraph or run has an LTR base direction.
+    if (
+      !start &&
+      i === items.length &&
+      visible > 0 &&
+      visible < i &&
+      items.every((item) => item.kind === 'text' && (item.text === ' ' || bidiWord.test(item.text)))
+    ) {
+      const axis = width ?? first.x + items[visible].x
+      for (const item of items as TextItem[]) {
+        item.x = axis - item.x - item.width
+        item.rtl = true
+      }
+      return
     }
     const last = items[i - 1]
     const shift = width === undefined ? 0 : width - first.x - last.x - last.width
