@@ -42,6 +42,7 @@ type XF = {
   style: Style
   format: number
   pitch?: number
+  below: number
   rotation: number
   shrink: boolean
 }
@@ -334,6 +335,7 @@ function xfStyle(
     style,
     format: xf.u16(2),
     pitch,
+    below: font?.below ?? 0,
     rotation,
     shrink,
     indent: xf.u8(8) & 15,
@@ -492,6 +494,9 @@ export function binaryWorkbook(
     const columnWidth = (i: number) => widths.get(i) ?? defaultWidth
     const merges: Binary[] = []
     const labelHeights = new Map<number, number>()
+    const uncached = new Map<number, XF>()
+    const descent = normal?.below ?? 0
+    const ascent = (automatic ?? 0) - descent
     const drawing = new DrawingStream()
     const conditional = new ConditionalFills(color)
     function put(
@@ -527,7 +532,18 @@ export function binaryWorkbook(
       setCellRotation(cell, xf?.rotation)
       if (xf?.shrink && !cell.blank) shrinkToFit.add(cell)
       if (typeof value === 'number') conditional.remember(cell, value)
-      cells.set(row * 256 + col, cell)
+      const key = row * 256 + col
+      cells.set(key, cell)
+      if (
+        !heights.has(row) &&
+        xf?.pitch &&
+        !xf.rotation &&
+        !xf.shrink &&
+        !label?.runs &&
+        (xf.pitch - xf.below > ascent || xf.below > descent || xf.pitch > defaultHeight)
+      )
+        uncached.set(key, xf)
+      else uncached.delete(key)
       if (xf?.rotation && !heights.has(row) && columnWidth(col))
         wrapped.considerRotation(row * 256 + col, cell)
       else if (
@@ -564,8 +580,7 @@ export function binaryWorkbook(
           else if (heights.has(p.u16(0))) break
           const xf = xfs[p.u16(4)]
           if (!xf || xf.u8(7) || xf.u8(8) & 16) break
-          // Without a ROW record the cell font also supplies the single-line
-          // floor. Only the final wrapped line shares its baseline with Normal.
+          // Only the final wrapped line shares its baseline with Normal.
           const font = label.runs ? label : xfFont(faces, xf.u16(0))
           if (!font?.pitch) break
           let extra = normal?.below && font.below ? Math.max(0, normal.below - font.below) : 0
@@ -573,9 +588,7 @@ export function binaryWorkbook(
             extra = label.lastPitch
               ? Math.min(extra, Math.max(0, (normal?.pitch ?? 0) - label.lastPitch))
               : 0
-          const floor = label.runs ? font.pitch : font.pitch + extra
-          if (label.runs || floor > defaultHeight)
-            labelHeights.set(p.u16(0) * 256 + p.u16(2), floor)
+          if (label.runs) labelHeights.set(p.u16(0) * 256 + p.u16(2), font.pitch)
           if (extra && target.style?.whiteSpace === 'pre-wrap')
             target.style = { ...target.style, paddingBottom: extra + 'px' }
           break
@@ -692,6 +705,28 @@ export function binaryWorkbook(
       }
     }
     wrapped.skipStoredRotations(heights)
+    // Without a ROW record, plain text, numbers and formatted blanks
+    // share a baseline with Normal. A late ROW takes precedence.
+    const extents = new Map<number, { up: number; down: number }>()
+    for (const [index, xf] of uncached) {
+      const row = index >>> 8,
+        cell = cells.get(index)
+      if (
+        heights.has(row) ||
+        !cell ||
+        cell.covered ||
+        cell.colSpan ||
+        !xf.pitch ||
+        !columnWidth(index & 255)
+      )
+        continue
+      const bounds = extents.get(row) ?? { up: ascent, down: descent }
+      bounds.up = Math.max(bounds.up, xf.pitch - xf.below)
+      bounds.down = Math.max(bounds.down, xf.below)
+      extents.set(row, bounds)
+    }
+    for (const [row, { up, down }] of extents)
+      if (rowHeight(row) && rowHeight(row) < up + down) heights.set(row, up + down)
     for (const [index, pitch] of labelHeights) {
       const row = index >>> 8
       const cell = cells.get(index)

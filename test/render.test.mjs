@@ -615,6 +615,41 @@ test('worksheet zero suppression and text formats preserve stored values', async
   await at(1, 2).click()
   assert.equal(await at(1, 2).textContent(), '')
   assert.equal(await page.locator('#cell-value').textContent(), '0')
+
+  // Without ROW, a number or a formatted blank can set the baseline.
+  const stream = legacy.subarray(1536)
+  stream.fill(0, 35)
+  let offset = 35
+  function record(id, size) {
+    stream.writeUInt16LE(id, offset)
+    stream.writeUInt16LE(size, offset + 2)
+    offset += size + 4
+    return stream.subarray(offset - size, offset)
+  }
+  for (const [name, size] of [
+    ['Calibri', 11],
+    ['Calibri', 16],
+    ['Meiryo', 11],
+  ]) {
+    const font = record(0x31, 16 + name.length)
+    font.writeUInt16LE(size * 20)
+    font.writeUInt16LE(400, 6)
+    font[14] = name.length
+    font.write(name, 16)
+  }
+  for (let i = 0; i < 3; i++) record(0xe0, 20).writeUInt16LE(i)
+  record(0xa, 0)
+  stream.writeUInt32LE(offset, 24)
+  record(0x809, 16).write('00061000', 'hex')
+  record(0x27e, 10).write('00000000010032000000', 'hex') // RK 12 in A1
+  record(0x201, 6).write('010000000100', 'hex') // Blank A2
+  record(0x201, 6).write('010001000200', 'hex') // Blank B2, larger descent
+  record(0x201, 6).write('020000000100', 'hex') // Blank A3
+  record(0x208, 16).write('020000000100f000', 'hex') // Late ROW at 12 pt
+  record(0xa, 0)
+  await open('baseline.xls', legacy)
+  for (const [row, height] of [28, 29.5, 16].entries())
+    assert.equal(await at(row, 0).evaluate((el) => parseFloat(el.style.height)), height)
 })
 
 test('worksheet direction keeps cell reading order and physical alignment independent', async (t) => {
