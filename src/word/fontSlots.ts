@@ -285,7 +285,17 @@ export function fontSelector(
           ((chineseLanguage || chineseCharset) && extended.test(ch))))
     )
       return asian
-    return highAnsi(ch)
+    const high = highAnsi(ch)
+    // A fixed Japanese horizontal bar takes double-byte tracking
+    // even without a hint when both slots resolve to the same face.
+    return ch === '―' &&
+      high.fixedJapanese &&
+      !high.identity.embedded &&
+      high.face === asian.face &&
+      asian.japanese &&
+      high.spacing !== asian.spacing
+      ? asian
+      : high
   }
 }
 

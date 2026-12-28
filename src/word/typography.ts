@@ -9,7 +9,7 @@ import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../rend
 import { japaneseFamily } from '../fonts/family.js'
 import { narrowFace } from '../fonts/fallback.js'
 import { asianDesignCells, averageWidthEm, sourceMetrics, textCell } from '../fonts/metrics.js'
-import { syntheticBold } from '../fonts/probe.js'
+import { measureBounds, syntheticBold } from '../fonts/probe.js'
 import { dotsPerPixel, type TextItem } from './characters.js'
 import type { CaseSpan, FieldValues, Item } from './model.js'
 import type { paragraphStyle } from './paragraphStyle.js'
@@ -85,7 +85,8 @@ export function displayText(text: string, font: Font) {
 const caseRuns = /[\p{Ll} ][\p{Ll}\p{M} ]*|[^\p{Ll} \u00a0]+|\u00a0\p{M}*/gu
 const capitalLatin = /^[\x20-\x7e\u00a0]+$/
 const reduced = /[\p{Ll} ]/u
-const cellText = /^[\x20-\x7e\u00b7\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
+const fixedDashes = /[—―]/u
+const cellText = /^[—―\x20-\x7e\u00b7\u3041-\u3096\u309d-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/u
 type CellProfile = {
   scale: number
   ink: Font
@@ -101,7 +102,7 @@ type CellProfile = {
 // Simulated weight also advances the full-width punctuation cells.
 function fullCell(text: string, font: Font) {
   return (
-    cellText.test(text) ||
+    (cellText.test(text) && (font.fixedJapanese || !fixedDashes.test(text))) ||
     ((font.japanese || font.chinese) && font.fixedJapanese && japaneseSymbols.test(text)) ||
     (font.identity.family === 'SimSun' &&
       (font.chinese || font.japanese || font.regional ? gbSymbols : gbLetters).test(text)) ||
@@ -113,11 +114,12 @@ function fullCell(text: string, font: Font) {
 
 // Use the design advance before weight and scale. The fixed-pitch
 // Japanese faces use half a cell for the middle dot, nonbreaking
-// hyphen and Greek letters outside the JIS alphabet.
+// hyphen, em dash and Greek letters outside the JIS alphabet.
+// A horizontal bar (U+2015) instead occupies the whole cell.
 function cellUnits(text: string, font: Font, { table, em }: CellProfile) {
   if (table) return (wordJapaneseAdvance(text[0], table, font) * em) / 256
   return text.charCodeAt(0) < 128 ||
-    (font.fixedJapanese && (text === '·' || text === '‑' || greekFallback(text[0])))
+    (font.fixedJapanese && (text === '·' || text === '‑' || text === '—' || greekFallback(text[0])))
     ? em / 2
     : em
 }
@@ -1368,6 +1370,31 @@ export class WordMeasure {
     item.font = rtl ? this.rtl(fit) : fit()
   }
 
+  // MS Mincho and MS Gothic join horizontal bars edge to edge.
+  // Substitutes can form short ligatures with blank side bearings.
+  // Fit the visible stroke to one cell, keeping tracking outside it.
+  private horizontalBar(font: Font, profile: CellProfile) {
+    // Use the upright stroke and let oblique ink overhang its
+    // advance. Probe at the design em to avoid coarse bounds
+    // reported for large canvas fonts.
+    const c = this.standard
+    c.save()
+    try {
+      const face = font.face.replace(/^italic /, '').replace(/[\d.]+px/, profile.em + 'px')
+      c.font = readyFont(face, c.canvas)
+      c.letterSpacing = '0px'
+      const { inkLeft, inkRight } = measureBounds(c, '―')
+      if (inkLeft === undefined || inkRight === undefined || inkLeft + inkRight <= 0) return
+      const widthScale = this.scaledCell(profile.em, profile) / (inkLeft + inkRight)
+      return {
+        font: { ...font, widthScale, spacing: 0 },
+        offset: (inkLeft * widthScale * font.size) / profile.em,
+      }
+    } finally {
+      c.restore()
+    }
+  }
+
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
@@ -1464,15 +1491,17 @@ export class WordMeasure {
         }
         return
       }
+      const dashes = font.fixedJapanese && fixedDashes.test(text)
       if (
         profile?.substitute &&
-        text.length > 1 &&
-        (profile.letters ||
-          // A proportional substitute needs an origin for every full-width
-          // Greek or Cyrillic letter and its surrounding quotes.
-          (font.identity.family === 'SimSun' && gbSymbols.test(text)) ||
-          (font.fixedJapanese && japaneseSymbols.test(text)) ||
-          (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
+        (dashes ||
+          (text.length > 1 &&
+            (profile.letters ||
+              // A proportional substitute needs an origin for every full-width
+              // Greek or Cyrillic letter and its surrounding quotes.
+              (font.identity.family === 'SimSun' && gbSymbols.test(text)) ||
+              (font.fixedJapanese && japaneseSymbols.test(text)) ||
+              (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))))
       ) {
         // Latin and proportional kana need their own origins. Preserve
         // contiguous full-em ideographs in a single paint operation.
@@ -1481,6 +1510,7 @@ export class WordMeasure {
         const spans: CaseSpan[] = []
         let x = 0,
           start = 0
+        const bar = dashes && text.includes('―') ? this.horizontalBar(font, profile) : undefined
         const keys = font.classicPair ? kerningText(profile.bases ?? text, font) : text
         const parts = profile.bases
           ? profile.latin
@@ -1498,13 +1528,14 @@ export class WordMeasure {
           key += base.length
           // Only the supported Latin glyphs share the bounded ink cache.
           // Its pair spacing moves the pen independently of the glyph fit.
-          let ink = profile.letters?.get(ch)
+          const stroke = ch === '―' ? bar : undefined
+          let ink = stroke?.font ?? profile.letters?.get(ch)
           if (!ink) {
             ink = this.fittedInk(ch, font, length)
             profile.letters?.set(ch, ink)
           }
           const end = start + ch.length
-          spans.push({ start, end, x, font: ink })
+          spans.push({ start, end, x: x + (stroke?.offset ?? 0), font: ink })
           start = end
           x += length
         }

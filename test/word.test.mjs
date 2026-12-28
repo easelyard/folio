@@ -5330,6 +5330,69 @@ test('Word hangs an uncompressed Chinese closing quote at the margin', async (t)
   assert.equal(selected(textLines(disabled)[5]), pair.slice(0, 32))
 })
 
+test('Word joins fixed Japanese horizontal bars without changing selection or tracking', async (t) => {
+  const page = await openPage(t)
+  // Model a substitute with a side bearing on each horizontal bar.
+  await page.evaluate(() => {
+    const proto = CanvasRenderingContext2D.prototype
+    const font = Object.getOwnPropertyDescriptor(proto, 'font')
+    Object.defineProperty(proto, 'font', {
+      ...font,
+      set(value) {
+        font.set.call(this, value.replace(/MS Mincho|ＭＳ 明朝/gi, 'MissingMincho'))
+      },
+    })
+    const measure = proto.measureText
+    proto.measureText = function (text) {
+      if (text !== '―') return measure.call(this, text)
+      const em = parseFloat(this.font.match(/[\d.]+px/)[0])
+      return { width: em, actualBoundingBoxLeft: -em / 16, actualBoundingBoxRight: (em * 15) / 16 }
+    }
+  })
+  const p = (text, spacing = 0) => `<w:p><w:r><w:rPr>
+   <w:rFonts w:ascii="MS Mincho" w:hAnsi="MS Mincho" w:eastAsia="MS Mincho"/>
+   <w:lang w:eastAsia="ja-JP"/><w:sz w:val="21"/><w:spacing w:val="${spacing}"/>
+   </w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${p('日――――月')}${p('日――月', 10)}${p('日——月')}
+    <w:sectPr><w:pgSz w:w="9000" w:h="12000"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, async (file) => {
+    const canvas = document.createElement('canvas')
+    Object.assign(canvas, file.pageSize(0))
+    const c = canvas.getContext('2d'),
+      ink = []
+    c.fillText = (text, x, y) => {
+      if (text !== '―') return
+      const t = c.getTransform(),
+        m = c.measureText(text)
+      const origin = t.transformPoint({ x, y }).x
+      ink.push([origin - m.actualBoundingBoxLeft * t.a, origin + m.actualBoundingBoxRight * t.a])
+    }
+    const items = await file.renderPage(0, canvas)
+    return { items, ink: ink.map((pair) => pair.map((x) => Math.round((x - items[0].x) * 3))) }
+  })
+  assert.equal(selected(items), '日――――月日――月日——月')
+  // In thirds of a pixel, a full cell is 42 units, and the two
+  // tracked bars have a four-unit space between their strokes.
+  assert.deepEqual(ink, [
+    [42, 84],
+    [84, 126],
+    [126, 168],
+    [168, 210],
+    [46, 88],
+    [92, 134],
+  ])
+  const widths = textLines(items).map((line) =>
+    Math.round(line.reduce((n, item) => n + item.width, 0) * 3),
+  )
+  // The last pair are em dashes (U+2014), each a half cell.
+  assert.deepEqual(widths, [252, 184, 126])
+})
+
 test('Word preserves East Asian cell origins when painting a substitute', async (t) => {
   const page = await openPage(t)
   // Exercise substitution even when the requested fonts are installed.
