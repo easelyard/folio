@@ -12,6 +12,7 @@ import {
 import { wordMode } from '../fonts/registry.js'
 import {
   latinWidths,
+  missingOfficeWidths,
   wordKernedWidths,
   wordNotoWidths,
   wordSubstituteWidths,
@@ -1364,14 +1365,15 @@ export class WordStyles {
       documentCells(direct).localFamily(name)
     )
       kerning = 'none'
-    const noto =
+    const wordFonts =
       shapeLatin &&
       !rotate &&
       name === authored &&
       (this.legacy || this.compatibilityMode >= 12) &&
       this.fonts
-        ? wordNotoWidths(identity, this.fonts, modern, typeof inferred === 'object')
-        : undefined
+    const noto = wordFonts
+      ? wordNotoWidths(identity, wordFonts, modern, typeof inferred === 'object')
+      : undefined
     if (noto) missingPitch = officeCell(identity, true)
     const selected = metricFace(identity)
     const cell =
@@ -1403,14 +1405,17 @@ export class WordStyles {
         ? '"Noto Sans CJK JP Black", "Noto Sans JP Black", '
         : ''
     let widths: LatinWidths | undefined = noto
+    if (!widths && wordFonts && !resolved.stack && name === request.name)
+      widths = missingOfficeWidths(identity, wordFonts, modern)
     if (!widths && shapeLatin && this.fonts) {
       if (this.legacy) {
-        // Use classic metrics for a missing Western face only if the
-        // FFN did not resolve to another family or a CSS subset.
+        // A missing Roman FFN can infer Cambria. Use its classic advances
+        // only if both faces are missing, keeping CSS and explicit alternates.
         if (
           (key === 'Cambria' || key === 'Century') &&
           local &&
-          name === request.name &&
+          (name === request.name ||
+            (inferred === 'Cambria' && documentCells(this.fonts).missingLatin(requested))) &&
           !resolved.stack &&
           documentCells(this.fonts).missingLatin(identity)
         )

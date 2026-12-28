@@ -20,8 +20,8 @@ async function loadFonts() {
                  export { wordSymbolFace, wordSymbolSlot } from './wordSymbols.ts'
                  export { fontParts } from '../word/fontSlots.ts'
                  export { deviceLatinWidths, latinWidths } from './latinWidths.ts'
-                 export { embeddedFaces } from './family.ts'
-                 export { prepareFonts } from './registry.ts'
+                 export { embeddedFaces, wordAlternates } from './family.ts'
+                 export { prepareFonts, WordFontTable } from './registry.ts'
                  export { fontIdentity, calibratedWidth, digitEm, textCell, windowsCell } from './metrics.ts'`,
     },
     banner: { js: 'const document = { fonts: new Set() }, FontFace = class { load() {} }' },
@@ -292,6 +292,84 @@ test('Word retains a substitute across missing symbols until a real glyph resume
   )
   assert.equal(parts[0].font, check)
   assert.equal(parts[2].font, arrow)
+})
+
+test('Word keeps missing single-weight advances and a Roman FFN substitute', async (t) => {
+  const {
+    host,
+    WordStyles,
+    WordMeasure,
+    LegacyParts,
+    WordFontTable,
+    wordAlternates,
+    prepareFonts,
+  } = await loadFonts()
+  const css = { family: 'Yu Gothic UI', status: 'loaded' }
+  t.after(() => {
+    delete host.createElement
+    host.fonts.delete(css)
+  })
+  host.createElement = () => ({
+    getContext: () => ({
+      save() {},
+      restore() {},
+      measureText() {
+        return {
+          width: this.font.endsWith('serif') && !this.font.endsWith('sans-serif') ? 3700 : 4200,
+        }
+      },
+    }),
+  })
+  const run = (name, fonts = new Map()) => {
+    const firstElementChild = {
+      localName: 'rFonts',
+      attributes: [],
+      getAttribute: (k) => (k === 'w:ascii' ? name : null),
+    }
+    return new WordStyles(new LegacyParts(fonts), '').font([{ firstElementChild }], false)
+  }
+  const measure = new WordMeasure(host.createElement().getContext('2d'))
+  const aliases = (name) => new Map([[name.toLowerCase(), 'Private']])
+  // Compare the rendered advance in points at 11 pt with Word.
+  const advance = (text, font) => (11 * measure.advance(text, font)) / font.size
+  for (const [name, points] of [
+    ['Candara Light', 37.08],
+    ['Corbel Light', 35.52],
+    ['Gabriola', 27.96],
+    ['Ink Free', 38.4],
+  ]) {
+    const font = run(name)
+    assert.equal(font.identity.name, name)
+    assert.ok(Math.abs(advance('Blue sky', font) - points) < 0.1, name)
+    assert.equal(run(name, aliases(name)).latinWidths, undefined)
+  }
+  for (const name of ['Yu Gothic UI Light', 'Yu Gothic UI Semilight']) {
+    assert.ok(Math.abs(advance('青い空', run(name)) - 30.96) < 0.1, name)
+    assert.equal(run(name, aliases(name)).measuredAsian, undefined)
+  }
+  const supplied = new Map()
+  const fontFaces = ['Ink Free', 'Yu Gothic UI Light'].map((family) => ({
+    family,
+    data: suppliedFont(0, 0),
+  }))
+  t.after(await prepareFonts(supplied, { fontFaces }))
+  assert.equal(run('Ink Free', supplied).latinWidths, undefined)
+  assert.equal(run('Yu Gothic UI Light', supplied).measuredAsian, undefined)
+
+  const table = new WordFontTable()
+  const roman = 'Missing Book Face'
+  table.add(roman, undefined, undefined, true)
+  const map = new Map()
+  wordAlternates.set(map, table)
+  assert.equal(run(roman, map).latinWidths, run('Cambria').latinWidths)
+  const alias = aliases('Cambria')
+  wordAlternates.set(alias, table)
+  assert.equal(run(roman, alias).latinWidths, undefined)
+
+  host.fonts.add(css)
+  assert.equal(run('Yu Gothic UI Semilight').measuredAsian, undefined)
+  css.family = 'Candara Light'
+  assert.equal(run('Candara Light').latinWidths, undefined)
 })
 
 test('Word and slides substitute missing faces and report the requested family', async (t) => {

@@ -200,17 +200,19 @@ export const yuMedium: MeasuredAsian = {
 }
 
 type Cuts = [localized: string, plain: MeasuredAsian, bold?: MeasuredAsian]
+
+function singleWeight(family: string): [string, Cuts] {
+  const [localized, plain] = deviceJapaneseWidths.get(family)!
+  return [family, [localized, { ...plain, simulatedBold: true }]]
+}
+
 const cuts = new Map<string, Cuts>([
   ['BIZ UDGothic', ['BIZ UDゴシック', bizMono]],
   ['BIZ UDPGothic', ['BIZ UDPゴシック', biz, bizBold]],
   ['BIZ UDMincho Medium', ['BIZ UD明朝 Medium', { ...bizMono, simulatedBold: true }]],
-  [
-    'BIZ UDPMincho Medium',
-    [
-      'BIZ UDP明朝 Medium',
-      { ...deviceJapaneseWidths.get('BIZ UDPMincho Medium')![1], simulatedBold: true },
-    ],
-  ],
+  singleWeight('BIZ UDPMincho Medium'),
+  singleWeight('Yu Gothic UI Light'),
+  singleWeight('Yu Gothic UI Semilight'),
   ['Yu Gothic UI Semibold', deviceJapaneseWidths.get('Yu Gothic UI Semibold')!],
   ['UD Digi Kyokasho NK', deviceJapaneseWidths.get('UD Digi Kyokasho NK')!],
   ['Yu Gothic Medium', ['游ゴシック Medium', yuMedium]],
@@ -342,6 +344,12 @@ export function measuredAsianWidths(
     documentCells(fonts).matchesMenu(identity, key, plain, sourceMetrics[key])
   )
     return plain
+  // Semilight can resolve as weight 350 of a registered UI family.
+  if (
+    key === 'Yu Gothic UI Semilight' &&
+    !documentCells(fonts).missingCjk({ ...identity, name: 'Yu Gothic UI' })
+  )
+    return
   if (missingAsian(identity, fonts, key, localized)) return cut
   if (scaled && cut.design) {
     const cells = documentCells(fonts)

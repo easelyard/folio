@@ -751,6 +751,27 @@ function measuredOffice(name: string, cut: number, modern = true) {
   })
 }
 
+// These single-weight faces have Word text cells and verified device
+// advances. Keep registered and installed cuts on their own shaping path.
+export function missingOfficeWidths(
+  identity: FontIdentity,
+  fonts: ReadonlyMap<string, string>,
+  modern: boolean,
+) {
+  const { name, alias, embedded, bold, italic } = identity
+  if (alias || embedded) return
+  const key = name.trim().toLowerCase()
+  if (
+    !/^(?:candara light|corbel light|gabriola|ink free)$/.test(key) ||
+    !documentCells(fonts).missingLatin(identity)
+  )
+    return
+  const widths = measuredOffice(key, 2 * Number(bold) + Number(italic), modern)
+  // Corbel Light keeps its pair adjustments with OpenType enabled.
+  if (modern && widths?.classicPair) return { ...widths, substitutePair: widths.classicPair }
+  return widths
+}
+
 const threeCuts = new Set([0, 1, 2])
 
 // Only use a measured style on a matching, fully loaded family.
