@@ -38,6 +38,7 @@ function numericBoundary(ch?: string) {
 }
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const asciiWord = /^[!-~]+$/
 const opening = /^[「『【〔（〈《［｛]$/u
 const continuation = /^[\p{Grapheme_Extend}\p{M}]/u
 const numericPath = /^\d+(?:\/\d+)+[.,;:!?)]*$/
@@ -246,6 +247,7 @@ export function lineBuilder(
   const slideLtr = slideHorizontal && !yes(prop(ps, 'rtl'))
   let row = makeRow((slideLtr || list.reverse) && !marker ? Math.max(0, firstLeft) : firstLeft)
   const lines = [row]
+  const tableWords = !!frame.cell && slideLtr && wrap && !splitLatin
   const hanging = slideLtr && row.left < margin
   const tabs = paragraphTabs(ps, hanging ? margin : undefined)
   let afterRtl = false
@@ -285,6 +287,10 @@ export function lineBuilder(
       if (!wordStart.test(prev.text)) break
     }
     if (!start || start === row.runs.length) return false
+    moveWord(start, advance)
+    return true
+  }
+  function moveWord(start: number, advance: number) {
     const tail = row.runs.splice(start)
     const before = row.runs[start - 1]
     const delta = explicitPairs(tail[0]) ? tokenKerning(frame, before, tail[0]) : 0
@@ -295,7 +301,24 @@ export function lineBuilder(
     row.runs = tail
     row.width = advance
     row.height = tail.reduce((max, run) => Math.max(max, run.size), 0)
-    return true
+  }
+  // Table cells keep printable ASCII together across formatting changes,
+  // except after a hyphen. Find the last legal boundary before resorting
+  // to a character break, even when the word itself exceeds a full line.
+  function wrapTableWord() {
+    let start = row.runs.length,
+      advance = 0
+    while (start) {
+      const prev = row.runs[start - 1]
+      if (prev.box || prev.text.endsWith('-') || !asciiWord.test(prev.text)) break
+      advance += prev.width
+      start--
+    }
+    while (eastBreaks && start && opening.test(row.runs[start - 1].text))
+      advance += row.runs[--start].width
+    if (!start) return
+    if (start === row.runs.length) newline()
+    else moveWord(start, advance)
   }
   function addEquation(style: Run, box: Formula) {
     const length = Math.min(box.width, Math.max(1, width - margin - right))
@@ -427,9 +450,16 @@ export function lineBuilder(
       const precise = style.latinLayout === 'diagram'
       const next = row.left + (widths && !precise ? fit(span) : span)
       if (wrap && exceeds(next, width - right, precise) && !/^\s+$/.test(token)) {
+        if (tableWords && style === latin && split && asciiWord.test(token)) {
+          wrapTableWord()
+          if (token.length > 1 && row.left + row.width + len > width - right + 1e-9)
+            splitWord(token, true)
+          else add(token, style, false)
+          return
+        }
         const word = style.latinLayout === 'shape' ? fit(len) : len
         if (split && token.length > 1 && (splitLatin || exceeds(word, room, precise))) {
-          if (path) splitPath(token)
+          if (path) splitWord(token)
           else if (script || (slideHorizontal && kinsoku)) {
             for (const { segment } of graphemes.segment(token)) add(segment, style, false)
           } else for (const letter of token) add(letter, style, false)
@@ -504,9 +534,10 @@ export function lineBuilder(
       row.width += measured.width
       row.height = Math.max(row.height, style.size)
     }
-    // Prefer a space, dash or East Asian boundary to a forced split in a
-    // long path. Keep an existing internationalized URL continuous.
-    function splitPath(text: string) {
+    // A table word may already have carried its first runs to this line.
+    // Otherwise prefer a space, dash or East Asian boundary to a forced
+    // split. Keep an existing internationalized URL continuous.
+    function splitWord(text: string, continued = false) {
       const ends =
         !latin.nominal && /[^ -~]/.test(text)
           ? Array.from(graphemes.segment(text), (p) => p.index + p.segment.length)
@@ -519,8 +550,8 @@ export function lineBuilder(
         const first = text.slice(0, end(1))
         const len = measure(first)
         if (
-          /[ \u3000–—-]$/u.test(last.text) ||
-          (!inAddress && east.test(last.text)) ||
+          (!continued && /[ \u3000–—-]$/u.test(last.text)) ||
+          (!continued && !inAddress && east.test(last.text)) ||
           row.left + row.width + len > width - right + 1e-9
         )
           breakBefore(first, len, !!kinsoku)
@@ -580,14 +611,15 @@ export function lineBuilder(
             (token.includes('/') && (/\p{Script=Latin}/u.test(token) || numericPath.test(token))) ||
             (token.indexOf('@') > 0 && token.lastIndexOf('.') > token.indexOf('@') + 1))
         // A range may break after its dash, including between numbers.
+        const tableWord = tableWords && asciiWord.test(token)
         const parts = token.split(
-          path
+          path || tableWord
             ? /(?<=[-–—])(?!\p{M})/u
             : slideHorizontal
               ? /(?<=[-/;!?–—])(?!\p{M})|(?<=[.,:])(?=\p{L})/u
               : /(?<=[-/;!?])|(?<=[.,:])(?=\p{L})/u,
         )
-        if ((presentation || path) && wrap && row.runs.length) {
+        if ((presentation || path) && wrap && row.runs.length && !tableWord) {
           const last = row.runs.at(-1)!
           const afterSpace = /^[^\S\t]$/u.test(last.text)
           // A single part after a space already wraps as a unit in add().

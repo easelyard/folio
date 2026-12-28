@@ -1067,8 +1067,8 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
       ...node('t'),
       textContent: text,
     })
-  const positions = (algn, ...content) => {
-    const body = node('txBody', {}, node('p', {}, node('pPr', { algn }), ...content))
+  const layout = (props, ...content) => {
+    const body = node('txBody', {}, node('p', {}, node('pPr', props), ...content))
     body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/main'
     const doc = {
       documentElement: {
@@ -1080,7 +1080,10 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
       { c, theme: { fonts: new Map() }, bodies: [body], styles: [], cell, width: 80, wrap: true },
       1,
     )
-    return rows.map((row) => {
+    return rows
+  }
+  const positions = (algn, ...content) =>
+    layout({ algn }, ...content).map((row) => {
       let x = row.left
       return row.runs.map((r) => {
         const start = Math.round(x * 75) / 100
@@ -1088,8 +1091,28 @@ test('PowerPoint tables distribute characters after wrapping and justify by run 
         return start
       })
     })
-  }
   const ja = 'ja-JP'
+  // A fresh line fits twelve Latin letters. Slash and run boundaries
+  // do not split a word. A hard hyphen still supplies a legal break.
+  const lines = (props, ...runs) =>
+    layout(props, ...runs).map((row) => row.runs.map((r) => r.text).join(''))
+  const head = () => run('春夏', ja)
+  const url = 'https://x.invalid/'
+  const expected = ['春夏', url.slice(0, 12), url.slice(12)]
+  assert.deepEqual(lines({}, head(), run(url)), expected)
+  assert.deepEqual(
+    lines({}, head(), run('https:/'), run('/'), run('x.'), run('invalid/')),
+    expected,
+  )
+  assert.deepEqual(lines({}, head(), run('aa-bb/cc_dd.ee')), ['春夏aa-', 'bb/cc_dd.ee'])
+  assert.deepEqual(lines({}, head(), run('「', ja), run('abc/'), run('defghi')), [
+    '春夏',
+    '「abc/defghi',
+  ])
+  assert.deepEqual(lines({ latinLnBrk: '1' }, head(), run('abcdefghijkl')), [
+    '春夏abcdefgh',
+    'ijkl',
+  ])
   // Twelve Latin advances round from 5.04 pt to 5 pt each. A Japanese
   // run after a break must still leave them on one 60 pt line.
   assert.deepEqual(positions('l', run('A'.repeat(12)), node('br'), run('春', ja)), [[0], [0]])
