@@ -68,29 +68,37 @@ export function besideTables(line: Line, y: number, width: number, areas: Exclus
   }
 }
 
-function floatingBounds(props: Element, left: number, right: number, sheet: Sheet, wrap = true) {
+function floatingBounds(
+  props: Element,
+  left: number,
+  right: number,
+  sheet: Sheet,
+  wrap = true,
+  body?: TableRow['float'],
+) {
   const page = value(props, 'horzAnchor') === 'page'
   // Older decorations align their outside text margins, while the
   // body still avoids the full table, including those margins.
   const inset = wrap ? 0 : Math.max(0, -left)
-  const edge = left + inset
-  const room = (page ? sheet.width : sheet.content) - (right - left) + (wrap ? -1 : 2 * inset)
-  const align = value(props, 'tblpXSpec')
-  const x =
-    (page ? -sheet.left : 0) -
-    edge +
-    (align === 'center'
-      ? room / 2
+  const align = body?.align ?? value(props, 'tblpXSpec')
+  const low = body?.start ?? -inset
+  const high =
+    (page ? sheet.width : sheet.content) - (right - left) + (body?.end ?? (wrap ? -1 : inset))
+  const position =
+    align === 'center'
+      ? (low + high) / 2
       : align === 'right'
-        ? room
-        : align === 'left'
-          ? 0
-          : twips(value(props, 'tblpX'), edge))
-  // Word includes an outer pixel in the horizontal wrapping frame.
+        ? high
+        : align === 'left' || (body && align)
+          ? low
+          : low + twips(value(props, 'tblpX'), body ? 0 : left + inset)
+  const x = (page ? -sheet.left : 0) - left + position
+  // A visible outside rule supplies the edge of the wrapping frame.
+  // Without a trailing rule Word reserves one pixel.
   const box = {
-    left: left + x - twips(value(props, 'leftFromText')),
+    left: left + x - (body?.left ?? 0) - twips(value(props, 'leftFromText')),
     // Even a zero right gutter leaves half a point before the text.
-    right: right + x + 1 + Math.max(10 / 15, twips(value(props, 'rightFromText'))),
+    right: right + x + (body?.right ?? 1) + Math.max(10 / 15, twips(value(props, 'rightFromText'))),
     top: 0,
     bottom: 0,
   }
@@ -111,7 +119,7 @@ export function floatingFrame(props: Element, rows: TableRow[], sheet: Sheet) {
     }
   }
   if (right <= left) return
-  const { box, x } = floatingBounds(props, left, right, sheet)
+  const { box, x } = floatingBounds(props, left, right, sheet, true, rows[0].float)
   if (box.right <= 0 || box.left >= sheet.content) return
   const anchor = value(props, 'vertAnchor'),
     offset = twips(value(props, 'tblpY'))

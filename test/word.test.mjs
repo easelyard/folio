@@ -2222,6 +2222,39 @@ test('Word lets a fixed floating grid extend past the text column', async (t) =>
   }
 })
 
+test('Word aligns a floating AutoFit grid before applying a horizontal offset', async (t) => {
+  const page = await openPage(t)
+  const cell = (w, text) => `<w:tc><w:tcPr><w:tcW w:type="dxa" w:w="${w}"/></w:tcPr>
+    <w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+  for (const mode of [14, 15]) {
+    for (const [align, x] of [
+      ['left', mode === 14 ? 43.5 : 48.5],
+      ['right', mode === 14 ? 37 : 27],
+    ]) {
+      const doc = zipSync({
+        'word/_rels/document.xml.rels': relationships('settings'),
+        'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+          <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>
+        </w:compat></w:settings>`),
+        'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+          <w:tbl><w:tblPr><w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpX="150"/>
+          <w:tblW w:type="dxa" w:w="4600"/><w:jc w:val="${align}"/>
+          <w:tblCellMar><w:left w:type="dxa" w:w="100"/><w:right w:type="dxa" w:w="200"/></w:tblCellMar>
+          </w:tblPr><w:tblGrid><w:gridCol w:w="2300"/><w:gridCol w:w="2300"/></w:tblGrid>
+          <w:tr>${cell(3000, 'A')}${cell(1600, 'B')}</w:tr></w:tbl><w:p/>
+          <w:sectPr><w:pgSz w:w="5760" w:h="7200"/>
+          <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+        </w:body></w:document>`),
+      })
+      // The cells keep their preferred 150pt and 80pt widths in a
+      // 216pt column. Only left-aligned grids take the 7.5pt offset.
+      const [[a, b]] = await render(page, doc)
+      assert.ok(Math.abs(0.75 * a.x - x) < 0.15)
+      assert.ok(Math.abs(0.75 * (b.x - a.x) - 150) < 0.15)
+    }
+  }
+})
+
 test('Word offsets only the first floating table fragment and wraps beside the last', async (t) => {
   const page = await openPage(t)
   const p = (text) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
@@ -2229,12 +2262,19 @@ test('Word offsets only the first floating table fragment and wraps beside the l
     <w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
   // Ten lines per page. The 10 pt offset after Z leaves seven lines
   // below H. Its continuation can hold nine and fills the second page.
-  for (const [width, tail] of [
+  for (const [width, tail, modern = false] of [
     [5400, p('X')],
+    [5400, p('X'), true],
     [10800, p('X')],
     [10800, ''],
   ]) {
     const doc = zipSync({
+      ...(modern && {
+        'word/_rels/document.xml.rels': relationships('settings'),
+        'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+        <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+        </w:compat></w:settings>`),
+      }),
       'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
       ${p('Z')}<w:tbl><w:tblPr>
         <w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="200" w:rightFromText="142"/>
@@ -2258,7 +2298,8 @@ test('Word offsets only the first floating table fragment and wraps beside the l
     if (narrow) {
       const x = pages[1].at(-1)
       assert.ok(Math.abs(x.y - z.y) < 0.1)
-      assert.ok(Math.abs(x.x * 0.75 - 313.85) < 0.1)
+      // In classic mode the half-point cell margin sits outside the column.
+      assert.ok(Math.abs(x.x * 0.75 - (modern ? 313.85 : 313.35)) < 0.1)
     }
   }
 })

@@ -24,6 +24,7 @@ export function tableStyles(
   rows: Element[],
   word: WordStyles,
   paddedPercentage: boolean,
+  bodyFloat = false,
 ) {
   const id = value(get(props, 'tblStyle'))
   const styles = word.table(id)
@@ -50,11 +51,12 @@ export function tableStyles(
   // The normal table inset is 108 twips. Without a default table
   // style, Word starts an inline grid with half a point instead.
   const modern = !word.legacy && word.compatibilityMode >= 15
+  const padded = paddedPercentage || bodyFloat
   const horizontal = inline
     ? word.table().length
       ? 108 / 15
       : 10 / 15
-    : (modern || paddedPercentage) && !id && !styles.length
+    : (modern || padded) && !id && !styles.length
       ? 10 / 15
       : 7
   const defaultStyle = ['1', 'true'].includes(value(styles[0], 'default') ?? '')
@@ -120,12 +122,14 @@ export function tableStyles(
     const margins = [...cellMargins, ...tableMargins]
     const inset =
       i === 0 && column === 0
-        ? padding(margins, rtl ? 'right' : 'left', rtl, inline || paddedPercentage ? horizontal : 0)
+        ? padding(margins, rtl ? 'right' : 'left', rtl, inline || padded ? horizontal : 0)
         : 0
     const margin = (key: Side, fallback: number) => {
       const amount = padding(margins, key, rtl, fallback)
       const border = borders[key]?.width ?? 0
-      return legacy ? amount : Math.max(word.compatibilityMode >= 11 ? border / 2 : border, amount)
+      return legacy
+        ? amount
+        : Math.max(bodyFloat || word.compatibilityMode >= 11 ? border / 2 : border, amount)
     }
     const left = margin('left', horizontal)
     const right = margin('right', horizontal)

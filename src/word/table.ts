@@ -35,6 +35,8 @@ export interface TableRow {
   exposedTop?: number
   // A raised child must fit before applying its upward offset.
   lift?: number
+  // Body placement uses the grid edges resolved before shared borders.
+  float?: { align?: string; start: number; end: number; left: number; right: number }
 }
 
 function measure(node: NodeRef, width: number) {
@@ -236,7 +238,7 @@ export function tableRows(
   width: number,
   layout: Layout,
   linePitch = 0,
-  depth = 0,
+  body = false,
   centeredWidth = width,
 ): TableRow[] {
   // An AutoFit prepass resolves paragraph styles in document order.
@@ -244,14 +246,16 @@ export function tableRows(
   const before = layout.columnStyles
   try {
     const mode = layout.styles.compatibilityMode || 12
+    const anchor = get(table, 'tblPr', 'tblpPr')
+    const floating =
+      body && mode >= 11 && !layout.styles.legacy && !!anchor && !value(anchor, 'tblpYSpec')
     const auto =
-      !depth &&
       !layout.styles.legacy &&
       mode >= 11 &&
-      !get(table, 'tblPr', 'tblpPr') &&
+      (!anchor || floating) &&
       value(get(table, 'tblPr', 'tblLayout'), 'type') !== 'fixed'
     const grids = auto ? tableGrids(table, layout, linePitch) : undefined
-    return layoutRows(table, width, layout, linePitch, depth, centeredWidth, grids)
+    return layoutRows(table, width, layout, linePitch, 0, centeredWidth, grids, false, floating)
   } finally {
     layout.columnStyles = before
   }
@@ -266,6 +270,7 @@ function layoutRows(
   centeredWidth: number,
   grids: ReturnType<typeof tableGrids>,
   parentFixed = false,
+  floating = false,
 ): TableRow[] {
   if (depth > 8) throw Error('Excessive table nesting')
   const props = get(table, 'tblPr')
@@ -284,6 +289,7 @@ function layoutRows(
     rows,
     layout.styles,
     paddedPercentage,
+    floating,
   )
   // A floating table can select fixed widths for its own grid.
   // Only inline tables propagate fixed layout to nested grids.
@@ -303,8 +309,12 @@ function layoutRows(
     const right = align === 'right' || (align === 'start' && rtl) || (align === 'end' && !rtl)
     const leading = align !== 'center' && right === rtl
     const indent = property(base, 'tblInd')
-    const indented = leading && !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
-    const ind = indented && !(fixedFloat && !classic) ? twips(value(indent, 'w')) : 0
+    const dx = !!indent && (value(indent, 'type') ?? 'dxa') === 'dxa'
+    const indented = leading && dx
+    const ind =
+      dx && (floating ? classic : leading && (!fixedFloat || classic))
+        ? twips(value(indent, 'w'))
+        : 0
     let total = grid.reduce((a, b) => a + b, 0)
     const fixedGrid = parentFixed || value(property(base, 'tblLayout'), 'type') === 'fixed'
     // A floating grid can extend through the cell margins up to its rules.
@@ -332,7 +342,8 @@ function layoutRows(
         const { margins, borders } = cellStyle(get(node, 'tcPr'), 0, start, start + n, count, rtl)
         const edge = borders[side]
         if (classic) {
-          if (end || styled || indented || !leading || paddedPercentage) available += margins[side]
+          if (floating || end || styled || indented || !leading || paddedPercentage)
+            available += margins[side]
         } else if (edge) available -= extent(edge) / 2
       }
     }
@@ -391,7 +402,7 @@ function layoutRows(
       size = total = prior
     }
     const origin = align === 'center' ? (width - size) / 2 : right ? width - size - ind : ind
-    return { grid, rtl, leading, indented, centered: align === 'center', total, size, origin }
+    return { grid, rtl, leading, indented, ind, align, total, size, origin }
   }
   let tableShift = 0
   const result: TableRow[] = []
@@ -428,7 +439,8 @@ function layoutRows(
     const count = grid.length || nodes.reduce((n, tc) => n + span(tc), 0)
     const firstColumn = number(value(get(tr, 'gridBefore')))
     let column = firstColumn
-    let leadingInset = 0
+    let leadingInset = 0,
+      trailingInset = 0
     let x =
       dims.origin + (total ? (grid.slice(0, column).reduce((a, b) => a + b, 0) * size) / total : 0)
     for (const node of nodes) {
@@ -440,6 +452,7 @@ function layoutRows(
         current.together = enabled(property(defaults, 'cantSplit'))
       }
       const { left, right, top, bottom } = style.margins
+      if (!i && floating && (!rtl || !column)) trailingInset = right
       if (!column) leadingInset = style.margins.inset
       const fraction = total
         ? grid.slice(column, column + columns).reduce((a, b) => a + b, 0) / total
@@ -599,7 +612,7 @@ function layoutRows(
       const after = end ? extent(end) / 2 : 0
       let shift = 0
       if (mode >= 15 || depth) {
-        shift = dims.centered ? (before - after) / 2 : leading ? before : -after
+        shift = dims.align === 'center' ? (before - after) / 2 : leading ? before : -after
       } else if (
         dims.indented ||
         (leading && (defaultStyle || (inline ? styled : paddedPercentage || fixedFloat)))
@@ -607,9 +620,28 @@ function layoutRows(
         // Classic fixed floats align the first text cell even
         // without a default table style or an explicit indent.
         shift = -Math.max(leadingInset, before)
-      } else if (!leading && !dims.centered) {
+      } else if (!leading && dims.align !== 'center') {
         // In older modes the trailing alignment uses the leading margin.
         shift = leadingInset
+      }
+      if (floating) {
+        // Table justification wins over the anchor position. A leading
+        // grid instead takes a named position or a numeric displacement.
+        const center = dims.align === 'center'
+        const trailing = dims.align === 'right' || dims.align === 'end'
+        const align = center ? 'center' : trailing ? (rtl ? 'left' : 'right') : undefined
+        const right = after || 1
+        let low = classic ? dims.ind - Math.max(leadingInset, before) : before
+        let high = classic ? trailingInset : align ? -after : -right
+        if (rtl) {
+          // Mirrored tables align the first logical column's inner
+          // edge at the origin. Its outside rule is on the right.
+          const inside = cells[0].borders.left
+          const inset = inside ? extent(inside) / 2 : 0
+          low = classic || align ? 0 : (after ? 0 : 1) - inset
+          if (!classic) high = -after - inset
+        }
+        current.float = { align, start: low, end: high, left: before, right }
       }
       tableShift = rtl ? -shift : shift
     }

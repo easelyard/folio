@@ -50,6 +50,7 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
     root.getElementsByTagNameNS('*', 'endnoteReference')[0]
   )
     return
+  const floating = !!get(root, 'tblPr', 'tblpPr')
   const positioned = !!root.getElementsByTagNameNS('*', 'tblpPr')[0]
   const plans = new WeakMap<Element, Plan>()
   const cache = layout.decoration?.styles ?? (layout.columnStyles ??= new WeakMap())
@@ -146,8 +147,10 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
   function visit(table: Element, depth: number): Widths | undefined {
     if (depth > 8) return
     const props = get(table, 'tblPr')
-    const count = children(get(table, 'tblGrid'), 'gridCol').length
     const rows = Array.from(blocks(table, 'tr'))
+    const count =
+      children(get(table, 'tblGrid'), 'gridCol').length ||
+      (floating && !depth && rows.length ? Array.from(blocks(rows[0], 'tc')).length : 0)
     if (
       !count ||
       count > 63 ||
@@ -156,14 +159,14 @@ export function tableGrids(root: Element, layout: Layout, linePitch: number) {
       get(props, 'tblCellSpacing')
     )
       return
-    const { base, cellStyle } = tableStyles(props, rows, layout.styles, false)
+    const { base, cellStyle } = tableStyles(props, rows, layout.styles, false, floating && !depth)
     if (!depth && value(property(base, 'tblLayout'), 'type') === 'fixed') return
     const rtl = enabled(property(base, 'bidiVisual'))
     const width = get(props, 'tblW')
     const absolute = value(width, 'type') === 'dxa' ? twips(value(width, 'w')) : 0
     // A positioned child of explicit width participates in its parent's
     // minimum, even in a vertical merge with matching grid columns.
-    if (get(props, 'tblpPr') && !(depth && absolute > 0)) return
+    if (depth && get(props, 'tblpPr') && !(absolute > 0)) return
     const min: number[] = [],
       natural: number[] = [],
       pref: number[] = [],

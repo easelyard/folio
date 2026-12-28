@@ -1,4 +1,4 @@
-import { besideTables, floatingStory, floatingFrame, type Exclusion } from './floatingTables.js'
+import { besideTables, floatingFrame, type Exclusion } from './floatingTables.js'
 import { paragraphFrames, placeFrame, type TextFrame } from './frames.js'
 import { drawingArea, drawingBands, drawingDepth, precedingText } from './drawingWrap.js'
 import { sectionColumns, columnWidths, balanceColumns } from './columns.js'
@@ -1137,10 +1137,9 @@ function paginateBody(
       const lines = rows.flatMap((row) => Array.from(splitRow(row, Infinity)))
       if (lines.some((line) => line.items.some((item) => item.kind === 'text' && item.note)))
         return false
-      const {
-        items,
-        areas: [box],
-      } = floatingStory([], [{ props, at: 0, rows: lines }], sheet, top)
+      const size = lines.reduce((sum, line) => sum + line.height, 0)
+      let cursor = Math.max(0, Math.min(frame.top(top), sheet.height - size))
+      const box = frame.finish(cursor, cursor + size)
       if (
         box.right <= 0 ||
         box.left >= content ||
@@ -1175,7 +1174,10 @@ function paginateBody(
         for (let i = page.items.length - last.items.length; i < page.items.length; i++)
           page.items[i].x += move.x
       }
-      place(page, items, left, top)
+      for (const line of lines) {
+        place(page, line.items, left + frame.x, cursor)
+        cursor += line.height
+      }
       ;(page.exclusions ??= []).push(box)
       page.floatBottom = Math.max(page.floatBottom ?? 0, box.bottom)
       return true
@@ -1431,7 +1433,7 @@ function paginateBody(
           vertical ? content : columnWidth(),
           layout,
           tablePitch,
-          0,
+          !vertical && !columns,
           columns ? columnWidth() : centeredWidth,
         )
         const previous = pending
