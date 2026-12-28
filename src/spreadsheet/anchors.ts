@@ -19,20 +19,23 @@ export function anchoredPicture(
   box: PictureBox,
   end: AnchorEnd,
   line: boolean,
-  create: (box: PictureBox) => Picture | undefined,
+  create: (box: PictureBox, geometry: PictureBox) => Picture | undefined,
+  thickness = 2,
 ) {
-  function place({ x, y, width, height }: PictureBox) {
-    // Horizontal or vertical connectors need a canvas for their stroke.
+  function place(geometry: PictureBox) {
+    let { x, y, width, height } = geometry
+    // Give horizontal or vertical lines room for their stroke while
+    // preserving the endpoint geometry when the sheet is resized.
     if (line && width === 0) {
-      x--
-      width = 2
+      x -= thickness / 2
+      width = thickness
     }
     if (line && height === 0) {
-      y--
-      height = 2
+      y -= thickness / 2
+      height = thickness
     }
     if (!(width > 0 && height > 0) || width > 50000 || height > 50000) return
-    return create({ x, y, width, height })
+    return create({ x, y, width, height }, geometry)
   }
   const picture = place(box)
   if (!picture || !end) return picture

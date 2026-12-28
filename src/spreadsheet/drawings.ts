@@ -98,9 +98,16 @@ export function drawings(
     const props = get(object?.firstElementChild, 'cNvPr')
     const hidden = yes(attr(props, 'hidden'))
     const framed = pic && fill && !hidden && !plainPicture(pic) ? pic : undefined
-    const create = ({ x, y, width, height }: PictureBox): Picture | undefined => {
-      let w = width,
-        h = height
+    const drawable = shape ?? framed
+    const preset = attr(get(shape, 'spPr', 'prstGeom'), 'prst')
+    const line = shape?.localName === 'sp' && (preset === 'line' || preset === 'lineInv')
+    const create = (
+      { x, y, width, height }: PictureBox,
+      geometry: PictureBox,
+    ): Picture | undefined => {
+      if (line && !geometry.width && !geometry.height) return
+      let w = line ? geometry.width : width,
+        h = line ? geometry.height : height
       if (framed) {
         // The anchor is already quarter-turned. Recover the unrotated
         // picture, then enclose its ink around the same sheet center.
@@ -148,10 +155,9 @@ export function drawings(
             }
             if (chart) await drawChart(page, pkg, chart, theme, width, height, images, lookup)
             else if (diagramRef) await diagram(page, pkg, images, diagramRef, theme, width, height)
-            else if (shape) await sheetShape(page, images, theme, shape, width, height)
-            else if (framed) {
+            else if (drawable) {
               c.translate((width - w) / 2, (height - h) / 2)
-              await sheetShape(page, images, theme, framed, w, h)
+              await sheetShape(page, images, theme, drawable, w, h)
             }
           } else if (fill) await images.draw(c, fill, canvas.width, canvas.height, theme)
         },
@@ -161,8 +167,9 @@ export function drawings(
       anchors,
       { x, y, width, height },
       end,
-      shape?.localName === 'cxnSp',
+      shape?.localName === 'cxnSp' || line,
       create,
+      line ? Math.max(2, pictureStroke(theme, shape)) : undefined,
     )
     if (!picture) continue
     // Continue from the end marker when a two-cell picture overhangs.

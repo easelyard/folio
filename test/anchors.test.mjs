@@ -30,6 +30,10 @@ function workbook(png) {
   const anchor = (part, mode) =>
     `<xdr:twoCellAnchor${mode ? ' editAs="' + mode + '"' : ''}>
       ${marker('from', 2, 3, 6, 5)}${marker('to', 7, 12, 3, 4)}${part}<xdr:clientData/></xdr:twoCellAnchor>`
+  const shape = (preset, w, h) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
+    <xdr:ext cx="${w * 9525}" cy="${h * 9525}"/><xdr:sp><xdr:spPr>
+    <a:prstGeom prst="${preset}"/><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
+    </xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>`
   const parts = {
     'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${r}"><sheets><sheet name="Garden" sheetId="1" r:id="s"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels': rels(['s', 'worksheet', 'worksheets/sheet1.xml']),
@@ -39,7 +43,8 @@ function workbook(png) {
     'xl/worksheets/_rels/sheet1.xml.rels': rels(['d', 'drawing', '../drawings/drawing1.xml']),
     'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
       ${anchor(picture(1))}${anchor(picture(2), 'twoCell')}${anchor(picture(3), 'oneCell')}
-      ${anchor(picture(4), 'absolute')}${anchor(chart)}</xdr:wsDr>`,
+      ${anchor(picture(4), 'absolute')}${anchor(chart)}
+      ${shape('line', 48, 0)}${shape('lineInv', 0, 48)}${shape('rect', 48, 0)}${shape('line', 0, 0)}</xdr:wsDr>`,
     'xl/drawings/_rels/drawing1.xml.rels': rels(
       ['tile', 'image', '../media/tile.png'],
       ['plot', 'chart', '../charts/chart1.xml'],
@@ -163,6 +168,17 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         const { cols, rows, pictures = legacy.pictures } = layout.sizes(legacy)
         return pictures.map((p) => [cols[p.col] + p.x, rows[p.row] + p.y, p.width, p.height])
       }
+      // Sample ink near both ends. A padded canvas must not tilt the line.
+      const strokes = []
+      for (const p of sheet.pictures.slice(5)) {
+        const canvas = document.createElement('canvas')
+        canvas.width = 4 * p.width
+        canvas.height = 4 * p.height
+        await p.render(canvas)
+        const c = canvas.getContext('2d')
+        const ink = (x, y) => c.getImageData(x * 4, y * 4, 1, 1).data[3]
+        strokes.push([p.x, p.y, p.width, p.height, ink(1, 1), ink(p.width - 1, p.height - 1)])
+      }
       const prior = positions()
       // BIFF offsets in the first and last cell are fractions of their size.
       for (const [col, row, size] of [
@@ -174,6 +190,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         layout.resize(legacy, 'row', row, legacy.rowHeight(row) + size)
       }
       return {
+        strokes,
         before,
         after,
         restored,
@@ -191,7 +208,13 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   const delta = (a, b) => a.map((box, i) => box.map((value, j) => b[i][j] - value))
   const both = [8, 8, 8, 8],
     fixed = [0, 0, 0, 0]
-  assert.deepEqual(delta(result.before, result.after), [both, both, [8, 8, 0, 0], fixed, both])
+  assert.deepEqual(result.strokes, [
+    [4, 4, 48, 2, 255, 255],
+    [3, 5, 2, 48, 255, 255],
+  ])
+  const moved = [8, 8, 0, 0]
+  const changes = [both, both, moved, fixed, both, moved, moved]
+  assert.deepEqual(delta(result.before, result.after), changes)
   assert.equal(result.focus, result.after[4][2] + 'px')
   assert.equal(result.address, 'K25')
   assert.deepEqual(result.restored, result.before)
