@@ -20,7 +20,7 @@ import {
   apply,
 } from './typography.js'
 import { isSlideShape, layoutText, singleSpacing } from './lines.js'
-import { effectMask, reflect } from './effects.js'
+import { effectMask, reflect, textBevel } from './effects.js'
 import { gradientStops } from './colors.js'
 import { pairOffset } from './tokenMetrics.js'
 
@@ -197,21 +197,15 @@ function paintInnerShadow(c: Context, r: Run, x: number, y: number, paint: (ctx:
   mask.inside(ink, dx * scale, dy * scale, blur * scale * 0.85)
 }
 
+type Bevel = ReturnType<typeof textBevel>
+
 // PowerPoint adds a lighter synthetic stroke than the browser. Use the
 // regular cut only for verified local faces, after layout has fixed the
 // positions. Other effects keep their own ink and shadow handling.
-function simulatedInk(r: Run, fonts: NonNullable<Theme['fonts']>): Run | undefined {
+function surfaceInk(r: Run, fonts: Theme['fonts'], bevel: Bevel): Run | undefined {
   const { font } = r
   const { identity } = font
-  if (
-    !identity.bold ||
-    identity.italic ||
-    identity.alias ||
-    identity.embedded ||
-    identity.missingName ||
-    !font.face.startsWith('bold ')
-  )
-    return
+  if (!bevel && !identity.bold) return
   if (
     r.brush ||
     r.reduced ||
@@ -222,20 +216,28 @@ function simulatedInk(r: Run, fonts: NonNullable<Theme['fonts']>): Run | undefin
     !/^#[0-9a-f]{6}(?:ff)?$/i.test(r.ink)
   )
     return
-  if (
-    !/^[\p{Script=Latin}\p{Nd}\p{P}\p{Zs}]+$/u.test(r.displayText ?? r.text) ||
-    !documentCells(fonts).simulatedBold(identity.name.trim())
-  )
-    return
+
+  const simulate =
+    fonts &&
+    identity.bold &&
+    !identity.italic &&
+    !identity.embedded &&
+    !identity.alias &&
+    !identity.missingName &&
+    font.face.startsWith('bold ') &&
+    /^[\p{Script=Latin}\p{Nd}\p{P}\p{Zs}]+$/u.test(r.displayText ?? r.text) &&
+    documentCells(fonts).simulatedBold(identity.name.trim())
+  if (!simulate && !bevel) return
+  const width = (simulate ? font.size / 64 : 0) + (bevel?.rim ?? 0)
   return {
     ...r,
     shadow: undefined,
-    font: { ...font, face: font.face.slice(5) },
+    font: simulate ? { ...font, face: font.face.slice(5) } : font,
     outline(pen) {
       pen.strokeStyle = r.ink
       pen.lineJoin = 'round'
       pen.setLineDash([])
-      pen.lineWidth = font.size / 64
+      pen.lineWidth = width
       return true
     },
   }
@@ -248,19 +250,21 @@ function draw(
   y: number,
   columnCenter?: number,
   fonts?: Theme['fonts'],
+  bevel?: Bevel,
 ) {
-  const ink = fonts && simulatedInk(r, fonts)
+  const ink = (fonts || bevel) && surfaceInk(r, fonts, bevel)
   if (ink) {
-    if (!r.shadow) return drawRun(c, ink, x, y)
+    if (!r.shadow && !bevel) return drawRun(c, ink, x, y)
     // A single mask casts one shadow for the fill and its stroke.
     const s = r.font.size
     const layer = effectMask(c, x - s, y - 1.5 * s, r.width + 2 * s, 2.5 * s)
     if (layer) {
       prepareText(layer.ctx, 'alphabetic')
       drawRun(layer.ctx, ink, x, y)
+      if (bevel) bevel.apply(layer, s)
       c.save()
       try {
-        applyShadow(c, r.shadow, s)
+        if (r.shadow) applyShadow(c, r.shadow, s)
         layer.draw()
       } finally {
         c.restore()
@@ -587,7 +591,9 @@ export function text(
       c.rotate(angle)
       c.translate(-w / 2, -h / 2)
     }
-    const fonts = !turn && isSlideShape(frame) ? theme.fonts : undefined
+    const horizontal = !turn && isSlideShape(frame)
+    const fonts = horizontal ? theme.fonts : undefined
+    const bevel = horizontal ? textBevel(c, props[0]) : undefined
     let tile: HTMLCanvasElement | undefined
     for (const row of rows) {
       if (hidden?.(row.paragraph ?? 0)) continue
@@ -692,7 +698,7 @@ export function text(
           start = x + run.width
         } else {
           fragment += run.text
-          draw(c, run, x, baseline, row.columnCenter, fonts)
+          draw(c, run, x, baseline, row.columnCenter, fonts, bevel)
         }
         x += run.width
       }

@@ -482,6 +482,56 @@ export function copyPen(ctx: Context, c: Context) {
   ctx.lineDashOffset = c.lineDashOffset
 }
 
+// Top-lit round bevels put a narrow dark rim along the lower edge.
+// Bound its coverage in backing pixels as the slide is magnified.
+export function textBevel(c: Context, body: NodeRef) {
+  const shape = get(body, 'sp3d')
+  const bevel = get(shape, 'bevelT')
+  if (!bevel) return
+  const scene = get(body, 'scene3d')
+  const camera = get(scene, 'camera'),
+    rig = get(scene, 'lightRig')
+  const material = attr(shape, 'prstMaterial') ?? 'warmMatte'
+  const w = num(bevel, 'w', 76200),
+    h = num(bevel, 'h', 76200)
+  if (
+    attr(camera, 'prst') !== 'orthographicFront' ||
+    get(camera, 'rot') ||
+    attr(rig, 'rig') !== 'soft' ||
+    attr(rig, 'dir') !== 't' ||
+    get(rig, 'rot') ||
+    (attr(bevel, 'prst') ?? 'circle') !== 'circle' ||
+    num(shape, 'contourW') ||
+    num(shape, 'extrusionH') ||
+    get(shape, 'bevelB') ||
+    !(w > 0 && h > 0) ||
+    !['matte', 'warmMatte'].includes(material)
+  )
+    return
+  const { a, b } = c.getTransform()
+  const depth = px(Math.min(w, h))
+  const rim = Math.min(depth, 0.125, 0.15 / Math.hypot(a, b))
+  return {
+    rim,
+    apply(layer: NonNullable<ReturnType<typeof effectMask>>, size: number) {
+      const { a, b } = layer.ctx.getTransform()
+      const scale = Math.hypot(a, b)
+      // Intersect two upward offsets to retain the flat interior.
+      const distance = scale * Math.min(depth, Math.sqrt(depth * size) / 8)
+      layer.shade((ctx) => {
+        ctx.resetTransform()
+        ctx.globalCompositeOperation = 'destination-in'
+        const d = distance / 2
+        ctx.drawImage(layer.ctx.canvas, -d, -d)
+        ctx.drawImage(layer.ctx.canvas, d, -d)
+        ctx.globalCompositeOperation = 'destination-over'
+        ctx.fillStyle = 'rgba(0,0,0,0.45)'
+        ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+      })
+    },
+  }
+}
+
 // Glow grows the complete silhouette. An inner shadow uses just the
 // fill, with a translated and softened copy of its alpha removed.
 export function effectMask(c: Context, x: number, y: number, w: number, h: number) {
