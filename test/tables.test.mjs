@@ -9,7 +9,7 @@ const medium = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}'
 const light = '{69012ECD-51FC-41F1-AA8D-1B2483CD663E}'
 const custom = '{6A8DD3AE-71CF-4AB4-BEF6-2157CA6234C2}'
 const solid = (rgb) => `<a:solidFill><a:srgbClr val="${rgb}"/></a:solidFill>`
-function deck(id, stored, merge = false, pen = '') {
+function deck(id, stored, merge = false, pen = '', rows = '') {
   const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
   const p = 'http://schemas.openxmlformats.org/presentationml/2006/main'
   const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
@@ -70,6 +70,9 @@ function deck(id, stored, merge = false, pen = '') {
  ${id ? `<a:tableStyleId>${id}</a:tableStyleId>` : ''}
  </a:tblPr><a:tblGrid>${'<a:gridCol w="1016000"/>'.repeat(3)}</a:tblGrid>
  ${
+   rows ||
+   `
+ ${
    merge === 'across'
      ? id
        ? row(cell('A'), cell('B'), cell('C'))
@@ -100,13 +103,14 @@ function deck(id, stored, merge = false, pen = '') {
            cell('I', paired),
          )
        : row(cell('D'), cell('E'), cell('F')) + row(cell('G'), cell('H'), cell('I'))
+ }`
  }
  </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>`),
     }),
   ]
 }
 
-test('PowerPoint table regions resolve paint, emphasis and shared borders separately', async (t) => {
+async function tablePage(t) {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   )
@@ -118,6 +122,11 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
     globalThis.api = await import(url)
     URL.revokeObjectURL(url)
   }, code)
+  return page
+}
+
+test('PowerPoint table regions resolve paint, emphasis and shared borders separately', async (t) => {
+  const page = await tablePage(t)
   const render = (bytes) =>
     page.evaluate(async (bytes) => {
       const doc = await globalThis.api.openDocument(new Uint8Array(bytes))
@@ -243,4 +252,54 @@ test('PowerPoint table regions resolve paint, emphasis and shared borders separa
   ])
   assert.deepEqual(regional.runs.A, ['#330022', true, true])
   assert.deepEqual(regional.grid[0], [209, 51, 102])
+})
+
+test('PowerPoint table columns keep Japanese text upright and turn prolonged sound marks', async (t) => {
+  const page = await tablePage(t)
+  const text = '東あー、。西'
+  const cell = (name, vert) => `<a:tc><a:txBody><a:bodyPr/><a:p>
+   <a:pPr algn="ctr" fontAlgn="t"/><a:r><a:rPr sz="1200" lang="ja-JP"><a:ea typeface="${name}"/></a:rPr>
+   <a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr vert="${vert}" anchor="ctr"/></a:tc>`
+  const row = `<a:tr h="1524000">${cell('Noto Sans JP', 'eaVert')}${cell('Yu Gothic', 'eaVert')}${cell('Yu Gothic', 'vert')}</a:tr>`
+  const bytes = deck('', false, false, '', row)
+  const { ink, selected } = await page.evaluate(async (bytes) => {
+    const doc = await globalThis.api.openDocument(new Uint8Array(bytes), { bundledFonts: false })
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 360
+      const c = canvas.getContext('2d')
+      const ink = [[], [], []]
+      const print = c.fillText.bind(c)
+      c.fillText = (s, x, y, ...tail) => {
+        const t = c.getTransform()
+        const p = t.transformPoint(new DOMPoint(x, y))
+        const column = Math.floor((p.x / 2 - 30) / 80)
+        ink[column].push({
+          s,
+          x: p.x / 2,
+          angle: Math.round((Math.atan2(t.b, t.a) * 180) / Math.PI),
+        })
+        print(s, x, y, ...tail)
+      }
+      const items = await doc.renderPage(0, canvas)
+      return { ink, selected: items.map((r) => r.text).join('') }
+    } finally {
+      doc.dispose?.()
+    }
+  }, bytes)
+  assert.equal(selected, text.repeat(3))
+  for (const [i, col] of ink.slice(0, 2).entries()) {
+    const [han, kana, mark, comma, stop] = col
+    assert.deepEqual(
+      col.map((r) => r.angle),
+      [0, 0, 90, 0, 0, 0],
+    )
+    assert.equal(col.map((r) => r.s).join(''), text)
+    assert.ok(Math.abs(han.x - kana.x) < 0.1)
+    assert.ok(mark.x > han.x && comma.x > han.x + 4 && stop.x > han.x + 4)
+    // Top alignment moves the upright em relative to the column axis.
+    assert.ok(Math.abs(han.x - [61.84, 143.94][i]) < 0.1)
+  }
+  assert.ok(ink[2].every((r) => r.angle === 90))
 })

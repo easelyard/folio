@@ -421,21 +421,33 @@ function textShadow(shadow: NodeRef, theme: Theme): Run['shadow'] {
 // Vertical Japanese glyphs use the ideographic origin, capped at the
 // ascent for traditional one-em cells. Canvas paints the horizontal
 // forms, so transfer the difference between the two cell centers.
-function verticalOrigin(identity: FontIdentity, size: number) {
+export function verticalOrigin(
+  identity: FontIdentity,
+  size: number,
+  column?: { pitch: number; align?: string },
+) {
   const { family } = identity
-  if (
-    identity.alias ||
-    !family ||
-    !/^(Meiryo|Yu Gothic|Yu Mincho|UD Digi Kyokasho|BIZ UD|MS (UI )?P?(Gothic|Mincho))/.test(family)
-  )
-    return
+  if (identity.alias || !family) return
+  const japanese =
+    /^(Meiryo|Yu Gothic|Yu Mincho|UD Digi Kyokasho|BIZ UD|MS (UI )?P?(Gothic|Mincho))/.test(family)
+  const regional = column && /^(Noto Sans (JP|SC)|Noto Serif JP)$/.test(family)
+  if (!japanese && !regional) return
   const cell = windowsCell(identity)
   if (!cell) return
-  const baseline = Math.min(cell.ascent, 0.88) - 0.5
+  const baseline = (Math.min(cell.ascent, 0.88) - 0.5) * size
   // Yu Gothic UI uses its own vertical origin, independent of the
   // shared UI line metrics. Measured with regular and semilight faces.
-  const horizontal = family.startsWith('Yu Gothic UI') ? 0.5 : cell.ascent - cell.leading / 2
-  return { across: (baseline - horizontal) * size, baseline: baseline * size }
+  let horizontal = (family.startsWith('Yu Gothic UI') ? 0.5 : cell.ascent - cell.leading / 2) * size
+  if (column) {
+    // Vertical table text defaults to centered cells. Resolve an explicit
+    // alignment in the original line before turning the column clockwise.
+    const { pitch, align } = column
+    const base = (pitch * cell.ascent) / cell.leading
+    if (align === 't') horizontal = cell.ascent * size - pitch / 2
+    else if (align === 'base') horizontal = base - pitch / 2
+    else if (align === 'b') horizontal = (base - (cell.leading - cell.ascent) * size) / 2
+  }
+  return { across: baseline - horizontal, baseline }
 }
 
 export function runFormat(

@@ -40,6 +40,7 @@ import {
   percentage,
   spacing,
   runFormat,
+  verticalOrigin,
   listLayout,
   paragraphProperties,
 } from './typography.js'
@@ -744,10 +745,10 @@ export function layoutText(
   const worksheet = isWorksheetText(frame)
   // PowerPoint tables share slide metrics and horizontal Latin advances.
   // Paragraph layout still uses the available width of each cell.
-  const slideMetrics =
-    presentation ||
-    (horizontal &&
-      !!frame.cell?.ownerDocument.documentElement.namespaceURI?.includes('/presentationml/'))
+  const table =
+    !!frame.cell?.ownerDocument?.documentElement.namespaceURI?.includes('/presentationml/')
+  const slideMetrics = presentation || (horizontal && table)
+  const verticalTable = table && frame.vertical === 'eaVert'
   const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
   const report = fontWarnings(
     frame.theme.fonts,
@@ -814,7 +815,7 @@ export function layoutText(
     const master = kind === 'titleStyle' || kind === 'bodyStyle'
     const levels = kind ? ps.filter((p) => slideLevel(p, master ? styles[1] : styles[0])) : ps
     const fontAlign =
-      slideMetrics && horizontal
+      (slideMetrics && horizontal) || verticalTable
         ? prop(kind ? levels : levels.filter((p) => p?.localName !== 'defPPr'), 'fontAlgn')
         : undefined
     const missingMaster = master && !styles[0]
@@ -854,10 +855,15 @@ export function layoutText(
             above = Math.max(above, r.box.above * factor)
             below = Math.max(below, r.box.below * factor)
           }
-      } else if (presentation && frame.vertical === 'eaVert') {
+      } else if (verticalTable || (presentation && frame.vertical === 'eaVert')) {
         // Upright runs share the column axis. Expanded pitch precedes
         // the column. Compression removes one quarter at its far side.
         line.columnCenter = natural / 2 - below + Math.min(0, advance - natural) / 4
+        if (verticalTable && frame.output) {
+          const column = { pitch: natural, align: fontAlign }
+          for (const r of line.runs)
+            if (!r.shift) r.verticalOrigin = verticalOrigin(r.font.identity, r.size, column)
+        }
       } else if (horizontal) {
         const ratio = cell
           ? 1 - cell.descent / natural
