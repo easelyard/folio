@@ -770,7 +770,7 @@ export function finishLine(
     noteStart > 1 && i > noteStart && item.text === ' ' && !item.font.spacing
       ? Math.max(0, item.width / 2 - item.font.size / 64)
       : 0
-  let chineseSpaces = false
+  let hanSpaces = false
   if (justify && !japanese && !western) {
     let asian = false,
       han = false,
@@ -785,16 +785,17 @@ export function finishLine(
       } else if (metrics.westernLayout && (item.font.chinese || item.font.japanese)) asian = true
       else if (
         !han &&
-        item.font.chinese &&
-        item.font.markScript &&
+        (metrics.legacy
+          ? item.font.chinese && item.font.markScript
+          : item.font.chinese || item.font.japanese) &&
         /\p{Script=Han}/u.test(item.text)
       )
         han = true
     }
-    // On an uncompressed Chinese line an interior word space shares
+    // On an uncompressed line with Han text an interior word space shares
     // one interval with its preceding word. Keep indentation, trailing
     // spaces, notes and list labels on their own spacing rules.
-    chineseSpaces =
+    hanSpaces =
       han &&
       spaces > 0 &&
       spaces === gaps &&
@@ -831,14 +832,14 @@ export function finishLine(
   // Formatting does not add justification opportunities inside
   // Western words, or after a Chinese opening quote.
   let joined: Set<number> | undefined
-  if ((japanese || chineseSpaces) && justify && extra && align === 'both') {
-    if (chineseSpaces) gaps = 0
+  if ((japanese || hanSpaces) && justify && extra && align === 'both') {
+    if (hanSpaces) gaps = 0
     for (let i = start; i + 1 < visible; i++) {
       const word = items[i + 1]
       const prior = items[i]
       if (!plainText(prior) || !plainText(word)) continue
       if (
-        chineseSpaces
+        hanSpaces
           ? word.text === ' ' || joinedAscii(prior.text, word.text)
           : (prior.font.chineseLanguage &&
               word.font.chineseLanguage &&
