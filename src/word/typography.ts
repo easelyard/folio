@@ -472,7 +472,18 @@ export class WordMeasure {
   // and balanced-cell rules when the requested face is substituted.
   boldAdvance(text: string, font: Font, japaneseRun: boolean) {
     const { family, bold, alias, embedded } = font.identity
-    if (!bold || alias || embedded || !family || !singleWeight.test(family)) return 0
+    if (!bold || alias || embedded || !family) return 0
+    // Bold on the base Yu Mincho face adds one unit per full-width
+    // cell. The named Demibold face has its own design advances.
+    if (
+      family === 'Yu Mincho Demibold' &&
+      font.japanese &&
+      japaneseFamily(font.identity.name)?.[0] === 'Yu Mincho' &&
+      this.installed('Yu Mincho') &&
+      wordJapaneseAdvance(text, japaneseWidths.get('Yu Mincho')!, font) === 256
+    )
+      return (font.size * font.widthScale) / 2048
+    if (!singleWeight.test(family)) return 0
     const japanese =
       (font.fixedJapanese ||
         font.pgothic ||

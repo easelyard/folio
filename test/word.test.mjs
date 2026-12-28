@@ -3063,6 +3063,24 @@ test('Word keeps accents attached when painting classic small capitals', async (
   assert.ok(Math.abs((items.at(-1).x + items.at(-1).width - items[0].x) * 0.75 - 81.84) < 0.2)
 })
 
+test('Word adds simulated weight to full-width Yu Mincho cells', async (t) => {
+  const page = await openPage(t)
+  const row = (weight) => `<w:p><w:r><w:rPr>
+    <w:rFonts w:eastAsia="Yu Mincho"/><w:sz w:val="24"/><w:lang w:eastAsia="ja-JP"/>${weight}
+    </w:rPr><w:t>${'春夏秋冬'.repeat(6)}</w:t></w:r></w:p>`
+  const file = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${row('')}${row('<w:b/>')}</w:body></w:document>`),
+  })
+  const [items] = await render(page, file)
+  const [regular, bold] = textLines(items).map(
+    (line) => line.at(-1).x + line.at(-1).width - line[0].x,
+  )
+  assert.ok(Math.abs(regular - 24 * 16) < 0.01)
+  assert.ok(Math.abs(bold - regular - (24 * 16) / 2048) < 0.01)
+})
+
 test('Word uses the original Yu Mincho face for simulated bold small caps', async (t) => {
   const page = await openPage(t)
   const text = 'Town WAVE yacht. May Revoke Yo AV'
