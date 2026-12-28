@@ -39,6 +39,14 @@ export function cellAnchor(table: Element) {
   return p
 }
 
+// A signed tblpY offset can reach into the
+// preceding paragraph. A named position takes precedence.
+function tableOffset(props: Element) {
+  if (value(props, 'tblpYSpec')) return 0
+  const limit = 31680 / 15
+  return Math.min(limit, Math.max(-limit, twips(value(props, 'tblpY'))))
+}
+
 // Within a cell, page and margin anchors refer to the cell's own
 // edges. Include both outside rules when reserving space for text.
 function anchor(
@@ -52,7 +60,10 @@ function anchor(
   const first = cells[0],
     last = cells.at(-1)!
   const start = first.x - half(first.borders.left)
-  const size = last.x + last.width + half(last.borders.right) - start
+  // As in the body, a borderless floating grid includes a pixel
+  // for its outside edge when aligning and excluding text.
+  const edge = first.borders.left?.width || last.borders.right?.width ? half(last.borders.right) : 1
+  const size = last.x + last.width + edge - start
   const low = half(borders.left) - left
   const high = width + right - half(borders.right) - size
   const jc = value(get(props.parentElement, 'jc'))
@@ -69,14 +80,14 @@ function anchor(
 
   const distance = (key: string) => Math.min(31680 / 15, Math.max(0, twips(value(props, key))))
   const height = rows.reduce((sum, line) => sum + line.height, 0)
-  const offset = value(props, 'tblpYSpec') ? 0 : distance('tblpY')
+  const offset = tableOffset(props)
   const stack = mode < 15 && !offset
   const leading = Math.max(10 / 15, distance('leftFromText'))
   const trailing = size + distance('rightFromText')
   const above = distance('topFromText'),
     below = distance('bottomFromText')
   let x = Math.max(low, Math.min(high, requested))
-  let y = offset + (stack || value(props, 'vertAnchor') === 'text' ? cursor : 0)
+  let y = Math.max(0, offset + (stack || value(props, 'vertAnchor') === 'text' ? cursor : 0))
   const crosses = (a: Area, at: number) =>
     at + trailing > a.left + 0.001 && at - leading < a.right - 0.001
   // Older zero-offset tables first stack at the same horizontal anchor.
@@ -107,7 +118,7 @@ function anchor(
     x = Math.max(leading, x)
   }
   areas.push({
-    left: x - distance('leftFromText') - 10 / 15 - (!align && mode < 15 ? start : 0),
+    left: x - leading - (!align && mode < 15 ? start : 0),
     right: x + trailing,
     top: stack ? y : y - above,
     bottom: y + height + below,
@@ -176,26 +187,30 @@ function merge(lines: Line[], rows: Part[], text: Part[]) {
 
 export function cellTables(layout: Layout, width: number, grid: number, cell: Cell, mode: number) {
   const tables: ChildTable[] = []
-  const paragraphs = new Map<Line, { block: Element; lines: Line[] }>()
+  const paragraphs = new Map<
+    Line,
+    { block: Element; lines: Line[]; before: number; after: number }
+  >()
   // Reuse resolved paragraph styles during wrapping, including list numbers.
   layout.columnStyles ??= new WeakMap()
   function record(block: Element, lines: Line[], before: number, after: number) {
     const first = lines[0]
-    if (!first || before || after) return
+    if (!first) return
     if (
       lines.every(
         (line) => !line.pageBreak && line.items.every((item) => item.kind === 'text' && !item.note),
-      ) &&
-      (lines.length > 1 ||
-        first.items.some((item) => item.kind === 'text' && item.text.includes(' ')))
+      )
     )
-      paragraphs.set(first, { block, lines })
+      paragraphs.set(first, { block, lines, before, after })
   }
   function place(lines: Line[]) {
     const areas: Area[] = []
     const rows: Part[] = [],
       flow: Part[] = []
-    const first = tables.some((t) => value(t.props, 'vertAnchor') !== 'text') ? 1 : tables[0].at
+    let first = tables.some((t) => value(t.props, 'vertAnchor') !== 'text') ? 1 : tables[0].at
+    // Retain the break opportunities above an upward text anchor.
+    let top = tableOffset(tables[0].props)
+    while (first > 1 && top < -0.001) top += lines[--first].height
     const text = lines.splice(first)
     let cursor = 0,
       index = 0
@@ -216,12 +231,20 @@ export function cellTables(layout: Layout, width: number, grid: number, cell: Ce
     cursor = 0
     for (let i = 0; i < text.length; i++) {
       const line = text[i]
-      const p = tables.length > 1 && paragraphs.get(line)
-      if (p) {
-        // Share the paragraph wrapper when words can occupy several gaps.
-        const bands = drawingBands(areas, cursor, Infinity, p.lines)
+      const p = paragraphs.get(line)
+      // A single table can split an otherwise unbroken line. In
+      // overlapping bands keep the whole-word placement below.
+      if (
+        p &&
+        (areas.length === 1 ||
+          p.lines.length > 1 ||
+          line.items.some((item) => item.kind === 'text' && item.text.includes(' ')))
+      ) {
+        const bands = drawingBands(areas, cursor + p.before, Infinity, p.lines)
         if (bands) {
           const para = layout.paragraph(p.block, width, grid, cell.context, undefined, { bands })
+          cursor += p.before
+          if (p.after && para.lines.length) para.lines.at(-1)!.height += p.after
           for (const part of para.lines) {
             flow.push({ line: part, x: 0, y: cursor })
             cursor += part.height

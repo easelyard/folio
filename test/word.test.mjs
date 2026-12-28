@@ -1348,6 +1348,50 @@ test('Word paints all four borders of a rotated frame after paragraph spacing', 
   assert.deepEqual(ink, [true, true, true, true, false])
 })
 
+test('Word wraps cell text beside a nested table raised into the preceding line', async (t) => {
+  const page = await openPage(t)
+  const p = (text, indent = 0) => `<w:p><w:pPr>
+    <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>
+    <w:ind w:firstLine="${indent}"/></w:pPr>
+    <w:r><w:rPr><w:rFonts w:ascii="MS PMincho" w:eastAsia="MS PMincho"/>
+    <w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const table = (width, body, position = '') => `<w:tbl><w:tblPr>${position}
+    <w:tblW w:w="${width}" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+    <w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>
+    </w:tblPr><w:tblGrid><w:gridCol w:w="${width}"/></w:tblGrid>
+    <w:tr><w:tc>${body}</w:tc></w:tr></w:tbl>`
+  const position =
+    '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="-120" w:rightFromText="120"/>'
+  const child = table(2400, p('X') + p('Y') + p('Z') + p('T'), position)
+  const body = table(4000, p('A') + p('B') + child + p('青山白雲春夏秋冬', 120) + p('東西南北'))
+  const doc = zipSync({
+    'word/document.xml': strToU8(
+      `<w:document xmlns:w="${ns}"><w:body>${body}${p('C')}</w:body></w:document>`,
+    ),
+    'word/_rels/document.xml.rels': relationships('settings'),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+  })
+  const [items] = await render(page, doc)
+  const at = (s) => items.find((item) => item.text === s)
+  const origin = at('A')
+  const near = (s, x, y) => {
+    const item = at(s)
+    assert.ok(item, s)
+    assert.ok(Math.abs((item.x - origin.x) * 0.75 - x) < 0.15, s)
+    assert.ok(Math.abs((item.y - origin.y) * 0.75 - y) < 0.15, s)
+  }
+  // The 120pt grid begins 6pt before the end of the second line.
+  // Its outside pixel and right gutter leave 73.25pt for text.
+  near('B', 126.75, 18)
+  near('X', 0, 30)
+  near('青山白雲春', 132.75, 36)
+  near('夏秋冬', 126.75, 54)
+  near('東西南北', 126.75, 72)
+  near('C', 0, 102)
+})
+
 test('Word anchors sibling tables to intervening paragraphs inside a cell', async (t) => {
   const page = await openPage(t)
   const paragraph = (
