@@ -1134,7 +1134,6 @@ function paginateBody(
         }
         return true
       }
-      if (rows.some((row) => row.breakHint)) return false
       const lines = rows.flatMap((row) => Array.from(splitRow(row, Infinity)))
       if (lines.some((line) => line.items.some((item) => item.kind === 'text' && item.note)))
         return false
@@ -1205,7 +1204,7 @@ function paginateBody(
       if (!legacy && (frame || (rows[0]?.header && y > page.start))) {
         let need = 0
         for (const row of rows) {
-          need += row.header ? row.height : rowStart(row, full() - need)
+          need += row.header ? row.height : rowStart(row)
           if (!row.header) break
         }
         if (frame) {
@@ -1231,7 +1230,7 @@ function paginateBody(
             (row.together || row.height <= full() || room < 40)
           : y > page.start + repeatHeight() + 0.01 &&
             row.height > room + 0.01 &&
-            (leading || rowStart(row, full() - repeatHeight()) > room + 0.01)
+            (leading || rowStart(row) > room + 0.01)
         if (pageBreak) next()
         const fragments = splitRow(row, available(), legacy)
         let fragment = fragments.next()

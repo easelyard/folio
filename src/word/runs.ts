@@ -387,7 +387,9 @@ export function* paragraphRuns(
         }
 
         case 'lastRenderedPageBreak':
-          yield { kind: 'hint' }
+          // A cell's saved page boundary describes a previous layout.
+          // Reflow the row from the available space in each column.
+          if (styles.legacy || p.closest(storySelector)?.localName !== 'tc') yield { kind: 'hint' }
           break
         case 'fldChar': {
           const field = fields?.results.get(n)

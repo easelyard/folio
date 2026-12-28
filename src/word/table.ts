@@ -9,6 +9,7 @@ import { blocks } from './runs.js'
 import { enabled, number, property, twips, value } from './styles.js'
 
 interface CellLine extends Line {
+  keep?: number
   opening?: number
   nested?: { row: TableRow; first: number; left: number }
 }
@@ -32,7 +33,6 @@ export interface TableRow {
   exact?: boolean
   minimum?: number
   exposedTop?: number
-  breakHint?: boolean
 }
 
 function measure(node: NodeRef, width: number) {
@@ -443,6 +443,7 @@ function layoutRows(
       topPadding = Math.max(topPadding, top)
       bottomPadding = Math.max(bottomPadding, bottom)
       const lines: CellLine[] = [{ items: [], height: top }]
+      const merge = get(cp, 'vMerge')
       const hideMark = !layout.styles.legacy && enabled(get(cp, 'hideMark'))
       const cellBlocks = blocks(node)
       let currentBlock = cellBlocks.next()
@@ -480,11 +481,6 @@ function layoutRows(
             )
               continue
           }
-          // Only a marker before the first cell's opening text can signal a
-          // row boundary. Word ignores widowControl and keepLines in cells
-          // (MS-OI29500 §§2.1.46, 2.1.66).
-          if (!depth && !layout.styles.legacy && !cells.length && lines.length === 1)
-            current.breakHint = para.lines[0].breakHint && para.lines[0].items.length > 0
           // §17.3.1.33: adjacent paragraphs share the larger spacing.
           // The preceding line already includes its own space after.
           const before = Math.max(0, para.before - priorAfter)
@@ -494,6 +490,20 @@ function layoutRows(
           }
           if (!layout.styles.legacy) priorAfter = para.after
           if (para.after) para.lines.at(-1)!.height += para.after
+          if (!layout.styles.legacy && !merge) {
+            const text: CellLine[] = para.lines
+            // A row must have room for the first line of each text cell.
+            if (lines.length === 1 && text[0].items.length) text[0].keep = text[0].height
+            // Widow control protects the first and last pairs. With
+            // three lines they overlap, keeping the paragraph intact.
+            if (text.length > 1 && (para.widow || para.together)) {
+              if (para.together || text.length < 4) text[0].keep = lineHeight(text)
+              else {
+                text[0].keep = text[0].height + text[1].height
+                text.at(-2)!.keep = text.at(-2)!.height + text.at(-1)!.height
+              }
+            }
+          }
           floats?.record(block, para.lines, before, para.after)
           lines.push(...para.lines)
         } else if (block.localName === 'tbl') {
@@ -522,7 +532,7 @@ function layoutRows(
             // In an ordinary nested table the outer row owns page
             // boundaries. Inner cantSplit cannot prevent a fragment.
             if (docx && !props) {
-              const first = rowStart({ ...row, together: false }, Infinity)
+              const first = rowStart({ ...row, together: false })
               if (first < row.height - 0.01 || row.exposedTop) line.nested = { row, first, left }
             }
             target.push(line)
@@ -545,6 +555,7 @@ function layoutRows(
         // Keep those bands intact, including any inline neighbors.
         for (const line of lines) {
           delete line.nested
+          delete line.keep
           delete line.opening
         }
         floats.place(lines)
@@ -560,7 +571,6 @@ function layoutRows(
         borders: style.borders,
       }
       cells.push(cell)
-      const merge = get(cp, 'vMerge')
       const key = column + ':' + columns
       if (merge) {
         const previous = value(merge) === 'restart' ? undefined : active.get(key)
@@ -656,15 +666,20 @@ function firstLine(
   return Infinity
 }
 
-// ECMA-376 §17.4.6. A splittable row can start as soon as one cell
-// fits a complete line, subject to the authored row height constraint.
-export function rowStart(row: TableRow, fresh: number) {
-  // Use a saved boundary only if a fresh page can contain the entire row.
-  if (row.together || row.exact || (row.breakHint && row.height <= fresh + 0.01)) return row.height
+// A splittable row starts with the opening text of each cell. An inner
+// table can wait for a later fragment while a sibling starts on this page.
+export function rowStart(row: TableRow) {
+  if (row.together || row.exact) return row.height
   let first = row.height
-  // A blank neighbor or a vertical merge's spacer cannot justify a break.
-  for (const cell of row.cells) first = Math.min(first, firstLine(cellFlow(cell), true))
-  return Math.max(row.minimum ?? 0, first)
+  let minimum = row.minimum ?? 0
+  for (const cell of row.cells) {
+    const part = cellFlow(cell)
+    // A blank neighbor or a vertical merge's spacer cannot justify a break.
+    first = Math.min(first, firstLine(part, true))
+    const keep = cell.lines[part.next]?.keep
+    if (keep) minimum = Math.max(minimum, part.top + part.bottom + keep)
+  }
+  return Math.max(minimum, first)
 }
 
 // Only the first frameCount items belong to this row's perimeter.
@@ -826,10 +841,7 @@ function placeNested(piece: RowFragment, left: number, edge: number, more: boole
 // resume its cells independently, just as for the containing row.
 function rowFlow(row: TableRow, legacy = false): RowFlow {
   const tolerance = legacy ? 0 : 0.01
-  const flow = row.cells.map((cell) => ({
-    ...cellFlow(cell),
-    remaining: lineHeight(cell.lines),
-  }))
+  const flow = row.cells.map(cellFlow)
   let minimum = row.minimum ?? 0
   let continuing = false
   function first() {
@@ -855,10 +867,12 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
       const { cell, next, end, top, bottom } = part
       const lines: Line[] = []
       let used = top + bottom
-      let hint: { index: number; height: number } | undefined
       while (part.next < end) {
         const line = cell.lines[part.next]
         if (line.opening && used + line.opening > limit) break
+        // A fresh page may be shorter than an entire kept paragraph.
+        // Permit a split there so even an oversized paragraph can advance.
+        if (part.next > next && line.keep && used + line.keep > limit) break
         const nested = line.nested
         const edge = part.next === next ? (nested?.row.exposedTop ?? 0) : 0
         if (nested && (edge || part.child || used + line.height > limit)) {
@@ -870,35 +884,26 @@ function rowFlow(row: TableRow, legacy = false): RowFlow {
           placeNested(piece, nested.left, edge, !!part.child?.more)
           lines.push(piece)
           used += piece.height
-          hint = undefined
           if (part.child?.more) break
           part.child = undefined
           part.next++
           continue
         }
         if (used + line.height > limit && (!legacy || part.next > next)) break
-        if (!legacy && line.breakHint && line.items.length && used > top + bottom)
-          hint = { index: part.next, height: used }
         lines.push(line)
         used += line.height
         part.next++
       }
-      // A saved boundary belongs to this cell only. Back up on real
-      // overflow if the remainder still fits in one fragment of this size.
-      if (hint && part.next < end && part.remaining - hint.height + top + bottom <= limit) {
-        part.next = hint.index
-        used = hint.height
-        lines.length = part.next - next
-      }
-      part.remaining -= used - top - bottom
       if (lines.length) {
         height = Math.max(height, used)
         if (top) lines.unshift({ items: [], height: top })
         if (bottom) lines.push({ items: [], height: bottom })
       }
-      return { ...cell, lines, align: !legacy && part.next === end ? cell.align : 'top' }
+      return { ...cell, lines, align: !legacy && !continuing ? cell.align : 'top' }
     })
-    minimum = 0
+    // Each fragment retains an atLeast minimum. Continuations start
+    // at the top even if the first fragment was centered or bottom aligned.
+    if (legacy || row.exact) minimum = 0
     continuing = true
     return renderRow(cells, height)
   }

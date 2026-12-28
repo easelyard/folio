@@ -1750,6 +1750,32 @@ test('Word shares one border across merged and unmerged rows', async (t) => {
   assert.ok(Math.abs((b.y - a.y) * 0.75 - 13) < 0.01)
 })
 
+test('Word splits cells by available space despite saved page boundaries', async (t) => {
+  const page = await openPage(t)
+  const line = (text, saved = false) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
+    w:line="360" w:lineRule="exact"/></w:pPr><w:r>${saved ? '<w:lastRenderedPageBreak/>' : ''}<w:t>${text}</w:t></w:r></w:p>`
+  const cell = (text, hint = -1) =>
+    `<w:tc>${[...text].map((char, i) => line(char, i === hint)).join('')}</w:tc>`
+  const file = (a, b, props = '') =>
+    zipSync({
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${line('P')}
+      <w:tbl><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>
+        <w:tr><w:trPr><w:tblHeader/></w:trPr>${cell('H') + cell('K')}</w:tr>
+        <w:tr>${cell('SSSS') + cell('X')}</w:tr>
+        <w:tr><w:trPr>${props}</w:trPr>${cell('abcdefgh', a) + cell('123456', b)}</w:tr>
+      </w:tbl><w:sectPr><w:pgSz w:w="7200" w:h="5040"/>
+        <w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+    })
+  // Four lines fit before the repeated header on the second page.
+  const control = await render(page, file())
+  assert.deepEqual(control.map(selected), ['PHKSSSSXabcd1234', 'HKefgh56'])
+  assert.deepEqual(await render(page, file(0, 2)), control)
+  assert.deepEqual(await render(page, file(-1, 2)), control)
+  const together = await render(page, file(0, 2, '<w:cantSplit/>'))
+  assert.deepEqual(together.map(selected), ['PHKSSSSX', 'HKabcdefgh123456'])
+})
+
 test('Word ignores a saved page boundary on the closing mark of a nested table', async (t) => {
   const page = await openPage(t)
   const p = (body) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360"
@@ -2071,10 +2097,48 @@ test('Word paints complete table rules at page breaks and below repeated headers
   }
 })
 
+test('Word respects paragraph keeps and minimum height in split table rows', async (t) => {
+  const page = await openPage(t)
+  const p = (s, flags = '', height = 360) => `<w:p><w:pPr>${flags}
+    <w:spacing w:line="${height}" w:lineRule="exact" w:before="0" w:after="0"/></w:pPr>
+    <w:r><w:t>${[...s].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
+  const cell = (s) => `<w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr>${s}</w:tc>`
+  const row = (lead, content) =>
+    render(
+      page,
+      zipSync({
+        'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${p(lead)}
+      <w:tbl><w:tblGrid><w:gridCol w:w="1800"/><w:gridCol w:w="1800"/></w:tblGrid>
+      <w:tr><w:trPr><w:trHeight w:val="480" w:hRule="atLeast"/></w:trPr>
+      ${cell(p('L'))}${cell(content)}</w:tr></w:tbl>${p('E')}
+      <w:sectPr><w:pgSz w:w="8640" w:h="3240"/><w:pgMar w:top="720" w:bottom="720"
+        w:left="720" w:right="720"/></w:sectPr></w:body></w:document>`),
+      }),
+    )
+  // Five lines fit. A three-line paragraph cannot split under widow control.
+  const off = '<w:widowControl w:val="0"/>'
+  for (const [lead, body, expected] of [
+    ['123', p('a', off, 780), ['123', 'LaE']],
+    ['123', p('abc'), ['123', 'LabcE']],
+    ['12', p('abcd'), ['12Lab', 'cdE']],
+    ['12', p('abcd', off + '<w:keepLines/>'), ['12', 'LabcdE']],
+    // A keep taller than a fresh page still breaks at a complete line.
+    ['123', p('abcdef', off + '<w:keepLines/>'), ['123', 'Labcde', 'fE']],
+  ])
+    assert.deepEqual((await row(lead, body)).map(selected), expected)
+  const first = await row('123', p('P') + p('ab'))
+  assert.deepEqual(first.map(selected), ['123LP', 'abE'])
+  assert.equal(first[0].at(-1).y, first[0].at(-2).y)
+  const split = await row('123', p('P') + p('ab', off))
+  assert.deepEqual(split.map(selected), ['123LPa', 'bE'])
+  // The last line starts at the top of a fresh 24 pt fragment.
+  assert.ok(Math.abs(split[1][1].y - split[1][0].y - 32) < 0.01)
+})
+
 test('Word continues nested rows at independent cell boundaries', async (t) => {
   const page = await openPage(t)
-  const p = (text) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0"
-    w:line="360" w:lineRule="exact"/></w:pPr>
+  const p = (text) => `<w:p><w:pPr><w:widowControl w:val="0"/>
+    <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>
     <w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
   const row = (a, b, flags = '') => `<w:tr><w:trPr>${flags}</w:trPr>
     <w:tc>${a}</w:tc><w:tc>${b}</w:tc></w:tr>`
