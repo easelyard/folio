@@ -13,6 +13,7 @@ import {
   sourceCell,
   textCell,
   type DesignCell,
+  type FontIdentity,
 } from '../fonts/metrics.js'
 import { substitute } from '../fonts/family.js'
 import { documentCells, fallbackCell, fontWarnings } from '../fonts/fallback.js'
@@ -121,6 +122,10 @@ function wrapParagraph(
   // Table runs keep their authored em even when the glyphs are reduced.
   function closeLine(row: Row, mark: Run) {
     const last = row.runs.at(-1)
+    if (isWorksheetText(frame)) {
+      row.worksheetMark = mark.font.identity
+      return
+    }
     if (
       !slideMetrics ||
       !last ||
@@ -246,7 +251,7 @@ function wrapParagraph(
       breakSize = mark.size
       if (!row.runs.length) row.height = breakSize
       // The binary reader synthesizes a size-only break without mark formatting.
-      else if (r.namespaceURI) closeLine(row, mark)
+      if (r.namespaceURI) closeLine(row, mark)
       if (list.reverse) row.manualBreak = true
       newline()
       continue
@@ -594,11 +599,29 @@ export function isSlideShape(frame: TextFrame) {
     : ['sld', 'sldMaster'].includes(body.ownerDocument.documentElement.localName)
 }
 
+// Excel rounds ascent, descent, external leading and each East Asian
+// margin separately to 1/200 pt after scaling.
+function worksheetCell(identity: FontIdentity, size: number) {
+  if (identity.alias || identity.embedded) return
+  const cell = textCell(identity)
+  if (!cell) return
+  const unit = (n: number) => Math.round(n * size * 150 + 1e-9) / 150
+  const asian = asianMetrics(identity)
+  const pad = asian ? unit(0.15 * cell.leading) : 0
+  const extra = asian ? 0 : unit(cell.externalLeading ?? 0)
+  return { above: unit(cell.ascent) + extra + pad, below: unit(cell.leading - cell.ascent) + pad }
+}
+
 // Diagram and worksheet lines combine the largest resolved distances
 // on either side of the baseline. External leading precedes the ink.
 function fontLine(frame: TextFrame, line: Row, base: Run, worksheet: boolean) {
-  let above = 0,
-    below = 0
+  // A worksheet mark uses its own face with the closing run's em.
+  // It can extend the descent even when a larger run sets the ascent.
+  const last = line.runs.at(-1)
+  const mark = line.worksheetMark && worksheetCell(line.worksheetMark, last?.size ?? line.height)
+  if (!last && mark) return { leading: mark.above + mark.below, descent: mark.below }
+  let above = mark?.above ?? 0,
+    below = mark?.below ?? 0
   let previous: Run | undefined
   for (const run of line.runs.length ? line.runs : [base]) {
     if (run.box) return
@@ -607,17 +630,10 @@ function fontLine(frame: TextFrame, line: Row, base: Run, worksheet: boolean) {
     const { identity, face } = run.font
     const size = line.runs.length ? run.size : line.height || run.size
     if (worksheet) {
-      if (identity.alias || identity.embedded) return
-      const cell = textCell(identity)
+      const cell = worksheetCell(identity, size)
       if (!cell) return
-      // Excel rounds ascent, descent and each East Asian margin to
-      // 1/200 pt after scaling, independently of the design em.
-      const unit = (n: number) => Math.round(n * 150 + 1e-9) / 150
-      const asian = asianMetrics(identity)
-      const pad = asian ? unit(0.15 * cell.leading * size) : 0
-      const extra = asian ? 0 : (cell.externalLeading ?? 0)
-      above = Math.max(above, unit((cell.ascent + extra) * size) + pad)
-      below = Math.max(below, unit((cell.leading - cell.ascent) * size) + pad)
+      above = Math.max(above, cell.above)
+      below = Math.max(below, cell.below)
       continue
     }
     const selected = metricFace(identity)

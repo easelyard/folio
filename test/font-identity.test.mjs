@@ -589,6 +589,33 @@ test('worksheet shapes use scaled font cells and independent list margins', asyn
   assert.equal(pt(first.shift), 3)
 })
 
+test('worksheet marks use the last run size and the mark face', async () => {
+  const { layoutText } = await loadFonts()
+  const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }
+  const node = slideNode
+  const format = (tag, typeface, sz) => node(tag, { sz }, node('latin', { typeface }))
+  const run = (size) =>
+    node('r', {}, format('rPr', 'MS PGothic', size), { ...node('t'), textContent: 'A' })
+  const mark = () => format('endParaRPr', 'Meiryo', '1800')
+  const body = node(
+    'txBody',
+    {},
+    node('p', {}, run('800'), mark()),
+    node('p', {}, run('1600'), run('800'), mark()),
+    node('p', {}, run('800'), run('1600'), mark()),
+    node('p', {}, mark()),
+  )
+  body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+  const { rows, y } = layoutText(
+    { c, theme: { fonts: new Map() }, bodies: [body], styles: [], width: 240, wrap: true },
+    1,
+  )
+  // The second line combines the 16 pt Japanese ascent with the
+  // descent of an 8 pt mark. Only the empty line uses an 18 pt cell.
+  assert.equal(rows.length, 4)
+  assert.equal(Number((y * 0.75).toFixed(3)), 15.6 + 21.47 + 31.2 + 35.1)
+})
+
 test('worksheet Japanese advances survive substitution and hanging respects line rules', async (t) => {
   const { host, layoutText } = await loadFonts()
   const c = {

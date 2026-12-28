@@ -107,6 +107,7 @@ export type Row = {
   manualBreak?: boolean
   fullSizeMark?: boolean
   endCell?: DesignCell
+  worksheetMark?: FontIdentity
 }
 const first = (nodes: NodeRef[], key: string) => nodes.find((n) => attr(n, key) != null)
 export const prop = (nodes: NodeRef[], key: string) => attr(first(nodes, key), key)
