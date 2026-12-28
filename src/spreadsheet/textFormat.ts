@@ -11,10 +11,42 @@ export function setTextFormat(cell: Cell, id: number, custom?: string) {
   else textFormats.delete(cell)
 }
 
+function formatTokens(format: string): string[] {
+  return format.match(/"[^"]*"|[\\_*].|\[[^\]]*\]|General|./gisu) ?? []
+}
+
+// SpreadsheetML shares a two-section format with a three-section
+// declaration that repeats its positive section for zero. Whichever
+// appears first determines whether showZeros can hide a stored zero.
+export function numberFormats() {
+  const seen = new Map<string, string>()
+  return (format?: string) => {
+    if (!format || format.length > 512 || !format.includes(';')) return format
+    const sections = ['']
+    for (const token of formatTokens(format)) {
+      if (token === ';') {
+        if (sections.length === 3) return format
+        sections.push('')
+      } else {
+        if (token === '@' || token === '[' || token === '"' || /^\[\s*[<=>]/.test(token))
+          return format
+        sections[sections.length - 1] += token
+      }
+    }
+    const [positive, negative, zero] = sections
+    if (!positive || !negative || (zero !== undefined && zero !== positive)) return format
+    const key = positive + ';' + negative
+    const prior = seen.get(key)
+    if (prior) return prior
+    seen.set(key, format)
+    return format
+  }
+}
+
 // A fourth section applies even when empty. Shorter masks must end
 // with a section that contains an actual text placeholder.
 export function textSection(format: string, raw: string) {
-  const tokens: string[] = format.match(/"[^"]*"|[\\_*].|\[[^\]]*\]|General|./gisu) ?? []
+  const tokens = formatTokens(format)
   const start = tokens.lastIndexOf(';') + 1
   const section = tokens.filter((t) => t === ';').length
   if (section > 3 || (section < 3 && !tokens.includes('@', start))) return

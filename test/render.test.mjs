@@ -401,9 +401,17 @@ test('worksheet zero suppression and text formats preserve stored values', async
       <numFmt numFmtId="168" formatCode="&quot;#&quot;@&quot;;&quot;@"/>
       <numFmt numFmtId="169" formatCode=";;;"/>
       <numFmt numFmtId="170" formatCode="0;0;0;\\@@*."/>
-      <numFmt numFmtId="171" formatCode="0;0;0;&quot;none&quot;"/></numFmts>
+      <numFmt numFmtId="171" formatCode="0;0;0;&quot;none&quot;"/>
+      <numFmt numFmtId="173" formatCode="0&quot; t;s&quot;;(0)"/>
+      <numFmt numFmtId="172" formatCode="0&quot; t;s&quot;;(0);0&quot; t;s&quot;"/>
+      <numFmt numFmtId="174" formatCode="0\\;0;(0);0\\;0"/>
+      <numFmt numFmtId="175" formatCode="0\\;0;(0)"/>
+      <numFmt numFmtId="176" formatCode="0&quot; t;s&quot;;(0);0&quot; t;s&quot;;@"/>
+      <numFmt numFmtId="177" formatCode="0&quot; t;s&quot;;(0);&quot;zero&quot;"/></numFmts>
       <cellXfs><xf/><xf numFmtId="2"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/>
-        <xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="171"/></cellXfs>
+        <xf numFmtId="168"/><xf numFmtId="169"/><xf numFmtId="170"/><xf numFmtId="171"/>
+        <xf numFmtId="172"/><xf numFmtId="173"/><xf numFmtId="175"/><xf numFmtId="174"/>
+        <xf numFmtId="176"/><xf numFmtId="177"/></cellXfs>
       <dxfs><dxf><numFmt numFmtId="164" formatCode="0;0;0  &quot;kg&quot;"/></dxf><dxf><numFmt numFmtId="0" formatCode="General"/></dxf></dxfs></styleSheet>`),
     'xl/worksheets/a.xml':
       strToU8(`<worksheet><sheetViews><sheetView workbookViewId="0" showZeros="0"/></sheetViews>
@@ -420,6 +428,11 @@ test('worksheet zero suppression and text formats preserve stored values', async
         <c r="D4" s="8" t="str"><f>"x"</f><v>x</v></c>
         <c r="E4" s="9" t="str"><f>""</f><v/></c>
         <c r="F4" s="7" t="str"><v>restored</v></c>
+      </row><row r="5">
+        <c r="B5" s="10"><v>0</v></c><c r="C5" s="12"><v>0</v></c>
+        <c r="D5" s="14"><v>0</v></c><c r="E5" s="15"><v>0</v></c>
+      </row><row r="6">
+        <c r="B6" s="11"><v>0</v></c><c r="C6" s="13"><v>0</v></c>
       </row></sheetData>
       <mergeCells><mergeCell ref="A2:B2"/></mergeCells>
       <conditionalFormatting sqref="F4"><cfRule type="cellIs" operator="equal" priority="3" dxfId="1"><formula>"restored"</formula></cfRule></conditionalFormatting>
@@ -471,6 +484,17 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.match(await at(3, 3).textContent(), /^@x\.+$/)
   assert.equal(await at(3, 4).textContent(), 'none')
   assert.equal(await at(3, 5).textContent(), 'restored')
+  // Declaration order wins even when the IDs, styles and cells come first
+  // for the other form. Quoted and escaped semicolons remain literal.
+  for (const row of [4, 5]) {
+    assert.equal(await at(row, 1).textContent(), '')
+    assert.equal(await at(row, 2).textContent(), '0;0')
+  }
+  assert.equal(await at(4, 3).textContent(), '0 t;s')
+  assert.equal(await at(4, 4).textContent(), 'zero')
+  await at(4, 1).click()
+  assert.equal(await copy(), '0 t;s')
+
   // The text section controls the label. AutoFit still wraps the unfilled text.
   await open(
     'wrap.xlsx',

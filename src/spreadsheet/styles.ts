@@ -2,6 +2,7 @@ import { attr, children, get, num, yes, type NodeRef } from '../container/packag
 import { substitute, themeFace } from '../fonts/family.js'
 import { cellFamily, cellProfile, digitWidth, indexed, officeTheme, wrapCell } from './grid.js'
 import { gridEm, indexedLookup, rowMetrics, setRowPitch, sheetWarnings } from './typography.js'
+import { numberFormats } from './textFormat.js'
 import { tint } from './tint.js'
 
 export function styles(
@@ -39,8 +40,12 @@ export function styles(
   const fonts = children(get(root, 'fonts'))
   const fills = children(get(root, 'fills'))
   const borders = children(get(root, 'borders'))
+  const resolveFormat = numberFormats()
   const codes = new Map(
-    children(get(root, 'numFmts')).map((n) => [num(n, 'numFmtId'), attr(n, 'formatCode')]),
+    children(get(root, 'numFmts')).map((n) => [
+      num(n, 'numFmtId'),
+      resolveFormat(attr(n, 'formatCode')),
+    ]),
   )
   const bases = children(get(root, 'cellStyleXfs'))
   const normal = children(get(root, 'cellStyles'), 'cellStyle').find(
