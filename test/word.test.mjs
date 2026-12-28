@@ -1803,6 +1803,33 @@ test('Word keeps kerning across an East Asian hint inside a Latin word', async (
   assert.ok(Math.abs(leftOff - rightOff) < 0.01)
 })
 
+test('Word respects the OpenType switch for Latin kerning in Yu Mincho', async (t) => {
+  const page = await openPage(t)
+  const text = 'P.23 AV WA To Ta Ty Pa'
+  const line = (kern, feature = '') => `<w:p><w:r><w:rPr>
+    <w:rFonts w:ascii="Yu Mincho" w:hAnsi="Yu Mincho"/><w:sz w:val="32"/>
+    <w:kern w:val="${kern}"/>${feature}</w:rPr><w:t>${text}</w:t></w:r></w:p>`
+  const doc = zipSync({
+    'word/_rels/document.xml.rels': relationships('settings', 'styles'),
+    'word/styles.xml': strToU8(`<w:styles xmlns:w="${ns}"><w:docDefaults>
+      <w:rPrDefault><w:rPr><w:sz w:val="32"/></w:rPr></w:rPrDefault>
+    </w:docDefaults></w:styles>`),
+    'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}"><w:compat>
+      <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+    </w:compat></w:settings>`),
+    'word/document.xml':
+      strToU8(`<w:document xmlns:w="${ns}" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>
+      ${line(0)}${line(2)}${line(2, '<w14:ligatures w14:val="standard"/>')}
+    </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  const lines = textLines(items)
+  assert.deepEqual(lines.map(selected), [text, text, text])
+  const [plain, classic, modern] = lines.map((line) => line.at(-1).x + line.at(-1).width)
+  assert.ok(Math.abs(classic - plain) < 0.1)
+  assert.ok(modern <= plain + 0.1)
+})
+
 test('Word keeps both opening marks selectable after classic kerning and justification', async (t) => {
   const page = await openPage(t)
   const text = '桜と梅（「樹木」）、第３号。'

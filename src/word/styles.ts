@@ -1111,6 +1111,25 @@ export class WordStyles {
       if (!noLigatures && !spacing && legacyKern) kerning = 'none'
       else if ((classic || this.compatibilityMode >= 12) && kerning === 'auto') kerning = 'normal'
     }
+    // In classic DOCX the Yu families have no legacy Latin pairs.
+    // Modern Yu Mincho regular and demibold need an active OpenType feature.
+    if (
+      direct &&
+      local &&
+      !resolved.stack &&
+      !registered &&
+      kerning === 'normal' &&
+      !openTypePairs &&
+      (key === 'Yu Mincho' ||
+        key === 'Yu Mincho Demibold' ||
+        (!modern &&
+          (key === 'Yu Mincho Light' ||
+            key === 'Yu Gothic' ||
+            key === 'Yu Gothic Light' ||
+            key === 'Yu Gothic Bold'))) &&
+      documentCells(direct).localFamily(name)
+    )
+      kerning = 'none'
     const noto =
       shapeLatin &&
       !rotate &&
@@ -1289,8 +1308,11 @@ export class WordStyles {
       background,
       // Word adds tracking after scaling the glyphs. Canvas applies
       // letter spacing inside the horizontal transform.
-      // Balanced Japanese double-byte cells also double the tracking.
-      spacing: (japaneseText && this.balanceWidths ? 2 * spacing : spacing) / widthScale,
+      // Balanced DOC doubles tracking in the East Asian slot, independent
+      // of the run language and punctuation compression.
+      spacing:
+        (this.balanceWidths && (this.legacy ? east : japaneseText) ? 2 * spacing : spacing) /
+        widthScale,
       widthScale,
     }
     if (
