@@ -1,12 +1,17 @@
 import { bundledFamilies, japaneseFamily } from '../fonts/family.js'
-import { century, deviceLatinWidths, deviceProfile } from '../fonts/latinWidths.js'
+import {
+  century,
+  deviceLatinWidths,
+  deviceProfile,
+  missingLatinWidths,
+} from '../fonts/latinWidths.js'
 import { meiryoMetrics } from '../fonts/meiryoPairs.js'
 import { romanMetrics } from '../fonts/romanAdvances.js'
 import { wordMathWidths } from '../fonts/wordSymbols.js'
 import { documentCells } from '../fonts/fallback.js'
 import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
 import { deviceJapaneseWidths, japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'
-import { calibratedWidth, type MeasuredFont } from '../fonts/metrics.js'
+import { calibratedWidth, sourceMetrics, type MeasuredFont } from '../fonts/metrics.js'
 import {
   applyFont,
   bitmapFamily,
@@ -72,6 +77,53 @@ function prepareDeviceWidths(
   }
 }
 
+// A named fallback may be a caller-supplied subset.
+const compatibleLatin = new Map([
+  ['Arial', 'Liberation Sans'],
+  ['Times New Roman', 'Liberation Serif'],
+  ['Courier New', 'Liberation Mono'],
+  ['Calibri', 'Carlito'],
+])
+
+function worksheetLatin(run: Run, fonts: ReadonlyMap<string, string>) {
+  const { identity } = run.font
+  const { name, family } = identity
+  const cells = documentCells(fonts)
+  if (cells.declaredCss(name)) return
+  if (/^Microsoft Sans Serif$/i.test(name.trim())) {
+    // The bold cut is simulated, including on matching local faces.
+    const metrics = deviceLatinWidths(identity, fonts, false, true)
+    if (metrics) return prepareDeviceWidths(run, metrics, true)
+  }
+  const local = cells.localFamily(name)
+  const other = family && compatibleLatin.get(family)
+  if (!local && other && (fonts.has(other.toLowerCase()) || cells.declaredCss(other))) return
+  if (
+    local ||
+    (other &&
+      cells.missingLatin(identity) &&
+      (cells.localFamily(other) || (family === 'Calibri' && bundledFamilies.has(fonts))))
+  ) {
+    run.slideWidths = new Map()
+    return
+  }
+  if (family === 'Courier New' && cells.missingLatin(identity)) {
+    run.substituteWidths = {
+      latin: true,
+      nominal: (ch) => (/^[ -~]$/.test(ch) ? sourceMetrics['Courier New'].averageWidth : 0),
+      steps: new Map(),
+    }
+    return
+  }
+  const profile = missingLatinWidths(identity, fonts, false)
+  if (profile)
+    run.substituteWidths = {
+      latin: true,
+      nominal: (ch) => profile.units(ch) / profile.em,
+      steps: new Map(),
+    }
+}
+
 // Excel isolates unkerned Latin glyphs and Japanese glyphs. Measure
 // installed faces at design size. Missing UI families have distinct
 // bold cuts. The bitmap faces add one design unit for synthetic bold.
@@ -79,20 +131,9 @@ export function prepareWorksheetWidths(frame: TextFrame, run: Run) {
   const { identity } = run.font
   const { family, alias, embedded, bold, name } = identity
   const fonts = frame.theme.fonts
-  if (!fonts || alias || embedded || run.upright || run.caps === 'small' || !family) return
+  if (!fonts || alias || embedded || run.upright || run.caps === 'small') return
+  if (run.worksheetWidths && !japaneseFamily(name)) return worksheetLatin(run, fonts)
   const cells = documentCells(fonts)
-  if (run.worksheetWidths && (family === 'Calibri' || family === 'Arial')) {
-    if (
-      cells.localLatin(identity) ||
-      (family === 'Calibri' &&
-        cells.missingLatin(identity) &&
-        !fonts.has('carlito') &&
-        !cells.declaredCss('Carlito') &&
-        (bundledFamilies.has(fonts) || cells.localFamily('Carlito')))
-    )
-      run.slideWidths = new Map()
-    return
-  }
   const ui = family === 'Yu Gothic UI' || family === 'Meiryo UI'
   if (!ui && family !== 'MS PGothic' && family !== 'MS PMincho' && family !== 'MS Gothic') return
   if (cells.localFamily(name)) run.slideWidths = new Map()

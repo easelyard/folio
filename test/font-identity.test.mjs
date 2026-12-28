@@ -687,6 +687,74 @@ test('worksheet Japanese advances survive substitution and hanging respects line
   assert.deepEqual(widths('メイリオ UI', true), [43.07, 62.045])
 })
 
+test('worksheet labels use missing Latin advances and warn once per authored face', async (t) => {
+  const { host, layoutText, documentCells } = await loadFonts()
+  const c = {
+    save() {},
+    restore() {},
+    measureText(text) {
+      const size = Number(/([\d.]+)px/.exec(this.font)[1])
+      const alternate = this.font.endsWith('monospace') && !this.font.includes('Local Test')
+      return { width: size * text.length * (alternate ? 0.75 : 1) }
+    },
+  }
+  const css = { family: 'CSS Test', status: 'loaded' }
+  host.fonts.add(css)
+  host.createElement = () => ({ getContext: () => c })
+  t.after(() => {
+    delete host.createElement
+    host.fonts.delete(css)
+  })
+  const node = slideNode
+  const layout = (typeface, fonts = new Map(), bold = false) => {
+    const rp = node(
+      'rPr',
+      { sz: '1000', lang: 'en-US', b: bold ? '1' : '0' },
+      node('latin', { typeface }),
+    )
+    const body = node(
+      'txBody',
+      {},
+      node('p', {}, node('r', {}, rp, { ...node('t'), textContent: 'Green Park 2028' })),
+    )
+    body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+    const { rows, y } = layoutText(
+      { c, theme: { fonts }, bodies: [body], styles: [], width: 300, wrap: true },
+      1,
+    )
+    const pt = (n) => Number((n * 0.75).toFixed(3))
+    return [rows[0].runs[0].font.identity.name, pt(rows[0].width), pt(y)]
+  }
+  const fonts = new Map()
+  const events = []
+  documentCells(fonts).listener = (event) => events.push(event)
+  assert.deepEqual(layout('Panel Mystery', fonts), ['Calibri', 67.785, 12.205])
+  assert.deepEqual(layout('Panel Mystery', fonts, true), ['Calibri', 68.77, 12.205])
+  assert.deepEqual(layout('Arial', fonts), ['Arial', 76.15, 11.5])
+  assert.deepEqual(layout('Myriad Pro', fonts), ['Segoe UI', 72.63, 13.3])
+  assert.deepEqual(
+    events,
+    ['Panel Mystery', 'Arial', 'Myriad Pro'].map((family) => ({
+      code: 'font-metrics-fallback',
+      reason: 'font-unavailable',
+      family,
+      provenance: 'preset',
+    })),
+  )
+  assert.deepEqual(layout('Helvetica'), ['Arial', 76.15, 11.5])
+  assert.deepEqual(layout('Courier'), ['Courier New', 90, 11.33])
+  assert.deepEqual(layout('MS Sans Serif', new Map(), true), [
+    'Microsoft Sans Serif',
+    75.975,
+    11.32,
+  ])
+  assert.deepEqual(layout('Times New Roman'), ['Times New Roman', 67.76, 11.5])
+  assert.deepEqual(layout('Aptos'), ['Aptos', 71.205, 12.205])
+  assert.deepEqual(layout('CSS Test'), ['CSS Test', 150, 12])
+  assert.deepEqual(layout('Local Test'), ['Local Test', 150, 12])
+  assert.deepEqual(layout('Arial', new Map([['arial', 'Private']])), ['Arial', 150, 12])
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

@@ -666,7 +666,10 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
     (horizontal &&
       !!frame.cell?.ownerDocument.documentElement.namespaceURI?.includes('/presentationml/'))
   const space = presentation && anchorCtr ? { left: Infinity, right: Infinity } : undefined
-  const report = fontWarnings(frame.theme.fonts, slideMetrics || diagram ? textCell : sourceCell)
+  const report = fontWarnings(
+    frame.theme.fonts,
+    slideMetrics || diagram || worksheet ? textCell : sourceCell,
+  )
   // Keep measurements local to this layout and its resolved font aliases.
   const advances = slideMetrics && horizontal ? new Map<string, GlyphWidths>() : undefined
   const pptFit = fit && presentation

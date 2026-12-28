@@ -12,7 +12,7 @@ export type { DesignCell } from './family.js'
 // family only identifies known metrics, never the browser's fallback.
 export interface FontIdentity {
   readonly name: string
-  /** The unavailable request when Word or PowerPoint substitutes a known face. */
+  /** The unavailable request when Office substitutes a known face. */
   readonly missingName?: string
   readonly family?: ReturnType<typeof metricFamily>
   readonly alias?: string

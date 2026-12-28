@@ -147,6 +147,7 @@ function family(
   major: boolean,
   runStyles: NodeRef[],
   slide: 'shape' | 'cell' | undefined,
+  worksheet: boolean,
 ) {
   const key = ea ? 'ea' : 'latin'
   // Some producers store a CJK family in latin alone. Resolve both slots
@@ -192,7 +193,10 @@ function family(
     yes(prop(runStyles, 'b')),
     yes(prop(runStyles, 'i')),
   )
-  const identity = slide && !ea ? officeSubstitute(requested, theme.fonts) : requested
+  const identity =
+    !ea && (slide || (worksheet && !cjkFace.test(requested.name)))
+      ? officeSubstitute(requested, theme.fonts, worksheet)
+      : requested
   const { alias } = identity
   const prefix = alias ? quote(alias) + ', ' : ''
   // Office leaves Yu Gothic kana unkerned, even on systems where
@@ -465,6 +469,7 @@ export function runFormat(
         role === 'major' || (role !== 'minor' && title),
         rs,
         slideMetrics && (!vertical || vertical === 'horz') ? (cell ? 'cell' : 'shape') : undefined,
+        worksheet,
       )
     const capStyle = rs.find((n) => attr(n, 'cap') !== undefined || get(n, 'cap'))
     const caps = attr(capStyle, 'cap') ?? attr(get(capStyle, 'cap'), 'val')
@@ -526,8 +531,11 @@ export function runFormat(
       worksheetWidths:
         worksheet &&
         !ea &&
-        !(threshold > 0 && scaled >= threshold) &&
-        /^(Calibri|Arial)$/i.test(identity.name.trim()),
+        (/^(Courier New|Microsoft Sans Serif)$/i.test(identity.name.trim()) ||
+          (!(threshold > 0 && scaled >= threshold) &&
+            /^(Calibri|Arial|Times New Roman|Aptos|Segoe UI|Palatino Linotype)$/i.test(
+              identity.name.trim(),
+            ))),
       font: metrics,
       reduced: reduced
         ? {

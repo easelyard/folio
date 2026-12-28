@@ -1105,10 +1105,14 @@ export function documentCells(fonts: Fonts) {
   return state
 }
 
-// Word and PowerPoint share these missing Latin family substitutions.
+// Office hosts share these missing Latin family substitutions.
 // Keep the original request for diagnostics and select the substitute
 // once, so ink, advances and line metrics use the same face.
-export function officeSubstitute(identity: FontIdentity, fonts?: Fonts): FontIdentity {
+export function officeSubstitute(
+  identity: FontIdentity,
+  fonts?: Fonts,
+  worksheet = false,
+): FontIdentity {
   if (!fonts || identity.family || identity.alias || identity.embedded || identity.missingName)
     return identity
   const name = identity.name.trim()
@@ -1130,9 +1134,18 @@ export function officeSubstitute(identity: FontIdentity, fonts?: Fonts): FontIde
   else if (/^Palatino(?:-Roman| Bold)?$/i.test(name)) target = 'Palatino Linotype'
   else if (/^Times(?: Roman)?$/i.test(name)) target = 'Times New Roman'
   else if (/^Courier$/i.test(name)) target = 'Courier New'
+  // Worksheet shapes fall through to Calibri even with a different
+  // theme and Normal style. Preserve other known design profiles.
+  else if (worksheet && !textCell(identity))
+    target = /^Liberation Sans$/i.test(name) ? 'Arial' : 'Calibri'
   else return identity
   const cells = documentCells(fonts)
-  if (fonts.has(target.toLowerCase()) || cells.declaredCss(name) || !cells.missingLatin(identity))
+  if (
+    fonts.has(target.toLowerCase()) ||
+    cells.declaredCss(name) ||
+    (worksheet && cells.declaredCss(target)) ||
+    !cells.missingLatin(identity)
+  )
     return identity
   return { ...fontIdentity(target, fonts, identity.bold, identity.italic), missingName: name }
 }
