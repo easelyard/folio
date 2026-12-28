@@ -319,6 +319,7 @@ export class Layout {
         ? (line) => nextWidth(line, floats.length ? 0 : gridTail(line, marker))
         : nextWidth,
       bands,
+      bands && p.closest('*|tc') && !this.styles.legacy ? this.styles.compatibilityMode || 12 : 0,
     )
     const { cursor, lines, add, addToken, finish, hint, tab } = builder
     const { measure, scriptGap } = this.measurement

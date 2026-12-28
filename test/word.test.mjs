@@ -1350,9 +1350,9 @@ test('Word paints all four borders of a rotated frame after paragraph spacing', 
 
 test('Word wraps cell text beside a nested table raised into the preceding line', async (t) => {
   const page = await openPage(t)
-  const p = (text, indent = 0) => `<w:p><w:pPr>
+  const p = (text, indent = '') => `<w:p><w:pPr>
     <w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>
-    <w:ind w:firstLine="${indent}"/></w:pPr>
+    <w:ind ${indent}/></w:pPr>
     <w:r><w:rPr><w:rFonts w:ascii="MS PMincho" w:eastAsia="MS PMincho"/>
     <w:sz w:val="24"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`
   const table = (width, body, position = '') => `<w:tbl><w:tblPr>${position}
@@ -1363,7 +1363,11 @@ test('Word wraps cell text beside a nested table raised into the preceding line'
   const position =
     '<w:tblpPr w:vertAnchor="text" w:horzAnchor="margin" w:tblpY="-120" w:rightFromText="120"/>'
   const child = table(2400, p('X') + p('Y') + p('Z') + p('T'), position)
-  const body = table(4000, p('A') + p('B') + child + p('青山白雲春夏秋冬', 120) + p('東西南北'))
+  const hanging = p('東西南北明月海', 'w:left="465" w:hanging="322"')
+  const body = table(
+    4000,
+    p('A') + p('B') + child + p('青山白雲春夏秋冬', 'w:firstLine="120"') + hanging,
+  )
   const doc = zipSync({
     'word/document.xml': strToU8(
       `<w:document xmlns:w="${ns}"><w:body>${body}${p('C')}</w:body></w:document>`,
@@ -1388,8 +1392,10 @@ test('Word wraps cell text beside a nested table raised into the preceding line'
   near('X', 0, 30)
   near('青山白雲春', 132.75, 36)
   near('夏秋冬', 126.75, 54)
-  near('東西南北', 126.75, 72)
-  near('C', 0, 102)
+  // The first line's hanging indent cannot enter the table's gutter.
+  near('東西南北明月', 126.75, 72)
+  near('海', 126.75, 90)
+  near('C', 0, 108)
 })
 
 test('Word anchors sibling tables to intervening paragraphs inside a cell', async (t) => {

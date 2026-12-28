@@ -67,6 +67,7 @@ export function lineBuilder(
   measurement: WordMeasure,
   nextWidth?: (line: Line) => number,
   bands?: DrawingBands,
+  cellMode = 0,
 ) {
   const { first, label, metrics, scriptBoundary } = style
   let left = style.left
@@ -129,13 +130,18 @@ export function lineBuilder(
   }
   function startBand(minimum = 0) {
     const indent = lines.length || label ? 0 : first
+    // A hanging first line can start before the paragraph margin.
+    // Include that space when looking for obstructions in a cell.
+    const hang = cellMode ? Math.min(0, indent) : 0
+    const start = style.left + hang
     const width = margin + style.right
     band = bands?.(
       lines.length,
       cursor.top,
-      rtl ? style.right : style.left,
-      rtl ? width - style.left : margin,
-      minimum ? minimum + indent : 0,
+      rtl ? style.right : start,
+      rtl ? width - start : margin,
+      minimum ? minimum + indent - hang : 0,
+      cellMode ? { rtl, start } : undefined,
     )
     // Drawing exclusions are physical. Visit the rightmost span first
     // and keep the line fitter in logical coordinates throughout.
@@ -151,7 +157,10 @@ export function lineBuilder(
     // A full-width drawing can exhaust the remaining page before
     // the next text line. Keep the anchor on the current page.
     if (band && !band.spans.length) push({ items: [], height: 0, pageBreak: true })
-    range(indent)
+    range(band ? indent - hang : indent)
+    // Earlier versions repeat the full first-line indent after a
+    // blocked edge. Word 2013 and later start flush with the edge.
+    if (band && hang && cellMode < 15 && left > start + 0.001) cursor.x += start
   }
   function commit(line: Line) {
     if (band?.clearance) {

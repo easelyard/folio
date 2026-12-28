@@ -62,7 +62,14 @@ export function drawingBands(areas: Exclusion[], y: number, bottom: number, line
   }
   const boxes = areas.filter((a) => a.bottom > y && a.top < bottom).sort((a, b) => a.left - b.left)
   if (!boxes.some((a) => a.top < end)) return
-  return (index: number, top: number, left: number, right: number, minimum = 0) => {
+  return (
+    index: number,
+    top: number,
+    left: number,
+    right: number,
+    minimum = 0,
+    cell?: { rtl: boolean; start: number },
+  ) => {
     const height = (lines[index] ?? lines.at(-1))?.height ?? 0
     const start = y + top
     if (start + height > bottom + 0.01) return
@@ -72,9 +79,12 @@ export function drawingBands(areas: Exclusion[], y: number, bottom: number, line
         x = left
       const spans: Range[] = []
       const gap = (end: number) => {
-        // A range needs at least a quarter inch of space and enough
-        // clearance to keep the first word intact.
-        if (end - x >= 24 - 0.001 && end - x >= minimum - 0.001) spans.push({ left: x, right: end })
+        // A cell gap must exceed a quarter inch before indentation.
+        // The first word must still fit after applying the indent.
+        const room = end - x
+        const inset = cell && (cell.rtl ? end === right : x === left) ? Math.max(0, cell.start) : 0
+        const usable = cell ? room + inset > 24 + 0.001 : room >= 24 - 0.001
+        if (usable && room >= minimum - 0.001) spans.push({ left: x, right: end })
       }
       for (const box of boxes) {
         if (
