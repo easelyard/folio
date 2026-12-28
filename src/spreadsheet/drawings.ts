@@ -112,7 +112,12 @@ export function drawings(
     const diagonal = rotation % 5400000 !== 0
     const enclose = !!framed || diagonal
     const preset = attr(get(shape, 'spPr', 'prstGeom'), 'prst')
-    const line = shape?.localName === 'sp' && (preset === 'line' || preset === 'lineInv')
+    // Connectors may use either element. Keep a zero axis in their
+    // local geometry while allowing space for the pen on the canvas.
+    const line =
+      shape?.localName === 'cxnSp' ||
+      (shape?.localName === 'sp' &&
+        /^(line|lineInv|(?:straight|bent|curved)Connector[1-5])$/.test(preset ?? ''))
     const create = (
       { x, y, width, height }: PictureBox,
       geometry: PictureBox,
@@ -179,7 +184,7 @@ export function drawings(
       anchors,
       { x, y, width, height },
       end,
-      shape?.localName === 'cxnSp' || line,
+      line,
       create,
       line ? Math.max(2, pictureStroke(theme, shape)) : undefined,
     )

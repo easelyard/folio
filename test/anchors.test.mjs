@@ -30,10 +30,17 @@ function workbook(png, overlong = false) {
   const anchor = (part, mode) =>
     `<xdr:twoCellAnchor${mode ? ' editAs="' + mode + '"' : ''}>
       ${marker('from', 2, 3, overlong ? 160 : 6, overlong ? 120 : 5)}${marker('to', 7, 12, overlong ? 240 : 3, overlong ? 200 : 4)}${part}<xdr:clientData/></xdr:twoCellAnchor>`
-  const shape = (preset, w, h) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
-    <xdr:ext cx="${w * 9525}" cy="${h * 9525}"/><xdr:sp><xdr:spPr>
+  const shape = (
+    preset,
+    w,
+    h,
+    tag = 'sp',
+    turn = 0,
+  ) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
+    <xdr:ext cx="${w * 9525}" cy="${h * 9525}"/><xdr:${tag}><xdr:spPr>
+    <a:xfrm rot="${turn * 60000}"/>
     <a:prstGeom prst="${preset}"/><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
-    </xdr:spPr></xdr:sp><xdr:clientData/></xdr:oneCellAnchor>`
+    </xdr:spPr></xdr:${tag}><xdr:clientData/></xdr:oneCellAnchor>`
   // The first shape follows both corners. The others have 160×80 px anchors.
   const turned = (part) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
     <xdr:ext cx="1524000" cy="762000"/>${part}<xdr:clientData/></xdr:oneCellAnchor>`
@@ -80,7 +87,8 @@ function workbook(png, overlong = false) {
     'xl/drawings/drawing1.xml': `<xdr:wsDr xmlns:xdr="${xdr}" xmlns:a="${a}" xmlns:r="${r}" xmlns:c="${c}">
       ${anchor(picture(1))}${anchor(picture(2), 'twoCell')}${anchor(picture(3), 'oneCell')}
       ${anchor(picture(4), 'absolute')}${anchor(chart)}
-      ${shape('line', 48, 0)}${shape('lineInv', 0, 48)}${shape('rect', 48, 0)}${shape('line', 0, 0)}${rotations}</xdr:wsDr>`,
+      ${shape('line', 48, 0)}${shape('lineInv', 0, 48)}${shape('rect', 48, 0)}${shape('line', 0, 0)}
+      ${shape('bentConnector2', 48, 0, 'sp', 270)}${shape('straightConnector1', 0, 48, 'cxnSp', 90)}${rotations}</xdr:wsDr>`,
     'xl/drawings/_rels/drawing1.xml.rels': rels(
       ['tile', 'image', '../media/tile.png'],
       ['plot', 'chart', '../charts/chart1.xml'],
@@ -291,6 +299,8 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   assert.deepEqual(result.strokes, [
     [4, 4, 48, 2, 255, 255],
     [3, 5, 2, 48, 255, 255],
+    [4, 4, 48, 2, 255, 255],
+    [3, 5, 2, 48, 255, 255],
   ])
   assert.deepEqual(
     result.edges,
@@ -305,7 +315,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
   assert.ok(Math.abs(height - (40 * Math.sqrt(3) + 80)) < 1e-6)
   assert.ok(Math.abs(x + width / 2 - 84) < 1e-6 && Math.abs(y + height / 2 - 45) < 1e-6)
   const moved = [8, 8, 0, 0]
-  const changes = [both, both, moved, fixed, both, moved, moved]
+  const changes = [both, both, moved, fixed, both, moved, moved, moved, moved]
   assert.deepEqual(delta(result.before, result.after), changes)
   assert.equal(result.focus, result.after[4][2] + 'px')
   assert.equal(result.address, 'K25')
