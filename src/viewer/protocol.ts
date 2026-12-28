@@ -9,6 +9,7 @@ export interface HandOff extends ViewerFile {
   theme: Theme
   language: string
   hostSteps: boolean
+  hostDrops: boolean
   closeable: boolean
 }
 
@@ -24,6 +25,7 @@ export type Notice =
   | { type: 'ready' | 'escape' | 'close' | 'cancel' }
   | { type: 'prompt'; waiting: boolean }
   | { type: 'step'; offset: -1 | 1 }
+  | { type: 'drop'; file: File }
   | { type: 'change'; state: ViewerState }
   | { type: 'warning'; warning: FontMetricWarning }
   | { type: 'error'; reason: string }

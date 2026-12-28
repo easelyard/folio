@@ -17,7 +17,7 @@
   <a href="https://folio.easelyard.com/en/">Documentation</a> ·
   <a href="https://folio.easelyard.com/zh/">中文</a> ·
   <a href="https://folio.easelyard.com/ja/">日本語</a> ·
-  <a href="https://folio.easelyard.com/en/demo/">Playground</a> ·
+  <a href="https://folio.easelyard.com/en/demo/">Demo</a> ·
   <a href="https://www.npmjs.com/package/@easelyard/folio">npm</a> ·
   <a href="https://github.com/easelyard/folio-docs">Docs source</a>
 </p>

@@ -2,6 +2,7 @@
   box-sizing: border-box;
 }
 [hidden],
+.embedded header,
 .embedded [data-open],
 .embedded:not(.closeable) #close,
 .embedded #welcome {
@@ -57,12 +58,8 @@ header {
 .brand img {
   display: block;
 }
-.embedded .brand {
-  display: none;
-}
-.embedded #file {
-  padding: 0;
-  border-left: 0;
+.embedded {
+  --head: 0px;
 }
 .local {
   margin-left: auto;
@@ -252,9 +249,10 @@ p {
   outline: none;
 }
 .page-list {
+  --inset: 20px;
   min-width: 100%;
   width: max-content;
-  padding: 20px;
+  padding: var(--inset);
   margin: auto;
 }
 .page {
@@ -273,11 +271,11 @@ p {
   text-align: center;
   padding: 6px 0 9px;
 }
-.page + .frame-label {
-  margin-top: 14px;
-}
 .page + .page {
   margin-top: 18px;
+}
+.slides .page + :is(.frame-label, .page) {
+  margin-top: calc(2 * var(--inset));
 }
 .folded .page + .page {
   margin-top: 2px;
@@ -450,6 +448,14 @@ footer {
   padding: 8px 18px;
   font-variant-numeric: tabular-nums;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.embedded footer {
+  padding: 6px 12px;
+}
+.embedded #pages,
+.embedded #zoom {
+  margin-left: auto;
 }
 nav {
   gap: 5px;
@@ -677,9 +683,10 @@ nav {
     padding: 6px;
   }
 
-  footer {
+  footer,
+  .embedded footer {
     padding: 6px;
-    gap: 2px;
+    gap: 4px;
     font-size: 13px;
   }
   #fit {
@@ -690,7 +697,7 @@ nav {
     padding: 5px 7px;
   }
   .page-list {
-    padding: 9px;
+    --inset: 9px;
   }
   #page {
     width: 4.5ch;
@@ -705,15 +712,28 @@ nav {
     padding: 4px;
   }
 }
-@media (max-width: 460px) {
-  footer:has(#slides:not([hidden])) {
-    flex-wrap: wrap;
+@media (max-width: 510px) {
+  .embedded footer:has(.mode-switch:not([hidden])) {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    justify-items: start;
   }
-  #slides:not([hidden]) {
+  .embedded #pages {
+    margin: 0;
+    grid-row: 2;
+  }
+  .embedded .mode-switch,
+  .embedded #zoom {
+    justify-self: end;
+    margin: 0;
+  }
+}
+@media (max-width: 420px) {
+  body:not(.embedded) .mode-switch {
     order: -1;
     flex-basis: 100%;
   }
-  #slides button {
+  body:not(.embedded) .mode-switch button {
     flex: 1;
   }
 }

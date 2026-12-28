@@ -107,6 +107,9 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
           case 'step':
             options.onStep?.(data.offset)
             break
+          case 'drop':
+            if (data.file instanceof File) options.onDrop?.(data.file)
+            break
           case 'change':
             options.onChange?.(data.state)
             break
@@ -127,6 +130,7 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
           theme,
           language: options.language ?? navigator.language,
           hostSteps: Boolean(options.onStep),
+          hostDrops: Boolean(options.onDrop),
           closeable: Boolean(options.onClose),
         }
         try {

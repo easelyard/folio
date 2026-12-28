@@ -21,6 +21,8 @@ export interface ViewerOptions {
   tabIndex?: number
   onEscape?: () => void
   onClose?: () => void
+  /** Opt in to receiving a dropped file. The host decides whether to open it. */
+  onDrop?: (file: File) => void
   onStep?: (offset: -1 | 1) => void
   onChange?: (state: ViewerState) => void
 }

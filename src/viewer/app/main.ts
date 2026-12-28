@@ -16,7 +16,7 @@ import { button, element } from './dom.js'
 import { setLanguage, t } from './labels.js'
 import type { PageDocument, Reader } from './reader.js'
 import { bindSearch } from './search.js'
-import { bindFilePicker } from './standalone.js'
+import { bindFileDrop, bindFilePicker } from './files.js'
 
 const stage = element('stage'),
   sidebar = element('sidebar')
@@ -257,11 +257,17 @@ function receive({ data }: MessageEvent<Command>) {
 }
 
 if (embedded) {
+  // The host owns the file name and file actions. Keep a single reading toolbar.
+  element('toolbar').prepend(element('actions'))
   window.onmessage = (event: MessageEvent<HandOff>) => {
     if (event.source !== parent || event.ports.length !== 1) return
     window.onmessage = null
     port = event.ports[0]
     hostSteps = event.data.hostSteps
+    if (event.data.hostDrops) {
+      // Finish the native drop before the host can replace its target frame.
+      bindFileDrop((file) => requestAnimationFrame(() => post({ type: 'drop', file })))
+    }
     if (event.data.closeable) document.body.classList.add('closeable')
     setLanguage(event.data.language)
     setTheme(event.data.theme)

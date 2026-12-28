@@ -11,8 +11,14 @@ export function bindFilePicker(open: (file: File) => void) {
   }
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-open]'))
     button.onclick = () => picker.click()
+  bindFileDrop(open)
+}
+
+export function bindFileDrop(open: (file: File) => void) {
   document.ondragover = (e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return
     e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
     document.body.classList.add('drag')
   }
   document.ondragleave = (e) => {

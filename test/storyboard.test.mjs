@@ -88,4 +88,31 @@ test('one click replaces the visible object and its searchable text together', a
     },
   )
   assert.equal(result.registered, 0)
+  await t.test('fit keeps the selected step and its label visible after resizing', async () => {
+    await page.setViewportSize({ width: 920, height: 260 })
+    await page.goto(new URL('../dist/folio.html', import.meta.url).href)
+    await page.locator('#picker').setInputFiles({
+      name: 'steps.pptx',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(data),
+    })
+    await page.locator('#storyboard').click()
+    await page.locator('#next').click()
+    const step = page.locator('.page').nth(1)
+    const fits = () =>
+      step.evaluate((el) => {
+        const view = document.querySelector('#stage').getBoundingClientRect()
+        const label = el.previousElementSibling.getBoundingClientRect()
+        return label.top >= view.top && el.getBoundingClientRect().bottom <= view.bottom
+      })
+    const initialHeight = await step.evaluate((el) => el.clientHeight)
+    assert.ok(await fits())
+    await page.setViewportSize({ width: 920, height: 460 })
+    await page.waitForFunction(
+      (h) => document.querySelector('.page').clientHeight > h,
+      initialHeight,
+    )
+    assert.equal(await page.locator('#page').inputValue(), '1.2')
+    assert.ok(await fits())
+  })
 })
