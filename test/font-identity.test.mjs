@@ -542,6 +542,53 @@ function slideNode(localName, props = {}, ...children) {
   }
 }
 
+test('worksheet shapes use scaled font cells and independent list margins', async () => {
+  const { layoutText } = await loadFonts()
+  const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }
+  const node = slideNode
+  const run = (typeface, sz = '1000', baseline) =>
+    node('r', {}, node('rPr', { sz, baseline }, node('latin', { typeface })), {
+      ...node('t'),
+      textContent: 'X',
+    })
+  const jp = 'MS PGothic'
+  const body = node(
+    'txBody',
+    {},
+    node('p', {}, node('pPr', { lvl: '1', indent: '0' }), run(jp, '1000', '30000')),
+    node('p', {}, node('pPr', { lvl: '1', marL: '0' }), run('Calibri')),
+    node('p', {}, node('pPr', { lvl: '2' }, node('buChar', { char: '•' })), run(jp, '1125')),
+  )
+  body.parentElement = node(
+    'sp',
+    {},
+    node('spPr', {}, node('xfrm', { rot: '5400000' }), node('prstGeom', { prst: 'ellipse' })),
+    body,
+  )
+  body.parentElement.parentElement = node('grpSp')
+  body.namespaceURI = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
+  const layout = (scale = 1, fonts = new Map()) =>
+    layoutText({ c, theme: { fonts }, bodies: [body], styles: [], width: 240, wrap: true }, scale)
+  const { rows, y } = layout()
+  const pt = (value) => Number((value * 0.75).toFixed(3))
+  assert.deepEqual(
+    rows.map((row) => pt(row.top)),
+    [10.095, 22.52, 36.565],
+  )
+  assert.equal(pt(y), 39.835)
+  assert.deepEqual(
+    rows.map((row) => pt(row.left + (row.bullet?.offset ?? 0))),
+    [36, 0, 72],
+  )
+  assert.equal(rows[2].left - 96, rows[2].bullet.width)
+  assert.equal(pt(layout(0.8).rows[1].top), 18.015)
+  assert.equal(pt(layout(1, new Map([['ms pgothic', 'Private']])).rows[1].top), 21.52)
+  // Raised ink shrinks while the cell keeps its full authored em.
+  const first = rows[0].runs[0]
+  assert.equal(pt(first.font.size), 6.665)
+  assert.equal(pt(first.shift), 3)
+})
+
 test('PowerPoint aligns mixed font cells and applies custom line spacing', async () => {
   const { layoutText } = await loadFonts()
   const c = { save() {}, restore() {}, measureText: (text) => ({ width: 8 * text.length }) }

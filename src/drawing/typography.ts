@@ -334,6 +334,14 @@ export interface TextFrame {
   bidiBudget?: number
 }
 
+// Rotation and grouping transform the completed local text layout.
+export function isWorksheetText(frame: TextFrame) {
+  return (
+    (!frame.vertical || frame.vertical === 'horz') &&
+    !!frame.bodies[0]?.namespaceURI?.endsWith('/spreadsheetDrawing')
+  )
+}
+
 export function isDiagramText(frame: TextFrame) {
   return (
     frame.bodies[0]?.namespaceURI === 'http://schemas.microsoft.com/office/drawing/2008/diagram'
@@ -428,6 +436,7 @@ export function runFormat(
     fillNode(n),
   )
   const role = attr(ref, 'idx')
+  const worksheet = isWorksheetText(frame)
   // Use Office’s thousandths of a percent to avoid floating-point drift at ties.
   const pptScale = presentation && frame.fit && scale < 1 ? Math.round(scale * 100000) : undefined
   const inheritedSize = number(cell ? [...defs, ref] : defs, 'sz', title ? 3200 : 1800)
@@ -464,9 +473,12 @@ export function runFormat(
       !identity.alias &&
       !identity.embedded &&
       (!!shift || caps === 'small')
-    const fontSize = shift ? (reduced ? Math.round(size * 100) / 150 : size * 0.65) : size
+    // Excel reduces only the painted em. A raised or lowered run
+    // still contributes its full cell to the worksheet line.
+    const scaleScript = reduced || (worksheet && !identity.alias && !identity.embedded)
+    const fontSize = shift ? (scaleScript ? Math.round(size * 100) / 150 : size * 0.65) : size
     const tracking = number(rs, 'spc')
-    const spacing = reduced && shift ? Math.round((tracking * 4) / 3) / 150 : pt(tracking)
+    const spacing = scaleScript && shift ? Math.round((tracking * 4) / 3) / 150 : pt(tracking)
     const font =
       (identity.italic ? 'italic ' : '') +
       (caps === 'small' ? 'small-caps ' : '') +
@@ -583,6 +595,7 @@ export function listLayout(
   { markerProps: ps, level, bullet }: ReturnType<typeof paragraphProperties>,
   counters: Map<number, number>,
   presentation: boolean,
+  worksheet: boolean,
 ) {
   for (const k of counters.keys()) if (k > level) counters.delete(k)
   const marker = !!bullet && bullet.localName !== 'buNone'
@@ -591,9 +604,12 @@ export function listLayout(
   const reverse = rtl && presentation && (!frame.vertical || frame.vertical === 'horz')
   const indent = px(number(ps, 'indent'))
   const character = presentation && bullet?.localName === 'buChar'
-  const implicit =
-    frame.slide?.standalone &&
-    ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
+  // In Excel only an explicit left margin replaces the default level
+  // offset. A first-line indent can be authored independently.
+  const implicit = worksheet
+    ? !rtl && prop(ps, 'marL') === undefined
+    : frame.slide?.standalone &&
+      ['marL', 'marR', 'indent'].every((key) => prop(ps, key) === undefined)
   // An unpositioned level advances even when buNone hides its marker.
   const step = implicit ? px(457200) * Math.max(0, Math.min(8, level)) : 0
   // In slide paragraphs marL and indent are relative to the start
@@ -613,7 +629,7 @@ export function listLayout(
       const overhang = Math.min(Math.max(0, -indent), Math.max(0, right))
       row.width += span - overhang
       offset = overhang - b.width
-    } else if (character || b.picture || reverse) {
+    } else if (worksheet || character || b.picture || reverse) {
       // A hanging indent makes room for the marker. A wider glyph
       // pushes only the first line forward, never the continuation.
       const hanging = Math.max(0, -indent)

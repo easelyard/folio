@@ -25,6 +25,7 @@ import {
   type Row,
   type TextFrame,
   isDiagramText,
+  isWorksheetText,
   prop,
   number,
   child,
@@ -593,9 +594,9 @@ export function isSlideShape(frame: TextFrame) {
     : ['sld', 'sldMaster'].includes(body.ownerDocument.documentElement.localName)
 }
 
-// A persisted diagram uses each line's resolved font bounds. External
-// leading precedes the baseline. East Asian cells include their own padding.
-function diagramLine(frame: TextFrame, line: Row, base: Run) {
+// Diagram and worksheet lines combine the largest resolved distances
+// on either side of the baseline. External leading precedes the ink.
+function fontLine(frame: TextFrame, line: Row, base: Run, worksheet: boolean) {
   let above = 0,
     below = 0
   let previous: Run | undefined
@@ -604,6 +605,21 @@ function diagramLine(frame: TextFrame, line: Row, base: Run) {
     if (previous?.font === run.font && previous.size === run.size) continue
     previous = run
     const { identity, face } = run.font
+    const size = line.runs.length ? run.size : line.height || run.size
+    if (worksheet) {
+      if (identity.alias || identity.embedded) return
+      const cell = textCell(identity)
+      if (!cell) return
+      // Excel rounds ascent, descent and each East Asian margin to
+      // 1/200 pt after scaling, independently of the design em.
+      const unit = (n: number) => Math.round(n * 150 + 1e-9) / 150
+      const asian = asianMetrics(identity)
+      const pad = asian ? unit(0.15 * cell.leading * size) : 0
+      const extra = asian ? 0 : (cell.externalLeading ?? 0)
+      above = Math.max(above, unit((cell.ascent + extra) * size) + pad)
+      below = Math.max(below, unit((cell.leading - cell.ascent) * size) + pad)
+      continue
+    }
     const selected = metricFace(identity)
     const asian = selected.embedded?.eastAsianUnits
       ? eastAsianCell(selected.embedded)
@@ -611,7 +627,6 @@ function diagramLine(frame: TextFrame, line: Row, base: Run) {
     const cell: DesignCell | undefined =
       asian ?? textCell(selected) ?? fallbackCell(frame.theme.fonts, identity, face, null)
     if (!cell) return
-    const size = line.runs.length ? run.size : line.height || run.size
     above = Math.max(above, size * (cell.ascent + (cell.externalLeading ?? 0)))
     below = Math.max(below, size * (cell.leading - cell.ascent))
   }
@@ -627,6 +642,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   const presentation = isSlideShape(frame)
   const horizontal = !frame.vertical || frame.vertical === 'horz'
   const diagram = horizontal && isDiagramText(frame)
+  const worksheet = isWorksheetText(frame)
   // PowerPoint tables share slide metrics and horizontal Latin advances.
   // Paragraph layout still uses the available width of each cell.
   const slideMetrics =
@@ -651,7 +667,7 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
   for (const [paragraph, para] of children(body, 'p').entries()) {
     const properties = paragraphProperties(para, lists, presentation)
     const { pp, key, level, ps } = properties
-    const list = listLayout(frame, properties, counters, presentation)
+    const list = listLayout(frame, properties, counters, presentation, worksheet)
     const { lines, base, right, equationAlign } = wrapParagraph(
       frame,
       para,
@@ -684,7 +700,8 @@ export function layoutText(frame: TextFrame, scale: number, anchorCtr = false) {
     const separator = wrapEnd?.text === ' ' ? wrapEnd.width : 0
     // PowerPoint measures percentage gaps from the adjacent line's scaled
     // single spacing, before line spacing overrides or autofit reduction.
-    const cells = diagram ? lines.map((line) => diagramLine(frame, line, base)) : undefined
+    const cells =
+      diagram || worksheet ? lines.map((line) => fontLine(frame, line, base, worksheet)) : undefined
     const gapBase = (index: number) =>
       cells?.at(index)?.leading ??
       (lines.at(index)!.height || base.size) * (slideMetrics ? singleSpacing : 1)
