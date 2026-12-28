@@ -330,7 +330,12 @@ export class Layout {
           break
         }
         case 'ruby': {
-          const item = rubyItem(run, this.styles, this.measurement)
+          const item = rubyItem(
+            run,
+            this.styles,
+            this.measurement,
+            metrics.vertical && !metrics.sideways,
+          )
           if (!item) break
           if (cursor.items.length && cursor.x + item.width > metrics.end + 0.01) finish()
           item.x = cursor.x

@@ -8,6 +8,7 @@ import { plainText } from './wordBreaks.js'
 
 export interface LineMetrics {
   vertical?: boolean
+  exactRuby?: boolean
   sideways?: boolean
   base: Font
   footnote?: boolean
@@ -111,6 +112,7 @@ export function measureLine(
   const raisedMarker = marker && raisedLabel(items, marker, metrics)
   const labelTop = marker && labelAscent(items, marker, metrics)
   let dominant: Font | undefined
+  let columnAbove = 0
   let spacedBorder = false,
     tallestCell = 0
   // A sideways frame turns a whole text line, sharing one baseline.
@@ -189,6 +191,7 @@ export function measureLine(
         const step = metrics.vertical ? verticalPitch(font, sideways) : cellPitch
         const clearance = sideways ? (step - cellPitch) / 2 : 0
         tallestCell = Math.max(tallestCell, step + 2 * pad)
+        if (item.ruby?.column) columnAbove = Math.max(columnAbove, item.ruby.column.above)
         if (font.border || font.vertical) {
           decorated ||= !!font.border
           runAbove = Math.max(runAbove, top + pad)
@@ -271,6 +274,10 @@ export function measureLine(
   let natural = centerColumn
     ? Math.max(tallestCell || verticalPitch(font), above + below, imageHeight)
     : Math.max(pitch, above + below)
+  // The reading sits to the right of the common center of a vertical
+  // line. Reserve its overhang on that side only, before grid snapping.
+  const overhang = Math.max(0, columnAbove - tallestCell / 2)
+  if (overhang) natural = Math.max(natural, tallestCell + overhang)
   if (grid > 0) natural = Math.ceil((natural - 0.01) / grid) * grid
   // Auto spacing applies to the text line. An equation enlarges its
   // minimum extents, without multiplying the entire expression's height.
@@ -347,7 +354,7 @@ export function measureLine(
     // different-sized runs to protrude into neighboring columns.
     const extra = rule === 'atLeast' ? height - natural : 0
     const occupied = rule === 'auto' && !grid ? Math.min(height, natural) : height
-    baseline = (occupied + extra) / 2
+    baseline = metrics.exactRuby ? height * 0.8 : (occupied + extra + overhang) / 2
   } else if (textOnly && rule === 'exact') baseline = height * 0.8
   else if (textOnly && textAscent !== undefined) {
     if (grid) {

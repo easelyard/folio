@@ -356,11 +356,18 @@ async function draw(
           }
           drawBorders(c, item, borderOrder)
         } else if (item.ruby) {
-          for (const part of item.ruby.parts) {
-            drawRun(paint, { ...part, x: x + part.x, y: y + part.y }, host, false, false)
+          const { column } = item.ruby
+          for (const [index, part] of item.ruby.parts.entries()) {
+            drawRun(
+              paint,
+              { ...part, x: x + part.x, y: y + part.y },
+              host,
+              vertical,
+              !!column && index < column.baseCount,
+            )
             if (report) reportSlots(part.font, part.text, report)
           }
-          record(paint, item.text, x + item.ruby.left, y, item.ruby.width, height)
+          if (!column) record(paint, item.text, x + item.ruby.left, y, item.ruby.width, height)
         } else {
           drawRun(paint, item, host, vertical)
           if (report) reportSlots(item.font, item.text, report)

@@ -1,7 +1,7 @@
 import { get, type NodeRef } from '../container/package.js'
 import { legacyWordLayout } from './legacy/breaks.js'
 import { east } from './typography.js'
-import { indentSize } from './runs.js'
+import { descendant, indentSize } from './runs.js'
 import {
   enabled,
   number,
@@ -172,6 +172,9 @@ export function paragraphStyle(
   const classicSpaces = !styles.legacy && (classicJapanese || !styles.compatibilityMode)
   const metrics = {
     vertical: !!vertical,
+    // Exact-spacing columns share the ruby baseline even on the
+    // wrapped lines of this paragraph containing only plain text.
+    exactRuby: vertical === true && rule === 'exact' && !!descendant(p, 'ruby'),
     sideways: vertical === 'sideways' && !styles.legacy,
     base: pictureFont ? styles.font(styles.run(pictureFont, runs), false) : base,
     footnote,

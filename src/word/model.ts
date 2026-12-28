@@ -63,7 +63,12 @@ export type Item = Box &
         latinSpans?: readonly CaseSpan[]
         fitted?: boolean
         /** Unsplit phonetic pair. Part origins are relative to the selectable base box. */
-        ruby?: { left: number; width: number; parts: Extract<Item, { kind: 'text' }>[] }
+        ruby?: {
+          left: number
+          width: number
+          column?: { baseCount: number; above: number }
+          parts: Extract<Item, { kind: 'text' }>[]
+        }
         /** Automatic Latin/East Asian spacing immediately before this cell. */
         autoGap?: number
         shrink?: number

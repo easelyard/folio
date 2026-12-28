@@ -1,9 +1,11 @@
+import { verticalKanaWidths } from '../fonts/japaneseWidths.js'
 import { documentCells } from '../fonts/fallback.js'
 import { children, get, type NodeRef } from '../container/package.js'
 import { ascent, cellHeight, selectionBaseline, type TextItem } from './characters.js'
 import { fontParts, pinyinVowels } from './fontSlots.js'
 import { inline, type Inline } from './runs.js'
 import { enabled, number, property, value, type WordStyles } from './styles.js'
+import { columnCell, verticalPitch } from './vertical.js'
 import { fixedClusters, type WordMeasure } from './typography.js'
 
 type Ruby = Extract<Inline, { kind: 'ruby' }>
@@ -16,6 +18,7 @@ function layer(
   run: Ruby,
   styles: WordStyles,
   measure: WordMeasure,
+  vertical: boolean,
   size?: Element,
 ) {
   const items: TextItem[] = []
@@ -32,7 +35,18 @@ function layer(
       if (!text) continue
       for (const part of slot ? fontParts(text, slot) : [{ text, font: latin }]) {
         const font = measure.latinFont(part.text, part.font)
-        const family = font.identity.family
+        const { family, name, alias, embedded, bold, italic } = font.identity
+        const kana =
+          vertical &&
+          family &&
+          !alias &&
+          !embedded &&
+          !bold &&
+          !italic &&
+          styles.fonts &&
+          !documentCells(styles.fonts).declaredCss(name)
+            ? verticalKanaWidths.get(family)
+            : undefined
         // A substitute can lack metrics for a marked vowel. Preserve the
         // whole syllable's Latin widths and paint each original grapheme.
         const pinyin =
@@ -42,11 +56,15 @@ function layer(
           measure.cellProfile(font)?.substitute &&
           styles.fonts &&
           !documentCells(styles.fonts).declaredCss(font.identity.name)
-        for (const segment of pinyin ? fixedClusters(part.text) : [part.text]) {
+        // Keep sideways words shaped. A vertical East Asian cell
+        // needs its own origin for the counter-rotation at paint time.
+        const split = pinyin || (vertical && columnCell.test(part.text))
+        for (const segment of split ? fixedClusters(part.text) : [part.text]) {
           const tone = pinyin && segment.length === 1 && pinyinVowels.test(segment)
-          const advance = tone
-            ? measure.pinyinAdvance(segment, font)
-            : measure.measure(segment, font)
+          let advance = tone ? measure.pinyinAdvance(segment, font) : measure.measure(segment, font)
+          const units = segment.length === 1 && kana?.[segment.charCodeAt(0) - 0x3040]
+          if (units)
+            advance = Math.max(0, ((units / 256) * font.size + font.spacing) * font.widthScale)
           const item: TextItem = {
             kind: 'text',
             text: segment,
@@ -98,9 +116,10 @@ export function rubyItem(
   run: Ruby,
   styles: WordStyles,
   measure: WordMeasure,
+  vertical = false,
 ): TextItem | undefined {
   const props = get(run.node, 'rubyPr')
-  const base = layer(get(run.node, 'rubyBase'), run, styles, measure)
+  const base = layer(get(run.node, 'rubyBase'), run, styles, measure, vertical)
   if (!base.items.length) return
   const hps = value(get(props, 'hps'))
   let override: Element | undefined
@@ -111,7 +130,7 @@ export function rubyItem(
     sz.setAttribute('val', hps)
     override.append(sz)
   }
-  const reading = layer(get(run.node, 'rt'), run, styles, measure, override)
+  const reading = layer(get(run.node, 'rt'), run, styles, measure, vertical, override)
   // Word truncates the rise to whole points. Without a rise it uses
   // the nominal base size less one point, independent of the reading.
   const nominal = number(value(get(props, 'hpsBaseText')), base.items[0].font.size * 1.5)
@@ -121,16 +140,23 @@ export function rubyItem(
   const width = Math.max(base.width, reading.width)
   const left = align(base, width, mode, measure)
   align(reading, width, mode, measure)
-  const main = base.items[0].font
-  let top = 0,
-    bottom = 0
-  for (const part of reading.items) top = Math.max(top, raise + ascent(part.font) + part.font.shift)
-  for (const part of base.items) {
-    const above = ascent(part.font)
-    top = Math.max(top, above + part.font.shift)
-    bottom = Math.max(bottom, cellHeight(part.font) - above - part.font.shift)
+  const font = { ...base.items[0].font, shift: 0 }
+  let top = 0
+  for (const { font: face } of reading.items) {
+    const above = vertical ? verticalPitch(face) / 2 : ascent(face)
+    top = Math.max(top, raise + above + face.shift)
   }
-  const font = { ...main, shift: 0, ascent: top / main.size, leading: (top + bottom) / main.size }
+  const column = vertical ? { baseCount: base.items.length, above: top } : undefined
+  if (!vertical) {
+    let bottom = 0
+    for (const part of base.items) {
+      const above = ascent(part.font) + part.font.shift
+      top = Math.max(top, above)
+      bottom = Math.max(bottom, cellHeight(part.font) - above)
+    }
+    font.ascent = top / font.size
+    font.leading = (top + bottom) / font.size
+  }
   for (const row of [base, reading]) {
     for (const item of row.items) {
       item.y =
@@ -138,6 +164,11 @@ export function rubyItem(
         selectionBaseline(item.font.size) -
         item.font.shift -
         (row === reading ? raise : 0)
+      // Center the two layers on their own columns, independently
+      // of each font's offset from its alphabetic baseline.
+      if (vertical)
+        item.y +=
+          ascent(item.font) - cellHeight(item.font) / 2 - ascent(font) + cellHeight(font) / 2
       measure.finishText(item, () => '')
     }
   }
@@ -150,6 +181,6 @@ export function rubyItem(
     width,
     height: font.size,
     fitted: true,
-    ruby: { left, width: base.width, parts: [...base.items, ...reading.items] },
+    ruby: { column, left, width: base.width, parts: [...base.items, ...reading.items] },
   }
 }

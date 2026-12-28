@@ -2008,6 +2008,39 @@ test('Word places ruby over one selectable base and wraps each pair together', a
   }
 })
 
+test('Word keeps vertical ruby upright and snaps the pair to the column grid', async (t) => {
+  const page = await openPage(t)
+  const run = (s) => `<w:r><w:rPr><w:rFonts w:eastAsia="MS Mincho"/>
+    <w:lang w:eastAsia="ja-JP"/><w:sz w:val="24"/></w:rPr><w:t>${s}</w:t></w:r>`
+  const pair = `<w:r><w:ruby><w:rubyPr><w:hps w:val="12"/><w:hpsRaise w:val="24"/></w:rubyPr>
+    <w:rt>${run('とうきょう')}</w:rt><w:rubyBase>${run('東京')}</w:rubyBase></w:ruby></w:r>`
+  const row = (
+    rule,
+  ) => `<w:p><w:pPr><w:spacing w:line="${rule === 'exact' ? 600 : 240}" w:lineRule="${rule}" w:after="0"/></w:pPr>
+    ${run('前')}${pair}${run('後')}</w:p>`
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+    ${row('auto')}${row('exact')}
+    <w:sectPr><w:pgSz w:w="7200" w:h="6000"/><w:pgMar w:left="720" w:right="720" w:top="720" w:bottom="720"/>
+    <w:textDirection w:val="tbRl"/><w:docGrid w:type="lines" w:linePitch="360"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  const { items, ink } = await render(page, doc, rubyInk)
+  assert.equal(selected(items), '前東京後前東京後')
+  assert.deepEqual(
+    items.map((i) => Math.round(i.y * 0.75)),
+    [36, 51, 63, 78, 36, 51, 63, 78],
+  )
+  const bases = ink.filter((i) => i.s === '東')
+  const readings = ink.filter((i) => i.s === 'と')
+  assert.equal(bases.length, 2)
+  for (const [i, x] of [296, 258].entries()) {
+    assert.ok(Math.abs(bases[i].x * 0.75 - x) < 0.2)
+    assert.ok(Math.abs((readings[i].x - bases[i].x) * 0.75 - 15) < 0.2)
+    assert.ok(Math.abs(readings[i].y * 0.75 - 53.16) < 0.2)
+  }
+})
+
 test('Word places ruby above Chinese text using the nominal size and automatic line spacing', async (t) => {
   const page = await openPage(t)
   const run = (s, name = 'SimSun') => `<w:r><w:rPr>
