@@ -12,7 +12,7 @@ const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const xdr = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
 const c = 'http://schemas.openxmlformats.org/drawingml/2006/chart'
 
-function workbook(png) {
+function workbook(png, overlong = false) {
   const rels = (...entries) =>
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     entries
@@ -29,7 +29,7 @@ function workbook(png) {
     '<xdr:graphicFrame><a:graphic><a:graphicData><c:chart r:id="plot"/></a:graphicData></a:graphic></xdr:graphicFrame>'
   const anchor = (part, mode) =>
     `<xdr:twoCellAnchor${mode ? ' editAs="' + mode + '"' : ''}>
-      ${marker('from', 2, 3, 6, 5)}${marker('to', 7, 12, 3, 4)}${part}<xdr:clientData/></xdr:twoCellAnchor>`
+      ${marker('from', 2, 3, overlong ? 160 : 6, overlong ? 120 : 5)}${marker('to', 7, 12, overlong ? 240 : 3, overlong ? 200 : 4)}${part}<xdr:clientData/></xdr:twoCellAnchor>`
   const shape = (preset, w, h) => `<xdr:oneCellAnchor>${marker('from', 1, 1, 4, 5)}
     <xdr:ext cx="${w * 9525}" cy="${h * 9525}"/><xdr:sp><xdr:spPr>
     <a:prstGeom prst="${preset}"/><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
@@ -110,7 +110,7 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     return tile.toDataURL().split(',')[1]
   })
   const result = await page.evaluate(
-    async ({ module, xlsx, xls }) => {
+    async ({ module, xlsx, xls, overlong }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
       const { openDocument, sheetReader, sheetLayout } = await import(url)
       URL.revokeObjectURL(url)
@@ -179,6 +179,13 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         const ink = (x, y) => c.getImageData(x * 4, y * 4, 1, 1).data[3]
         strokes.push([p.x, p.y, p.width, p.height, ink(1, 1), ink(p.width - 1, p.height - 1)])
       }
+      // Resolve both corners against the current grid before editAs.
+      const clipped = await open(overlong)
+      const grid = clipped.sheets[0]
+      const edges = grid.pictures.slice(0, 4).map((p) => [p.x, p.y, p.width, p.height])
+      const w = grid.columnWidth(2),
+        h = grid.rowHeight(3)
+      clipped.dispose()
       const prior = positions()
       // BIFF offsets in the first and last cell are fractions of their size.
       for (const [col, row, size] of [
@@ -191,6 +198,9 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
       }
       return {
         strokes,
+        edges,
+        w,
+        h,
         before,
         after,
         restored,
@@ -203,7 +213,12 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
         legacy: positions(),
       }
     },
-    { module: outputFiles[0].text, xlsx: [...workbook(png)], xls: [...legacy()] },
+    {
+      module: outputFiles[0].text,
+      xlsx: [...workbook(png)],
+      overlong: [...workbook(png, true)],
+      xls: [...legacy()],
+    },
   )
   const delta = (a, b) => a.map((box, i) => box.map((value, j) => b[i][j] - value))
   const both = [8, 8, 8, 8],
@@ -212,6 +227,10 @@ test('resizing rows and columns respects drawing anchors and reflows chart label
     [4, 4, 48, 2, 255, 255],
     [3, 5, 2, 48, 255, 255],
   ])
+  assert.deepEqual(
+    result.edges,
+    Array.from({ length: 4 }, () => [result.w, result.h, 5 * result.w, 9 * result.h]),
+  )
   const moved = [8, 8, 0, 0]
   const changes = [both, both, moved, fixed, both, moved, moved]
   assert.deepEqual(delta(result.before, result.after), changes)

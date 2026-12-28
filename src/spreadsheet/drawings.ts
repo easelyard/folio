@@ -56,13 +56,15 @@ export function drawings(
     const row = coordinate(from, 'row'),
       col = coordinate(from, 'col')
     if (!validIndex(row, maxRows) || !validIndex(col, maxCols)) continue
-    const x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
-    const y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
+    let x = px(from ? coordinate(from, 'colOff') : num(get(anchor, 'pos'), 'x'))
+    let y = px(from ? coordinate(from, 'rowOff') : num(get(anchor, 'pos'), 'y'))
     const xf = get(pic, 'spPr', 'xfrm')
     const extent = get(anchor, 'ext') ?? get(xf, 'ext')
     let width = px(num(extent, 'cx')),
       height = px(num(extent, 'cy'))
     if (!Number.isFinite(x + y)) continue
+    let right = 0,
+      bottom = 0
     let end: AnchorEnd
     if (to) {
       const endCol = coordinate(to, 'col')
@@ -78,8 +80,14 @@ export function drawings(
         anchor.localName === 'twoCellAnchor' ? (attr(anchor, 'editAs') ?? 'twoCell') : undefined
       if (mode === 'absolute') end = 'absolute'
       else if (mode === 'twoCell') end = { col: endCol, row: endRow }
-      width = px(coordinate(to, 'colOff')) - x
-      height = px(coordinate(to, 'rowOff')) - y
+      // Cached offsets can exceed the current cell size after reflow.
+      // All editAs modes start from the same two bounded markers.
+      x = Math.min(x, columnWidth(col))
+      y = Math.min(y, rowHeight(row))
+      right = Math.min(px(coordinate(to, 'colOff')), endCol < maxCols ? columnWidth(endCol) : 0)
+      bottom = Math.min(px(coordinate(to, 'rowOff')), endRow < maxRows ? rowHeight(endRow) : 0)
+      width = right - x
+      height = bottom - y
       for (let i = col; i < endCol; i++) {
         if (--budget < 0) throw Error('Workbook too large')
         width += columnWidth(i)
@@ -88,11 +96,8 @@ export function drawings(
         if (--budget < 0) throw Error('Workbook too large')
         height += rowHeight(i)
       }
-      rows = Math.min(maxRows, Math.max(rows, endRow + (coordinate(to, 'rowOff') > 0 ? 1 : 0)))
-      columns = Math.min(
-        maxCols,
-        Math.max(columns, endCol + (coordinate(to, 'colOff') > 0 ? 1 : 0)),
-      )
+      rows = Math.min(maxRows, Math.max(rows, endRow + (bottom > 0 ? 1 : 0)))
+      columns = Math.min(maxCols, Math.max(columns, endCol + (right > 0 ? 1 : 0)))
     }
     const object = shape ?? pic ?? get(anchor, 'graphicFrame')
     const props = get(object?.firstElementChild, 'cNvPr')
@@ -174,8 +179,10 @@ export function drawings(
     if (!picture) continue
     // Continue from the end marker when a two-cell picture overhangs.
     // Its interior columns and rows have already been measured.
-    let right = to ? px(coordinate(to, 'colOff')) : picture.x + picture.width,
-      bottom = to ? px(coordinate(to, 'rowOff')) : picture.y + picture.height
+    if (!to) {
+      right = picture.x + picture.width
+      bottom = picture.y + picture.height
+    }
     if (framed) {
       // Cover both the original anchor and ink extending beyond it.
       const extraX = (picture.width - width) / 2,
