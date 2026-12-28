@@ -162,6 +162,7 @@ export class WrappedRows {
     const ordinary = pending.length
     if (rotations.length) pending.push(...rotations)
     const measured = new Set<number>()
+    const natural = new Set<number>()
     const widths = [0]
     const boxes: {
       row: number
@@ -214,6 +215,7 @@ export class WrappedRows {
       const adjust = wrap && (!hasFormatSpacing(cell) || (!runs && wrappedFill(cell)))
       if (adjust && source && source !== cell) measuredLabels.set(source, cell)
       const substitute = adjust ? this.spacing(cell) : undefined
+      if (wrap && guarded?.has(row) && !cell.style?.gridTemplateColumns) natural.add(row)
       measureBox(box, cell, width)
       if (root === host) {
         box.style.cssText = 'all:initial;visibility:hidden;' + box.style.cssText
@@ -289,9 +291,9 @@ export class WrappedRows {
       }
       if (reflow) {
         for (const [row, need] of reflow) {
-          // Preserve drawing-dependent caches unless the browser confirms
-          // multiple lines, whether explicit or wrapped to the column.
-          if (!measured.has(row) || guarded?.has(row)) continue
+          // With drawings, keep one-line caches when any wrapped label
+          // uses natural browser widths instead of the worksheet grid.
+          if (!measured.has(row) || (guarded?.has(row) && natural.has(row))) continue
           if (need < rowHeight(row)) heights.set(row, need)
         }
       }
