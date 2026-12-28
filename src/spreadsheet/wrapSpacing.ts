@@ -123,9 +123,9 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   if (!fixed && /^[ -~\u00a0]+$/.test(text)) return 'latin'
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
   if (
-    scaled &&
-    /[ぁ-ゖァ-ヺ\u3400-\u9fff]/.test(text) &&
-    /^[ -~ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff\uff01-\uff60]+$/.test(text)
+    (scaled || font.family === 'Calibri') &&
+    /[ぁ-ゖァ-ヺ\u3400-\u9fff０-９]/.test(text) &&
+    /^[ -~ぁ-ゖァ-ヺー・「」、。【】\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(text)
   )
     return 'proportional'
   if (
@@ -135,8 +135,12 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   )
     return 'proportional'
   if (/[ぁ-ゖァ-ヺ]/.test(text) && /^[ぁ-ゖァ-ヺー・「」、。\u3400-\u9fff]+$/.test(text))
-    return font.family === 'Calibri' ? 'proportional' : 'asian'
+    return 'asian'
 }
+
+// Try the Latin theme only on labels with Western text. Keep the
+// original Japanese face and wrap allowance unless the grid succeeds.
+export const wrapThemes = new WeakMap<Cell, Cell['style']>()
 
 // Called within the workbook's bounded row fitting pass.
 // Preserve the original strings and let CSS choose the line breaks.
@@ -192,7 +196,8 @@ export function wrapSpacing(
     if (start === label.length && parts.length) return parts
   }
   const space = (cell: Cell, authored?: readonly CellRun[]) => {
-    const { style } = cell
+    const theme = wrapThemes.get(cell)
+    const style = theme && /[ -~]/.test(cell.text) ? { ...cell.style, ...theme } : cell.style
     if (
       !track ||
       !style?.fontSize ||
@@ -213,6 +218,7 @@ export function wrapSpacing(
       family === 'MS PGothic' ||
       family === 'Meiryo UI' ||
       family === 'Yu Gothic' ||
+      family === 'Yu Gothic Bold' ||
       family === 'Yu Gothic UI'
     if ((fixed || meiryo || scaled) !== (style.fontKerning === 'none')) return
     const text = cell.text.replace(/[\r\n]/g, '')

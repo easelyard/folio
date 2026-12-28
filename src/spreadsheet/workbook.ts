@@ -13,6 +13,7 @@ import {
   type CellRun,
 } from './typography.js'
 import { columnPitches, WrappedRows } from './rowHeight.js'
+import { wrapThemes } from './wrapSpacing.js'
 import type { Cell, Sheet } from '../api.js'
 import { conditional, sheetRules, type Value } from './conditional.js'
 import { tableStyles, tableCell } from './table.js'
@@ -416,6 +417,8 @@ export function workbook(pkg: Package, path: string) {
               // Conditional formatting can still expand the displayed value.
               const stable = rules.length || !xf.pitch || columnWidth(col) <= 4 ? undefined : cell
               if (!wrapped.consider(index, stable)) canShrink = false
+              else if (xf.wrapTheme && !label?.runs && text.length > 1)
+                wrapThemes.set(cell, xf.wrapTheme)
             }
             if (xf.pitch && xf.baseline) wrappedCells.set(cell, descent)
           }

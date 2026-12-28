@@ -652,12 +652,15 @@ test('worksheet zero suppression and text formats preserve stored values', async
     <font><name val="游ゴシック"/><sz val="11"/><charset val="128"/></font>
     <font><name val="游ゴシック"/><sz val="11"/><charset val="128"/><scheme val="minor"/></font></fonts>
     <borders><border/><border><left style="thin"/><right style="thin"/></border></borders>
-    <cellXfs><xf/><xf fontId="1" numFmtId="14" borderId="1"/><xf fontId="2" numFmtId="14" borderId="1"/></cellXfs>
+    <cellXfs><xf/><xf fontId="1" numFmtId="14" borderId="1"/><xf fontId="2" numFmtId="14" borderId="1"/>
+      <xf fontId="2"><alignment wrapText="1"/></xf></cellXfs>
     </styleSheet>`),
       'xl/worksheets/a.xml':
-        strToU8(`<worksheet><cols><col min="1" max="1" width="10.9375"/><col min="2" max="2" width="11"/></cols>
+        strToU8(`<worksheet><cols><col min="1" max="1" width="10.9375"/><col min="2" max="2" width="11"/>
+      <col min="3" max="3" width="25.625"/></cols>
     <sheetData><row r="1"><c r="A1" s="1"><v>45625</v></c><c r="B1" s="1"><v>45625</v></c></row>
-    <row r="2"><c r="A2" s="2"><v>45625</v></c><c r="B2" s="2" t="str"><v>月</v></c></row></sheetData>
+    <row r="2"><c r="A2" s="2"><v>45625</v></c><c r="B2" s="2" t="str"><v>月</v></c></row>
+      <row r="4" ht="37.5"><c r="C4" s="3" t="str"><v>1234夏の空（青色3種類別）</v></c></row></sheetData>
     <mergeCells><mergeCell ref="A2:A3"/></mergeCells></worksheet>`),
     }),
   )
@@ -665,6 +668,10 @@ test('worksheet zero suppression and text formats preserve stored values', async
   assert.equal(await at(0, 1).textContent(), '11/29/2024')
   assert.equal(await at(1, 0).textContent(), '11/29/2024')
   assert.match(await at(1, 1).evaluate((el) => el.style.fontFamily), /游ゴシック/)
+
+  // Latin digits use the theme even alongside kana and ideographs.
+  assert.equal(await at(3, 2).evaluate((el) => el.style.height), '19px')
+  assert.match(await at(3, 2).evaluate((el) => el.style.fontFamily), /^Calibri.*游ゴシック/)
 
   // Two levels use six spaces of Arial 16 Normal even on a Calibri 11 cell.
   await open(

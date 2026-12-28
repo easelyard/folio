@@ -228,7 +228,6 @@ export function styles(
       style[`border${side}`] = width + 'px ' + rule + ' ' + (color(get(edge, 'color')) ?? 'black')
     }
     const rotation = num(align, 'textRotation')
-    if (yes(attr(align, 'wrapText'))) wrapCell(style, display, mdw, aliases, rotation)
     const id = index('numFmtId')
     // Numeric dates follow the theme's Latin face even when the
     // stored face supplies Japanese text in the same format.
@@ -236,6 +235,19 @@ export function styles(
       name !== display && japaneseFamily(display) && !substitute(aliases, display)
         ? cellFamily(name, aliases, tail)
         : undefined
+    let wrapTheme
+    if (yes(attr(align, 'wrapText'))) {
+      // The theme's Latin face supplies Western glyphs even in a
+      // mixed label. Keep the Japanese face for the remaining glyphs.
+      const eastAsian = !rotation && latin && !japaneseFamily(name) && style.fontFamily
+      if (eastAsian)
+        wrapTheme = {
+          fontFamily: cellFamily(name, aliases, eastAsian),
+          fontSize: style.fontSize,
+          fontKerning: undefined,
+        }
+      wrapCell(style, display, mdw, aliases, rotation)
+    }
     let dateStyle
     if (latin || style.borderLeft || style.borderRight) {
       dateStyle = { ...style }
@@ -257,6 +269,7 @@ export function styles(
       shrink,
       style,
       dateStyle,
+      wrapTheme,
       pitch,
       below,
       estimated,
