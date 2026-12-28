@@ -1,3 +1,4 @@
+import { gbLetters } from './fontSlots.js'
 import { kanaKerning } from '../fonts/japaneseKerning.js'
 import { classicSymbolWidth } from '../fonts/wordAsianWidths.js'
 import { cellHeight, sideInset, sameBorder, printerSpacing } from './characters.js'
@@ -22,6 +23,8 @@ import {
   finishLine,
   fitInterwordSpaces,
   latinToken,
+  interwordToken,
+  greekWord,
   westernWord,
   wholeWordStart,
   wordStart,
@@ -1079,7 +1082,7 @@ export function lineBuilder(
       !japanese &&
       font.widthScale === 1 &&
       prior === ' '
-    const latin = ordinary && !japanese && latinToken.test(text)
+    const latin = ordinary && !japanese && interwordToken(text)
     const justifySpace =
       align === 'both' &&
       (punctuation ||
@@ -1104,8 +1107,12 @@ export function lineBuilder(
         ? (terminal || (text.length === 1 && east.test(next) && /[\uac00-\ud7a3]/u.test(prior))) &&
           westernClosing.test(text.at(-1)!)
         : (unspaced || (westernHang && classicJapanese)) && terminal && /[.,’”]$/u.test(text)
+      // A high ANSI closing quote in an East Asian language can
+      // overhang a justified line even with compression disabled.
+      const quote =
+        latin && align === 'both' && hangJapanese && font.eastAsianLanguage && /[”’]$/u.test(text)
       const hanging =
-        ((latin && hangClosing) || westernHang) && hangs
+        ((latin && hangClosing) || westernHang || quote) && hangs
           ? measurement.advance(text.at(-1)!, font)
           : 0
       if (compressSpace || justifySpace)
@@ -1115,7 +1122,9 @@ export function lineBuilder(
           excess,
           compressSpace ? spaceAverage : undefined,
           kern,
-          latin ? end : undefined,
+          // A quoted word can already have failed the shorter-line
+          // comparison above. Retain that comparison on the space-only retry.
+          latin || (ordinary && japanese && mixedWords && prior === ' ') ? end : undefined,
           hanging,
         )
       // A detached Western stop that crosses a justified grid line
@@ -1237,7 +1246,10 @@ export function lineBuilder(
         const breakAnywhere =
           start >= 0 ||
           (byLetter && !font.japaneseLanguage) ||
-          (classicXml && font.eastAsianCell && westernWord.test(text))
+          (classicXml && font.eastAsianCell && westernWord.test(text)) ||
+          // Shape each prefix of an oversized Greek word together.
+          // Measuring isolated letters drops pairs such as ΓΔ.
+          (!font.eastAsianCell && greekWord.test(text) && !/[\u{10000}-\u{10ffff}]/u.test(text))
         const part = { split: false, japaneseRun, breakAnywhere }
         // A forced fragment on an empty classic East Asian line
         // retains its own width. Justification cannot add letter gaps.
@@ -1440,7 +1452,17 @@ export function lineBuilder(
   // Keep Western words shaped together. Isolate a terminal period or
   // comma so it can hang by its own advance on a Japanese line.
   function addToken(text: string, font: Font, next = '', japaneseRun = false) {
-    if (classicXml && splitDashRun(text, font)) {
+    // Each full-width alphabetic cell has its own break opportunity.
+    // Keep proportional words and combining sequences intact.
+    if (
+      (classicXml && splitDashRun(text, font)) ||
+      (text.length > 1 &&
+        (font.chinese || font.japanese) &&
+        font.identity.family === 'SimSun' &&
+        !font.identity.alias &&
+        !font.identity.embedded &&
+        gbLetters.test(text))
+    ) {
       for (let i = 0; i < text.length; i++)
         add(text[i], font, { next: text[i + 1] ?? next, japaneseRun })
       return

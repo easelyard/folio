@@ -218,6 +218,10 @@ export function wholeWordStart(
 // §17.3.1.45: retain styled fragments of a space-delimited word together.
 // Hyphens and slashes still give the following fragment a break opportunity.
 export const latinToken = /^[\p{Script=Latin}\p{M}0-9.,…;:!?'‘’“”"()/‑-]+$/u
+// Greek words in proportional faces have the same interword
+// spacing opportunities as Latin words on justified lines.
+export const greekWord = /^\p{Script=Greek}+$/u
+export const interwordToken = (text: string) => latinToken.test(text) || greekWord.test(text)
 export function wordStart(items: Item[], room: number, next: string, ordinary: boolean) {
   let start = items.length
   let joined = next.includes('‑')
@@ -251,8 +255,8 @@ export function fitInterwordSpaces(
   end?: number,
   hanging = 0,
 ) {
-  if (!latinToken.test(next)) return
-  let latin = /\p{Script=Latin}/u.test(next)
+  if (!interwordToken(next)) return
+  let letters = /[\p{Script=Latin}\p{Script=Greek}]/u.test(next)
   let available = 0
   let word = false
   let boundary = 0,
@@ -290,19 +294,23 @@ export function fitInterwordSpaces(
       available += allowance(item)
       word = false
     } else {
-      if (!latinToken.test(item.text)) return
+      if (!interwordToken(item.text)) return
       // A suffix split across runs has the same break after a hyphen
       // or slash as one supplied in a single text run.
       if (end !== undefined && /[-/]$/.test(item.text)) boundary = -1
-      latin ||= /\p{Script=Latin}/u.test(item.text)
+      letters ||= /[\p{Script=Latin}\p{Script=Greek}]/u.test(item.text)
       word = true
     }
   }
   const need = excess - hanging
-  if (!latin || boundary < 0 || wordUnits(need - available) > 0) return
+  if (!letters || boundary < 0 || wordUnits(need - available) > 0) return
   if (end !== undefined && stretch > 0) {
     // Limit both alternatives to their full budget at the same precision.
-    const room = end - items[boundary].x
+    // A hanging Western quote still needs the space that precedes its word.
+    const room =
+      end -
+      items[boundary].x -
+      (hanging && /[”’]$/u.test(next) && !classicAverage ? items[boundary].width : 0)
     const shorter = { index: boundary, room: Math.min(room, stretch), stretch }
     if (!fitsGroup(shorter, need, available)) return
   }

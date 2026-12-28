@@ -403,8 +403,12 @@ export class Layout {
               (styled || (style.wrapping.wholeWords && wordSymbolCandidate(text)))
             ) {
               const word = Array.from(parts)
+              const last = word.at(-1)
               if (
                 word.length > 1 &&
+                // The line builder fits a hanging East Asian quote after
+                // its word. Charging its full width here moves both too soon.
+                !(style.wrapping.hangJapanese && last?.font.chinese && /^[”’]$/u.test(last.text)) &&
                 // A Chinese closing quote belongs to its own cell,
                 // even when its Latin neighbour shares this run.
                 !(

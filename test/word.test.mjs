@@ -2453,6 +2453,90 @@ test('Word distributes balanced letters after indentation and centers a lone cel
   assert.ok(Math.abs(x(6, '春') - 72.67) < 0.15)
 })
 
+test('Word fits full-width Greek letters and closing quotes in the East Asian slot', async (t) => {
+  const page = await openPage(t)
+  const quote = '“AB CD” “EF GH” “IJ KL” “MN OP”'
+  const greek = 'ΑΒ ΓΔ ΕΖ ΗΘ ΙΚ ΛΜ ΝΞ ΟΠ ΡΣ ΤΥ ΦΧ ΨΩ'
+  const p = (
+    width,
+    face,
+    text,
+  ) => `<w:p><w:pPr><w:ind w:right="${(165 - width) * 20}"/><w:jc w:val="both"/></w:pPr>
+  <w:r><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="eastAsia"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
+  <w:t>${text}</w:t></w:r></w:p>`
+  for (const modern of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/>
+   ${modern ? '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' : ''}
+  </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+  ${p(155, 'SimSun', quote)}${p(165, 'SimSun', quote)}
+  ${p(146, 'SimSun', greek)}${p(146, 'Arial', greek)}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const pairs = ['ΑΒ ΓΔ ΕΖ ΗΘ ΙΚ', 'ΛΜ ΝΞ ΟΠ ΡΣ ΤΥ', 'ΦΧ ΨΩ']
+    assert.deepEqual(
+      textLines(items).map((line) => selected(line).trimEnd()),
+      [
+        '“AB CD” “EF GH” “IJ',
+        'KL” “MN OP”',
+        '“AB CD” “EF GH” “IJ KL”',
+        '“MN OP”',
+        ...pairs,
+        ...(modern ? ['ΑΒ ΓΔ ΕΖ ΗΘ ΙΚ Λ', 'Μ ΝΞ ΟΠ ΡΣ ΤΥ ΦΧ', 'ΨΩ'] : pairs),
+      ],
+    )
+  }
+})
+
+test('Word preserves Greek kerning and fits Western closing quotes on justified lines', async (t) => {
+  const page = await openPage(t)
+  const joined = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ'
+  const quote = '“AB CD” “EF GH” “IJ KL” “MN OP”'
+  const greek = 'ΑΒ ΓΔ ΕΖ ΗΘ ΙΚ ΛΜ ΝΞ ΟΠ ΡΣ ΤΥ ΦΧ ΨΩ'
+  const p = (
+    width,
+    face,
+    text,
+  ) => `<w:p><w:pPr><w:ind w:right="${(165 - width) * 20}"/><w:jc w:val="${text === joined ? 'left' : 'both'}"/></w:pPr>
+  <w:r><w:rPr><w:rFonts w:ascii="${face}" w:hAnsi="${face}" w:eastAsia="${face}" w:hint="default"/>
+   <w:sz w:val="24"/><w:lang w:val="en-US" w:eastAsia="zh-CN"/></w:rPr>
+  <w:t>${text}</w:t></w:r></w:p>`
+  for (const modern of [false, true]) {
+    const doc = zipSync({
+      'word/_rels/document.xml.rels': relationships('settings'),
+      'word/settings.xml': strToU8(`<w:settings xmlns:w="${ns}">
+  <w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:useFELayout/>
+   ${modern ? '<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>' : ''}
+  </w:compat></w:settings>`),
+      'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+  ${p(150, 'Times New Roman', joined)}${p(modern ? 143 : 148, 'Times New Roman', greek)}
+  ${p(150, 'Arial', joined)}${p(150, 'Calibri', joined)}${p(155, 'Calibri', quote)}
+  <w:sectPr><w:pgSz w:w="4740" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+ </w:body></w:document>`),
+    })
+    const [items] = await render(page, doc)
+    const split = ['ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤ', 'ΥΦΧΨΩ']
+    assert.deepEqual(
+      textLines(items).map((line) => selected(line).trimEnd()),
+      [
+        ...split,
+        'ΑΒ ΓΔ ΕΖ ΗΘ ΙΚ ΛΜ ΝΞ ΟΠ',
+        'ΡΣ ΤΥ ΦΧ ΨΩ',
+        ...split,
+        'ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧ',
+        'ΨΩ',
+        ...(modern ? [quote] : ['“AB CD” “EF GH” “IJ KL” “MN', 'OP”']),
+      ],
+    )
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

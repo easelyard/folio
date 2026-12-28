@@ -3,6 +3,7 @@ import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
 import { japaneseAdvance, japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'
 import { latin, type FeatureHost } from './features.js'
+import { gbLetters, gbText } from './fontSlots.js'
 import { punctuationMark } from './japanese.js'
 import { applyFont, fontAvailable, layoutAdvance, measureAdvance } from '../render/advances.js'
 import { japaneseFamily } from '../fonts/family.js'
@@ -69,9 +70,11 @@ type CellProfile = {
 function fullCell(text: string, font: Font) {
   return (
     cellText.test(text) ||
+    (font.identity.family === 'SimSun' &&
+      (gbLetters.test(text) || ((font.chinese || font.regional) && /^[“”‘’]+$/u.test(text)))) ||
     ((font.regional || font.latinOnly) && /^[、。，]$/u.test(text)) ||
     (font.fullWidthSymbols &&
-      (font.chinese || font.japanese ? /^[“”‘’—]+$/u.test(text) : /^[\x20-\x7e“”‘’]+$/u.test(text)))
+      (font.chinese || font.japanese ? /^[“”‘’—]+$/u.test(text) : gbText.test(text)))
   )
 }
 
@@ -980,7 +983,11 @@ export class WordMeasure {
     }
     const pair = displayText(source, font)
     const wordPair = /^(?:[a-z]{2}|\d{2})$/i.test(pair)
-    if (!wordPair && !punctuation && !/^(?: \p{Script=Latin}|\p{Script=Latin} )$/u.test(pair))
+    if (
+      !wordPair &&
+      !punctuation &&
+      !/^(?: [\p{Script=Latin}\p{Script=Greek}]|[\p{Script=Latin}\p{Script=Greek}’] )$/u.test(pair)
+    )
       return 0
     // Cache the untracked adjustment. Modern shaping stretches it with
     // the glyphs, while classic Word adds it after horizontal scaling.
@@ -1099,7 +1106,11 @@ export class WordMeasure {
       if (
         profile?.substitute &&
         text.length > 1 &&
-        (profile.letters || (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
+        (profile.letters ||
+          // A proportional substitute needs an origin for every full-width
+          // Greek or Cyrillic letter, even in a run without spaces.
+          (font.identity.family === 'SimSun' && gbLetters.test(text)) ||
+          (profile.table ? /[^\u3400-\u9fff\uf900-\ufaff]/u : /[ -~]/).test(text))
       ) {
         // Latin and proportional kana need their own origins. Preserve
         // contiguous full-em ideographs in a single paint operation.

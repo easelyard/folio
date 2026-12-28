@@ -88,6 +88,15 @@ const ideographicSpace = (ch: string) => (ch === '\u3000' ? 'SimSun' : undefined
 const ideograph =
   /[\u3000-\u301f\u3041-\u30ff\u3400-\u9fff\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff5e]/u
 const western = (ch: string) => (ideograph.test(ch) ? 'SimSun' : serif(ch))
+// The East Asian slot can select a Western face for a character
+// that also has a full-width form in GB 2312. Word uses the Chinese
+// cell for the Greek and Russian alphabets even when the Western face has the glyph.
+const gbAlphabet = 'Α-ΡΣ-Ωα-ρσ-ωА-Яа-яЁё'
+export const gbLetters = new RegExp('^[' + gbAlphabet + ']+$', 'u')
+// A high ANSI run can coalesce with its half-width Latin neighbours.
+export const gbText = new RegExp('^[ -~“”‘’' + gbAlphabet + ']+$', 'u')
+const westernEast = (ch: string) =>
+  gbLetters.test(ch) || /^[“”‘’]$/u.test(ch) ? 'SimSun' : western(ch)
 const westernSans = (ch: string) => (ideograph.test(ch) ? 'Microsoft YaHei' : sans(ch))
 
 export function regionalFace(family: string, latinOnly = false) {
@@ -102,7 +111,7 @@ export function regionalFace(family: string, latinOnly = false) {
   if (family === 'Century') return (ch: string) => ideographicSpace(ch) ?? serif(ch)
   if (family === 'Verdana') return ideographicSpace
   if (/^(?:SimSun|DengXian(?: Light)?|PMingLiU|Yu Mincho)$/.test(family)) return serif
-  if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return western
+  if (/^(?:Arial|Calibri|Cambria|Times New Roman)$/.test(family)) return westernEast
   if (
     linkedToYaHei.test(family) ||
     /^(?:MingLiU|SimHei|Microsoft YaHei|Microsoft JhengHei)$/.test(family)

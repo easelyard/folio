@@ -10,6 +10,7 @@ import {
 } from '../fonts/wordAsianWidths.js'
 import { wordMode } from '../fonts/registry.js'
 import {
+  greekLetters,
   latinWidths,
   wordKernedWidths,
   wordNotoWidths,
@@ -147,6 +148,7 @@ export interface Font extends MeasuredFont, LineFont {
   japaneseLatin?: boolean
   koreanLanguage?: boolean
   chineseLanguage?: 'Hans' | 'Hant'
+  eastAsianLanguage?: boolean
   chinese?: boolean
   fullWidthSymbols?: boolean
   markScript?: string
@@ -773,9 +775,19 @@ export class WordStyles {
     }
     // A real fallback slot keeps ascent, advance and paint together.
     let symbols: Map<string, Font> | undefined
+    let calibriGreek: Font | undefined
     const ansiGlyph = (ch: string) => {
       const font = highAnsi()
-      if (!this.fonts || this.compatibilityMode < 12 || !wordSymbolCandidate(ch)) return font
+      // Calibri's Greek substitute shares its nominal advances in
+      // classic and modern documents. Keep each word in one shaped run.
+      if (!this.fonts) return font
+      const greek =
+        font.identity.family === 'Calibri' &&
+        greekLetters.includes(ch) &&
+        !font.identity.alias &&
+        !font.identity.embedded
+      if (greek && calibriGreek) return calibriGreek
+      if ((!greek && this.compatibilityMode < 12) || !wordSymbolCandidate(ch)) return font
       const prior = symbols?.get(ch)
       if (prior) return prior
       const { identity, ink, underline, underlineColor, border, declaredPreset, highPreset } = font
@@ -801,19 +813,21 @@ export class WordStyles {
         }
         slot.wordSymbol = profile?.symbols
       }
+      if (greek && slot.markSource) calibriGreek = slot
       cache.set(ch, slot)
       return slot
     }
     const hint = setting(props, 'rFonts', 'hint') === 'eastAsia'
     const charset = hint && substitute(this.alternates?.charsets, east.name)
     const chinese = /^zh(?:-|$)/i.test(language ?? '')
+    if (chinese || latin.japaneseLanguage || latin.koreanLanguage) latin.eastAsianLanguage = true
     if (chinese && !latinOnly) latin.chineseLanguage = script === 'Hant' ? 'Hant' : 'Hans'
     if (latin.japaneseLanguage && !latinOnly && !complex) latin.japaneseLatin = true
     // A hinted quote or em dash selects the East Asian slot. Without
     // the hint a Chinese quote and number can share a high ANSI token.
     const symbolFont = hint
       ? this.compressPunctuation && (chinese || asian.japanese) && asian
-      : same && chinese && latin
+      : same && latin
     if (symbolFont && !latinOnly && this.fonts) {
       const id = symbolFont.identity
       if (id.family === 'SimSun' && !id.alias && !id.embedded)
