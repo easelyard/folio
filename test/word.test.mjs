@@ -1869,6 +1869,31 @@ test('Word splits a table row on the section line grid when enabled', async (t) 
   assert.deepEqual(pages, ['ABCD', 'EFGHI'])
 })
 
+test('Word keeps the end of a heading with the next paragraph', async (t) => {
+  const page = await openPage(t)
+  const p = (text, flags = '', widow = 0) => `<w:p><w:pPr>${flags}
+    <w:widowControl w:val="${widow}"/><w:spacing w:line="360" w:lineRule="exact" w:after="0"/>
+    </w:pPr><w:r><w:t>${[...text].join('</w:t><w:br/><w:t>')}</w:t></w:r></w:p>`
+  const keep = '<w:keepNext/>'
+  // Each page holds five lines. Widow control binds the heading's last pair.
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+      ${p('abc')}${p('DE', keep)}${p('f')}
+      ${p('g', '<w:pageBreakBefore/>')}${p('HIJK', keep, 1)}${p('l')}
+      ${p('mn', '<w:pageBreakBefore/>')}${p('OP', keep)}${p('Q', keep)}${p('r')}
+      <w:sectPr><w:pgSz w:w="8640" w:h="3240"/><w:pgMar w:top="720" w:bottom="720"/></w:sectPr>
+    </w:body></w:document>`),
+  })
+  assert.deepEqual((await render(page, doc)).map(selected), [
+    'abcD',
+    'Ef',
+    'gHI',
+    'JKl',
+    'mnO',
+    'PQr',
+  ])
+})
+
 test('Word uses the natural pitch for a zero minimum on a line grid', async (t) => {
   const page = await openPage(t)
   const pair = (size, minimum) => `<w:p><w:pPr>

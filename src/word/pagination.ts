@@ -749,10 +749,16 @@ function paginateBody(
       return placed
     }
 
+    const bodyKeeps = !layout.styles.legacy && !columns && !vertical
+    // Keep the opening and closing pairs for widow control. With three
+    // lines the pairs overlap and the whole paragraph stays together.
+    function opening(p: Paragraph) {
+      if (p.together || (!bodyKeeps && p.keepNext) || (p.widow && p.lines.length < 4))
+        return p.lines.length
+      return p.widow ? 2 : 1
+    }
     function required(p: Paragraph, terminal = true) {
-      // A three-line paragraph cannot split without leaving a single line.
-      const limit =
-        p.together || p.keepNext ? p.lines.length : p.widow ? (p.lines.length === 3 ? 3 : 2) : 1
+      const limit = opening(p)
       let height = 0
       let last: Line | undefined
       for (let i = 0; i < Math.min(limit, p.lines.length); i++) {
@@ -761,6 +767,37 @@ function paginateBody(
         height += last.height
       }
       return terminal ? height - tailSpace(last) : height
+    }
+
+    // KeepNext binds the last line to the next opening. Look through
+    // whole paragraphs only while there is no legal break between them.
+    // Reuse suffixes rather than repeatedly walking the same chain.
+    const kept = new WeakMap<Paragraph, number>()
+    function followingHeight(index: number, p: Paragraph) {
+      if (!bodyKeeps || !p.keepNext) return required(p)
+      const chain: { paragraph: Paragraph; height: number }[] = []
+      while (
+        !kept.has(p) &&
+        p.keepNext &&
+        opening(p) === p.lines.length &&
+        !p.lines.some((line) => line.pageBreak)
+      ) {
+        index++
+        if (section.content[index]?.localName !== 'p' || textFrames?.has(index)) break
+        const next = at(index)
+        if (next.breakBefore || sectionMark(index, next) || next.lines[0]?.pageBreak) break
+        chain.push({
+          paragraph: p,
+          height: required(p, false) + paragraphGap(p.after, next.before),
+        })
+        p = next
+      }
+      let height = kept.get(p) ?? required(p)
+      for (let i = chain.length - 1; i >= 0; i--) {
+        height += chain[i].height
+        kept.set(chain[i].paragraph, height)
+      }
+      return height
     }
 
     // A bare section mark absorbs part of the next paragraph's space
@@ -780,7 +817,8 @@ function paginateBody(
       const gap = spaceBefore(index, p.before)
       if (lines[0]?.breakHint) hint(index, 0, gap)
       const next = p.keepNext ? following : 0
-      const minimum = required(p, !next) + next
+      const reserve = opening(p) < lines.length ? 0 : next
+      const minimum = required(p, !reserve) + reserve
       let need = minimum
       // A foreground box wrapping beside the paragraph needs room on its
       // anchor page. The body still advances only by its own lines.
@@ -982,17 +1020,22 @@ function paginateBody(
       const firstPage = page,
         top = y,
         first = page.items.length
+      // A splittable heading reserves its follower at the final legal
+      // break. Its opening lines may still use the space on this page.
+      const closing = lines.length - (p.widow ? 2 : 1)
+      const keep = bodyKeeps && closing >= opening(p) ? next : 0
       for (let i = 0; i < lines.length; i++) {
         if (i && lines[i].breakHint) hint(index, i, 0)
         if (
-          p.widow &&
-          !lines[i + 1]?.breakHint &&
-          i === lines.length - 2 &&
-          i >= 2 &&
-          y > page.start
+          i === closing &&
+          y > page.start &&
+          (p.widow ? i >= 2 && !lines[i + 1].breakHint : keep)
         ) {
-          const pair = lines[i].height + lines[i + 1].height - tailSpace(lines[i + 1])
-          if (pair > available() && pair <= full()) advance()
+          const last = lines.at(-1)!
+          const height = (p.widow ? lines[i].height : 0) + last.height
+          const pair = height - tailSpace(last)
+          const need = keep && height + keep <= full() ? height + keep : pair
+          if (need > available() + 0.01 && need <= full()) advance()
         }
         print(lines[i], i ? 0 : (overflow ?? 0), true)
         if (overflow !== undefined && !i && page === firstPage) y = columnEnd()
@@ -1333,7 +1376,12 @@ function paginateBody(
           break
         }
         if (pending)
-          flush(index - 1, p.breakBefore ? 0 : paragraphGap(pending.after, p.before) + required(p))
+          flush(
+            index - 1,
+            p.breakBefore || !pending.keepNext
+              ? 0
+              : paragraphGap(pending.after, p.before) + followingHeight(index, p),
+          )
         if (
           mark &&
           joinsNext &&
