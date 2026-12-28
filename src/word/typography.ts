@@ -1,3 +1,4 @@
+import { arialBidiUnits } from '../fonts/arialBidi.js'
 import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
 import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
@@ -221,14 +222,18 @@ export class WordMeasure {
 
   // A terminal joining control can leave the Arabic shaping run
   // under an LTR base direction. Match the direction used for ink.
-  joinedAdvance(text: string, font: Font) {
+  private rtl<T>(measure: () => T) {
     const previous = this.standard.direction
     this.standard.direction = 'rtl'
     try {
-      return this.measure(text, font)
+      return measure()
     } finally {
       this.standard.direction = previous
     }
+  }
+
+  joinedAdvance(text: string, font: Font) {
+    return this.rtl(() => this.measure(text, font))
   }
 
   // Cap synchronous browser layout probes independently. Exhaustion
@@ -925,6 +930,10 @@ export class WordMeasure {
 
   private glyphWidth(text: string, font: Font, normalize: boolean) {
     if (--this.budget < 0) throw Error('Document layout too large')
+    if (font.arialBidi && /[\u0590-\u06ff]/u.test(text)) {
+      const units = arialBidiUnits(text, font.identity.bold)
+      if (units !== undefined) return (units * font.size * font.widthScale) / 2048
+    }
     const profile = this.cellProfile(font, text)
     text = displayText(profile?.bases ?? text, font)
     // Fractional ems can truncate to 1/64 px, and bitmap strikes can
@@ -1219,16 +1228,60 @@ export class WordMeasure {
   // Match small-size ink to the resolved advance, including fractional
   // ems and browser-dependent synthetic bold expansion.
   private fittedInk(text: string, font: Font, width: number) {
-    this.activate(font, false, true)
+    this.activate(font, false, !font.arialBidi || latin.test(text))
     const natural = measureAdvance(this.c, displayText(text, font), font, undefined, this.fontScale)
     return natural.advance > 0 && natural.advance !== width
       ? { ...font, widthScale: (font.widthScale * width) / natural.advance }
       : font
   }
 
+  // Scaling a line uniformly can move individual words by several
+  // points. Keep their measured origins without detaching any letters
+  // or exposing a different logical string. Mixed punctuation stays
+  // with Canvas so its contextual direction is resolved as a whole.
+  private fitBidi(item: TextItem) {
+    const { text, width, font } = item
+    const rtl = item.rtl ?? font.rtl
+    if (
+      !item.joinedText &&
+      text.includes(' ') &&
+      (rtl || text.trim() === text) &&
+      /^[ \u05d0-\u05ea\u0621-\u063a\u0640-\u064a]+(?:\d+)?$/u.test(text)
+    ) {
+      const spans: CaseSpan[] = []
+      let x = width
+      for (const { 0: part, index: start } of text.matchAll(/ +|[^ ]+/gu)) {
+        const amount = this.advance(part, font)
+        x -= amount
+        if (part[0] !== ' ')
+          spans.push({
+            start,
+            end: start + part.length,
+            x,
+            font: this.fittedInk(part, font, amount),
+          })
+      }
+      if (Math.abs(x) < 0.01 && spans.length) {
+        item.caseSpans = spans
+        return
+      }
+    }
+    const fit = () => this.fittedInk(item.joinedText ?? text, font, width)
+    item.font = rtl ? this.rtl(fit) : fit()
+  }
+
   private finishInk(item: TextItem) {
     const { text, font, width } = item
     if (width <= 0 || font.vertical || font.caps === 'small') return
+    if (font.arialBidi && !item.fitted && /[\u0590-\u06ff]/u.test(text)) {
+      this.fitBidi(item)
+      if (font.declaredPreset)
+        item.font = {
+          ...item.font,
+          declaredPreset: { ...font.declaredPreset, missingName: font.identity.name },
+        }
+      return
+    }
     if (font.pictographEm) {
       const spans: CaseSpan[] = []
       this.pictographs(text, font, font.pictographEm, spans)

@@ -1,3 +1,4 @@
+import { arabicJoin } from '../fonts/arialBidi.js'
 import type { TextItem } from './characters.js'
 import type { Item } from './model.js'
 import type { Font } from './styles.js'
@@ -6,15 +7,6 @@ import { bidiWord, plainText } from './wordBreaks.js'
 
 export const bidiScript =
   /[\p{Bidi_Control}\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u
-
-// Core Arabic joining types. A right-joining letter such as alef can
-// connect to its predecessor but cannot join the letter after it.
-function arabicJoin(left: string, right: string) {
-  return (
-    /^[\u0622-\u063a\u0640-\u064a]/u.test(right) &&
-    /[\u0626\u0628\u062a-\u062e\u0633-\u063a\u0640-\u0647\u0649\u064a]\p{M}*$/u.test(left)
-  )
-}
 
 // Keep the contextual forms across formatting changes without adding
 // either joiner to the document text or to selection offsets.

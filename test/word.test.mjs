@@ -3215,6 +3215,40 @@ test('Word keeps contextual Arabic forms across color changes', async (t) => {
   assert.deepEqual(ink, ['مرحبا', 'م\u200d', '\u200dرحبا', 'مر', 'حبا', 'لا', 'م\u200c', 'رحبا'])
 })
 
+test('Word keeps Arial advances for Hebrew and Arabic when the host substitutes the face', async (t) => {
+  const page = await openPage(t)
+  // Regular and bold design advances at 12 pt.
+  const cases = [
+    ['שלום עולם', 49.412, 51.551],
+    ['مرحبا بالعالم', 48.158, 49.014],
+  ]
+  const body = cases
+    .flatMap(([text]) =>
+      ['', '<w:b/><w:bCs/>'].map(
+        (weight) => `<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr>
+     <w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/>${weight}
+     <w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+     <w:t>${text}</w:t></w:r></w:p>`,
+      ),
+    )
+    .join('')
+  const doc = zipSync({
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>${body}
+    <w:sectPr><w:pgSz w:w="5840" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  assert.deepEqual(
+    items.map((item) => item.text),
+    cases.flatMap(([text]) => [text, text]),
+  )
+  for (const [i, item] of items.entries()) {
+    const expected = cases[Math.floor(i / 2)][1 + (i % 2)]
+    assert.ok(Math.abs(item.width * 0.75 - expected) < 0.2)
+    assert.ok(Math.abs((item.x + item.width) * 0.75 - 256) < 0.05)
+  }
+})
+
 test('Word distributes letters across run boundaries after automatic script spacing', async (t) => {
   const page = await openPage(t)
   const text = '山川12海34木56林'

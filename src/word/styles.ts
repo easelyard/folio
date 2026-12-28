@@ -173,6 +173,7 @@ export interface Font extends MeasuredFont, LineFont {
   registeredLatin?: boolean
   measuredMarks?: LatinWidths
   cambriaScripts?: LatinWidths
+  arialBidi?: boolean
   wordSymbol?: LatinWidths['symbols']
   markSource?: Font
   measuredAsian?: MeasuredAsian
@@ -1590,6 +1591,19 @@ export class WordStyles {
       !cells?.declaredCss(name)
     )
       font.cambriaScripts = cambriaScriptWidths(identity, modern)
+    if (
+      key === 'Arial' &&
+      direct &&
+      (modern || classic) &&
+      !stack &&
+      !registered &&
+      !font.caps &&
+      !font.spacing &&
+      !font.shift &&
+      !direct.has('liberation sans') &&
+      documentCells(direct).missingArialBidi(identity)
+    )
+      font.arialBidi = true
     if (measure) return this.resolver.unprofiled(font, east, authored, false, ink?.shift)
     // Word can save an inferred substitute as an FFN alternate or
     // charset. Attribute the diagnostic to the original, used face.

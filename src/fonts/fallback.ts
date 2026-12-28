@@ -698,6 +698,21 @@ class DocumentCells {
     return !!b && a.every((v, i) => Number.isFinite(v) && v > 0 && v === b[i])
   }
 
+  // A fontconfig substitution can advertise Arial while matching
+  // Liberation Sans on both the Latin probe and Hebrew letters.
+  missingArialBidi(identity: FontIdentity) {
+    return (
+      identity.family === 'Arial' &&
+      !identity.alias &&
+      !identity.embedded &&
+      !identity.missingName &&
+      !identity.italic &&
+      !this.declaredCss(identity.name) &&
+      !this.declaredCss('Liberation Sans') &&
+      (this.missingLatin(identity) || this.liberationSymbol(identity, 'אש'))
+    )
+  }
+
   private readonly symbolFallbacks = new Map<string, boolean>()
 
   // A verified local cut may still rely on fallback for a symbol.
