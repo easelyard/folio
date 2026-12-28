@@ -122,10 +122,13 @@ function wrapKind(cell: Cell, text: string, fixed: boolean, font: FontIdentity, 
   if (!text.trim()) return
   if (!fixed && /^[ -~\u00a0]+$/.test(text)) return 'latin'
   if (fixed || font.family === 'Noto Sans JP') return japaneseKind(cell, text, font)
+  // A verified Japanese profile also supplies advances for common
+  // marks. Unsupported symbols still leave the label to the browser.
+  const label = scaled ? text.replace(/[々〇※…〜□■○●①-⑳★☆]/g, '') : text
   if (
     (scaled || font.family === 'Calibri') &&
     /[ぁ-ゖァ-ヺ\u3400-\u9fff０-９]/.test(text) &&
-    /^[ -~ぁ-ゖァ-ヺー・「」、。【】\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(text)
+    /^[ -~ぁ-ゖァ-ヺー・「」、。【】\u3000\u3400-\u9fff\uff01-\uff60]+$/.test(label)
   )
     return 'proportional'
   if (

@@ -287,7 +287,8 @@ function japaneseProfile(
     return
   return {
     em: 256,
-    units: (ch: string) => japaneseAdvance(ch, table),
+    units: (ch: string) =>
+      names[0] === 'Yu Gothic' && /[□■○●①-⑳★☆]/.test(ch) ? 256 : japaneseAdvance(ch, table),
     simulatedBold: false,
     compressed: false,
   }
