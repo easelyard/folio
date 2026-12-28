@@ -3889,6 +3889,30 @@ test('Word distributes shaped Latin clusters without splitting ligatures or acce
   assert.ok(Math.abs(pt(rows[5][0]) - 78.5) < 0.05)
 })
 
+test('Word compresses a katakana middle dot only in Japanese text', async (t) => {
+  const page = await openPage(t)
+  const row = (lang) => `<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:rPr>
+  <w:rFonts w:eastAsia="MS Gothic" w:hint="eastAsia"/><w:lang w:eastAsia="${lang}"/>
+  <w:sz w:val="24"/></w:rPr><w:t>青岩水・南山月雲日天地日月</w:t></w:r></w:p>`
+  const doc = zipSync({
+    ...compressed,
+    'word/document.xml': strToU8(`<w:document xmlns:w="${ns}"><w:body>
+   ${row('zh-CN')}${row('zh-TW')}${row('ja-JP')}
+   <w:sectPr><w:pgSz w:w="3500" w:h="15840"/><w:pgMar w:left="720" w:right="720"/></w:sectPr>
+   </w:body></w:document>`),
+  })
+  const [items] = await render(page, doc)
+  // Nine cells overrun the 103 pt column by 5 pt.
+  assert.deepEqual(textLines(items).map(selected), [
+    '青岩水・南山月雲',
+    '日天地日月',
+    '青岩水・南山月雲',
+    '日天地日月',
+    '青岩水・南山月雲日',
+    '天地日月',
+  ])
+})
+
 test('Word places compressed Chinese opening marks and centered stops', async (t) => {
   const page = await openPage(t)
   const run = (text, color = '000000', lang = 'zh-CN') => `<w:r><w:rPr>

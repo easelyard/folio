@@ -96,7 +96,6 @@ export function bearingSide(text: string, font: TextItem['font']) {
   if (script === 'Hans') {
     if (text === '〖') return 'left'
     if (/^[！〗·：；]$/u.test(text)) return 'right'
-    if (text === '・') return 'center'
   } else if (middleDot.test(text) || text === '·') return 'center'
 }
 
