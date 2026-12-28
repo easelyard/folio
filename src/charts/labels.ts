@@ -1,3 +1,4 @@
+import { east } from '../drawing/typography.js'
 import { attr, get, num, yes } from '../container/package.js'
 import { color } from '../drawing/style.js'
 import {
@@ -13,12 +14,13 @@ import {
 import {
   pieLeaders,
   piePosition,
+  ringLeader,
   roundedShares,
   type PieFrame,
   type Position,
 } from './pieLabels.js'
 import { pt, type ChartContext } from './tools.js'
-import { wrapWords } from './wrapping.js'
+import { wrapCaption, wrapWords } from './wrapping.js'
 import type { Plot } from './layout.js'
 
 function properties(g: Group, s: Series, p: Point) {
@@ -39,7 +41,7 @@ function properties(g: Group, s: Series, p: Point) {
 
 // A visible best-fit or outside label reserves a band around the
 // entire circle. Respect inherited settings and point-level deletions.
-export function outsidePieLabels(g: Group) {
+export function outsidePieLabels(g: Group, worksheet: boolean) {
   const defaults = get(g.node, 'dLbls')
   return g.series.some((s, i) => {
     if (i && g.type !== 'doughnut') return false
@@ -51,7 +53,7 @@ export function outsidePieLabels(g: Group) {
       if (
         (position !== 'bestFit' && position !== 'outEnd') ||
         show('delete') ||
-        get(point, 'layout', 'manualLayout')
+        (!(worksheet && g.type === 'doughnut') && get(point, 'layout', 'manualLayout'))
       )
         return false
       return (
@@ -118,12 +120,10 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     if (show('showVal')) pieces.push(value)
     if (share) pieces.push(portion)
     if (show('showBubbleSize')) pieces.push(String(p.size))
+    const layout = get(point, 'layout', 'manualLayout')
+    const ring = ctx.worksheet && g.type === 'doughnut'
     const flat =
-      !!slice &&
-      !!ctx.pieInset &&
-      ctx.measuredLayout &&
-      plot.classic &&
-      !get(point, 'layout', 'manualLayout')
+      !!slice && !!ctx.pieInset && ctx.measuredLayout && plot.classic && (!layout || ring)
     // Only the category/percentage pair stacks by default. Here an
     // empty separator also requests that default in slide charts.
     const separator = pick('separator')?.textContent
@@ -152,27 +152,69 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const measured = !!bar || !!flat
     const bold = measured && yes(attr(rp, 'b'))
     const style = measured ? rp : undefined
-    // Measured data labels retain pair kerning from the run threshold.
-    // Their padded frames can use up to a fifth of the chart width.
-    const wrapWidth = Math.max(1, ctx.w / 5 - 6 * pt)
+    // Excel stores the offset on the point and the authored frame
+    // size in a separate extension. Both use chart-space fractions.
+    const box = flat && ring ? get(labelExtension(point, 'layout'), 'manualLayout') : undefined
+    const frameWidth = box
+      ? Math.max(0, Math.min(ctx.w, num(get(box, 'w'), 'val') * ctx.w))
+      : undefined
+    const frameHeight = box
+      ? Math.max(0, Math.min(ctx.h, num(get(box, 'h'), 'val') * ctx.h))
+      : undefined
+    if (frameWidth === 0 || frameHeight === 0) return
+    // Automatic labels wrap at one fifth of the chart width.
+    const wrapWidth = Math.max(1, (frameWidth ?? ctx.w / 5) - 6 * pt)
     const nowrap = measured && attr(get(pick('txPr'), 'bodyPr'), 'wrap') === 'none'
     const kerned = measured && n >= num(rp, 'kern', 1200) / 75 ? {} : undefined
     const measure = (line: string) => ctx.measure(line, n, bold, style, kerned)
-    if (measured && !nowrap && text.includes(' ')) {
+    if (measured && !nowrap && (box || text.includes(' '))) {
       // Leave a row for each authored line break.
       let extra = 64 - lines.length
       lines = lines.flatMap((line) => {
         // The word wrapper collapses space runs. Preserve explicit spacing.
-        if (/^ | $|  |[^\S ]/u.test(line)) return line
-        const rows = wrapWords(line, wrapWidth, extra + 1, measure)
+        if (!box && /^ | $|  |[^\S ]/u.test(line)) return line
+        const rows = box
+          ? wrapCaption(line, wrapWidth, extra + 1, measure, true)
+          : wrapWords(line, wrapWidth, extra + 1, measure)
         extra -= rows.length - 1
         return rows
       })
     }
     // Keep unbreakable words intact on the automatic wrapping path.
-    const maxWidth = nowrap ? wrapWidth : geometry ? ctx.w : width * 0.6
-    const pitch = n * (measured ? ctx.lineCell(n, bold, style, bar ? {} : undefined).leading : 1.2)
+    const maxWidth = box || nowrap ? wrapWidth : geometry ? ctx.w : width * 0.6
+    let pitch =
+      n * (measured ? ctx.lineCell(n, bold, style, bar || ring ? {} : undefined).leading : 1.2)
+    if (flat && ring) {
+      // East Asian cells include two 15% text insets. Use the
+      // unstyled full-em fallback only in the absence of a run.
+      const asian = style ? n * ctx.lineCell(n, bold, style, { eastAsian: true }).leading : n * 1.3
+      const height = (line: string) => (east.test(line) ? asian : pitch)
+      if (frameHeight !== undefined) {
+        let room = frameHeight - 3 * pt
+        for (const [i, line] of lines.entries()) {
+          room -= height(line)
+          if (room >= 0 && measure(line) <= wrapWidth) continue
+          const last = Math.max(0, room < 0 ? i - 1 : i)
+          lines.length = last + 1
+          const mark = Math.max(east.test(lines[last]) ? n : 0, measure('…'))
+          const prefix =
+            wrapWidth > mark ? wrapCaption(lines[last], wrapWidth - mark, 2, measure, true)[0] : ''
+          lines[last] = prefix + '…'
+          break
+        }
+      }
+      pitch = lines.reduce((sum, line) => sum + height(line), 0) / lines.length
+    }
     const half = ((lines.length - 1) * pitch + n) / 2
+    function shift(w: number, h: number): Position {
+      const cx = x + num(get(layout, 'x'), 'val') * ctx.w
+      const cy = y + num(get(layout, 'y'), 'val') * ctx.h
+      return [
+        Math.max(w / 2, Math.min(ctx.w - w / 2, cx)),
+        Math.max(h / 2, Math.min(ctx.h - h / 2, cy)),
+      ]
+    }
+    let connector: (() => void) | undefined
     let frame: PieFrame | undefined
     if (bar) {
       // Position the padded text box along the signed length of this
@@ -195,11 +237,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
             : bar.length + (inside ? -distance : distance)
       if (g.horizontal) x += offset
       else y -= offset
-      const layout = get(point, 'layout', 'manualLayout')
-      x += num(get(layout, 'x'), 'val') * ctx.w
-      y += num(get(layout, 'y'), 'val') * ctx.h
-      x = Math.max(w / 2, Math.min(ctx.w - w / 2, x))
-      y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
+      ;[x, y] = shift(w, h)
     }
     if (slice) {
       const pos =
@@ -210,13 +248,17 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
       const span = Math.max(...widths)
       // The slide label frame adds three points on each horizontal
       // side and three points to the full line block.
-      const w = flat ? Math.min(ctx.w, span + 6 * pt) : span
-      const h = flat ? Math.min(ctx.h, pitch * lines.length + 3 * pt) : 2 * half
+      const w = frameWidth ?? (flat ? Math.min(ctx.w, span + 6 * pt) : span)
+      const h = frameHeight ?? (flat ? Math.min(ctx.h, pitch * lines.length + 3 * pt) : 2 * half)
       const centered = x === disk[0] && y === disk[1]
       ;[x, y] = piePosition(pos, [x, y], slice.outer, slice.portion, w, h, n / 4, flat)
       if (flat) {
-        x = Math.max(w / 2, Math.min(ctx.w - w / 2, x))
-        y = Math.max(h / 2, Math.min(ctx.h - h / 2, y))
+        const anchor: Position = [x, y]
+        ;[x, y] = shift(w, h)
+        if (ring && layout && show('showLeaderLines')) {
+          const line = get(pick('leaderLines'), 'spPr', 'ln')
+          connector = () => ringLeader(ctx, disk, anchor, slice, [x, y], [w, h], line)
+        }
         // Bound the pairwise work to a single, unexpanded slide pie.
         if (
           centered &&
@@ -245,6 +287,7 @@ export function dataLabels(ctx: ChartContext, plot: Plot) {
     const first = frame && labels.length === 0
     const leader = first && show('showLeaderLines') ? get(pick('leaderLines'), 'spPr', 'ln') : false
     labels.push(() => {
+      connector?.()
       // Leave mixed or manually positioned rings intact.
       if (first && frames.length === labels.length) pieLeaders(ctx, disk, frames, leader)
       const middleX = frame?.at[0] ?? cx,

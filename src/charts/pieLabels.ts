@@ -104,6 +104,79 @@ export interface PieFrame {
   pitch: number
 }
 
+// A manual doughnut label needs a leader once its padded rectangle
+// leaves the original sector, including moves into the central hole.
+export function ringLeader(
+  ctx: ChartContext,
+  center: Position,
+  anchor: Position,
+  slice: { outer: Position; portion: number },
+  [x, y]: Position,
+  [w, h]: Position,
+  line?: Element,
+) {
+  if (get(line, 'noFill')) return
+  const [cx, cy] = center
+  const [ax, ay] = anchor
+  const dx = slice.outer[0] - cx,
+    dy = slice.outer[1] - cy
+  const outer = Math.hypot(dx, dy)
+  if (!outer) return
+  const inner = Math.max(0, 2 * Math.hypot(ax - cx, ay - cy) - outer)
+  const left = x - cx - w / 2,
+    right = left + w,
+    top = y - cy - h / 2,
+    bottom = top + h
+  const nearX = Math.max(left, Math.min(right, 0)),
+    nearY = Math.max(top, Math.min(bottom, 0))
+  const radius = Math.hypot(nearX, nearY)
+  if (radius <= outer) {
+    const angle = Math.PI * slice.portion
+    const cos = Math.cos(angle),
+      sin = Math.sin(angle)
+    const inside = (a: number, b: number) => a * dx + b * dy >= outer * Math.hypot(a, b) * cos
+    if (radius >= inner && inside(nearX, nearY)) return
+    for (const sign of [-1, 1]) {
+      // The radial edges may cross the frame even if all corners miss.
+      const ux = (dx * cos - sign * dy * sin) / outer || Number.EPSILON
+      const uy = (dy * cos + sign * dx * sin) / outer || Number.EPSILON
+      const lo = Math.max(inner, Math.min(left / ux, right / ux), Math.min(top / uy, bottom / uy))
+      const hi = Math.min(outer, Math.max(left / ux, right / ux), Math.max(top / uy, bottom / uy))
+      if (lo <= hi) return
+      // When the nearest point lies inside the hole, check whether
+      // the inner arc crosses a horizontal or vertical edge.
+      if (radius < inner) {
+        for (const a of [left, right]) {
+          const b = sign * Math.sqrt(inner ** 2 - a ** 2)
+          if (b >= top && b <= bottom && inside(a, b)) return
+        }
+        for (const b of [top, bottom]) {
+          const a = sign * Math.sqrt(inner ** 2 - b ** 2)
+          if (a >= left && a <= right && inside(a, b)) return
+        }
+      }
+    }
+  }
+  const { c } = ctx
+  c.save()
+  c.lineWidth = 1
+  c.strokeStyle = ctx.ink
+  if (!line || stroke(c, ctx.theme, ctx.w, ctx.h, line)) {
+    c.beginPath()
+    c.moveTo(ax, ay)
+    // Attach to the nearer side with a short horizontal terminal.
+    // A label spanning the anchor uses its top or bottom midpoint.
+    if (Math.abs(x - ax) > w / 2 + 1e-6) {
+      const sign = Math.sign(x - ax),
+        edge = x - (sign * w) / 2
+      c.lineTo(edge - sign * Math.min(4.25 * pt, Math.abs(edge - ax)), y)
+      c.lineTo(edge, y)
+    } else c.lineTo(x, y - (Math.sign(y - ay) * h) / 2)
+    c.stroke()
+  }
+  c.restore()
+}
+
 // Balance the laid-out text between the radial sides of a sector.
 // Project each line separately so a short second line contributes
 // only its own width.

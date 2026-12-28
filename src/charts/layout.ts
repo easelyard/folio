@@ -287,7 +287,12 @@ export function layoutPlot(ctx: ChartContext, bounds: Bounds) {
     let side = Math.min(r - l, b - t)
     // The label band spans one eighth of the available diameter,
     // including the eleven-point margin at each end.
-    if (!rect && classic && ctx.measuredLayout && groups.some(outsidePieLabels))
+    if (
+      !rect &&
+      classic &&
+      ctx.measuredLayout &&
+      groups.some((g) => outsidePieLabels(g, ctx.worksheet))
+    )
       side -= (side + 22 * pt) / 8
     l += (r - l - side) / 2
     t += (b - t - side) / 2

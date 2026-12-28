@@ -276,6 +276,83 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
   assert.ok(['June', 'Near', 'Far', 'Month', 'Count'].every((s) => rotated.labels.includes(s)))
 })
 
+test('worksheet doughnuts anchor manual labels on the ring before shifting their frames', async (t) => {
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true })
+  const { outputFiles } = await build({
+    entryPoints: ['src/charts/chart.ts'],
+    define: await presetConstants(),
+    bundle: true,
+    format: 'esm',
+    write: false,
+  })
+  const result = await page.evaluate(async (code) => {
+    const { drawChart } = await import(
+      URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+    )
+    async function render(offset, show = true) {
+      const labels = [1, -1]
+        .map(
+          (sign, i) => `<dLbl><idx val="${i}"/>
+        <layout><manualLayout><x val="${sign * offset}"/><y val="${(sign * offset) / 2}"/></manualLayout></layout>
+        <extLst><ext uri="{CE6537A1-D6FC-4f65-9D91-7224C49458BB}"><x:layout>
+        <manualLayout><w val=".09"/><h val=".09"/></manualLayout>
+        </x:layout></ext></extLst></dLbl>`,
+        )
+        .join('')
+      const chart = new DOMParser().parseFromString(
+        `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:x="http://schemas.microsoft.com/office/drawing/2012/chart">
+        <chart><plotArea><doughnutChart><ser>
+        <cat><strLit><pt idx="0"><v>中部地方</v></pt><pt idx="1"><v>東北地方</v></pt></strLit></cat>
+        <val><numLit><pt idx="0"><v>1</v></pt><pt idx="1"><v>1</v></pt></numLit></val></ser>
+        <dLbls>${labels}<showCatName val="1"/><showPercent val="1"/><showLeaderLines val="${Number(show)}"/>
+        <leaderLines><spPr><ln w="25400"><solidFill><srgbClr val="ff00ff"/></solidFill></ln></spPr></leaderLines>
+        </dLbls><holeSize val="50"/></doughnutChart></plotArea></chart></chartSpace>`,
+        'application/xml',
+      ).documentElement
+      const el = document.createElement('canvas')
+      el.width = 600
+      el.height = 300
+      const canvas = el.getContext('2d'),
+        items = []
+      await drawChart(
+        { canvas, items, inverse: new DOMMatrix() },
+        {},
+        chart,
+        {},
+        600,
+        300,
+        {},
+        undefined,
+        'worksheet',
+      )
+      const pixels = canvas.getImageData(0, 0, 600, 300).data
+      const leader = pixels.some(
+        (v, i) => i % 4 === 0 && v === 255 && pixels[i + 1] === 0 && pixels[i + 2] === 255,
+      )
+      return { leader, items: items.map((i) => [i.text, i.x + i.width / 2, i.y + i.height / 2]) }
+    }
+    return [await render(0), await render(0.2), await render(0.2, false)]
+  }, outputFiles[0].text)
+  const [original, moved, hidden] = result
+  assert.deepEqual(
+    result.map((r) => r.leader),
+    [false, true, false],
+  )
+  assert.deepEqual(moved.items, hidden.items)
+  assert.deepEqual(
+    moved.items.map((i) => i[0]),
+    ['中部…', '東北…'],
+  )
+  for (const [i, sign] of [1, -1].entries()) {
+    assert.ok(Math.abs(moved.items[i][1] - original.items[i][1] - sign * 120) < 0.01)
+    assert.ok(Math.abs(moved.items[i][2] - original.items[i][2] - sign * 30) < 0.01)
+  }
+})
+
 test('Office hosts paint worksheet labels, live ChartEx plots and packaged previews', async (t) => {
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
