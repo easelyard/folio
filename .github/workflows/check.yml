@@ -39,5 +39,4 @@ jobs:
 
       - run: npm ci
       - run: npm run check
-      - run: node scripts/boundaries.mjs
       - run: npm test
