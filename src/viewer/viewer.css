@@ -50,6 +50,7 @@ header,
 footer,
 nav,
 button,
+.brand,
 #file,
 #actions,
 .local,
@@ -68,10 +69,15 @@ header {
   border-bottom: 1px solid var(--line);
 }
 .brand {
+  color: inherit;
+  text-decoration: none;
   font:
     720 23px/1 system-ui,
     sans-serif;
   letter-spacing: -0.8px;
+}
+.brand img {
+  display: block;
 }
 .embedded {
   --head: 0px;
@@ -680,6 +686,14 @@ nav {
   header {
     padding: 0 11px;
     gap: 9px;
+  }
+  .brand {
+    font-size: 23px;
+    gap: 4px;
+  }
+  .brand img {
+    width: 25px;
+    height: 25px;
   }
   #file {
     padding-left: 9px;

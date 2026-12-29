@@ -4,7 +4,6 @@ import { readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { checkBoundaries } from './boundaries.mjs'
 
-const license = await readFile('LICENSE', 'utf8')
 const geometry = await presetConstants()
 const carlito = 'node_modules/@fontsource/carlito'
 const stix = 'node_modules/@fontsource/stix-two-math'
@@ -17,30 +16,23 @@ const latin = await Promise.all(
     ]),
   ),
 )
-const thirdParty = [
-  'Folio third-party notices',
-  (await readFile('vendor/ecma-376/NOTICE', 'utf8')).trim(),
+// The web distribution keeps its licenses next to the reader.
+const licenses = [
+  await readFile('LICENSE', 'utf8'),
+  await readFile('vendor/ecma-376/NOTICE', 'utf8'),
+  'mtx-decompressor 1.9.0 by ChristopherVR, based on libeot by Brennan Vincent (MPL-2.0).',
+  'Source and license: https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c',
+]
+for (const name of [
   'fflate',
-  (await readFile('node_modules/fflate/LICENSE', 'utf8')).trim(),
-  'STIX Two Math (SIL Open Font License 1.1)',
-  (await readFile(stix + '/LICENSE', 'utf8')).trim(),
-  'Carlito Latin and Vietnamese (SIL Open Font License 1.1)',
-  (await readFile(carlito + '/LICENSE', 'utf8')).trim(),
   '@noble/hashes',
-  (await readFile('node_modules/@noble/hashes/LICENSE', 'utf8')).trim(),
   '@noble/ciphers',
-  (await readFile('node_modules/@noble/ciphers/LICENSE', 'utf8')).trim(),
-  'CryptoJS 4.2.0 (legacy document compatibility)',
-  (await readFile('node_modules/crypto-js/LICENSE', 'utf8')).trim(),
-  'mtx-decompressor 1.9.0 by ChristopherVR, based on libeot by Brennan Vincent.',
-  'The unmodified source of this MPL-2.0 component is available at',
-  'https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c',
-  (await readFile('node_modules/mtx-decompressor/LICENSE', 'utf8')).trim(),
-  '',
-].join('\n')
-
-// Saved readers must carry their licenses outside the npm package.
-const banner = { js: '/*! Folio - Apache-2.0\n' + license + '\n' + thirdParty + '*/' }
+  'crypto-js',
+  '@fontsource/carlito',
+  '@fontsource/stix-two-math',
+]) {
+  licenses.push(name, await readFile('node_modules/' + name + '/LICENSE', 'utf8'))
+}
 
 async function bundle(entry, options = {}) {
   const { outputFiles, metafile } = await build({
@@ -67,19 +59,21 @@ async function reader() {
   const template = await readFile('src/viewer/index.html', 'utf8')
   const css = await readFile('src/viewer/viewer.css', 'utf8')
   const style = await transform(css, { loader: 'css', minify: true })
-  const script = await bundle('viewer/app/main', { format: 'iife', banner, minify: true })
+  const icon = await readFile('assets/folio-icon.svg', 'base64')
+  const script = await bundle('viewer/app/main', { format: 'iife', minify: true })
   const hash = createHash('sha256').update(script).digest('base64')
   return template
     .replace('SCRIPT_HASH', hash)
+    .replaceAll('FOLIO_ICON', 'data:image/svg+xml;base64,' + icon)
     .replace('/* STYLE */', () => style.code)
     .replace(/<script>\s*\/\* VIEWER \*\/\s*<\/script>/, () => '<script>' + script + '</script>')
 }
 
 const html = await reader()
 const outputs = {
-  'THIRD-PARTY-NOTICES.txt': thirdParty,
+  LICENSE: licenses.join('\n'),
   'folio.html': html,
-  'index.js': await bundle('index', { banner }),
+  'index.js': await bundle('index'),
   'viewer.js': await bundle('viewer/embed', { define: { VIEWER_HTML: JSON.stringify(html) } }),
   'support.js': await bundle('viewer/formats'),
 }

@@ -44,7 +44,4 @@ Call `viewer.destroy()` when you're done.
 
 ## License
 
-[Apache-2.0](LICENSE) covers Folio’s code.
-[Brand assets](https://github.com/easelyard/folio/blob/main/LICENSE-BRAND) and
-[Ecma geometry data](https://github.com/easelyard/folio/blob/main/vendor/ecma-376/NOTICE) have separate terms.
-The package includes `dist/THIRD-PARTY-NOTICES.txt` for bundled components.
+[Apache-2.0](LICENSE) · An [Easelyard](https://github.com/easelyard) project.

@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'sha256-SCRIPT_HASH'; style-src 'unsafe-inline'; img-src blob: data:; base-uri 'none'; form-action 'none'"
     />
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="FOLIO_ICON" type="image/svg+xml" />
     <title>Folio</title>
     <style>
       /* STYLE */
@@ -15,7 +15,17 @@
   </head>
   <body>
     <header>
-      <div class="brand">Folio</div>
+      <a
+        class="brand"
+        id="source"
+        href="https://github.com/easelyard/folio"
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Folio 源码"
+      >
+        <img alt="" width="30" height="30" src="FOLIO_ICON" />
+        Folio
+      </a>
       <div id="file" hidden>
         <span id="kind"></span>
         <strong id="filename"></strong>

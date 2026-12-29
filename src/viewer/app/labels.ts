@@ -2,6 +2,7 @@ import { element, input } from './dom.js'
 
 // UI language is independent of the document's font and number formats.
 const messages = {
+  source: ['Folio 源码', 'Folio source code', 'Folio のソースコード'],
   local: ['仅在本机处理', 'On this device only', 'この端末で処理'],
   'welcome-title': ['打开 Office 文件', 'Open an Office file', 'Office ファイルを開く'],
   formats: [
@@ -156,7 +157,8 @@ export function setLanguage(locale: string) {
     if (!Object.hasOwn(messages, key)) continue
     const label = t(key as Label)
     el.setAttribute('aria-label', label)
-    if (el.tagName === 'BUTTON') el.title = label + (key === 'find' ? ' (Ctrl + F)' : '')
+    if (el.tagName === 'BUTTON' || el.id === 'source')
+      el.title = label + (key === 'find' ? ' (Ctrl + F)' : '')
   }
   input('query').placeholder = t('query')
 }
