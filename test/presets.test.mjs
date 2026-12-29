@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { presetConstants } from '../scripts/presets.mjs'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 
 test('partitioning preserves geometry, adjustments and stroke placement', async (t) => {
   const browser = await chromium.launch(
@@ -20,7 +20,7 @@ test('partitioning preserves geometry, adjustments and stroke placement', async 
     bundle: true,
     format: 'esm',
     write: false,
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
   })
   const data = await readFile('vendor/ecma-376/presetShapeDefinitions.xml', 'utf8')
   const result = await page.evaluate(

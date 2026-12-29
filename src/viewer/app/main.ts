@@ -1,4 +1,4 @@
-import { cancelPassword, requestPassword } from './password.js'
+import { clearPassword, requestPassword } from './password.js'
 import {
   openDocument,
   PasswordError,
@@ -106,7 +106,7 @@ function toggleStrip(enabled: boolean) {
 }
 function close() {
   ++request
-  cancelPassword()
+  clearPassword()
   toggleStrip(false)
   search.hide()
   reader?.destroy()
@@ -154,14 +154,11 @@ function slideView(expand: boolean) {
   })
 }
 
-async function readFile(
-  { data, filename }: ViewerFile,
-  options: OpenOptions | undefined,
-  id: number,
-) {
+async function readFile({ data }: ViewerFile, options: OpenOptions | undefined, id: number) {
   let password = options?.password
+  let prompted = false
   for (;;) {
-    status(t('loading'))
+    if (!prompted) status(t('loading'))
     try {
       return await openDocument(data, { ...options, password })
     } catch (error) {
@@ -173,14 +170,12 @@ async function readFile(
         throw error
       status()
       element('welcome').hidden = true
+      prompted = true
       post({ type: 'prompt', waiting: true })
-      password = await requestPassword(filename, error.code === 'PASSWORD_INCORRECT')
-      if (id !== request) return
-      if (password === undefined) {
-        close()
-        post({ type: 'cancel' })
-        return
-      }
+      password = await requestPassword(error.code === 'PASSWORD_INCORRECT', () =>
+        embedded ? post({ type: 'escape' }) : close(),
+      )
+      if (id !== request || password === undefined) return
       post({ type: 'prompt', waiting: false })
     }
   }
@@ -194,6 +189,7 @@ async function open(file: ViewerFile, options?: OpenOptions) {
     const next = await readFile(file, options, id)
     if (!next) return
     if (id !== request) return next.dispose?.()
+    clearPassword()
     doc = next
     const book = 'sheets' in next
     count = book ? next.sheets.length : next.pageCount

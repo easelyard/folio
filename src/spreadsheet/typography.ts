@@ -3,7 +3,11 @@ import type { AnchorMap } from './anchors.js'
 import { readyFont } from '../fonts/ready.js'
 import type { Cell, FontMetricWarning, Sheet } from '../api.js'
 import { deviceMetrics } from '../fonts/device.js'
-import { sheetStyles } from '../fonts/deviceData.js'
+import deviceData from '../fonts/data/deviceData.json' with { type: 'json' }
+
+const sheetStyles = new Map<string, number[]>(
+  deviceData.sheetStyles as unknown as readonly [string, number[]][],
+)
 import { documentCells, fallbackCell, warningCells } from '../fonts/fallback.js'
 import { japaneseFamily, substitute, uiSemilight } from '../fonts/family.js'
 import { japaneseAdvance, japaneseWidths } from '../fonts/japaneseWidths.js'

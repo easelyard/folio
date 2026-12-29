@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { sdkModule } from './sdk.mjs'
 import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
@@ -39,7 +39,7 @@ async function renderPages(file) {
 }
 
 async function render(page, doc, inspect = renderPages, options) {
-  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const code = await sdkModule()
   const file = await page.evaluateHandle(
     async ({ code, bytes, options }) => {
       const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))

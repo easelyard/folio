@@ -72,7 +72,7 @@ export async function normalizedPresets() {
   return definitions
 }
 
-export async function presetConstants() {
+export async function presetData() {
   const shapes = await normalizedPresets()
   // Partition by loading cost only. Both sets have identical XML semantics.
   function section(small) {
@@ -82,7 +82,7 @@ export async function presetConstants() {
   }
   const packed = deflateSync(Buffer.from(section(false)))
   return {
-    DRAWINGML_BASIC_PRESETS: JSON.stringify(section(true)),
-    DRAWINGML_PRESETS: JSON.stringify(Buffer.from(packed).toString('base64')),
+    basicPresets: section(true),
+    compressedPresets: Buffer.from(packed).toString('base64'),
   }
 }

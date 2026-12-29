@@ -3,6 +3,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 
 test('compound outline retains an extended tip and a transparent gap', async () => {
   const bundle = await build({
@@ -10,8 +11,11 @@ test('compound outline retains an extended tip and a transparent gap', async () 
     bundle: true,
     write: false,
     globalName: 'drawing',
+    plugins: [generatedDataPlugin()],
   })
-  const browser = await chromium.launch({ channel: 'chrome' })
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  )
   try {
     const page = await browser.newPage()
     await page.addScriptTag({ content: bundle.outputFiles[0].text })

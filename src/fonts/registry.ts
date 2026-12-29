@@ -13,9 +13,12 @@ import {
   type FaceMetrics,
   type WordAlternates,
 } from './family.js'
-import { aptosRows } from './aptosAdvances.js'
+import aptosData from './data/aptosAdvances.json' with { type: 'json' }
+import { latinFallback, mathFallback } from './fallbackData.js'
 import { previewFace } from './preview.js'
 import { clearCells, documentCells, localAptosProbe } from './fallback.js'
+
+const aptosRows = aptosData.aptosRows as unknown as readonly [number, number[], number[]][]
 
 const wordAttr = (node: Element, key: string) =>
   Array.from(node.attributes).find((a) => a.localName === key)?.value
@@ -105,9 +108,6 @@ function fontList(pkg: Package, main: string) {
   if (base) return { list: pkg.xml(base), base, word: true }
 }
 
-declare const LATIN_FALLBACK: readonly [latin: string, vietnamese: string][]
-declare const MATH_FALLBACK: string
-
 async function bundled(
   aliases: Map<string, string>,
   fonts: FontFaceSet,
@@ -131,7 +131,7 @@ async function bundled(
       return undefined
     }
   }
-  if (typeof LATIN_FALLBACK !== 'undefined' && LATIN_FALLBACK.length) {
+  if (latinFallback.length) {
     const family = 'FolioCarlito' + ++serial
     // Include the marks needed for decomposed vowels. CSS gives the last
     // matching face priority, so register Latin last for shared characters.
@@ -139,7 +139,7 @@ async function bundled(
       'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,' +
       'U+0300-0301,U+0303,U+0306,U+0309,U+031B,U+0323,U+1EA0-1EF9,U+20AB'
     let bold = false
-    for (const [i, [latin, vietnamese]] of LATIN_FALLBACK.entries()) {
+    for (const [i, [latin, vietnamese]] of latinFallback.entries()) {
       const accents = await add(family, vietnamese, i, extra)
       const face = await add(family, latin, i)
       if (face && i === 1) bold = fonts.has(face)
@@ -150,9 +150,9 @@ async function bundled(
     }
     if (loaded.length) bundledFamilies.set(aliases, { family, bold })
   }
-  if (math && typeof MATH_FALLBACK !== 'undefined') {
+  if (math && mathFallback) {
     const family = 'FolioMath' + ++serial
-    if (await add(family, MATH_FALLBACK)) bundledMath.set(aliases, family)
+    if (await add(family, mathFallback)) bundledMath.set(aliases, family)
   }
 }
 

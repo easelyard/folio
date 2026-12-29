@@ -25,6 +25,8 @@ export interface ViewerOptions {
   onDrop?: (file: File) => void
   onStep?: (offset: -1 | 1) => void
   onChange?: (state: ViewerState) => void
+  /** Called when the in-frame password prompt opens or closes. */
+  onPrompt?: (waiting: boolean) => void
 }
 
 export interface ViewerFile {

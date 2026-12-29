@@ -1,10 +1,29 @@
 {
   "name": "@easelyard/folio",
-  "version": "0.3.0",
-  "private": true,
+  "version": "0.0.1",
   "description": "Read Word, Excel and PowerPoint files in an offline browser.",
+  "homepage": "https://folio.easelyard.com",
+  "bugs": {
+    "url": "https://github.com/easelyard/folio/issues"
+  },
+  "keywords": [
+    "office",
+    "docx",
+    "xlsx",
+    "pptx",
+    "doc",
+    "xls",
+    "ppt",
+    "viewer",
+    "reader",
+    "browser",
+    "offline"
+  ],
   "license": "Apache-2.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -16,33 +35,39 @@
     },
     "./formats": {
       "types": "./dist/viewer/formats.d.ts",
-      "import": "./dist/support.js"
+      "import": "./dist/viewer/formats.js"
     }
   },
   "files": [
     "LICENSE",
-    "dist/"
+    "dist/",
+    "!dist/folio.html"
   ],
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "check": "tsc --noEmit && npm run lint && npm run format:check",
     "lint": "oxlint --deny-warnings src test scripts",
     "format:check": "prettier --check src scripts test",
     "format": "prettier --write src scripts test",
-    "build": "tsc --emitDeclarationOnly && node scripts/build.mjs",
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run check",
     "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "2.5.0",
+    "@noble/hashes": "2.5.1",
+    "fflate": "^0.8.4",
+    "mtx-decompressor": "1.9.0"
   },
   "devDependencies": {
     "@fontsource/carlito": "5.3.1",
     "@fontsource/stix-two-math": "5.3.1",
-    "@noble/ciphers": "2.5.0",
-    "@noble/hashes": "2.5.1",
-    "@types/crypto-js": "4.2.2",
     "@xmldom/xmldom": "^0.9.12",
-    "crypto-js": "4.2.0",
     "esbuild": "^0.28.2",
-    "fflate": "^0.8.4",
-    "mtx-decompressor": "1.9.0",
     "oxlint": "^1.99.0",
     "playwright-core": "^1.66.1",
     "prettier": "^3.6.2",

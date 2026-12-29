@@ -1,7 +1,7 @@
 import { documentCells } from '../fonts/fallback.js'
 import { embeddedFaces, japaneseFamily, substitute } from '../fonts/family.js'
-import { gridCuts, gridDeltas } from '../fonts/gridDeltas.js'
-import { gridWidths, probes } from '../fonts/gridWidthData.js'
+import gridDeltaData from '../fonts/data/gridDeltas.json' with { type: 'json' }
+import gridWidthData from '../fonts/data/gridWidthData.json' with { type: 'json' }
 import { japaneseWidths, japaneseAdvance } from '../fonts/japaneseWidths.js'
 import { deviceLatinWidths } from '../fonts/latinWidths.js'
 import type { FontIdentity, MeasuredFont } from '../fonts/metrics.js'
@@ -10,6 +10,18 @@ import { deviceAsianWidths, missingAsian } from '../fonts/wordAsianWidths.js'
 import { fontAvailable } from '../render/advances.js'
 import { japaneseGrid } from './japaneseGrid.js'
 import { italicClearance, wrapScale } from './typography.js'
+
+const gridCuts = new Map<string, number[]>(
+  gridDeltaData.gridCuts as unknown as readonly [string, number[]][],
+)
+const { gridDeltas } = gridDeltaData
+const { probes } = gridWidthData
+const gridWidths = new Map<string, { check: number[]; index: string; profiles: string[] }>(
+  gridWidthData.gridWidths as unknown as readonly [
+    string,
+    { check: number[]; index: string; profiles: string[] },
+  ][],
+)
 
 // A local font mapper can resolve Arial or Times to Liberation. Only
 // use that match after the device advances agree. Verify ink against

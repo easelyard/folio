@@ -1,4 +1,6 @@
-import { clusters, joinedClusters } from '../fonts/officeAdvances.js'
+import officeData from '../fonts/data/officeAdvances.json' with { type: 'json' }
+
+const { clusters, joinedClusters } = officeData
 import { readyFont } from '../fonts/ready.js'
 import { kanaFamily, yuLatinPair } from '../fonts/japaneseKerning.js'
 import { japaneseWidths, type JapaneseWidths } from '../fonts/japaneseWidths.js'

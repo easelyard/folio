@@ -1,38 +1,17 @@
-import { presetConstants } from './presets.mjs'
-import { build, transform } from 'esbuild'
-import { readFile, writeFile, copyFile, mkdir, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { build, transform } from 'esbuild'
 import { checkBoundaries } from './boundaries.mjs'
+import {
+  fallbackModule,
+  generatedDataPlugin,
+  loadFallbackFonts,
+  loadPresetData,
+  presetsModule,
+} from './generated.mjs'
 
-const geometry = await presetConstants()
-const carlito = 'node_modules/@fontsource/carlito'
-const stix = 'node_modules/@fontsource/stix-two-math'
-const math = await readFile(stix + '/files/stix-two-math-latin-400-normal.woff2', 'base64')
-const latin = await Promise.all(
-  ['400-normal', '700-normal', '400-italic', '700-italic'].map((face) =>
-    Promise.all([
-      readFile(`${carlito}/files/carlito-latin-${face}.woff2`, 'base64'),
-      readFile(`${carlito}/files/carlito-vietnamese-${face}.woff2`, 'base64'),
-    ]),
-  ),
-)
-// The web distribution keeps its licenses next to the reader.
-const licenses = [
-  await readFile('LICENSE', 'utf8'),
-  await readFile('vendor/ecma-376/NOTICE', 'utf8'),
-  'mtx-decompressor 1.9.0 by ChristopherVR, based on libeot by Brennan Vincent (MPL-2.0).',
-  'Source and license: https://github.com/ChristopherVR/mtx-decompressor/tree/bb0e738720f36828aedb14c26667bdde0740355c',
-]
-for (const name of [
-  'fflate',
-  '@noble/hashes',
-  '@noble/ciphers',
-  'crypto-js',
-  '@fontsource/carlito',
-  '@fontsource/stix-two-math',
-]) {
-  licenses.push(name, await readFile('node_modules/' + name + '/LICENSE', 'utf8'))
-}
+const plugin = generatedDataPlugin()
 
 async function bundle(entry, options = {}) {
   const { outputFiles, metafile } = await build({
@@ -43,11 +22,7 @@ async function bundle(entry, options = {}) {
     platform: 'browser',
     write: false,
     metafile: true,
-    define: {
-      ...geometry,
-      LATIN_FALLBACK: JSON.stringify(latin),
-      MATH_FALLBACK: JSON.stringify(math),
-    },
+    plugins: [plugin],
     ...options,
   })
   checkBoundaries(metafile.inputs)
@@ -69,17 +44,33 @@ async function reader() {
     .replace(/<script>\s*\/\* VIEWER \*\/\s*<\/script>/, () => '<script>' + script + '</script>')
 }
 
-const html = await reader()
-const outputs = {
-  LICENSE: licenses.join('\n'),
-  'folio.html': html,
-  'index.js': await bundle('index'),
-  'viewer.js': await bundle('viewer/embed', { define: { VIEWER_HTML: JSON.stringify(html) } }),
-  'support.js': await bundle('viewer/formats'),
-}
 await rm('dist', { recursive: true, force: true })
-await mkdir('dist/viewer', { recursive: true })
-for (const [name, content] of Object.entries(outputs)) await writeFile('dist/' + name, content)
-for (const name of ['api', 'index', 'viewer/types', 'viewer/embed', 'viewer/formats']) {
-  await copyFile('.build/types/' + name + '.d.ts', 'dist/' + name + '.d.ts')
+await rm('.build', { recursive: true, force: true })
+
+const tsc = 'node_modules/.bin/tsc'
+execFileSync(tsc, ['-p', 'tsconfig.sdk.json'], { stdio: 'inherit' })
+try {
+  execFileSync(tsc, ['--emitDeclarationOnly'], { stdio: 'inherit' })
+  await mkdir('dist/viewer', { recursive: true })
+  for (const name of ['viewer/embed', 'viewer/types']) {
+    await copyFile('.build/types/' + name + '.d.ts', 'dist/' + name + '.d.ts')
+  }
+} finally {
+  await rm('.build', { recursive: true, force: true })
 }
+
+const [presets, fonts, html] = await Promise.all([loadPresetData(), loadFallbackFonts(), reader()])
+
+await writeFile('dist/container/presetsData.js', presetsModule(presets))
+await copyFile('src/container/presetsData.d.ts', 'dist/container/presetsData.d.ts')
+await writeFile('dist/fonts/fallbackData.js', fallbackModule(fonts))
+await copyFile('src/fonts/fallbackData.d.ts', 'dist/fonts/fallbackData.d.ts')
+
+// Check the SDK entry graph as well so boundary regressions fail the build.
+await bundle('index')
+
+const viewerJs = await bundle('viewer/embed', {
+  define: { VIEWER_HTML: JSON.stringify(html) },
+})
+await writeFile('dist/viewer.js', viewerJs)
+await writeFile('dist/folio.html', html)

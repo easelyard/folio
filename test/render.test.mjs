@@ -4,6 +4,7 @@ import { legacyWorkbook } from './workbook.mjs'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
+import { sdkModule } from './sdk.mjs'
 
 // Minimal in-memory OPC parts. The presentation intentionally reverses file order.
 const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -56,7 +57,7 @@ test('offline reader preserves document order, page breaks and stored cell value
   page.on('request', (request) => {
     if (!request.url().startsWith('blob:')) requests.push(request.url())
   })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   const word = zipSync({
     'word/document.xml':
       strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
@@ -135,21 +136,21 @@ test('offline reader preserves document order, page breaks and stored cell value
   const result = await page.evaluate(
     async ({ module, bytes, word, book, mac, legacy }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation, openDocument } = await import(url)
+      const { openDocument } = await import(url)
       URL.revokeObjectURL(url)
-      const deck = await openPresentation(new Uint8Array(bytes))
+      const deck = await openDocument(new Uint8Array(bytes))
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 100
       const context = canvas.getContext('2d', { willReadFrequently: true })
       const pixel = (pos) => [...context.getImageData(pos, pos, 1, 1).data]
-      await deck.renderSlide(0, canvas)
+      await deck.renderPage(0, canvas)
       const first = [pixel(0), pixel(4), pixel(50)]
       // A text layer alone cannot establish visibility. Check the ink and
       // underline independently of the exact font and rasterizer.
       const ink = context.getImageData(7, 0, 70, 42).data
       const black = ink.some((r, i) => i % 4 === 0 && r < 64 && ink[i + 1] < 64)
       const green = ink.some((g, i) => i % 4 === 1 && g > 64 && ink[i + 1] < 32)
-      await deck.renderSlide(1, canvas)
+      await deck.renderPage(1, canvas)
       const warnings = []
       const options = {
         onWarning(warning) {
@@ -187,8 +188,8 @@ test('offline reader preserves document order, page breaks and stored cell value
       const cell = sheet.cell(0, 0)
       const xls = await openDocument(new Uint8Array(legacy))
       const rejected = await Promise.allSettled([
-        deck.renderSlide(2, canvas),
-        openPresentation(new Blob(['bad'])),
+        deck.renderPage(2, canvas),
+        openDocument(new Blob(['bad'])),
       ])
       return {
         first,
@@ -206,7 +207,7 @@ test('offline reader preserves document order, page breaks and stored cell value
         formatted: [sheet.cell(0, 4).text, sheet.cell(0, 5).text, sheet.cell(0, 6).numberKind],
         legacy: [xls.kind, xls.sheets[0].name, xls.sheets[0].cell(1, 2).text],
         second: pixel(50),
-        size: [deck.width, deck.height, deck.slideCount],
+        size: [deck.pageSize(0).width, deck.pageSize(0).height, deck.pageCount],
         errors: rejected.map((r) => r.status),
       }
     },
@@ -1112,7 +1113,7 @@ test('isometric solids light the fill and pen without covering the background', 
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   const shape = (column, kind, view, dir, material = '') => `<p:sp><p:spPr>
     <a:xfrm><a:off x="${(20 + 120 * column) * 9525}" y="266700"/><a:ext cx="762000" cy="609600"/></a:xfrm>
     <a:prstGeom prst="${kind}"/><a:solidFill><a:srgbClr val="004080"/></a:solidFill>
@@ -1137,13 +1138,13 @@ test('isometric solids light the fill and pen without covering the background', 
   const samples = await page.evaluate(
     async ({ module, bytes }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation } = await import(url)
+      const { openDocument } = await import(url)
       URL.revokeObjectURL(url)
-      const deck = await openPresentation(new Uint8Array(bytes))
+      const deck = await openDocument(new Uint8Array(bytes))
       const c = document.createElement('canvas').getContext('2d')
       c.canvas.width = 480
       c.canvas.height = 120
-      await deck.renderSlide(0, c.canvas)
+      await deck.renderPage(0, c.canvas)
       const rgb = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
       // Projecting the left edge midpoint of the first shape gives (32,76).
       return [...[60, 180, 300, 420].map((x) => rgb(x, 60)), rgb(32, 76), rgb(36, 28)]
@@ -1217,7 +1218,7 @@ test('DrawingML paints EMF text, selected brushes and paired transparency masks'
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   const state = (type, value) => emfRecord(type, 12, { 8: value })
   const font = emfRecord(82, 332, { 8: 1, 12: -18, 28: 400 })
   font.write('Example', 40, 'utf16le')
@@ -1308,14 +1309,14 @@ test('DrawingML paints EMF text, selected brushes and paired transparency masks'
   const result = await page.evaluate(
     async ({ module, files }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation } = await import(url)
+      const { openDocument } = await import(url)
       URL.revokeObjectURL(url)
       const rows = []
       for (const file of files) {
-        const deck = await openPresentation(new Uint8Array(file))
+        const deck = await openDocument(new Uint8Array(file))
         const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
         c.canvas.width = c.canvas.height = 100
-        await deck.renderSlide(0, c.canvas)
+        await deck.renderPage(0, c.canvas)
         const pixel = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
         const red = (x) =>
           c
@@ -1354,7 +1355,7 @@ test('DrawingML preserves packaged previews for missing SVG artwork', async (t) 
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   // A one-pixel green PNG. The embedded image stays outside the safe SVG subset.
   const green =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR42mNQmpkEAAH+AR52+7NiAAAAAElFTkSuQmCC'
@@ -1397,12 +1398,12 @@ test('DrawingML preserves packaged previews for missing SVG artwork', async (t) 
   const actual = await page.evaluate(
     async ({ module, bytes }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation } = await import(url)
+      const { openDocument } = await import(url)
       URL.revokeObjectURL(url)
-      const deck = await openPresentation(new Uint8Array(bytes))
+      const deck = await openDocument(new Uint8Array(bytes))
       const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
       c.canvas.width = c.canvas.height = 100
-      await deck.renderSlide(0, c.canvas)
+      await deck.renderPage(0, c.canvas)
       const samples = [10, 30, 50, 76, 82].map((x) =>
         [...c.getImageData(x, 50, 1, 1).data].slice(0, 3),
       )
@@ -1427,7 +1428,7 @@ test('a slide camera projects the cropped picture and frame as one plane', async
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   const picture = (camera, effect = '') => [
     ...zipSync({
       'ppt/presentation.xml':
@@ -1456,13 +1457,13 @@ test('a slide camera projects the cropped picture and frame as one plane', async
   const { samples, views, shadow } = await page.evaluate(
     async ({ module, bytes, presets, cast }) => {
       const url = URL.createObjectURL(new Blob([module], { type: 'text/javascript' }))
-      const { openPresentation } = await import(url)
+      const { openDocument } = await import(url)
       URL.revokeObjectURL(url)
-      const deck = await openPresentation(new Uint8Array(bytes))
+      const deck = await openDocument(new Uint8Array(bytes))
       const c = document.createElement('canvas').getContext('2d')
       c.canvas.width = 260
       c.canvas.height = 220
-      await deck.renderSlide(0, c.canvas)
+      await deck.renderPage(0, c.canvas)
       const rgb = (x, y) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3)
       // At 30° yaw the far and near edges are x=53.3 and x=192.1.
       // Their top edges lie at y=52.2 and y=47.6, before the 6 px frame.
@@ -1475,12 +1476,12 @@ test('a slide camera projects the cropped picture and frame as one plane', async
       ]
       const views = []
       for (const data of presets) {
-        const slide = await openPresentation(new Uint8Array(data))
-        await slide.renderSlide(0, c.canvas)
+        const slide = await openDocument(new Uint8Array(data))
+        await slide.renderPage(0, c.canvas)
         views.push([rgb(70, 166), rgb(170, 173), rgb(30, 110)].map(([r]) => r < 200))
       }
-      const edge = await openPresentation(new Uint8Array(cast))
-      await edge.renderSlide(0, c.canvas)
+      const edge = await openDocument(new Uint8Array(cast))
+      await edge.renderPage(0, c.canvas)
       // The shadow extends farther down the near edge. Its pen
       // remains opaque while the image casts a half-opacity mask.
       const shadow = [rgb(78, 211), rgb(178, 211), rgb(178, 180), rgb(158, 188)]
@@ -1538,7 +1539,7 @@ test('bidirectional slide text keeps logical selections, shaped ink and highligh
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const module = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const module = await sdkModule()
   const bytes = zipSync({
     'ppt/presentation.xml':
       strToU8(`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="${rel}">

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { sdkModule } from './sdk.mjs'
 import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
@@ -54,7 +54,7 @@ test('persisted diagrams honor label kerning thresholds and cast one shadow per 
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const code = await sdkModule()
   const { lines, shadow } = await page.evaluate(
     async ({ code, bytes }) => {
       const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
@@ -127,7 +127,7 @@ test('PowerPoint reflections and outlined gradients preserve text and ink', asyn
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const code = await sdkModule()
   const result = await page.evaluate(
     async ({ code, bytes }) => {
       const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))

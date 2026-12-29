@@ -1,4 +1,6 @@
-import { segoeUI } from './latinWidthData.js'
+import latinData from './data/latinWidthData.json' with { type: 'json' }
+
+const { segoeUI } = latinData
 
 // Regular advances in 1/256 em. Measured as the displacement of 24
 // repeated characters at 18 pt, rounded to the nearest step. Each row

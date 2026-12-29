@@ -3,7 +3,7 @@ import test from 'node:test'
 import { build } from 'esbuild'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
-import { presetConstants } from '../scripts/presets.mjs'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 
 test('shared value axes respect all series, label space and explicit units', async (t) => {
   const browser = await chromium.launch(
@@ -51,7 +51,7 @@ test('3D columns, chart labels and legends respect order, spacing and fills', as
   const page = await browser.newPage({ offline: true })
   const { outputFiles } = await build({
     entryPoints: ['src/charts/chart.ts'],
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
     bundle: true,
     format: 'esm',
     write: false,
@@ -390,7 +390,7 @@ test('worksheet doughnuts anchor manual labels on the ring before shifting their
   const page = await browser.newPage({ offline: true })
   const { outputFiles } = await build({
     entryPoints: ['src/charts/chart.ts'],
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
     bundle: true,
     format: 'esm',
     write: false,
@@ -478,7 +478,7 @@ test('Office hosts paint worksheet labels, live ChartEx plots and packaged previ
   const page = await browser.newPage({ offline: true })
   const { outputFiles } = await build({
     entryPoints: ['src/index.ts'],
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
     bundle: true,
     format: 'esm',
     write: false,

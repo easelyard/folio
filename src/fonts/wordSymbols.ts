@@ -1,5 +1,7 @@
 import { documentCells } from './fallback.js'
-import { calibriBases } from './latinWidthData.js'
+import latinData from './data/latinWidthData.json' with { type: 'json' }
+
+const { calibriBases } = latinData
 import {
   cambriaKerning,
   cambriaWidths,

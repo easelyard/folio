@@ -1,5 +1,10 @@
 import { windowsCell, type DesignCell, type FontIdentity } from './metrics.js'
-import { deltas, digits, profiles, styles } from './deviceData.js'
+import deviceData from './data/deviceData.json' with { type: 'json' }
+
+const { deltas, digits, profiles } = deviceData
+const styles = new Map<string, number[]>(
+  deviceData.styles as unknown as readonly [string, number[]][],
+)
 
 // Decode each distinct device profile once, only when requested. Deltas
 // advance a packed cell with 16 bits of ascent and 8 each of descent and

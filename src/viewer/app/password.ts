@@ -1,61 +1,55 @@
 import { button, element, input } from './dom.js'
 import { t } from './labels.js'
 
-const dialog = element('locked') as HTMLDialogElement
+const locked = element('locked')
 const field = input('password')
 const confirm = button('unlock')
-const cancel = button('cancel-open')
 const issue = element('password-error')
 
-export function cancelPassword() {
-  if (dialog.open) cancel.click()
+let abort: (() => void) | undefined
+
+export function clearPassword() {
+  abort?.()
+  abort = undefined
+  locked.onkeydown = confirm.onclick = null
+  field.value = ''
+  field.disabled = confirm.disabled = false
+  field.setAttribute('aria-invalid', 'false')
+  issue.textContent = ''
+  locked.hidden = true
 }
 
 // The prompt lives entirely inside the reader. Its value never enters viewer events.
-export function requestPassword(filename: string, retry: boolean) {
+export function requestPassword(retry: boolean, onEscape: () => void) {
+  abort?.()
   return new Promise<string | undefined>((resolve) => {
-    function focus() {
-      if (!dialog.contains(document.activeElement)) field.focus({ preventScroll: true })
-    }
-    function finish(value?: string) {
-      window.removeEventListener('focus', focus)
+    let settled = false
+    function settle(value?: string) {
+      if (settled) return
+      settled = true
+      abort = undefined
+      locked.onkeydown = confirm.onclick = null
       field.value = ''
-      dialog.onkeydown = confirm.onclick = cancel.onclick = dialog.oncancel = null
-      element('locked-file').textContent = ''
-      dialog.close()
+      if (value !== undefined) field.disabled = confirm.disabled = true
       resolve(value)
     }
-    element('locked-file').textContent = filename
+    abort = () => settle()
     field.value = ''
+    field.disabled = confirm.disabled = false
     field.setAttribute('aria-invalid', String(retry))
     issue.textContent = retry ? t('incorrect') : ''
-    confirm.onclick = () => finish(field.value)
-    cancel.onclick = () => finish()
-    dialog.onkeydown = (event) => {
+    locked.hidden = false
+    confirm.onclick = () => settle(field.value)
+    locked.onkeydown = (event) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         event.preventDefault()
-        finish()
+        onEscape()
       } else if (event.key === 'Enter' && event.target === field) {
         event.preventDefault()
-        finish(field.value)
-      } else if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-        // Native modal tab order can continue outside the iframe at either end.
-        if (event.target !== dialog && event.target !== (event.shiftKey ? field : confirm)) return
-        event.preventDefault()
-        const next = event.shiftKey ? confirm : field
-        next.focus()
+        settle(field.value)
       }
     }
-    dialog.oncancel = (event) => {
-      event.preventDefault()
-      finish()
-    }
-    // Defer showModal's autofocus until the host grants focus to the sandbox.
-    dialog.hidden = !document.hasFocus()
-    dialog.showModal()
-    dialog.hidden = false
-    if (document.hasFocus()) focus()
-    else window.addEventListener('focus', focus, { once: true })
+    if (document.hasFocus()) field.focus({ preventScroll: true })
   })
 }

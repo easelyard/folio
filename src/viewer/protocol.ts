@@ -22,7 +22,7 @@ export type Command =
   | { type: 'find'; query: string }
 
 export type Notice =
-  | { type: 'ready' | 'escape' | 'close' | 'cancel' }
+  | { type: 'ready' | 'escape' | 'close' }
   | { type: 'prompt'; waiting: boolean }
   | { type: 'step'; offset: -1 | 1 }
   | { type: 'drop'; file: File }

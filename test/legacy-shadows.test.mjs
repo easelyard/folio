@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
-import { presetConstants } from '../scripts/presets.mjs'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 
 // A single-slide PowerPoint Document stream and the matching Current User.
 function streams() {
@@ -66,7 +66,7 @@ test('legacy slide shadows follow the painted box or its glyphs', async (t) => {
     bundle: true,
     write: false,
     globalName: 'ppt',
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
   })
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },

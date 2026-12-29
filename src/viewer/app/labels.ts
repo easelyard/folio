@@ -90,14 +90,8 @@ const messages = {
     'この暗号化方式には対応していません。',
   ],
   'locked-title': ['打开加密文档', 'Open encrypted document', '暗号化された文書を開く'],
-  'password-label': ['文档密码', 'Document password', '文書のパスワード'],
-  'cancel-open': ['取消', 'Cancel', 'キャンセル'],
+  password: ['输入密码', 'Enter password', 'パスワードを入力'],
   unlock: ['打开', 'Open', '開く'],
-  'locked-note': [
-    '密码仅用于在本机打开此文件，Folio 不会保存密码。',
-    'Folio uses the password on this device only and does not store it.',
-    'パスワードはこの端末でのみ使用され、Folio には保存されません。',
-  ],
   incorrect: [
     '密码不正确，请重新输入。',
     'Incorrect password. Try again.',
@@ -129,8 +123,8 @@ export function t(key: Label, index?: string) {
   return index == null ? value : value.replace('#', () => index)
 }
 export function setLanguage(locale: string) {
-  language = ['zh', 'en', 'ja'].indexOf(locale?.slice(0, 2))
-  if (language < 0) language = 0
+  language = ['zh', 'en', 'ja'].indexOf(locale?.slice(0, 2).toLowerCase())
+  if (language < 0) language = 1
   document.documentElement.lang = ['zh-CN', 'en', 'ja'][language]
   document.body.dataset.drop = t('drop')
   for (const id of [
@@ -138,9 +132,6 @@ export function setLanguage(locale: string) {
     'fill-warning',
     'welcome-title',
     'locked-title',
-    'password-label',
-    'locked-note',
-    'cancel-open',
     'unlock',
     'restore-label',
     'formats',
@@ -161,4 +152,5 @@ export function setLanguage(locale: string) {
       el.title = label + (key === 'find' ? ' (Ctrl + F)' : '')
   }
   input('query').placeholder = t('query')
+  input('password').placeholder = t('password')
 }

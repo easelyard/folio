@@ -1,12 +1,7 @@
-import {
-  arialAscii,
-  tahoma,
-  tahomaBold,
-  segoeSemibold,
-  segoeUI,
-  segoeUIBold,
-  timesAscii,
-} from './latinWidthData.js'
+import latinData from './data/latinWidthData.json' with { type: 'json' }
+
+const { arialAscii, tahoma, tahomaBold, segoeSemibold, segoeUI, segoeUIBold, timesAscii } =
+  latinData
 
 // Arabic joining types for the core alphabet. A right-joining letter
 // such as alef can connect only to its logical predecessor.

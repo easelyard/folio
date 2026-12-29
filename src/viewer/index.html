@@ -191,29 +191,31 @@
         </nav>
       </footer>
     </main>
-    <dialog id="locked" aria-labelledby="locked-title" aria-describedby="locked-note">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="5" y="10" width="14" height="11" rx="2" />
-        <path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3" />
-      </svg>
-      <h2 id="locked-title">打开加密文档</h2>
-      <bdi id="locked-file"></bdi>
-      <label for="password" id="password-label">文档密码</label>
-      <input
-        id="password"
-        type="password"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        aria-describedby="password-error"
-      />
-      <div id="password-error" role="alert"></div>
-      <p id="locked-note">密码仅用于在本机打开此文件，Folio 不会保存密码。</p>
-      <div class="lock-actions">
-        <button type="button" id="cancel-open">取消</button>
-        <button type="button" id="unlock">打开</button>
+    <main id="locked" hidden aria-labelledby="locked-title">
+      <div class="lock-card">
+        <div class="lock-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="11" rx="2" />
+            <path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3" />
+          </svg>
+          <h2 id="locked-title">打开加密文档</h2>
+        </div>
+        <div class="lock-row">
+          <input
+            id="password"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="输入密码"
+            aria-label="输入密码"
+            aria-describedby="password-error"
+          />
+          <button type="button" id="unlock">打开</button>
+        </div>
+        <div id="password-error" role="alert"></div>
       </div>
-    </dialog>
+    </main>
     <div id="message" role="status" hidden></div>
     <script>
       /* VIEWER */

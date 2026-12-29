@@ -95,14 +95,6 @@ interface SlideReader {
   storyboard(): Storyboard | undefined
 }
 
-export interface Presentation extends SlideReader {
-  dispose?(): void
-  readonly slideCount: number
-  readonly width: number
-  readonly height: number
-  renderSlide(index: number, target: HTMLCanvasElement): Promise<void>
-}
-
 export interface SheetTarget {
   sheet: number
   row: number

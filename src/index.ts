@@ -1,4 +1,4 @@
-import type { OfficeDocument, OpenOptions, PackageLimits, Presentation } from './api.js'
+import type { OfficeDocument, OpenOptions, PackageLimits } from './api.js'
 import { prepareFonts } from './fonts/registry.js'
 import { binarySlides } from './presentation/legacy/ppt.js'
 import { binaryWord } from './word/legacy/doc.js'
@@ -21,7 +21,6 @@ export type {
   PageSize,
   TextItem,
   OfficeDocument,
-  Presentation,
   Cell,
   Sheet,
   SheetTarget,
@@ -51,30 +50,6 @@ function load(data: Uint8Array, limits: PackageLimits = {}) {
     ['ppt/presentation.xml', 'word/document.xml', 'xl/workbook.xml'].find((path) => pkg.bytes(path))
   if (!main) throw Error('Missing Office document')
   return { pkg, main }
-}
-
-export async function openPresentation(input: Input, limits?: OpenOptions): Promise<Presentation> {
-  const data = await officeInput(await bytes(input, limits), limits)
-  if (typeof data === 'function') throw Error('Expected an Open XML presentation')
-  const { pkg, main } = load(data, limits)
-  const dispose = await prepareFonts(pkg.fonts, limits, pkg, main)
-  let slides
-  try {
-    slides = slidesDocument(pkg, main)
-  } catch (e) {
-    dispose?.()
-    throw e
-  }
-  return {
-    dispose,
-    width: slides.width,
-    height: slides.height,
-    slideCount: slides.pageCount,
-    storyboard: slides.storyboard,
-    async renderSlide(index, target) {
-      await slides.renderPage(index, target)
-    },
-  }
 }
 
 export async function openDocument(input: Input, limits?: OpenOptions): Promise<OfficeDocument> {

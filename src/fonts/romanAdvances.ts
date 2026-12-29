@@ -1,6 +1,10 @@
-import { aptosRows, aptosPairs, aptosSymbols, aptosClusters } from './aptosAdvances.js'
+import aptosData from './data/aptosAdvances.json' with { type: 'json' }
 import { documentCells } from './fallback.js'
 import type { FontIdentity } from './metrics.js'
+
+const { aptosSymbols, aptosClusters } = aptosData
+const aptosRows = aptosData.aptosRows as unknown as readonly [number, number[], number[]][]
+const aptosPairs = aptosData.aptosPairs as unknown as readonly [string, string, number[]][]
 
 // Nominal widths in 2048 units per em, measured in the browser with
 // optional ligatures and kerning disabled. Printable ASCII comes first,

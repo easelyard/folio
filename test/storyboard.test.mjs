@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { sdkModule } from './sdk.mjs'
 import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright-core'
@@ -37,7 +37,7 @@ test('one click replaces the visible object and its searchable text together', a
   )
   t.after(() => browser.close())
   const page = await browser.newPage({ offline: true })
-  const code = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8')
+  const code = await sdkModule()
   const result = await page.evaluate(
     async ({ code, bytes }) => {
       const api = await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })))

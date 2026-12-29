@@ -1,6 +1,8 @@
 import type { Edge } from './model.js'
 import { menuBidiUnits } from '../fonts/bidiMetrics.js'
-import { arialAscii } from '../fonts/latinWidthData.js'
+import latinData from '../fonts/data/latinWidthData.json' with { type: 'json' }
+
+const { arialAscii } = latinData
 import {
   measuredAsianWidths,
   privateWidths,

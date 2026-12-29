@@ -36,7 +36,6 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     // Functions cannot cross the frame boundary. Keep each listener with its port.
     const { onWarning, ...openOptions } = settings ?? {}
     const owner = container.ownerDocument
-    const origin = owner.activeElement
     const frame = owner.createElement('iframe')
     frame.title = file.filename
     if (options.tabIndex != null) frame.tabIndex = options.tabIndex
@@ -48,18 +47,21 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
     return new Promise<void>((resolve, reject) => {
       const deadline = () => setTimeout(() => fail('Preview timed out'), 30000)
       let timer = deadline()
-      let restore: HTMLElement | undefined
+      let prompting = false
+      function setPrompt(waiting: boolean) {
+        if (prompting === waiting) return
+        prompting = waiting
+        options.onPrompt?.(waiting)
+      }
       function close() {
         clearTimeout(timer)
         frame.onload = port1.onmessage = null
         port1.close()
         port2.close()
-        if (owner.activeElement === frame) {
-          frame.blur()
-          if (owner.hasFocus() && restore?.isConnected) restore.focus({ preventScroll: true })
-        }
+        if (owner.activeElement === frame) frame.blur()
         frame.remove()
         reject(new DOMException('Viewer closed', 'AbortError'))
+        setPrompt(false)
       }
       function fail(message: string) {
         if (active?.port !== port1) return
@@ -73,29 +75,12 @@ export function createViewer(container: HTMLElement, options: ViewerOptions = {}
           case 'prompt':
             // Human input is outside the document loading timeout.
             clearTimeout(timer)
+            setPrompt(data.waiting)
             if (!data.waiting) timer = deadline()
-            // An opaque frame cannot focus itself. Respect edits and any focus change since open.
-            else if (
-              !restore &&
-              owner.hasFocus() &&
-              owner.activeElement === origin &&
-              origin instanceof HTMLElement &&
-              !origin.isContentEditable &&
-              (origin === owner.body || origin === container || origin.matches('button, a[href]'))
-            ) {
-              restore = origin
-              frame.focus({ preventScroll: true })
-            }
-            break
-          case 'cancel':
-            // Let Chromium finish dispatching the key or click before detaching its target.
-            timer = setTimeout(() => {
-              if (active?.port === port1) destroy()
-            }, 50)
             break
           case 'ready':
-            restore = undefined
             clearTimeout(timer)
+            setPrompt(false)
             resolve()
             break
           case 'escape':

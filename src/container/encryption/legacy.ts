@@ -1,17 +1,28 @@
-import CryptoJS from 'crypto-js/core.js'
-import 'crypto-js/rc4.js'
 import { equalBytes, concatBytes } from '@noble/ciphers/utils.js'
 import { md5, sha1 } from '@noble/hashes/legacy.js'
 import { PasswordError } from '../../api.js'
 import { Binary } from '../binary.js'
 import { requireSupported } from './common.js'
 
-// CryptoJS core's public WordArray uses big-endian words. Pass only raw
-// bytes to the decryptor; no passphrase API or implicit password.
-function words(bytes: Uint8Array) {
-  const packed: number[] = []
-  for (let i = 0; i < bytes.length; i++) packed[i >>> 2] |= bytes[i] << (24 - (i % 4) * 8)
-  return CryptoJS.lib.WordArray.create(packed, bytes.length)
+function rc4(key: Uint8Array, data: Uint8Array) {
+  const s = new Uint8Array(256)
+  for (let i = 0; i < 256; i++) s[i] = i
+  for (let i = 0, j = 0; i < 256; i++) {
+    j = (j + s[i] + key[i % key.length]) & 255
+    const t = s[i]
+    s[i] = s[j]
+    s[j] = t
+  }
+  const out = new Uint8Array(data.length)
+  for (let k = 0, i = 0, j = 0; k < data.length; k++) {
+    i = (i + 1) & 255
+    j = (j + s[i]) & 255
+    const t = s[i]
+    s[i] = s[j]
+    s[j] = t
+    out[k] = data[k] ^ s[(s[i] + s[j]) & 255]
+  }
+  return out
 }
 
 // MS-OFFCRYPTO §§2.3.5–6. The verifier and its hash share one RC4
@@ -64,18 +75,7 @@ function verify(info: Binary, password: string | undefined, cryptoOnly = false) 
     new DataView(counter.buffer).setUint32(0, id, true)
     const key = hash(concatBytes(seed, counter))
     if (keyBytes === 5) key.fill(0, 5, 16)
-    const cipher = CryptoJS.algo.RC4.createDecryptor(
-      words(key.subarray(0, keyBytes === 5 ? 16 : keyBytes)),
-    )
-    const result = new Uint8Array(data.length)
-    // Keep the WordArray conversion bounded, including large PPT objects.
-    for (let i = 0; i < data.length; i += 65536) {
-      const chunk = words(data.subarray(i, i + 65536))
-      const out = i + 65536 >= data.length ? cipher.finalize(chunk) : cipher.process(chunk)
-      for (let j = 0; j < out.sigBytes; j++)
-        result[i + j] = out.words[j >>> 2] >>> (24 - (j % 4) * 8)
-    }
-    return result
+    return rc4(key.subarray(0, keyBytes === 5 ? 16 : keyBytes), data)
   }
   const verifier = read(
     concatBytes(

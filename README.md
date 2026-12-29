@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" width="128" height="128" alt="">
+  <img src="https://raw.githubusercontent.com/easelyard/folio/main/assets/logo.svg" width="128" height="128" alt="">
 </p>
 
 <h1 align="center">Easelyard™ Folio</h1>

@@ -3,7 +3,8 @@ import type { FontMetricWarning, OpenOptions } from '../api.js'
 import { fontAvailable, measureBounds, syntheticBold } from './probe.js'
 import { invokeWarning } from '../warnings.js'
 import type { LatinWidths } from './latinWidths.js'
-import { aptosDisplay, aptosDisplayBold, arialAscii } from './latinWidthData.js'
+import aptosData from './data/aptosAdvances.json' with { type: 'json' }
+import latinData from './data/latinWidthData.json' with { type: 'json' }
 import { japaneseFamily, localCjkFallback, uiSemilight, type LineMetrics } from './family.js'
 import {
   fontIdentity,
@@ -13,6 +14,11 @@ import {
   type FontIdentity,
   type MeasuredFont,
 } from './metrics.js'
+
+const aptosRows = aptosData.aptosRows as unknown as readonly [number, number[], number[]][]
+const aptosDisplay = { widths: aptosRows[4][1] }
+const aptosDisplayBold = { widths: aptosRows[6][1] }
+const { arialAscii } = latinData
 
 type Fonts = ReadonlyMap<string, string>
 type BrowserCell = LineMetrics & { externalLeading: number }

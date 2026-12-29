@@ -1,18 +1,70 @@
-import { notoRows, notoPairs, notoSymbols } from './notoAdvances.js'
-import {
-  clusters,
-  joinedClusters,
-  isolatedClusters,
-  officeCuts,
-  officeRows,
-  officePairs,
-} from './officeAdvances.js'
-import * as data from './latinWidthData.js'
+import notoData from './data/notoAdvances.json' with { type: 'json' }
+import officeData from './data/officeAdvances.json' with { type: 'json' }
+import latinData from './data/latinWidthData.json' with { type: 'json' }
 import { documentCells } from './fallback.js'
 import { bundledFamilies } from './family.js'
 import { missingAsian } from './wordAsianWidths.js'
 import { aptosWidths, aptosStyle, pairTable, romanMetrics, slant } from './romanAdvances.js'
 import { sourceMetrics, type DesignCell, type FontIdentity } from './metrics.js'
+
+type PairGroup = [number, string]
+type OfficeCut = {
+  style: 'serif' | 'sans' | 'script'
+  cuts: number[]
+  joined?: boolean
+  isolated?: boolean
+  deviceOnly?: boolean
+  compressed?: boolean
+  devicePairs?: number[]
+}
+type OfficeRow = [
+  em: number,
+  average: number,
+  simulatedBold: boolean,
+  widths: number[],
+  pairs?: number | null,
+  ligatures?: number[] | null,
+  modern?: number | PairGroup[],
+]
+type NotoRow = [
+  average: number,
+  widths: number[],
+  pairs: number,
+  local: number[],
+  av: number,
+  at: number,
+]
+
+const { notoSymbols } = notoData
+const notoRows = notoData.notoRows as unknown as readonly NotoRow[]
+const notoPairs = notoData.notoPairs as unknown as readonly PairGroup[][]
+
+const { clusters, joinedClusters, isolatedClusters } = officeData
+const officeCuts = new Map<string, OfficeCut>(
+  officeData.officeCuts as unknown as readonly [string, OfficeCut][],
+)
+const officeRows = officeData.officeRows as unknown as readonly OfficeRow[]
+const officePairs = officeData.officePairs as unknown as readonly PairGroup[][]
+
+const calibriLightLigatures = new Map<string, number>(
+  latinData.calibriLightLigatures as unknown as readonly [string, number][],
+)
+const data = {
+  ...latinData,
+  calibriPairs: latinData.calibriPairs as unknown as PairGroup[][],
+  segoeLightPairs: latinData.segoeLightPairs as unknown as [number, number, string][],
+  tahomaPairs: latinData.tahomaPairs as unknown as PairGroup[],
+  segoeSemiboldPairs: latinData.segoeSemiboldPairs as unknown as PairGroup[],
+  calibriLightLigatures,
+  calibriLightItalicLigatures: new Map(calibriLightLigatures).set('ft', 1229),
+  calibriLightPairs: latinData.calibriLightPairs as unknown as PairGroup[],
+  segoeDevicePairs: latinData.segoeDevicePairs as unknown as PairGroup[][],
+  segoeUIPairs: latinData.segoeUIPairs as unknown as PairGroup[],
+  segoeUIBoldPairs: latinData.segoeUIBoldPairs as unknown as PairGroup[],
+  segoeUIItalicPairs: latinData.segoeUIItalicPairs as unknown as PairGroup[],
+  segoeUIBoldItalicPairs: latinData.segoeUIBoldItalicPairs as unknown as PairGroup[],
+  nirmalaPairs: latinData.nirmalaPairs as unknown as PairGroup[],
+}
 
 // Printable ASCII in native design units, independent of the substitute
 // used to paint the glyphs. The first entry is an ordinary space.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 
 async function loadFonts() {
   const { outputFiles } = await build({
@@ -25,6 +26,7 @@ async function loadFonts() {
                  export { fontIdentity, calibratedWidth, digitEm, textCell, windowsCell } from './metrics.ts'`,
     },
     banner: { js: 'const document = { fonts: new Set() }, FontFace = class { load() {} }' },
+    plugins: [generatedDataPlugin({ emptyFonts: true })],
     bundle: true,
     format: 'esm',
     write: false,

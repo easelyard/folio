@@ -3,7 +3,7 @@ import test from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
 import { zipSync, strToU8 } from 'fflate'
-import { presetConstants } from '../scripts/presets.mjs'
+import { generatedDataPlugin } from '../scripts/generated.mjs'
 import { legacyWorkbook } from './workbook.mjs'
 
 const r = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -165,7 +165,7 @@ async function drawingPage(t) {
     bundle: true,
     format: 'esm',
     write: false,
-    define: await presetConstants(),
+    plugins: [generatedDataPlugin()],
   })
   return { page, outputFiles }
 }
