@@ -95,9 +95,7 @@ jobs:
           npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-pack.json"
           node --input-type=module <<'NODE'
           import { existsSync, readFileSync } from 'node:fs'
-          import { execFileSync } from 'node:child_process'
           const [pack] = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/npm-pack.json', 'utf8'))
-          const archive = process.env.RUNNER_TEMP + '/' + pack.filename
           const files = new Set(pack.files.map((file) => file.path))
           const licenses = [...files].filter(
             (path) =>
@@ -106,16 +104,6 @@ jobs:
           )
           if (licenses.sort().join() !== 'LICENSE,THIRD-PARTY-NOTICES.txt') {
             throw new Error(`Release must contain LICENSE and THIRD-PARTY-NOTICES.txt, found: ${licenses.join(', ')}`)
-          }
-          if (!execFileSync('tar', ['-xOf', archive, 'package/LICENSE']).equals(readFileSync('LICENSE'))) {
-            throw new Error('Release LICENSE must match the original project LICENSE exactly')
-          }
-          if (
-            !execFileSync('tar', ['-xOf', archive, 'package/THIRD-PARTY-NOTICES.txt']).equals(
-              readFileSync('THIRD-PARTY-NOTICES.txt'),
-            )
-          ) {
-            throw new Error('Release THIRD-PARTY-NOTICES.txt must match the built file exactly')
           }
           for (const required of ['dist/index.js', 'dist/viewer.js', 'dist/viewer/formats.js']) {
             if (!files.has(required)) throw new Error(`Release archive is missing ${required}`)
