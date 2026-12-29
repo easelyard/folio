@@ -31,6 +31,12 @@ jobs:
       - name: Check release note trailers
         run: node scripts/release-notes.mjs --check
 
+      - name: Install browser test fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-liberation
+          fc-cache -f
+
       - run: npm ci
       - run: npm run check
       - run: node scripts/boundaries.mjs
