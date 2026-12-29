@@ -102,13 +102,20 @@ jobs:
           const licenses = [...files].filter(
             (path) =>
               /(?:^|\/)(?:licenses?|licences?)\//i.test(path) ||
-              /(?:^|\/)(?:license|licence|copying|copyright|notice|(?:[^/]*[-_])?ofl)(?:\.(?:md|txt))?$/i.test(path),
+              /(?:^|\/)(?:third[-_]?party[-_]?notices?|license|licence|copying|copyright|notice|(?:[^/]*[-_])?ofl)(?:\.(?:md|txt))?$/i.test(path),
           )
-          if (licenses.sort().join() !== 'LICENSE') {
-            throw new Error(`Release must contain only the root LICENSE, found: ${licenses.join(', ')}`)
+          if (licenses.sort().join() !== 'LICENSE,THIRD-PARTY-NOTICES.txt') {
+            throw new Error(`Release must contain LICENSE and THIRD-PARTY-NOTICES.txt, found: ${licenses.join(', ')}`)
           }
           if (!execFileSync('tar', ['-xOf', archive, 'package/LICENSE']).equals(readFileSync('LICENSE'))) {
             throw new Error('Release LICENSE must match the original project LICENSE exactly')
+          }
+          if (
+            !execFileSync('tar', ['-xOf', archive, 'package/THIRD-PARTY-NOTICES.txt']).equals(
+              readFileSync('THIRD-PARTY-NOTICES.txt'),
+            )
+          ) {
+            throw new Error('Release THIRD-PARTY-NOTICES.txt must match the built file exactly')
           }
           for (const required of ['dist/index.js', 'dist/viewer.js', 'dist/viewer/formats.js']) {
             if (!files.has(required)) throw new Error(`Release archive is missing ${required}`)

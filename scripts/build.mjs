@@ -11,7 +11,10 @@ import {
   presetsModule,
 } from './generated.mjs'
 
+import { buildNotices } from './notices.mjs'
+
 const plugin = generatedDataPlugin()
+const bundledInputs = new Set()
 
 async function bundle(entry, options = {}) {
   const { outputFiles, metafile } = await build({
@@ -26,6 +29,7 @@ async function bundle(entry, options = {}) {
     ...options,
   })
   checkBoundaries(metafile.inputs)
+  for (const key of Object.keys(metafile.inputs)) bundledInputs.add(key)
   return outputFiles[0].text
 }
 
@@ -74,3 +78,4 @@ const viewerJs = await bundle('viewer/embed', {
 })
 await writeFile('dist/viewer.js', viewerJs)
 await writeFile('dist/folio.html', html)
+await writeFile('THIRD-PARTY-NOTICES.txt', buildNotices([...bundledInputs]))
