@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "description": "Read Word, Excel and PowerPoint files in an offline browser.",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": {
@@ -20,8 +20,7 @@
     }
   },
   "files": [
-    "LICENSE-BRAND",
-    "assets/logo.svg",
+    "LICENSE",
     "dist/"
   ],
   "sideEffects": false,
